@@ -12,6 +12,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/parquet-go/parquet-go"
@@ -210,22 +211,29 @@ func (c *counted) Read() ([]row, error) {
 	defer c.reading.Add(-1)
 	for m := c.most.Load(); n > m && !c.most.CompareAndSwap(m, n); m = c.most.Load() {
 	}
-	time.Sleep(time.Millisecond) // for the others to start
+	time.Sleep(time.Second) // which ends once no goroutine can go on
 	return c.input.Read()
 }
 
-// TestReadsBounded: of the files merged, no more than Workers are read at
-// once.
+// TestReadsBounded: Workers files are read at once, whether merged, alone or
+// again to be sorted.
 func TestReadsBounded(t *testing.T) {
-	var open, reading, most atomic.Int64
-	files := Files[from]{Names: make([]string, 20), Workers: 2, Open: func(_ context.Context, i int) (Input[from], error) {
-		open.Add(1)
-		return &counted{input{file: i, keys: strings.Fields("a b c"), open: &open}, &reading, &most}, nil
-	}, Span: func(int) (lo, hi string, ok bool) { return "a", "c", true }}
-	runs, _, err := newEncoder(t).byStream(context.Background(), files)
-	if err != nil || len(runs) != 1 || most.Load() > 2 {
-		t.Errorf("%d runs, %d files read at once, %v; want 1 and at most 2", len(runs), most.Load(), err)
-	}
+	synctest.Test(t, func(t *testing.T) {
+		var open, reading, most atomic.Int64
+		// The merge starts when d ends, while the last file is read, and then
+		// read again.
+		keys := []string{"a a a b b b c c c", "a a a b b b c c c", "a a a b b b c c c", "d", "f g h i e"}
+		files := Files[from]{Names: make([]string, len(keys)), Workers: 2, Open: func(_ context.Context, i int) (Input[from], error) {
+			open.Add(1)
+			return &counted{input{file: i, keys: strings.Fields(keys[i]), open: &open}, &reading, &most}, nil
+		}, Span: func(i int) (lo, hi string, ok bool) {
+			return []string{"a", "a", "a", "d", "e"}[i], []string{"c", "c", "c", "d", "i"}[i], true
+		}}
+		_, st, err := newEncoder(t).byStream(t.Context(), files)
+		if err != nil || st.Runs != 3 || st.SortedInMemory != 1 || most.Load() != 2 {
+			t.Errorf("%+v, %d files read at once, %v; want 3 runs and 2 files", st, most.Load(), err)
+		}
+	})
 }
 
 // TestStreamCanceled: a conversion stops with its cause before it reads on,

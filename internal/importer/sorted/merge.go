@@ -9,8 +9,6 @@ import (
 	"errors"
 	"io"
 
-	"golang.org/x/sync/semaphore"
-
 	"github.com/varveio/swath/internal/schema"
 )
 
@@ -112,7 +110,7 @@ func (h *mergeHeap[P]) Pop() any {
 }
 
 // ahead reads an input on a goroutine of its own, so that files merged are
-// decoded at once, as many as slots allows.
+// decoded at once.
 type ahead[P any] struct {
 	ctx     context.Context
 	stop    context.CancelFunc
@@ -125,15 +123,14 @@ type batch[P any] struct {
 	err  error
 }
 
-func readAhead[P any](ctx context.Context, rd Input[P], slots *semaphore.Weighted) *ahead[P] {
+func readAhead[P any](ctx context.Context, rd Input[P]) *ahead[P] {
 	a := &ahead[P]{batches: make(chan batch[P], 1)}
 	a.ctx, a.stop = context.WithCancel(ctx)
 	go func() {
 		defer close(a.batches)
 		defer func() { a.closed = rd.Close() }()
-		for a.ctx.Err() == nil && slots.Acquire(a.ctx, 1) == nil {
+		for a.ctx.Err() == nil {
 			rows, err := rd.Read()
-			slots.Release(1)
 			select {
 			case a.batches <- batch[P]{rows, err}:
 			case <-a.ctx.Done():

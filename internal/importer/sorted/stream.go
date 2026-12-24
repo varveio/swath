@@ -76,7 +76,7 @@ type stream[P any] struct {
 	*Encoder[P]
 	files  Files[P]
 	open   *semaphore.Weighted // files, maxMerge
-	reads  *semaphore.Weighted // of files merged, at once: Workers
+	reads  *semaphore.Weighted // at once, Workers
 	memory sync.Mutex          // one group's rows sorted in memory at a time
 }
 
@@ -257,6 +257,29 @@ func (s *stream[P]) encodeGroup(ctx context.Context, files []int, encoders int) 
 	return r, err
 }
 
+// openFile opens file i, each of its reads one of s.reads.
+func (s *stream[P]) openFile(ctx context.Context, i int) (Input[P], error) {
+	rd, err := s.files.Open(ctx, i)
+	if err != nil {
+		return nil, err
+	}
+	return &limited[P]{rd, ctx, s.reads}, nil
+}
+
+type limited[P any] struct {
+	Input[P]
+	ctx   context.Context
+	reads *semaphore.Weighted
+}
+
+func (l *limited[P]) Read() ([]schema.Row[P], error) {
+	if err := l.reads.Acquire(l.ctx, 1); err != nil {
+		return nil, context.Cause(l.ctx)
+	}
+	defer l.reads.Release(1)
+	return l.Input.Read()
+}
+
 func (s *stream[P]) encodeMerged(ctx context.Context, files []int, encoders int) (r *Run, err error) {
 	m := &merge[P]{}
 	defer func() {
@@ -266,12 +289,12 @@ func (s *stream[P]) encodeMerged(ctx context.Context, files []int, encoders int)
 		}
 	}()
 	for _, i := range files {
-		rd, err := s.files.Open(ctx, i)
+		rd, err := s.openFile(ctx, i)
 		if err != nil {
 			return nil, err
 		}
 		if len(files) > 1 {
-			rd = readAhead(ctx, rd, s.reads)
+			rd = readAhead(ctx, rd)
 		}
 		m.in = append(m.in, rd)
 	}
@@ -282,7 +305,7 @@ func (s *stream[P]) encodeMerged(ctx context.Context, files []int, encoders int)
 func (s *stream[P]) sort(ctx context.Context, files []int) (*rowsReader[P], error) {
 	var all []schema.Row[P]
 	for _, i := range files {
-		rd, err := s.files.Open(ctx, i)
+		rd, err := s.openFile(ctx, i)
 		if err != nil {
 			return nil, err
 		}
