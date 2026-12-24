@@ -36,6 +36,7 @@ import (
 	"github.com/varveio/swath/internal/source/azblob/order"
 	"github.com/varveio/swath/internal/source/keyrange"
 	"github.com/varveio/swath/internal/source/objhttp"
+	"github.com/varveio/swath/reader/listing"
 )
 
 // API is the calls the provider makes: Get Account Information once, at
@@ -282,9 +283,9 @@ func build[P any](ctx context.Context, opt Options, probeTree bool, s *schema.Sc
 	}
 	if hns {
 		if opt.AllVersions {
-			return nil, source.Unsupported(fmt.Errorf("Azure Blob: account %s has a hierarchical namespace (%s); --all-versions requires a flat namespace", p.opt.Account, p.namespace))
+			return nil, source.Because(listing.ErrNotFlat, source.Unsupported(fmt.Errorf("Azure Blob: account %s has a hierarchical namespace (%s); --all-versions requires a flat namespace", p.opt.Account, p.namespace)))
 		}
-		return nil, source.Unsupported(fmt.Errorf("Azure Blob: account %s has a hierarchical namespace (%s); the flat provider lists only flat accounts", p.opt.Account, p.namespace))
+		return nil, source.Because(listing.ErrNotFlat, source.Unsupported(fmt.Errorf("Azure Blob: account %s has a hierarchical namespace (%s); the flat provider lists only flat accounts", p.opt.Account, p.namespace)))
 	}
 	if err := p.flat(own); err != nil {
 		return nil, err
@@ -427,7 +428,7 @@ func (p *provider[P]) admit(ctx context.Context, probeTree bool) (bool, error) {
 		// FailExhausted: no answer, and not to be asked again.
 		return false, fmt.Errorf("Azure Blob: account %s: %w", p.opt.Account, err)
 	case err == nil && hns && p.opt.RefuseHNS:
-		return false, source.Unsupported(fmt.Errorf("Azure Blob: account %s has a hierarchical namespace (%s); only flat accounts are listed", p.opt.Account, how))
+		return false, source.Because(listing.ErrNotFlat, source.Unsupported(fmt.Errorf("Azure Blob: account %s has a hierarchical namespace (%s); only flat accounts are listed", p.opt.Account, how)))
 	case err == nil:
 		p.namespace = how
 		return hns, nil
@@ -444,9 +445,9 @@ func (p *provider[P]) admit(ctx context.Context, probeTree bool) (bool, error) {
 		// Credentials the service rejected: what any request would meet.
 		return false, fmt.Errorf("Azure Blob: account %s: %w", p.opt.Account, err)
 	case p.opt.RefuseHNS:
-		return false, source.Unsupported(fmt.Errorf("Azure Blob: account %s: cannot establish that its namespace is flat (%w); only flat accounts are listed (--azure-assume-flat asserts it)", p.opt.Account, err))
+		return false, source.Because(listing.ErrNotFlat, source.Unsupported(fmt.Errorf("Azure Blob: account %s: cannot establish that its namespace is flat (%w); only flat accounts are listed (--azure-assume-flat asserts it)", p.opt.Account, err)))
 	default:
-		return false, source.Unsupported(fmt.Errorf("Azure Blob: account %s: cannot establish its namespace (%w); --azure-assume-flat asserts a flat namespace", p.opt.Account, err))
+		return false, source.Because(listing.ErrNotFlat, source.Unsupported(fmt.Errorf("Azure Blob: account %s: cannot establish its namespace (%w); --azure-assume-flat asserts a flat namespace", p.opt.Account, err)))
 	}
 	return false, nil
 }

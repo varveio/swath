@@ -232,8 +232,8 @@ func TestUnorderedLevel(t *testing.T) {
 	s.Short = func(int) int { return 1 }
 	endpoint, _ := fake(t, s)
 	_, children, err := page(t, open(t, endpoint), "e/", 10)
-	if !errors.Is(err, listing.ErrUnsupported) {
-		t.Fatalf("%q, %v; want ErrUnsupported", children, err)
+	if !errors.Is(err, listing.ErrUnorderedLevel) || !errors.Is(err, listing.ErrUnsupported) || errors.Is(err, listing.ErrNotFlat) {
+		t.Fatalf("%q, %v; want ErrUnorderedLevel, ErrUnsupported", children, err)
 	}
 }
 
@@ -282,8 +282,8 @@ func TestHierarchicalDirectories(t *testing.T) {
 	s := azblobtest.NewEntryStore([]client.Item{{Name: "a", Size: 1}, directory("d"), {Name: "d/f", Size: 1}, {Name: "z", Size: 1}})
 	s.Short = func(int) int { return 2 }
 	endpoint, _ = fakeIn(t, "true", s)
-	if _, children, err := page(t, open(t, endpoint), "", 10); !errors.Is(err, listing.ErrUnsupported) {
-		t.Errorf("short answers: %q, %v; want ErrUnsupported", children, err)
+	if _, children, err := page(t, open(t, endpoint), "", 10); !errors.Is(err, listing.ErrUnorderedLevel) || !errors.Is(err, listing.ErrUnsupported) {
+		t.Errorf("short answers: %q, %v; want ErrUnorderedLevel, ErrUnsupported", children, err)
 	}
 }
 
@@ -328,11 +328,11 @@ func TestFlatDirectoryMetadata(t *testing.T) {
 	}
 
 	src = open(t, serve(t, azblobtest.Handler(store(), account, container)))
-	if _, err := src.Page(context.Background(), listing.PageRequest{Limit: 10}); !errors.Is(err, listing.ErrUnsupported) {
-		t.Errorf("an unknown namespace's page: %v, want ErrUnsupported", err)
+	if _, err := src.Page(context.Background(), listing.PageRequest{Limit: 10}); !errors.Is(err, listing.ErrNotFlat) || !errors.Is(err, listing.ErrUnsupported) || errors.Is(err, listing.ErrUnorderedLevel) {
+		t.Errorf("an unknown namespace's page: %v, want ErrNotFlat, ErrUnsupported", err)
 	}
 	r, err = src.Lookup(context.Background(), []byte("report"))
-	if err != nil || r.State != listing.LookupUnknown || !errors.Is(r.Reason, listing.ErrUnsupported) {
+	if err != nil || r.State != listing.LookupUnknown || !errors.Is(r.Reason, listing.ErrNotFlat) || !errors.Is(r.Reason, listing.ErrUnsupported) {
 		t.Errorf("an unknown namespace's lookup: %+v, %v", r, err)
 	}
 	if _, children, err := page(t, src, "report/", 10); err != nil || !slices.Equal(children, []string{"report/x"}) {
@@ -601,7 +601,7 @@ func TestRedaction(t *testing.T) {
 		t.Errorf("open: %v, want ErrInvalidRequest without the credentials", err)
 	}
 	_, err = azblob.Open(context.Background(), account, "c", azblob.Options{Anonymous: true, Endpoint: secret})
-	if !errors.Is(err, listing.ErrUnsupported) || strings.Contains(err.Error(), "hunter2") {
+	if !errors.Is(err, listing.ErrUnsupported) || errors.Is(err, listing.ErrNotFlat) || strings.Contains(err.Error(), "hunter2") {
 		t.Errorf("open an endpoint: %v, want ErrUnsupported without the credentials", err)
 	}
 }
