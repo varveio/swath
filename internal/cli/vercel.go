@@ -7,7 +7,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"os"
 
 	"github.com/spf13/pflag"
 	"github.com/varveio/swath/internal/filter"
@@ -26,29 +25,40 @@ func init() {
 		Scheme: "vercel", Title: "Vercel Blob", Example: "vercel://store_ID", Usage: "vercel://store_ID[/prefix]",
 		EncoderBytes: parquetout.EncoderBytes(&vercel.Schema), Schemas: []schema.Info{vercel.Schema.Info},
 		Classify: objhttp.Label, KeyPrefix: vercel.KeyPrefix, WithPrefix: vercel.WithPrefix,
-		Shared: []*registry.FlagGroup{StoreGroup, EngineGroup}, Flags: vercelFlags,
+		Shared: []*registry.FlagGroup{StoreGroup, EngineGroup}, Flags: vercelFlags, Operational: []string{"vercel-token-env"},
 		Defaults: func() any { return &vercelFlagged{} }, Workers: vercel.DefaultWorkers, Open: openVercel, CheckFilter: checkVercelFilter,
 	})
 }
 
 type vercelFlagged struct {
-	store  *source.Store
-	common *keyrange.Common
-	flags  *pflag.FlagSet
+	tokenEnv string
+	store    *source.Store
+	common   *keyrange.Common
+	flags    *pflag.FlagSet
 }
 
 func vercelFlags(fs *pflag.FlagSet, _ bool, shared registry.SharedValues) any {
-	return &vercelFlagged{store: registry.Shared[source.Store](shared, StoreGroup),
+	o := &vercelFlagged{tokenEnv: vercel.TokenEnv, store: registry.Shared[source.Store](shared, StoreGroup),
 		common: registry.Shared[keyrange.Common](shared, EngineGroup), flags: fs}
+	Define(fs, Flag{Name: "vercel-token-env", Metavar: "NAME", Default: vercel.TokenEnv, Usage: "the environment variable that holds the store's token",
+		Long: "PREFIX_READ_WRITE_TOKEN, as Vercel names one for each store of a project. No variable of another form is read.",
+		Value: Func(func(v string) error {
+			if err := vercel.CheckTokenEnv(v); err != nil {
+				return err
+			}
+			o.tokenEnv = v
+			return nil
+		})})
+	return o
 }
 
 func (o *vercelFlagged) options() (vercel.Options, error) {
-	opt := vercel.Options{Token: os.Getenv(vercel.TokenEnv), HTTPClient: vercel.CommandHTTPClient}
+	opt := vercel.Options{TokenEnv: o.tokenEnv, HTTPClient: vercel.CommandHTTPClient}
 	if o.store != nil {
 		opt.Timeout, opt.Trust = o.store.Timeout, o.store.Trust
 		switch {
 		case o.store.Anonymous:
-			return opt, source.Unsupported(fmt.Errorf("Vercel Blob inventory requires %s; --anonymous is unsupported", vercel.TokenEnv))
+			return opt, source.Unsupported(fmt.Errorf("Vercel Blob inventory requires %s; --anonymous is unsupported", o.tokenEnv))
 		case o.store.Endpoint != "":
 			return opt, source.Unsupported(errors.New("Vercel Blob uses its fixed service endpoint; --endpoint-url is unsupported"))
 		}

@@ -20,6 +20,7 @@ import (
 	"github.com/varveio/swath/internal/registry"
 	"github.com/varveio/swath/internal/source/azblob/azblobtest"
 	"github.com/varveio/swath/internal/source/s3/s3test"
+	"github.com/varveio/swath/internal/source/vercel"
 	"github.com/varveio/swath/reader/listing"
 	"github.com/varveio/swath/source"
 )
@@ -33,6 +34,8 @@ func sample(o source.Option) string {
 		return o.Values[len(o.Values)-1]
 	case o.Name == "endpoint_url":
 		return "https://store.example"
+	case o.Name == "token_env":
+		return "MEDIA_READ_WRITE_TOKEN"
 	}
 	return "sample"
 }
@@ -102,7 +105,7 @@ func TestProtocolSensitiveOptions(t *testing.T) {
 		"azure_blob ca_bundle": "local", "azure_blob endpoint_url": "local identity",
 		"gcs billing_project": "plain costs", "gcs ca_bundle": "local", "gcs credentials_file": "local", "gcs endpoint_url": "local identity",
 		"s3 ca_bundle": "local", "s3 credentials_file": "local", "s3 endpoint_url": "endpoint identity", "s3 profile": "credential_ref", "s3 requester_pays": "plain costs",
-		"vercel_blob ca_bundle": "local",
+		"vercel_blob ca_bundle": "local", "vercel_blob token_env": "credential_ref",
 	}
 	got := map[string]string{}
 	for _, p := range source.Protocols() {
@@ -170,6 +173,9 @@ func TestProtocolsMatchCommand(t *testing.T) {
 			if fl == nil {
 				t.Errorf("%s: the command has no flag for %s", p.Name, o.Name)
 				continue
+			}
+			if o.Name == "token_env" && o.Pattern != vercel.TokenEnvPattern {
+				t.Errorf("%s: pattern %s, the provider reads %s", o.Name, o.Pattern, vercel.TokenEnvPattern)
 			}
 			flag := cli.Described(fl)
 			if choices := flag.Choices(); !slices.Equal(choices, o.Values) || len(choices) > 0 && flag.Default != o.Values[0] {
@@ -246,6 +252,7 @@ func TestDecodeOptionsReachesOptions(t *testing.T) {
 		"GCS.UserProject":     {"gcs billing_project"},
 		"Azure.RefuseHNS":     {"azure_blob refuse_hns"},
 		"Azure.AssumeFlat":    {"azure_blob assume_flat"},
+		"Vercel.TokenEnv":     {"vercel_blob token_env"},
 	}
 	if !reflect.DeepEqual(given, want) {
 		t.Errorf("fields and the options that give them:\n%v\nwant\n%v", given, want)
@@ -327,6 +334,7 @@ func TestDecodeOptionsRefuses(t *testing.T) {
 		{"s3", map[string]string{"Region": "r"}, "Region"},
 		{"s3", map[string]string{"region": ""}, "region"},
 		{"s3", map[string]string{"profile": ""}, "profile"},
+		{"vercel", map[string]string{"token_env": "AWS_SECRET_ACCESS_KEY"}, "token_env"},
 		{"s3", map[string]string{"fips": ""}, "fips"},
 		{"s3", map[string]string{"fips": "1"}, "fips"},
 		{"s3", map[string]string{"compat": "R2"}, "compat"},
