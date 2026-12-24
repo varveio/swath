@@ -58,7 +58,7 @@ type File struct {
 const (
 	fetchChunk    = 4 << 20 // the bytes of one ranged read
 	fetchRequests = 32      // ranged reads at once, of all the files
-	stageFiles    = 8       // files Stage copies at once
+	fetchFiles    = 8       // files a Fetch copies at once
 )
 
 // Fetcher copies a report's files from its bucket to a local directory: each
@@ -85,39 +85,47 @@ func NewFetcher(root string, o objfile.Opener, files []File, dir string) (*Fetch
 	return f, os.MkdirAll(dir, 0o755)
 }
 
-// Fetch makes file i's local copy, its Path until done removes it. A file
-// that is local, or was staged, stays.
-func (f *Fetcher) Fetch(ctx context.Context, i int) (done func() error, err error) {
-	if f == nil || f.files[i].Path != "" {
-		return func() error { return nil }, nil
+// Fetch copies the files numbered, a few at once: each one's Path is its copy
+// until done removes it. One that is local, or was staged, stays. A failure
+// stops the rest and leaves none.
+func (f *Fetcher) Fetch(ctx context.Context, files []int) (done func(), err error) {
+	if f == nil {
+		return func() {}, nil
 	}
-	if err := f.copy(ctx, i); err != nil {
+	files = slices.DeleteFunc(slices.Clone(files), func(i int) bool { return f.files[i].Path != "" })
+	done = func() {
+		for _, i := range files {
+			if p := f.files[i].Path; p != "" {
+				f.files[i].Path = ""
+				_ = os.Remove(p) // or it goes with the scratch directory
+			}
+		}
+	}
+	g, ctx := errgroup.WithContext(ctx)
+	g.SetLimit(fetchFiles)
+	for _, i := range files {
+		g.Go(func() error { return f.copy(ctx, i) })
+	}
+	if err := g.Wait(); err != nil {
+		done()
 		return nil, err
 	}
-	return func() error {
-		p := f.files[i].Path
-		f.files[i].Path = ""
-		return os.Remove(p)
-	}, nil
+	return done, nil
 }
 
-// Stage copies every file, for a reader that needs all of them at once. The
-// first failure stops the rest.
+// Stage copies every file, to stay, for a reader that needs all of them.
 func (f *Fetcher) Stage(ctx context.Context) error {
 	if f == nil {
 		return nil
 	}
 	t := time.Now()
 	defer func() { f.StageMs = time.Since(t).Milliseconds() }()
-	g, ctx := errgroup.WithContext(ctx)
-	g.SetLimit(stageFiles)
-	for i := range f.files {
-		g.Go(func() error {
-			_, err := f.Fetch(ctx, i)
-			return err
-		})
+	all := make([]int, len(f.files))
+	for i := range all {
+		all[i] = i
 	}
-	return g.Wait()
+	_, err := f.Fetch(ctx, all)
+	return err
 }
 
 // Open opens file i where it is, to read a part of it.

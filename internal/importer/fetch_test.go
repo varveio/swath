@@ -42,7 +42,7 @@ func TestFetch(t *testing.T) {
 	}
 	for i, file := range files[:3] {
 		for range 2 { // read again
-			done, err := f.Fetch(t.Context(), i)
+			done, err := f.Fetch(t.Context(), []int{i})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -50,25 +50,26 @@ func TestFetch(t *testing.T) {
 			if b, err := os.ReadFile(path); err != nil || !bytes.Equal(b, bucket[file.Key]) || filepath.Dir(path) != dir {
 				t.Errorf("%s: %d bytes at %s, %v", file.Key, len(b), path, err)
 			}
-			if err := done(); err != nil || files[i].Path != "" {
-				t.Errorf("%s: %v, path %q", file.Key, err, files[i].Path)
-			}
-			if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
-				t.Errorf("%s: its copy is left: %v", file.Key, err)
+			done()
+			if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) || files[i].Path != "" {
+				t.Errorf("%s: its copy is left at %q: %v", file.Key, files[i].Path, err)
 			}
 		}
 	}
 	for i, want := range map[int]string{3: "MD5 " + sum(big), 4: "the manifest says 3", 5: "s3://inv/d/gone: "} {
-		if _, err := f.Fetch(t.Context(), i); err == nil || !strings.Contains(err.Error(), want) {
+		if _, err := f.Fetch(t.Context(), []int{i}); err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("%s: %v, want %q", files[i].Key, err, want)
 		}
 	}
 	bucket["d/big"] = append([]byte("x"), big[1:]...)
-	if _, err := f.Fetch(t.Context(), 0); !errors.Is(err, objfile.ErrObjectChanged) {
+	if _, err := f.Fetch(t.Context(), []int{0}); !errors.Is(err, objfile.ErrObjectChanged) {
 		t.Errorf("a file replaced since: %v", err)
 	}
 	if err := f.Stage(t.Context()); err == nil {
 		t.Error("staged, a file gone")
+	}
+	if left, err := os.ReadDir(dir); err != nil || len(left) != 0 {
+		t.Errorf("failures left %v, %v", left, err)
 	}
 
 	files = []importer.File{{Key: files[1].Key, Size: 2}, {Key: files[2].Key}}
@@ -78,12 +79,13 @@ func TestFetch(t *testing.T) {
 	if err := f.Stage(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	done, err := f.Fetch(t.Context(), 0)
-	if err == nil {
-		err = done()
+	done, err := f.Fetch(t.Context(), []int{0})
+	if err != nil {
+		t.Fatal(err)
 	}
-	if b, rerr := os.ReadFile(files[0].Path); err != nil || rerr != nil || string(b) != "ab" {
-		t.Errorf("a staged file: %q, %v, %v", b, err, rerr)
+	done()
+	if b, err := os.ReadFile(files[0].Path); err != nil || string(b) != "ab" {
+		t.Errorf("a staged file: %q, %v", b, err)
 	}
 }
 
@@ -134,7 +136,7 @@ func TestFetchCanceled(t *testing.T) {
 		ctx, cancel := context.WithCancelCause(t.Context())
 		done := make(chan error)
 		go func() {
-			_, err := f.Fetch(ctx, 0)
+			_, err := f.Fetch(ctx, []int{0})
 			done <- err
 		}()
 		for range requests {
