@@ -427,7 +427,7 @@ var protocols = []protocol{{
 		{
 			Option: Option{
 				Name: "token_env", Type: OptionString, Class: ClassCredentialRef,
-				Pattern: `^([A-Z][A-Z0-9_]{0,100}_)?READ_WRITE_TOKEN$`,
+				Pattern: `^[A-Z][A-Z0-9_]{0,100}_READ_WRITE_TOKEN$`,
 				Label:   "Token variable",
 				Help:    "The environment variable that holds the store's token, such as MEDIA_READ_WRITE_TOKEN",
 			},

@@ -495,6 +495,7 @@ func TestOpenLive(t *testing.T) {
 			t.Errorf("store %q: %v, want ErrInvalidRequest", store, err)
 		}
 	}
+	t.Setenv(TokenEnv, "")
 	for _, token := range []string{"", "vercel_blob_rw_Other1_fixture-secret", "fixture-secret"} {
 		_, err := OpenLive(t.Context(), verceltest.Store, Options{Token: token, HTTPClient: f.Client()})
 		if !errors.Is(err, listing.ErrAuth) || strings.Contains(err.Error(), "fixture-secret") {

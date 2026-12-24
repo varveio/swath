@@ -70,9 +70,9 @@ See [Resume an interrupted run](../resume-and-refresh.md#resume-an-interrupted-r
 ### Vercel Blob
 
 - <a id="option-vercel-token-env"></a>[`--vercel-token-env NAME`](#option-vercel-token-env)\
-  the environment variable that holds the store's token (default `BLOB_READ_WRITE_TOKEN`)
+  variable that holds the store's token (default `BLOB_READ_WRITE_TOKEN`)
 
-  PREFIX_READ_WRITE_TOKEN, as Vercel names one for each store of a project. No variable of another form is read.
+  An environment variable named PREFIX_READ_WRITE_TOKEN, as Vercel names one for each store of a project. No variable of another form is read.
 
 ### S3
 

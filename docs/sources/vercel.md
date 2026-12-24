@@ -32,7 +32,7 @@ Set `BLOB_READ_WRITE_TOKEN` to the store's read-write token in your environment.
 In `vercel_blob_rw_ID_SECRET`, the ID must match the store ID without `store_`.
 A missing, malformed or mismatched token stops the run before any request (exit 1, cause `auth`).
 For several stores, keep each token in its own variable, such as `MEDIA_READ_WRITE_TOKEN`, and name
-it with `--vercel-token-env MEDIA_READ_WRITE_TOKEN`. The name must end in `READ_WRITE_TOKEN`.
+it with `--vercel-token-env MEDIA_READ_WRITE_TOKEN`. The name must end in `_READ_WRITE_TOKEN`.
 
 Keep the token out of arguments and URLs. A public delivery URL
 grants no listing access. The CLI supports neither anonymous access nor OIDC for Vercel Blob.

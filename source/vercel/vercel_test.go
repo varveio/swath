@@ -91,6 +91,7 @@ func TestOpenRefusals(t *testing.T) {
 		{verceltest.Store, Options{RequestRate: -1}, listing.ErrInvalidRequest},
 		{verceltest.Store, Options{TokenEnv: "AWS_SECRET_ACCESS_KEY"}, listing.ErrInvalidRequest},
 		{verceltest.Store, Options{TokenEnv: "media_READ_WRITE_TOKEN"}, listing.ErrInvalidRequest},
+		{verceltest.Store, Options{TokenEnv: "READ_WRITE_TOKEN"}, listing.ErrInvalidRequest},
 		{verceltest.Store, Options{Token: verceltest.Token, TokenEnv: "HOME"}, listing.ErrInvalidRequest},
 		{verceltest.Store, Options{Token: "fixture-secret"}, listing.ErrAuth},
 		{verceltest.Store, Options{Token: "vercel_blob_rw_Other1_fixture-secret"}, listing.ErrAuth},
@@ -136,6 +137,12 @@ func TestOpenAddress(t *testing.T) {
 	if _, err := source.Open(ctx, "vercel://store_Other1", source.Options{}); !errors.Is(err, listing.ErrAuth) {
 		t.Fatalf("another store's token: %v", err)
 	}
+	t.Setenv("OTHER_READ_WRITE_TOKEN", "vercel_blob_rw_Other1_fixture-secret")
+	src, err = source.Open(ctx, "vercel://store_Other1", source.Options{Vercel: source.VercelOptions{TokenEnv: "OTHER_READ_WRITE_TOKEN"}})
+	if err != nil {
+		t.Fatalf("the token of the variable the options name: %v", err)
+	}
+	src.Close()
 }
 
 // observed is an objfile.Observer that records each request and its

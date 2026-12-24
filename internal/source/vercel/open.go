@@ -34,7 +34,7 @@ const TokenEnv = "BLOB_READ_WRITE_TOKEN"
 // own for a store connected to a project, PREFIX_READ_WRITE_TOKEN. No other
 // variable is read, so that whoever gives the name cannot have another
 // secret sent.
-const TokenEnvPattern = `^([A-Z][A-Z0-9_]{0,100}_)?READ_WRITE_TOKEN$`
+const TokenEnvPattern = `^[A-Z][A-Z0-9_]{0,100}_READ_WRITE_TOKEN$`
 
 var tokenEnv = regexp.MustCompile(TokenEnvPattern)
 
@@ -197,7 +197,13 @@ func connect(store string, opt Options) (*client.Client, bool, error) {
 	if err := CheckTokenEnv(from); err != nil {
 		return nil, false, source.Unsupported(err)
 	}
-	token := strings.TrimSpace(cmp.Or(opt.Token, os.Getenv(from)))
+	token := opt.Token
+	if token == "" {
+		token = os.Getenv(from)
+	} else {
+		from = "the token given"
+	}
+	token = strings.TrimSpace(token)
 	if err := matchToken(token, store, from); err != nil {
 		return nil, false, err
 	}
@@ -214,7 +220,7 @@ func connect(store string, opt Options) (*client.Client, bool, error) {
 	return c, true, nil
 }
 
-// matchToken checks that token, which variable from holds, is store's.
+// matchToken checks that token, which came from from, is store's.
 func matchToken(token, store, from string) error {
 	var err error
 	switch {

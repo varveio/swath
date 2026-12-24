@@ -47,6 +47,11 @@ func TestVercelFlags(t *testing.T) {
 	}
 	root := "vercel://store_test"
 	f := factory(t, root)
+	refused := pflag.NewFlagSet("vercel", pflag.ContinueOnError)
+	f.RegisterFlags(refused, false)
+	if err := refused.Parse([]string{"--vercel-token-env=AWS_SECRET_ACCESS_KEY"}); err == nil {
+		t.Error("the flag takes a variable that holds no Vercel token")
+	}
 	fs := pflag.NewFlagSet("vercel", pflag.ContinueOnError)
 	options := f.RegisterFlags(fs, true)
 	if fs.Lookup("s3-listing") != nil || fs.Lookup("listing") != nil {

@@ -40,8 +40,8 @@ type vercelFlagged struct {
 func vercelFlags(fs *pflag.FlagSet, _ bool, shared registry.SharedValues) any {
 	o := &vercelFlagged{tokenEnv: vercel.TokenEnv, store: registry.Shared[source.Store](shared, StoreGroup),
 		common: registry.Shared[keyrange.Common](shared, EngineGroup), flags: fs}
-	Define(fs, Flag{Name: "vercel-token-env", Metavar: "NAME", Default: vercel.TokenEnv, Usage: "the environment variable that holds the store's token",
-		Long: "PREFIX_READ_WRITE_TOKEN, as Vercel names one for each store of a project. No variable of another form is read.",
+	Define(fs, Flag{Name: "vercel-token-env", Shown: ShownAccepted, Metavar: "NAME", Default: vercel.TokenEnv, Usage: "variable that holds the store's token",
+		Long: "An environment variable named PREFIX_READ_WRITE_TOKEN, as Vercel names one for each store of a project. No variable of another form is read.",
 		Value: Func(func(v string) error {
 			if err := vercel.CheckTokenEnv(v); err != nil {
 				return err
