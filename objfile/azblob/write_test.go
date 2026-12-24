@@ -417,9 +417,10 @@ func TestTransient(t *testing.T) {
 // TestCompletionUnresolved: a creation whose outcome is unknown is
 // objfile.ErrUnresolved, never a clean failure: a transport failure, a
 // server error that persists, a refusal (403) after an attempt that failed
-// ambiguously (503, retried). Its answer lost after it took effect, the
-// retry finds the blob: ErrExists, and the blob is there. A refusal alone
-// is a clean failure, and leaves no blob.
+// ambiguously (503, retried), a redirect after such an attempt. Its answer
+// lost after it took effect, the retry finds the blob: ErrExists, and the
+// blob is there. A refusal or a redirect alone is a clean failure, and
+// leaves no blob.
 func TestCompletionUnresolved(t *testing.T) {
 	for _, c := range []struct {
 		name  string
@@ -436,6 +437,11 @@ func TestCompletionUnresolved(t *testing.T) {
 		{"put refused", 100, func(after bool, _ int32) int { return iff(!after, http.StatusForbidden) }, false, nil},
 		{"refused after 503", 3 * block, func(after bool, n int32) int {
 			return iff(!after && n == 1, http.StatusServiceUnavailable) + iff(!after && n > 1, http.StatusForbidden)
+		}, false, objfile.ErrUnresolved},
+		{"redirected", 3 * block, func(after bool, _ int32) int { return iff(!after, http.StatusTemporaryRedirect) }, false, nil},
+		{"put redirected", 100, func(after bool, _ int32) int { return iff(!after, http.StatusFound) }, false, nil},
+		{"redirected after 503", 3 * block, func(after bool, n int32) int {
+			return iff(!after && n == 1, http.StatusServiceUnavailable) + iff(!after && n > 1, http.StatusTemporaryRedirect)
 		}, false, objfile.ErrUnresolved},
 	} {
 		t.Run(c.name, func(t *testing.T) {
