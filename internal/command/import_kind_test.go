@@ -12,7 +12,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -22,6 +21,7 @@ import (
 	"github.com/spf13/pflag"
 
 	"github.com/varveio/swath/internal/importer"
+	"github.com/varveio/swath/internal/importer/importertest"
 	"github.com/varveio/swath/objfile/s3/s3fake"
 )
 
@@ -108,6 +108,15 @@ func TestImportKindUsage(t *testing.T) {
 		{"s3-inventory", []string{"gs://inv/manifest.json"}, "gs://inv/manifest.json"},
 		// An endpoint that refuses: were it read, the import would fail at once, not as a usage error.
 		{"s3-inventory", []string{"s3://bad bucket/manifest.json", "--anonymous", "--endpoint-url", "http://127.0.0.1:1"}, "not a bucket name"},
+		{"s3-metadata", []string{"s3://logs/2026/"}, "want s3://logs alone"},
+		{"s3-metadata", []string{"gs://logs"}, "gs://logs"},
+		{"s3-metadata", []string{src, "--s3-profile", "p"}, "--s3-profile"},
+		{"s3-metadata", []string{src, "--snapshot", "latest"}, `--snapshot "latest"`},
+		{"s3-metadata", []string{src, "--mode", "range"}, "--mode"}, // s3-inventory's
+		{"gcs-insights", []string{"bq://my-project.my_insights"}, "--bucket NAME is required"},
+		{"gcs-insights", []string{"my-project.my_insights", "--bucket", "logs"}, "want bq://PROJECT.DATASET"},
+		{"gcs-insights", []string{"bq://my-project.my_insights", "--bucket", "logs", "--max-bytes-billed", "0"}, "--max-bytes-billed"},
+		{"gcs-insights", []string{"bq://my-project.my_insights", "--bucket", "logs", "--duckdb", "d"}, "--duckdb"}, // s3-inventory's
 	} {
 		out := filepath.Join(t.TempDir(), "ds")
 		report := filepath.Join(t.TempDir(), "r.json")
@@ -147,7 +156,7 @@ func helpSections(help string) (titles []string, flags map[string][]string) {
 // options of a bucket -o in Output store after it, then Performance and
 // Reporting.
 func TestImportHelpGroups(t *testing.T) {
-	titles := map[string]string{"s3-inventory": "S3 Inventory"}
+	titles := map[string]string{"s3-inventory": "S3 Inventory", "s3-metadata": "S3 Metadata", "gcs-insights": "GCS Storage Insights"}
 	check := func(args []string, own string) {
 		t.Helper()
 		var b bytes.Buffer
@@ -185,16 +194,7 @@ func TestImportHelpGroups(t *testing.T) {
 // range.ranges, one more than its splitters; no member says buckets for
 // them.
 func TestImportRanges(t *testing.T) {
-	bin := os.Getenv("SWATH_TEST_DUCKDB")
-	if bin == "" {
-		bin = "duckdb"
-	}
-	if _, err := exec.LookPath(bin); err != nil {
-		if os.Getenv("SWATH_TEST_DUCKDB") != "" {
-			t.Fatal(err)
-		}
-		t.Skipf("no duckdb command line (%v); set SWATH_TEST_DUCKDB", err)
-	}
+	bin := importertest.DuckDB(t)
 	captureStderr(t)
 	var lines []string
 	for _, k := range []string{"d", "a", "c", "b", "f", "e"} {

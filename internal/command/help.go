@@ -381,7 +381,7 @@ var rootCommands = [][2]string{
 	{"du", "total SOURCE's objects and bytes, per prefix down to -d levels"},
 	{"resume", "continue an interrupted run"},
 	{"show", "show a dataset or an interrupted run"},
-	{"import", "convert an S3 Inventory report into a dataset"},
+	{"import", "convert an inventory of a store into a dataset"},
 	{"diag", "list or count with the diagnostic options (experiments, comparisons)"},
 	{"completion", "print a shell completion script (bash, zsh, fish)"},
 	{"help", "show a command's help (swath help COMMAND)"},

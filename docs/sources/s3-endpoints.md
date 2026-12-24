@@ -2,9 +2,9 @@
 
 <a id="s3-compatible-stores"></a>
 
-Use `s3://BUCKET[/PREFIX]` with your store's endpoint URL, access keys and signing region. For provider settings, see [Cloudflare R2](#cloudflare-r2), [Backblaze B2](#backblaze-b2), [MinIO](#minio), [TrueNAS](#truenas) or [Apache Ozone](#apache-ozone).
+Use `s3://BUCKET[/PREFIX]` with your store's endpoint URL, access keys and signing region. Provider settings: [Cloudflare R2](#cloudflare-r2), [Backblaze B2](#backblaze-b2), [Wasabi](#wasabi), [DigitalOcean Spaces](#digitalocean-spaces), [Tigris](#tigris), [MinIO](#minio), [TrueNAS](#truenas) or [Apache Ozone](#apache-ozone).
 Swath uses the [AWS credential chain](s3.md#authentication-and-permissions). Set `ENDPOINT` to
-the service base (for example, `http://127.0.0.1:9000` for local MinIO) and `REGION` to a region
+the service base (`http://127.0.0.1:9000` for local MinIO) and `REGION` to a region
 it accepts. Replace `bkt` with your bucket. This reads metadata under `logs/`, sends listing
 requests the store may bill to the bucket owner and saves the names for anyone with access to
 the new local `inventory` directory.
@@ -15,16 +15,18 @@ swath list s3://bkt/logs/ --endpoint-url "$ENDPOINT" --s3-region "$REGION" -o in
 ```
 <!-- endpoint-prefix:end -->
 
-**Routing.** Without the flag, Swath checks `AWS_ENDPOINT_URL_S3` then `AWS_ENDPOINT_URL`,
-unless `AWS_IGNORE_CONFIGURED_ENDPOINT_URLS=true`. A shared-config `endpoint_url` in a
-profile or its `services` section is ignored. Custom endpoints default to path-style
+**Routing.** Without the flag, Swath checks `AWS_ENDPOINT_URL_S3`, `AWS_ENDPOINT_URL`, then the
+profile's `endpoint_url`, its `services` section first, unless `AWS_IGNORE_CONFIGURED_ENDPOINT_URLS`
+(if unset, the profile's `ignore_configured_endpoint_urls`) is `true`.
+Custom endpoints default to path-style
 (`https://host/BUCKET`). Choose `--no-s3-path-style` for virtual-host addressing or
-`--s3-path-style` to use paths on AWS. Requests use SigV4 for the selected region.
+`--s3-path-style` to use paths on AWS. Access keys sign with SigV4 for the selected region.
 
-See [proxy and TLS settings](../reference/store-connections.md#endpoints-and-tls) and [GCS XML bearer-token authentication](gcs.md#options-for-this-source).
+[Proxy and TLS settings](../reference/store-connections.md#endpoints-and-tls) and [GCS XML bearer-token authentication](gcs.md#options-for-this-source).
 
 **Listing mode.** `--s3-compat auto` recognizes R2 and B2 hostnames and otherwise selects
-`s3`. Use `r2` or `b2` behind a custom domain or proxy, or `s3` for ordinary S3 behavior.
+`s3`. Use `r2` or `b2` only for that store, behind a custom domain or proxy: `b2`
+drops a token check Tigris needs.
 `--s3-listing auto` chooses folders for R2 and key ranges elsewhere. The source statistics
 record `listing` and `listing_reason`. Range listing relies on byte order and continuation
 tokens. Detectable omissions stop the run (exit 1, cause `protocol` or `omitted_keys`).
@@ -32,8 +34,9 @@ tokens. Detectable omissions stop the run (exit 1, cause `protocol` or `omitted_
 
 ## Cloudflare R2
 
-Use `https://ACCOUNT_ID.r2.cloudflarestorage.com` and region `auto`. By default,
-R2 stores canonically equivalent spellings of a name as one object. R2's listing order differs
+With `CLOUDFLARE_ACCOUNT_ID` set, use `r2://BUCKET[/PREFIX]`. For a jurisdiction's
+bucket, add `--endpoint-url https://ACCOUNT_ID.eu.r2.cloudflarestorage.com`. By default,
+R2 stores equivalent spellings of a name as one object. R2's listing order differs
 from byte order. Swath announces its folder walk on stderr. End the prefix in `/`: a partial
 prefix or a folder with both Unicode spellings can stop with `protocol`, naming the folder.
 [Cloudflare's Unicode behavior](https://developers.cloudflare.com/r2/reference/unicode-interoperability/).
@@ -46,25 +49,38 @@ failure. Other stores using `--s3-listing tree` share these limits.
 
 Folder walks refuse `--all-versions`, `--seed-from` and range-only diagnostic controls such as
 `--sequential` and `--max-keys` (exit 2). `--trace` stops with exit 1. R2 keeps no versions. Ordinary list
-refuses `--s3-listing range` there. Diagnostic list permits it for experiments and warns
-that it can silently miss keys.
+refuses `--s3-listing range` there. Diagnostic list permits it, but can silently miss keys.
 
 Resume keeps saved parts, rereads the path to the last saved key and revisits earlier folders
 whose names admit another Unicode spelling (including `Kunden/`, `café/` and Hangul syllables).
-In a bucket where most folder names have another spelling, a resume can cost about the requests of a fresh listing.
+Where most folder names have one, a resume can cost about a fresh listing's requests.
 [R2 run conditions and resume coverage](../measurements/provider-runs.md#s3-compatible-stores).
 
 ## Backblaze B2
 
-Use `https://s3.REGION.backblazeb2.com` and its region. Current objects use key ranges.
-Swath reorders B2's version and delete-marker entries and clears a spurious latest marker on
-continuation. A same-key version and delete marker in the same millisecond cannot be ordered, and
-the listing stops with an invalid-page error.
-If a versions or folder page ends on a 1,024-byte key, B2 refuses continuation. Current-object
-range listings can continue using a shorter bound. On 1,115 entries over eight keys, page sizes
-1,000, 7 and 1 at one or eight workers matched the native version listing row for row, including
-latest flags and delete markers (measured 2026-11-27 on `us-east-005`).
-[B2 qualification and conditions](../internals/providers/s3.md#s3-compatible-stores).
+Use `b2://BUCKET[/PREFIX]`. Without `--s3-region` or a B2 endpoint, Swath sends
+Backblaze your application key and secret to find the region. Current objects use key ranges.
+Swath reorders B2's versions and delete markers and clears a spurious latest mark.
+A page with a key's version and delete marker of one millisecond stops it.
+B2 refuses its own continuation after a 1,024-byte key; Swath continues from a shorter bound, or
+stops if a page from there does not pass it.
+[B2 findings](../measurements/s3-b2.md) · [How Swath adapts](../internals/providers/s3.md#s3-compatible-stores).
+
+## Wasabi
+
+Use `https://s3.REGION.wasabisys.com`, the bucket's region and no compatibility flag.
+On a 301 error, correct `--endpoint-url`, not `--s3-region`.
+[Wasabi findings](../measurements/s3-wasabi.md)
+
+## DigitalOcean Spaces
+
+Use `https://REGION.digitaloceanspaces.com` and no compatibility flag.
+[Spaces findings](../measurements/s3-digitalocean.md)
+
+## Tigris
+
+`t3://BUCKET[/PREFIX]` is `s3://` at `https://t3.storage.dev`, by default in region `auto`. Amazon's
+keys are refused there.
 
 ## MinIO
 
@@ -86,7 +102,6 @@ Ozone 2.1.0's S3 gateway needs no compatibility flag: listings and resumes were 
 
 ## Other stores
 
-Swath handles the tested Tigris text tokens and version markers using the key itself.
 Ceph RGW, SeaweedFS and versitygw need no compatibility flag. SeaweedFS and versitygw collapse
 `//` to `/`, merging otherwise distinct names. A SeaweedFS source prefix with `//` can stop
 with `protocol`. LocalStack can skip or repeat versions for any client. Avoid relying on its
@@ -95,7 +110,7 @@ versions listing. [Dated store checks](s3-compatible.md).
 ## Check a store before you rely on it
 
 Compare an unchanged prefix with an independent client that follows continuation tokens from the
-first key. Both clients send potentially billable requests. Compare Swath's total-row `objects`
+first key. Both may be billed. Compare Swath's total-row `objects`
 with the AWS CLI's `Total Objects`.
 
 <!-- compare-count:begin -->
@@ -105,8 +120,8 @@ aws s3 ls s3://bkt/logs/ --recursive --summarize --endpoint-url "$ENDPOINT" --re
 ```
 <!-- compare-count:end -->
 
-With Bash and the AWS CLI available, compare every key, version ID and delete-marker flag. These commands write or
-replace two local text files. Use a directory where those names are free.
+With Bash and the AWS CLI, compare every key, version ID and delete-marker flag. It writes or
+replaces two local text files; check their names are free.
 
 <!-- compare-versions:begin -->
 ```bash

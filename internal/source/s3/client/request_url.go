@@ -20,7 +20,7 @@ import (
 // RequestURL runs the SDK's ListObjectsV2 request builder with a recorder
 // in place of its HTTP client. The recorder has no transport.
 func RequestURL(ctx context.Context, bucket string, cfg Config) (*url.URL, error) {
-	base, err := baseEndpoint(cfg.Endpoint)
+	base, err := BaseEndpoint(cfg.Endpoint)
 	if err != nil {
 		return nil, objhttp.Classed(err)
 	}
