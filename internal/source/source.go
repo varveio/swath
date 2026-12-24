@@ -55,6 +55,11 @@ func Omitted(err error) error { return marked{err, ErrOmitted} }
 // ErrUnsupported), keeping its message.
 func Unsupported(err error) error { return marked{err, ErrUnsupported} }
 
+// Because marks err with a reason for a refusal
+// (listing.ErrUnorderedLevel, listing.ErrNotFlat), keeping its message and
+// its own chain.
+func Because(reason, err error) error { return marked{err, reason} }
+
 // marked is an error that is also its mark.
 type marked struct {
 	error

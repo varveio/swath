@@ -55,12 +55,26 @@ func TestParseMetadata(t *testing.T) {
 	if w := m.WrittenBy; w == nil || *w.Tool != "swath" || *w.Version != "0.4.1" || *w.Revision != "0123abcd" {
 		t.Fatalf("written_by %+v", w)
 	}
+	if m.SourceTime != nil || c.Consistency != nil {
+		t.Fatalf("a listing has source_time %+v, consistency %v", m.SourceTime, c.Consistency)
+	}
 	if m.Origin != nil || m.OriginKind() != "" {
 		t.Fatalf("a listing has origin %s", m.Origin)
 	}
 	imported, err := ParseMetadata(manifestWith(`{"swath": {"version": 1, "origin": {"kind": "s3-inventory", "format": "CSV"}}}`))
 	if err != nil || imported.OriginKind() != OriginS3Inventory || string(imported.Origin) != `{"kind": "s3-inventory", "format": "CSV"}` {
 		t.Fatalf("origin %s (%q), %v", imported.Origin, imported.OriginKind(), err)
+	}
+
+	// source_time and consistency: values this reader does not know are
+	// handed on, and absent or null members are nil.
+	m, err = ParseMetadata(manifestWith(`{"swath": {"version": 1, "source_time": {"basis": "operator", "at": "2026-11-30T01:00:00+01:00", "x": 1}, "coverage": {"consistency": "later"}}}`))
+	if st := m.SourceTime; err != nil || st == nil || *st.Basis != "operator" || !st.At.Equal(time.Date(2026, 11, 30, 0, 0, 0, 0, time.UTC)) || *m.Coverage.Consistency != "later" {
+		t.Fatalf("source_time %+v, %v", st, err)
+	}
+	m, err = ParseMetadata(manifestWith(`{"swath": {"version": 1, "source_time": {"basis": null}, "coverage": {"consistency": null}}}`))
+	if st := m.SourceTime; err != nil || st == nil || st.Basis != nil || st.At != nil || m.Coverage.Consistency != nil {
+		t.Fatalf("source_time %+v, %v", st, err)
 	}
 
 	// filesystem: absent or null is nil; its absent or null members are

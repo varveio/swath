@@ -194,8 +194,8 @@ func (l *Live) hierarchical(ctx context.Context, key string) (bool, error) {
 	if !l.unsigned && refused(err) {
 		return false, objhttp.Classed(err)
 	}
-	return false, fmt.Errorf("%w: Azure Blob container %q: a blob's metadata marks it a directory (hdi_isfolder), and the account's namespace cannot be read to tell whether it is one: %w",
-		listing.ErrUnsupported, l.container, err)
+	return false, source.Because(listing.ErrNotFlat, fmt.Errorf("%w: Azure Blob container %q: a blob's metadata marks it a directory (hdi_isfolder), and the account's namespace cannot be read to tell whether it is one: %w",
+		listing.ErrUnsupported, l.container, err))
 }
 
 // errNoEntry is a listing that shows nothing of the namespace.
@@ -337,11 +337,11 @@ func (l *Live) List(ctx context.Context, prefix []byte, token string, max int) (
 	}
 	switch {
 	case cur.sorted:
-		return nil, fmt.Errorf("%w: Azure Blob container %q: the level of %q, which is not in byte order, no longer fits one answer of %d entries",
-			listing.ErrUnsupported, l.container, prefix, sortBound)
+		return nil, source.Because(listing.ErrUnorderedLevel, fmt.Errorf("%w: Azure Blob container %q: the level of %q, which is not in byte order, no longer fits one answer of %d entries",
+			listing.ErrUnsupported, l.container, prefix, sortBound))
 	case dirs:
-		return nil, fmt.Errorf("%w: Azure Blob container %q: the level of %q holds a hierarchical namespace's directories and more than one answer of %d entries",
-			listing.ErrUnsupported, l.container, prefix, sortBound)
+		return nil, source.Because(listing.ErrUnorderedLevel, fmt.Errorf("%w: Azure Blob container %q: the level of %q holds a hierarchical namespace's directories and more than one answer of %d entries",
+			listing.ErrUnsupported, l.container, prefix, sortBound))
 	}
 	return serveChain(l.container, prefix, in, out.NextMarker, entries, cur.last, max)
 }
@@ -456,8 +456,8 @@ func serveChain(container string, prefix []byte, in *client.ListInput, next stri
 		case i == 0 && echo && c == 0:
 			continue
 		case prev != nil && c < 0:
-			return nil, fmt.Errorf("%w: Azure Blob container %q lists the level of %q in an order that is not byte order (%q after %q), "+
-				"and it is longer than one answer of %d entries, which could be sorted", listing.ErrUnsupported, container, prefix, e.Key, prev, sortBound)
+			return nil, source.Because(listing.ErrUnorderedLevel, fmt.Errorf("%w: Azure Blob container %q lists the level of %q in an order that is not byte order (%q after %q), "+
+				"and it is longer than one answer of %d entries, which could be sorted", listing.ErrUnsupported, container, prefix, e.Key, prev, sortBound))
 		}
 		kept = append(kept, e)
 		prev = e.Key

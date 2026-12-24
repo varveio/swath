@@ -14,6 +14,7 @@ import (
 
 	"github.com/varveio/swath/internal/source"
 	"github.com/varveio/swath/internal/source/azblob/azblobtest"
+	"github.com/varveio/swath/reader/listing"
 	store "github.com/varveio/swath/source"
 )
 
@@ -38,7 +39,7 @@ func TestListAzureRefuseHNS(t *testing.T) {
 	res, err = List(context.Background(), ListOptions{Source: src, Connection: &store.Options{Endpoint: ep, Anonymous: true, Azure: store.AzureOptions{RefuseHNS: true}}, Workers: 2,
 		Output: out, Stderr: &stderr})
 	want := ListResult{Status: ListFailed, Class: "refused", Cause: "unsupported", ExitCode: 2}
-	if res != want || !errors.Is(err, source.ErrUnsupported) || !strings.Contains(stderr.String(), "has a hierarchical namespace (account information); only flat accounts are listed") {
+	if res != want || !errors.Is(err, listing.ErrNotFlat) || !errors.Is(err, source.ErrUnsupported) || !strings.Contains(stderr.String(), "has a hierarchical namespace (account information); only flat accounts are listed") {
 		t.Fatalf("AzureRefuseHNS: %+v %v, stderr %q; want %+v, source.ErrUnsupported", res, err, stderr.String(), want)
 	}
 	if _, err := os.Stat(out); !errors.Is(err, os.ErrNotExist) {

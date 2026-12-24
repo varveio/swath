@@ -53,8 +53,9 @@ that check the schema ignore them. Its other columns are dropped and named in th
 - ETags lose their quotes; an empty one is null. A delete marker's size is null. Times are microseconds, UTC.
   The owner and checksum-type columns are null: a report has no such fields.
 - The manifest records the bucket as the source (the whole bucket, or `--prefix`), and the report it came
-  from under `origin`. The report is as of its creation time; S3 does not promise it is a point-in-time
-  snapshot.
+  from under `origin`. Its `source_time` is the report's creation time (`creationTimestamp`), left out when
+  the report has none; a value that is no time in milliseconds fails the import. Its coverage's `consistency` is
+  `eventual`: S3 does not promise that a report holds every recent write or delete.
 - An empty bucket's report (a manifest that lists no files) gives an empty dataset.
 
 ## Ordering
