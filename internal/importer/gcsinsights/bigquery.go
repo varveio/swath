@@ -6,14 +6,13 @@ package gcsinsights
 import (
 	"cmp"
 	"context"
-	"crypto/rand"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"net/http"
 	"strings"
 	"time"
 
+	"github.com/varveio/swath/internal/importer"
 	"github.com/varveio/swath/internal/source/gcs/client"
 	"github.com/varveio/swath/internal/source/objhttp"
 	"github.com/varveio/swath/internal/textout"
@@ -173,7 +172,7 @@ func (c *bq) query(ctx context.Context, st statement, columns []string, rep *Que
 		JobCreationMode:    "JOB_CREATION_REQUIRED",
 		// A retry of a request that arrived finds the first one's job, and
 		// is not billed again.
-		RequestID: requestID(),
+		RequestID: importer.RandomID(),
 	}
 	q, err := c.jobsQuery(ctx, req)
 	if err != nil {
@@ -250,10 +249,4 @@ func (c *bq) explain(err error) error {
 		return fmt.Errorf("%w (--location names the dataset's location, if BigQuery did not find it)", err)
 	}
 	return err
-}
-
-func requestID() string {
-	var b [16]byte
-	_, _ = rand.Read(b[:])
-	return hex.EncodeToString(b[:])
 }

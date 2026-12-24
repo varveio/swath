@@ -317,7 +317,7 @@ func toBucket(ctx context.Context, d Destination, produce Produce) (pub Publishe
 			pub.OrphansLeft, pub.OrphansUnproven = st.Failed, st.Unproven
 		}
 	}()
-	id := randomID()
+	id := RandomID()
 	parts, meta, err := produce(ctx, Output{Create: func(ctx context.Context, run string, ordinal int) (dataset.Artifact, error) {
 		rp := dataset.RemoteParts{Ctx: ctx, Remote: rem, Run: id, Attempt: run, Alloc: alloc, Stats: stats}
 		return rp.Create(ordinal)
@@ -392,7 +392,8 @@ func writeCuts(b []byte, err error, put func([]byte) error) string {
 	return "written"
 }
 
-func randomID() string {
+// RandomID is 16 random bytes in hex.
+func RandomID() string {
 	var b [16]byte
 	_, _ = rand.Read(b[:])
 	return hex.EncodeToString(b[:])
