@@ -34,6 +34,9 @@ var minDuckDB = [2]int{1, 5}
 type Duck struct {
 	DuckDBInfo
 	Temp string // DuckDB's spill directory; "" leaves it DuckDB's default
+	// Extensions, if set, is the directory every session loads extensions
+	// from, instead of the one in the user's home.
+	Extensions string
 	// Setup is the SQL a session runs before its own unless it is Local:
 	// what reading the kind's source needs (LOAD, CREATE SECRET, ATTACH).
 	// What it prints is discarded. Require adds to it.
@@ -76,7 +79,18 @@ func FindDuckDB(ctx context.Context, bin string) (*Duck, error) {
 	if major < minDuckDB[0] || major == minDuckDB[0] && minor < minDuckDB[1] {
 		return nil, fmt.Errorf("%w: %s is DuckDB %s; %d.%d or later is needed", ErrDuckDB, path, m[0], minDuckDB[0], minDuckDB[1])
 	}
-	return &Duck{DuckDBInfo: DuckDBInfo{Path: path, Version: m[0]}}, nil
+	d := &Duck{DuckDBInfo: DuckDBInfo{Path: path, Version: m[0]}}
+	// Extensions shipped beside the command, as in the container image,
+	// whose user may have no home.
+	if dir := filepath.Join(filepath.Dir(path), "extensions"); isDir(dir) {
+		d.Extensions = dir
+	}
+	return d, nil
+}
+
+func isDir(path string) bool {
+	fi, err := os.Stat(path)
+	return err == nil && fi.IsDir()
 }
 
 // MinMemory is the least memory a run is given, whatever its Session
@@ -97,8 +111,8 @@ const maxStderr = 16 << 10
 
 // Run runs sql in a fresh duckdb and returns what it printed (CSV). The
 // session starts from an empty init file, not the user's ~/.duckdbrc,
-// whose statements would print into the output; HOME is kept, so the
-// extensions installed there load. A failure an entry's check raised
+// whose statements would print into the output; HOME is kept, so without
+// Extensions those installed there load. A failure an entry's check raised
 // (Refuse) is ErrMalformed.
 func (d *Duck) Run(ctx context.Context, s Session, sql string) ([]byte, error) {
 	var pre strings.Builder
@@ -119,6 +133,9 @@ func (d *Duck) Run(ctx context.Context, s Session, sql string) ([]byte, error) {
 		}
 		fmt.Fprintf(&pre, "SET temp_directory=%s;\n", Quote(t))
 		initDir = d.Temp
+	}
+	if d.Extensions != "" {
+		fmt.Fprintf(&pre, "SET extension_directories=%s;\n", List([]string{d.Extensions}))
 	}
 	if d.Setup != "" && !s.Local {
 		// CREATE SECRET prints a result: only sql's own output is read.

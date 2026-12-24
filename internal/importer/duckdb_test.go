@@ -120,6 +120,47 @@ func TestRunIgnoresDuckDBRC(t *testing.T) {
 	}
 }
 
+// TestExtensionsBeside: sessions of a duckdb with an extensions directory
+// beside it load extensions from there; without one, the setting is left
+// as it was.
+func TestExtensionsBeside(t *testing.T) {
+	ctx := context.Background()
+	real, err := FindDuckDB(ctx, needDuckDB(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	target, err := filepath.Abs(real.Path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	bin := filepath.Join(dir, filepath.Base(target))
+	if err := os.Symlink(target, bin); err != nil {
+		t.Skipf("no symbolic links here: %v", err)
+	}
+	beside := filepath.Join(dir, "extensions")
+	setting := func() string {
+		d, err := FindDuckDB(ctx, bin)
+		if err != nil {
+			t.Fatal(err)
+		}
+		out, err := d.Run(ctx, Session{Threads: 1, Memory: MinMemory}, "SELECT unnest(current_setting('extension_directories')) AS dir;\n")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(out)
+	}
+	if got := setting(); strings.Contains(got, beside) {
+		t.Fatalf("no directory beside duckdb: %q", got)
+	}
+	if err := os.Mkdir(beside, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := setting(), "dir\n"+beside+"\n"; got != want {
+		t.Fatalf("extension_directories %q, want %q", got, want)
+	}
+}
+
 // TestParseStats: a COPY's statistics are its header's three columns and
 // a whole record for every file; a header alone is no file (a COPY of no
 // rows that wrote none), while no output, a header without a column, or a
