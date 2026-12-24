@@ -72,6 +72,7 @@ _swath_kind() {
     --bucket) echo 'value';;
     --location) echo 'value';;
     --max-bytes-billed) echo 'value';;
+    --staging) echo 'value';;
     esac
 }
 
@@ -86,7 +87,7 @@ _swath_flags() {
     'show') echo '--verbose -v --quiet -q --color --log-format --help -h --journal';;
     'import s3-inventory') echo '--all-versions --anonymous --color --duckdb --endpoint-url --log-format --mode --output -o --output-azure-sas-token --output-endpoint-url --output-gcs-credentials-file --output-s3-profile --output-s3-region --overwrite --part-size --prefix --quiet -q --report --s3-profile --s3-region --scratch --seed-from --verbose -v --workers -j --help -h';;
     'import s3-metadata') echo '--all-versions --color --duckdb --log-format --output -o --output-azure-sas-token --output-endpoint-url --output-gcs-credentials-file --output-s3-profile --output-s3-region --overwrite --part-size --prefix --quiet -q --report --s3-profile --s3-region --scratch --seed-from --snapshot --verbose -v --workers -j --help -h';;
-    'import gcs-insights') echo '--all-versions --billing-project --bucket --color --endpoint-url --gcs-credentials-file --location --log-format --max-bytes-billed --output -o --output-azure-sas-token --output-endpoint-url --output-gcs-credentials-file --output-s3-profile --output-s3-region --overwrite --part-size --prefix --quiet -q --report --scratch --verbose -v --workers -j --help -h';;
+    'import gcs-insights') echo '--all-versions --billing-project --bucket --color --endpoint-url --gcs-credentials-file --location --log-format --max-bytes-billed --output -o --output-azure-sas-token --output-endpoint-url --output-gcs-credentials-file --output-s3-profile --output-s3-region --overwrite --part-size --prefix --quiet -q --report --scratch --staging --verbose -v --workers -j --help -h';;
     'import gcs-inventory') echo '--color --duckdb --gcs-credentials-file --log-format --output -o --output-azure-sas-token --output-endpoint-url --output-gcs-credentials-file --output-s3-profile --output-s3-region --overwrite --part-size --prefix --quiet -q --report --scratch --verbose -v --workers -j --help -h';;
     esac
 }
