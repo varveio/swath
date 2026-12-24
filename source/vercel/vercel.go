@@ -42,9 +42,9 @@ type Options struct {
 	// whose ID is the store's without "store_". Empty reads the environment
 	// variable TokenEnv names.
 	Token string
-	// TokenEnv is the name of that variable, PREFIX_READ_WRITE_TOKEN as
-	// Vercel names one for each store of a project. Empty is
-	// BLOB_READ_WRITE_TOKEN; a name of another form is
+	// TokenEnv names the environment variable that holds the token when Token
+	// is empty: PREFIX_READ_WRITE_TOKEN, as Vercel names one for each store of
+	// a project. Empty is BLOB_READ_WRITE_TOKEN; a name of another form is
 	// listing.ErrInvalidRequest, so that no other variable is ever sent.
 	TokenEnv string
 	// MaxRequests bounds the requests in flight at once across every call

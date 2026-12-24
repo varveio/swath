@@ -41,7 +41,7 @@ var tokenEnv = regexp.MustCompile(TokenEnvPattern)
 // CheckTokenEnv refuses a name that is not of TokenEnvPattern's form.
 func CheckTokenEnv(name string) error {
 	if !tokenEnv.MatchString(name) {
-		return errors.New("want the name of a variable that holds a read-write token, such as MEDIA_READ_WRITE_TOKEN")
+		return errors.New("want a name of the form PREFIX_READ_WRITE_TOKEN, in uppercase, such as MEDIA_READ_WRITE_TOKEN")
 	}
 	return nil
 }

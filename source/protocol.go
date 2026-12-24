@@ -419,7 +419,7 @@ var protocols = []protocol{{
 	Protocol: Protocol{
 		Name: "vercel_blob", Label: "Vercel Blob", Scheme: "vercel",
 		Address:     []AddressPart{{Name: "store", Label: "Store ID", Pattern: `^store_[0-9A-Za-z]+$`}},
-		Credentials: "The BLOB_READ_WRITE_TOKEN environment variable, or the one token_env names",
+		Credentials: "The BLOB_READ_WRITE_TOKEN environment variable",
 		SourceKind:  "vercel", Schema: reader.VercelObjectsV1,
 	},
 	options: []option{

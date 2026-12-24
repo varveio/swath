@@ -7,7 +7,7 @@ Notable changes per release. The human summary of the current release is in the
 
 ### Added
 
-- `--vercel-token-env NAME` (`swath list`, `du` and `resume`), `source.Options.Vercel.TokenEnv` and `vercel.Options.TokenEnv`
+- `--vercel-token-env NAME` (`swath list`, `du` and `resume`), `source.Options.Vercel.TokenEnv` and `source/vercel.Options.TokenEnv`
   name the variable that holds a Vercel Blob store's token, so that one environment can hold several stores' tokens. The name
   is `PREFIX_READ_WRITE_TOKEN`, as Vercel gives it; no other variable is read.
 - `command.ListOptions.Connection` (experimental) takes the `source.Options` a program gives `source.Open`, so that one

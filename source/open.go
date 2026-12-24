@@ -92,9 +92,8 @@ type AzureOptions struct {
 
 // VercelOptions are the Options of a Vercel Blob store.
 type VercelOptions struct {
-	// TokenEnv is the environment variable that holds the store's token,
-	// PREFIX_READ_WRITE_TOKEN; BLOB_READ_WRITE_TOKEN when empty. A program
-	// that reads several stores names one for each.
+	// TokenEnv names the environment variable that holds the store's token,
+	// PREFIX_READ_WRITE_TOKEN; BLOB_READ_WRITE_TOKEN when empty.
 	TokenEnv string
 }
 
@@ -109,8 +108,9 @@ func (o Options) live() live.Options {
 
 // Open opens the location address names as a live source: s3://BUCKET,
 // gs://BUCKET, az://ACCOUNT/CONTAINER or vercel://store_ID, with at most
-// one trailing slash. A Vercel Blob store's token comes from the variable
-// Options.Vercel.TokenEnv names; the vercel package's Open also takes one.
+// one trailing slash. A Vercel Blob store's token comes from
+// BLOB_READ_WRITE_TOKEN or the variable Options.Vercel.TokenEnv names; the
+// vercel package's Open also takes the token itself.
 // An address names a bucket or container only: a key prefix goes in each
 // request, and an address with one is listing.ErrInvalidRequest, as is an
 // address of a scheme swath does not know, with an empty name, or with a
