@@ -194,18 +194,27 @@ func TestCopies(t *testing.T) {
 		contents[i] = string(rune('a' + i))
 	}
 	fetch, copies := remote(t, contents)
-	var open, most atomic.Int64
+	var open atomic.Int64
 	files := Files[from]{Names: contents, Workers: 2, From: fetch, Open: func(_ context.Context, i int) (Input[from], error) {
 		left, err := os.ReadDir(filepath.Dir(copies[i].Path))
-		if n := int64(len(left)); n > most.Load() {
-			most.Store(n)
+		if len(left) > 2 {
+			t.Errorf("%d copies, two files read at once", len(left))
 		}
 		open.Add(1)
 		return &input{file: i, keys: contents[i : i+1], open: &open}, err
 	}}
 	runs, _, err := newEncoder(t).byStream(t.Context(), files)
-	if err != nil || len(runs) != len(contents) || most.Load() > 2 {
-		t.Errorf("%d runs, %d copies at once, %v; want 20 and at most 2", len(runs), most.Load(), err)
+	if err != nil || len(runs) != len(contents) {
+		t.Errorf("%d runs, %v; want 20", len(runs), err)
+	}
+	files.Open = func(context.Context, int) (Input[from], error) { return nil, errRead }
+	if _, _, err := newEncoder(t).byStream(t.Context(), files); !errors.Is(err, errRead) {
+		t.Error(err)
+	}
+	for _, f := range copies {
+		if f.Path != "" {
+			t.Errorf("%s could not be read: its copy is left", f.Key)
+		}
 	}
 }
 

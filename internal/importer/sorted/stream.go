@@ -272,7 +272,7 @@ func (s *stream[P]) openFile(ctx context.Context, i int) (Input[P], error) {
 	}
 	rd, err := s.files.Open(ctx, i)
 	if err != nil {
-		return nil, err
+		return nil, errors.Join(err, done())
 	}
 	return &limited[P]{rd, ctx, s.reads, done}, nil
 }

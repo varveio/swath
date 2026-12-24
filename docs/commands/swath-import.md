@@ -46,8 +46,9 @@ dataset it replaces must have the same schema: write to a new directory to go fr
 
 No kind needs a bucket for temporary files. `--scratch` holds:
 
-- of a report in a bucket, the files being read: one for each of `--workers`, or up to 102 whose names overlap, which are
-  merged. Each is removed once it is read. A report that `duckdb` has to sort is there whole, with the rows it sorts;
+- of a report in a bucket, the files being read, each removed once it is: as many as `--workers`, or up to 102 that
+  overlap in the object names they hold and are merged. A report `duckdb` has to sort is there whole, with the rows it
+  sorts;
 - of an output in a bucket, all its parts before they are uploaded.
 
 ## Options

@@ -12,7 +12,8 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"strings"
+	"slices"
+	"strconv"
 	"time"
 
 	"golang.org/x/sync/errgroup"
@@ -75,9 +76,7 @@ type Fetcher struct {
 }
 
 // NewFetcher returns the Fetcher of files, in the bucket at root
-// (s3://BUCKET), which o opens. Its copies go to dir as N-NAME, NAME the
-// key's last element by the platform's separators, without the colon Windows
-// does not allow.
+// (s3://BUCKET), which o opens. Its copies go to dir.
 func NewFetcher(root string, o objfile.Opener, files []File, dir string) (*Fetcher, error) {
 	f := &Fetcher{root: root, bucket: o, files: files, dir: dir, bufs: make(chan []byte, fetchRequests)}
 	for range fetchRequests {
@@ -153,7 +152,7 @@ func (f *Fetcher) copy(ctx context.Context, i int) (err error) {
 	}
 	defer obj.Close()
 	file := &f.files[i]
-	path := filepath.Join(f.dir, fmt.Sprintf("%06d-%s", i, strings.ReplaceAll(filepath.Base(file.Key), ":", "_")))
+	path := filepath.Join(f.dir, strconv.Itoa(i)) // not the key, which may be no file name
 	out, err := os.Create(path)
 	if err != nil {
 		return err
@@ -166,7 +165,7 @@ func (f *Fetcher) copy(ctx context.Context, i int) (err error) {
 		}
 	}
 	if err = errors.Join(err, out.Close()); err != nil {
-		return fmt.Errorf("copy %s/%s: %w", f.root, file.Key, err)
+		return fmt.Errorf("copy %s/%s: %w", f.root, file.Key, errors.Join(err, os.Remove(path)))
 	}
 	file.Path = path
 	return nil
@@ -184,10 +183,9 @@ func (f *Fetcher) ranges(ctx context.Context, obj objfile.Object, out *os.File) 
 		}
 		g.Go(func() error {
 			defer func() { f.bufs <- buf }()
-			if buf == nil {
-				buf = make([]byte, fetchChunk)
-			}
-			b := buf[:min(fetchChunk, obj.Size()-off)]
+			n := int(min(fetchChunk, obj.Size()-off))
+			buf = slices.Grow(buf[:0], n)
+			b := buf[:n]
 			if _, err := io.ReadFull(io.NewSectionReader(r, off, int64(len(b))), b); err != nil {
 				return err
 			}

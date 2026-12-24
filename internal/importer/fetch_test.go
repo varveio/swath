@@ -9,11 +9,13 @@ import (
 	"crypto/md5"
 	"errors"
 	"fmt"
+	"io"
 	"math/rand/v2"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"testing/synctest"
 
 	"github.com/varveio/swath/internal/importer"
 	"github.com/varveio/swath/internal/importer/importertest"
@@ -85,28 +87,86 @@ func TestFetch(t *testing.T) {
 	}
 }
 
-// cancelling cancels a fetch once its file is open.
-type cancelling struct {
+// held is a bucket whose opens, and each object's reads, are told and held:
+// an open until open is closed, a read until its context is done.
+type held struct {
 	importertest.Bucket
-	cancel context.CancelCauseFunc
+	opened, read chan struct{}
+	open         chan struct{}
 }
 
-func (c cancelling) Open(ctx context.Context, name string) (objfile.Object, error) {
-	defer c.cancel(errors.New("enough"))
-	return c.Bucket.Open(ctx, name)
+func (h held) Open(ctx context.Context, name string) (objfile.Object, error) {
+	h.opened <- struct{}{}
+	<-h.open
+	obj, err := h.Bucket.Open(ctx, name)
+	return heldObject{obj, h, ctx}, err
 }
 
-// TestFetchCanceled: a copy cut short is no copy, and its cause is told.
+type heldObject struct {
+	objfile.Object
+	h   held
+	ctx context.Context
+}
+
+func (o heldObject) WithContext(ctx context.Context) io.ReaderAt {
+	o.ctx = ctx
+	return o
+}
+
+func (o heldObject) ReadAt([]byte, int64) (int, error) {
+	o.h.read <- struct{}{}
+	<-o.ctx.Done()
+	return 0, context.Cause(o.ctx)
+}
+
+// TestFetchCanceled: a fetch canceled with every request made, and more to
+// make, ends with the cause and no copy, and the requests can be made again.
 func TestFetchCanceled(t *testing.T) {
-	ctx, cancel := context.WithCancelCause(t.Context())
-	files := []importer.File{{Key: "a"}}
-	f, err := importer.NewFetcher("gs://b", cancelling{importertest.Bucket{"a": []byte("a")}, cancel}, files, t.TempDir())
+	const requests = 32
+	h := held{importertest.Bucket{"a": make([]byte, (requests+1)*4<<20)}, make(chan struct{}, 2), make(chan struct{}, 2*requests+2), make(chan struct{})}
+	close(h.open)
+	files, dir := []importer.File{{Key: "a"}}, t.TempDir()
+	f, err := importer.NewFetcher("gs://b", h, files, dir)
 	if err != nil {
 		t.Fatal(err)
 	}
-	for range 2 { // while it is read, then before it is opened
-		if _, err := f.Fetch(ctx, 0); err == nil || !strings.Contains(err.Error(), "enough") || files[0].Path != "" {
-			t.Errorf("%v, a copy at %q", err, files[0].Path)
+	for range 2 {
+		ctx, cancel := context.WithCancelCause(t.Context())
+		done := make(chan error)
+		go func() {
+			_, err := f.Fetch(ctx, 0)
+			done <- err
+		}()
+		for range requests {
+			<-h.read
+		}
+		cancel(errors.New("enough"))
+		if err := <-done; err == nil || !strings.Contains(err.Error(), "enough") || files[0].Path != "" || len(h.read) != 0 {
+			t.Errorf("%v, a copy at %q, %d requests too many", err, files[0].Path, len(h.read))
+		}
+		if left, err := os.ReadDir(dir); err != nil || len(left) != 0 {
+			t.Errorf("left %v, %v", left, err)
 		}
 	}
+}
+
+// TestStageBounded: at most 8 files are staged at once.
+func TestStageBounded(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		h := held{importertest.Bucket{}, make(chan struct{}, 100), nil, make(chan struct{})}
+		f, err := importer.NewFetcher("s3://inv", h, make([]importer.File, 100), t.TempDir())
+		if err != nil {
+			t.Fatal(err)
+		}
+		done := make(chan error)
+		go func() { done <- f.Stage(t.Context()) }()
+		synctest.Wait()
+		if n := len(h.opened); n != 8 {
+			t.Errorf("%d files staged at once, want 8", n)
+		}
+		close(h.open)
+		if err := <-done; err == nil {
+			t.Error("staged files that are not there")
+		}
+	})
 }
