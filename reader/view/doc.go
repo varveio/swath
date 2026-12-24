@@ -21,7 +21,9 @@
 // the listing's scope is unknown (ErrOutOfScope), never absent. Unlocated
 // is the manifest's count of unreadable entries only when the listing
 // reached the end of its scope and records no filter and no exclusion;
-// otherwise it is nil. A key is proven absent only when Unlocated is 0 or
+// otherwise it is nil, as it is for a dataset made from a store's report
+// (reader.Metadata.Origin, reader.Coverage.Consistency), which can lack
+// objects the store held. A key is proven absent only when Unlocated is 0 or
 // refreshed ranges prove it (below), never at or under a local entry of
 // unknown kind (listing.KindUnknown), which may be a directory the listing
 // did not read, never below a symbolic link, which no listing follows (unknown,

@@ -7,33 +7,12 @@ import (
 	"fmt"
 	"strings"
 	"time"
-	"unicode/utf8"
-	"unsafe"
 
 	"github.com/varveio/swath/internal/importer"
 )
 
-// MaxKeyBytes is the longest S3 key: the schemas' key cap.
-const MaxKeyBytes = 1024
-
-// arena holds the bytes of a batch's strings: a row's strings view it, so
-// a batch is a few allocations, and stays valid while any row of it does.
-type arena struct{ buf []byte }
-
-const arenaChunk = 256 << 10
-
-// str copies b into the arena and returns a string viewing the copy.
-func (a *arena) str(b []byte) string {
-	if len(b) == 0 {
-		return ""
-	}
-	if cap(a.buf)-len(a.buf) < len(b) {
-		a.buf = make([]byte, 0, max(arenaChunk, len(b)))
-	}
-	at := len(a.buf)
-	a.buf = append(a.buf, b...)
-	return unsafe.String(&a.buf[at], len(b))
-}
+// MaxKeyBytes is the longest S3 key.
+const MaxKeyBytes = importer.MaxKeyBytes
 
 // percentDecode decodes an S3 Inventory CSV key once: RFC 3986
 // percent-decoding, so %2B is '+' and a literal '+' stays '+' (it is not a
@@ -71,20 +50,6 @@ func unhex(s []byte, i int) int {
 		return int(c-'A') + 10
 	}
 	return -1
-}
-
-// checkKey refuses a key a dataset cannot hold: empty (KEY-2), not UTF-8
-// (KEY-6), or over MaxKeyBytes.
-func checkKey(k string) error {
-	switch {
-	case len(k) == 0:
-		return fmt.Errorf("%w: empty key", importer.ErrMalformed)
-	case len(k) > MaxKeyBytes:
-		return fmt.Errorf("%w: key of %d bytes (S3's limit is %d): %.64q", importer.ErrMalformed, len(k), MaxKeyBytes, k)
-	case !utf8.ValidString(k):
-		return fmt.Errorf("%w: key is not UTF-8: %.64q", importer.ErrMalformed, k)
-	}
-	return nil
 }
 
 // stripQuotes removes one pair of surrounding double quotes.
@@ -212,7 +177,7 @@ type rules struct {
 // checked as every entry is, then left out when its key is not under the
 // prefix.
 func (r *rules) apply(e *entry) (bool, error) {
-	if err := checkKey(e.row.Key); err != nil {
+	if err := importer.CheckKey(e.row.Key); err != nil {
 		return false, err
 	}
 	if len(e.bucket) > 0 && r.bucket != "" && string(e.bucket) != r.bucket {

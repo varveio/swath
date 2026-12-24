@@ -247,21 +247,21 @@ type provider struct {
 var providers = []provider{
 	{"s3", "s3://" + bucketName,
 		func(o *command.ListOptions, b *bucket) {
-			o.EndpointURL, o.Anonymous, o.S3Region = b.endpoint, true, "us-east-1"
+			o.Connection = &source.Options{Endpoint: b.endpoint, Anonymous: true, S3: source.S3Options{Region: "us-east-1", PathStyle: true}}
 		},
 		func(ctx context.Context, b *bucket) (*source.Source, error) {
 			return s3.Open(ctx, bucketName, s3.Options{Endpoint: b.endpoint, PathStyle: true, Anonymous: true, Region: "us-east-1"})
 		}},
 	{"gcs", "gs://" + bucketName,
 		func(o *command.ListOptions, b *bucket) {
-			o.EndpointURL, o.Anonymous = b.endpoint+"/storage/v1/", true
+			o.Connection = &source.Options{Endpoint: b.endpoint + "/storage/v1/", Anonymous: true}
 		},
 		func(ctx context.Context, b *bucket) (*source.Source, error) {
 			return gcs.Open(ctx, bucketName, gcs.Options{Endpoint: b.endpoint + "/storage/v1/", Anonymous: true})
 		}},
 	{"azure", "az://" + server.DefaultAzureAccount + "/" + bucketName,
 		func(o *command.ListOptions, b *bucket) {
-			o.EndpointURL, o.Anonymous = b.endpoint, true
+			o.Connection = &source.Options{Endpoint: b.endpoint, Anonymous: true}
 		},
 		func(ctx context.Context, b *bucket) (*source.Source, error) {
 			return azblob.Open(ctx, server.DefaultAzureAccount, bucketName, azblob.Options{Endpoint: b.endpoint, Anonymous: true})
@@ -809,7 +809,7 @@ func TestPrepareBucketSeveralParts(t *testing.T) {
 }
 
 // TestPrepareBucketFolderWalk: a bucket on a store that does not list in
-// byte order (Cloudflare R2), opened as one by source.Options.S3Compat
+// byte order (Cloudflare R2), opened as one by source.S3Options.Compat
 // behind a host name that does not say so, is walked folder by folder,
 // each key once, and takes a refresh by that folder walk: each folder
 // under the prefix is listed by its own requests, and every row of the
@@ -821,8 +821,7 @@ func TestPrepareBucketFolderWalk(t *testing.T) {
 	s := baseState()
 	b := serveBucket(t, s)
 	ds := listBucket(t, p, b)
-	src, err := source.Open(ctx, "s3://"+bucketName, source.Options{Endpoint: b.endpoint, PathStyle: true, Anonymous: true, Region: "us-east-1",
-		S3Compat: string(s3.CompatR2)})
+	src, err := source.Open(ctx, "s3://"+bucketName, source.Options{Endpoint: b.endpoint, Anonymous: true, S3: source.S3Options{PathStyle: true, Region: "us-east-1", Compat: string(s3.CompatR2)}})
 	if err != nil {
 		t.Fatal(err)
 	}

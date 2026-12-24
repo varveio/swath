@@ -261,7 +261,7 @@ The receipt masks the endpoint's account labels: put them back.
 - Prefix: `swath-s3check/20261129T120000Z-beef/`
 - Selection: the costly checks included; timeout `30s`
 - Checks: conforms 23, deviates 2, differs 1
-- Requests: the checks sent 1954 requests (1734 PUTs); the preflight 4, the cleanup 2000
+- Requests: the checks sent 1986 requests (1742 PUTs); the preflight 4, the cleanup 2000
 - Completed: every check selected ran
 - Cleanup: deleted everything the run wrote
 - Conform: `key-charset`, `order-prefix-key`, `order-unnormalized`, `prefix-raw-bytes`, `nfd-nfc-distinct`, `start-after-exclusive`, `start-after-byte-order`, `start-after-tokens`, `bounds-special`, `delimiter-spellings`, `prefixes-encoded-order`, `delimiter-paginated`, `delimiter-start-after`, `long-key-bounds`, `encoding-roundtrip`, `token-resume`, `page-shape`, `metadata`, `versions-order`, `versions-interleave`, `versions-latest`, `max-keys-cap`, `order-random`

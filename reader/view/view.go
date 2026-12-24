@@ -129,7 +129,7 @@ func Open(d *reader.Dataset) (*Inventory, error) {
 	}
 	inv.base = listing.Evidence{
 		Scope:     scope,
-		Unlocated: unlocated(m.Coverage),
+		Unlocated: unlocated(m),
 	}
 	if c := m.Coverage; c != nil {
 		inv.base.Started, inv.base.Finished = c.ListingStartedAt, c.ListingFinishedAt
@@ -170,9 +170,15 @@ func scopeOf(m reader.Metadata) (scope []byte, ok bool) {
 // whose keys it does not record: its unreadable entries, or 0 when it
 // records the place of each (reader.Coverage.Located), when it proves it
 // reached the end of its scope with no filter and no exclusion; nil
-// otherwise.
-func unlocated(c *reader.Coverage) *int64 {
+// otherwise. A dataset no listing made is as good as its source's promise:
+// a report can lack objects the source held (reader.ConsistencyEventual),
+// and one that states no promise, or one this package does not know, is
+// taken for such a report.
+func unlocated(m reader.Metadata) *int64 {
+	c := m.Coverage
 	switch {
+	case m.Origin != nil || c != nil && c.Consistency != nil:
+		return nil
 	case c == nil || c.Complete == nil || c.StopReason == nil || c.Unreadable == nil:
 		return nil
 	case *c.StopReason != "end_of_scope" || *c.Unreadable < 0 || *c.Complete != (*c.Unreadable == 0):

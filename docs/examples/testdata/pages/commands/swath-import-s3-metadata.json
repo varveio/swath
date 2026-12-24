@@ -1,0 +1,9 @@
+{
+  "generated": [
+    "synopsis",
+    "import-table",
+    "import-versions",
+    "import-local",
+    "import-extensions"
+  ]
+}

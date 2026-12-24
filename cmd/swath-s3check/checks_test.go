@@ -29,8 +29,8 @@ func TestConformsOnS3(t *testing.T) {
 	for _, res := range run.order {
 		requests += res.Requests
 	}
-	if requests != 1954 { // a store that conforms costs the checks no request more
-		t.Errorf("the checks sent %d requests, want 1954", requests)
+	if requests != 1986 { // a store that conforms costs the checks no request more
+		t.Errorf("the checks sent %d requests, want 1986", requests)
 	}
 	assertClean(t, run)
 }
@@ -150,6 +150,8 @@ func quirkCases() []quirkCase {
 		{"b2EncodedCPOrder", quirks{b2EncodedCPOrder: true}, map[string]string{"delimiter-spellings": "deviates stop", "prefixes-encoded-order": "deviates stop"}},
 		{"b2NoConditional", quirks{b2NoConditional: true}, map[string]string{"conditional-put": "deviates stop"}},
 		{"tigrisTextTokens", quirks{tigrisTextTokens: true}, map[string]string{"token-resume": "deviates silent"}},
+		{"tokenDecoded", quirks{tokenDecoded: true}, map[string]string{"token-resume": "deviates silent"}},
+		{"tokenPlus", quirks{tokenPlus: true}, map[string]string{"token-resume": "deviates silent"}},
 		{"tigrisVersionsFirst", quirks{tigrisVersionsFirst: true}, map[string]string{"versions-interleave": "differs"}},
 		{"tigrisMaxKeys", quirks{tigrisMaxKeys: true}, map[string]string{"max-keys-cap": "deviates minor"}},
 		{"tigrisFolderMarkerEnd", quirks{tigrisFolderMarkerEnd: true}, map[string]string{"delimiter-paginated": "deviates silent"}},
@@ -167,7 +169,7 @@ func quirkCases() []quirkCase {
 		// A 200 that is not XML is the store's fault, named, not a check error.
 		{"rawMarkers", quirks{rawMarkers: true}, map[string]string{"versions-order": "deviates stop", "versions-interleave": "deviates stop", "versions-latest": "deviates stop"}},
 		{"truncatedNoToken", quirks{truncatedNoToken: true}, map[string]string{"start-after-tokens": "deviates stop", "delimiter-paginated": "deviates stop", "long-key-bounds": "deviates stop", "token-resume": "deviates stop", "page-shape": "deviates stop", "max-keys-cap": "deviates stop"}},
-		{"literalPlus", quirks{literalPlus: true}, map[string]string{"bounds-special": "deviates silent", "prefixes-encoded-order": "deviates silent", "encoding-roundtrip": "deviates silent"}},
+		{"literalPlus", quirks{literalPlus: true}, map[string]string{"bounds-special": "deviates silent", "prefixes-encoded-order": "deviates silent", "encoding-roundtrip": "deviates silent", "token-resume": "deviates silent"}},
 		{"ignoreIfNoneMatch", quirks{ignoreIfNoneMatch: true}, map[string]string{"conditional-put": "deviates silent"}},
 		{"refuseInvalidPrefix", quirks{refuseInvalidPrefix: true}, map[string]string{}}, // as AWS, signed
 		{"bytePrefix", quirks{bytePrefix: true}, map[string]string{"prefix-invalid-utf8": "differs"}},

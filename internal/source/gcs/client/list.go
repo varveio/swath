@@ -100,7 +100,7 @@ func exchange[T, R any](c *Client, ctx context.Context, r *objfile.Request, targ
 		return zero, err
 	}
 	req.Header.Set("User-Agent", buildinfo.UserAgent())
-	tok, err := objhttp.WaitToken(actx, c.ts, c.source, c.discovered, c.cfg.RequestTimeout, transientToken)
+	tok, err := c.ts.Wait(actx, c.cfg.RequestTimeout)
 	if err != nil {
 		return zero, err
 	}

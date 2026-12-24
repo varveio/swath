@@ -1,0 +1,209 @@
+// Copyright 2026 Varve Systems Ltd
+// SPDX-License-Identifier: Apache-2.0
+
+// Package sorted turns an import's rows, of whatever payload P the kind
+// reads, into a dataset's parts: sorted runs, each encoded through a
+// router of its own (Encoder), laid end to end in key order (Place); and
+// the range path (Encoder.ByRange), which sorts a kind's rows with the
+// duckdb command line, a run for each key range. What a key's rows are and
+// how they are reduced is the kind's (Order); key order is always the
+// unsigned order of the key's UTF-8 bytes.
+package sorted
+
+import (
+	"cmp"
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync/atomic"
+
+	"github.com/varveio/swath/internal/dataset"
+	"github.com/varveio/swath/internal/parquetout"
+	"github.com/varveio/swath/internal/schema"
+)
+
+// BatchRows is the entries a Reader reads at once, and the rows of a batch
+// the encoders are handed.
+const BatchRows = 4096
+
+// Reader reads one input's kept rows in input order. Each Read returns
+// the kept rows of at most BatchRows entries, none when it keeps none of
+// them, so its caller can stop between Reads; the rows are its own: their
+// strings view memory the reader never reuses.
+type Reader[P any] interface {
+	Read() ([]schema.Row[P], error) // io.EOF after the last
+}
+
+// Order is a kind's rule for a run's rows: Add takes them as read, checks
+// they are in the dataset's order (importer.OrderError when a key sorts
+// before the last), orders or reduces each key's, and hands on what the
+// dataset holds; Flush hands on what it held back, at the input's end.
+type Order[P any] struct {
+	Add   func([]schema.Row[P]) error
+	Flush func() error
+}
+
+// Batch gathers the rows an Order hands on into batches of BatchRows.
+type Batch[P any] struct{ rows []schema.Row[P] }
+
+// Push adds r, and hands the batch to emit when it is full.
+func (b *Batch[P]) Push(r schema.Row[P], emit func([]schema.Row[P]) error) error {
+	if b.rows == nil {
+		b.rows = make([]schema.Row[P], 0, BatchRows)
+	}
+	b.rows = append(b.rows, r)
+	if len(b.rows) == BatchRows {
+		return b.Flush(emit)
+	}
+	return nil
+}
+
+// Flush hands the rows held, if any, to emit, which keeps them.
+func (b *Batch[P]) Flush(emit func([]schema.Row[P]) error) error {
+	if len(b.rows) == 0 {
+		return nil
+	}
+	out := b.rows
+	b.rows = nil
+	return emit(out)
+}
+
+// Run is a sorted run of the dataset: its parts, in key order, encoded
+// into Dir (each at Dir/part-%05d.parquet), and its key range.
+type Run struct {
+	Parts    []dataset.Part
+	Dir      string
+	Min, Max string
+}
+
+// Span is a run's key range, for importer.Overlapping.
+func Span(r *Run) (lo, hi string) { return r.Min, r.Max }
+
+// SortByKey orders runs by their first keys.
+func SortByKey(runs []*Run) {
+	slices.SortFunc(runs, func(a, b *Run) int { return cmp.Or(strings.Compare(a.Min, b.Min), strings.Compare(a.Max, b.Max)) })
+}
+
+// NonEmpty drops runs with no parts (a range whose rows were all
+// dropped), removing their directories.
+func NonEmpty(runs []*Run) []*Run {
+	out := runs[:0]
+	for _, r := range runs {
+		if len(r.Parts) == 0 {
+			_ = os.RemoveAll(r.Dir)
+			continue
+		}
+		out = append(out, r)
+	}
+	return out
+}
+
+// Place lays the runs (sorted by first key) end to end as the dataset's
+// parts: each run must end before the next begins (PART-4: no key, and so
+// no key's versions, in two parts; importer.Publish checks the parts).
+func Place(runs []*Run) ([]dataset.Part, error) {
+	var parts []dataset.Part
+	for i, r := range runs {
+		if i > 0 && !(runs[i-1].Max < r.Min) {
+			return nil, &dataset.InvariantError{Reason: fmt.Sprintf("runs overlap: %.64q !< %.64q", runs[i-1].Max, r.Min)}
+		}
+		parts = append(parts, r.Parts...)
+	}
+	return parts, nil
+}
+
+// Encoder encodes sorted inputs into runs, each in a directory of its own
+// under Work. Its methods may be called at once.
+type Encoder[P any] struct {
+	Work     string
+	Schema   *schema.Schema[P]
+	PartSize int64
+	// Order makes a run's Order, which hands its rows to emit.
+	Order func(emit func([]schema.Row[P]) error) Order[P]
+
+	seq atomic.Int64
+}
+
+// Encode reads every row of rd, in order, into a new run: parts of
+// PartSize encoded bytes, with encoders column goroutines when it runs
+// alone. A run of no rows has no parts.
+func (e *Encoder[P]) Encode(ctx context.Context, rd Reader[P], encoders int) (*Run, error) {
+	k, err := e.newSink(ctx, encoders)
+	if err != nil {
+		return nil, err
+	}
+	for {
+		if ctx.Err() != nil {
+			k.abort()
+			return nil, context.Cause(ctx)
+		}
+		rows, err := rd.Read()
+		if errors.Is(err, io.EOF) {
+			return k.close()
+		}
+		if err == nil {
+			err = k.order.Add(rows)
+		}
+		if err != nil {
+			k.abort()
+			return nil, err
+		}
+	}
+}
+
+// sink encodes one sorted run into parts through its own router: the
+// parts go to dir, named as the router numbers them, and are renamed into
+// the dataset once every run is placed.
+type sink[P any] struct {
+	router *parquetout.Router[P]
+	dir    string
+	order  Order[P]
+}
+
+func (e *Encoder[P]) newSink(ctx context.Context, encoders int) (*sink[P], error) {
+	dir := filepath.Join(e.Work, fmt.Sprintf("r%06d", e.seq.Add(1)))
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return nil, err
+	}
+	r, err := parquetout.NewRouter(parquetout.Options{
+		PartSize: e.PartSize, Encoders: max(1, encoders),
+		Open: func(p string) (*os.File, error) {
+			return os.OpenFile(filepath.Join(dir, filepath.Base(p)), os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o644)
+		},
+	}, e.Schema)
+	if err != nil {
+		return nil, err
+	}
+	return &sink[P]{router: r, dir: dir, order: e.Order(func(rows []schema.Row[P]) error {
+		return r.Write(ctx, [][]schema.Row[P]{rows})
+	})}, nil
+}
+
+// close ends the run and returns it.
+func (k *sink[P]) close() (*Run, error) {
+	if err := k.order.Flush(); err != nil {
+		k.abort()
+		return nil, err
+	}
+	parts, err := k.router.Close()
+	if err != nil {
+		k.abort()
+		return nil, err
+	}
+	r := &Run{Parts: parts, Dir: k.dir}
+	if len(parts) > 0 {
+		r.Min, r.Max = string(parts[0].MinKey), string(parts[len(parts)-1].MaxKey)
+	}
+	return r, nil
+}
+
+// abort stops the encoding and removes what it wrote.
+func (k *sink[P]) abort() {
+	k.router.Abort()
+	_ = os.RemoveAll(k.dir)
+}

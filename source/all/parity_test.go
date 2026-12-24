@@ -50,7 +50,7 @@ func TestLiveParity(t *testing.T) {
 	// Opening sends nothing; any request still stays on this machine.
 	store := httptest.NewServer(http.NotFoundHandler())
 	defer store.Close()
-	opts := source.Options{Endpoint: store.URL, Region: "us-east-1", PathStyle: true, Anonymous: true}
+	opts := source.Options{Endpoint: store.URL, Anonymous: true, S3: source.S3Options{Region: "us-east-1", PathStyle: true}}
 
 	var commandSchemes []string
 	for _, f := range registry.Factories() {

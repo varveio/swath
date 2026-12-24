@@ -287,8 +287,8 @@ The importer tests (`internal/importer/...`) sort with the DuckDB CLI and skip w
 `go-docs` and the image smoke: one download of the CLI archive and a `--version` check) and sets
 `SWATH_TEST_DUCKDB=duckdb`. A test that is given `SWATH_TEST_DUCKDB` fails, rather than skips, when
 that DuckDB is missing or does not run, so the leg cannot pass with them skipped. The leg also installs
-DuckDB's `orc` community extension, which reads ORC inventories, and the ORC tests are required the same
-way. The other legs, the
+DuckDB's `orc` community extension, which reads ORC inventories, and its `iceberg` extension, which reads S3
+Metadata tables, and those tests are required the same way. The other legs, the
 cross-OS legs, `go-race-nightly` and the release's race run have no DuckDB, and those tests skip
 there.
 

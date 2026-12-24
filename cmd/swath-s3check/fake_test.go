@@ -61,9 +61,14 @@ type quirks struct {
 	b2EncodedCPOrder bool // common prefixes sorted by their encoded text (LocalStack too)
 	b2NoConditional  bool // If-None-Match and If-Match answer 501
 	// Tigris (2026-11-29).
-	tigrisTextTokens    bool // the token is the last key as XML text (U+FFFD for what XML cannot carry)
-	tigrisVersionsFirst bool // a versions page sends its versions before its delete markers
-	tigrisMaxKeys       bool // max-keys over 1,000 is honored (LocalStack, moto too)
+	tigrisTextTokens bool // the token is the last key as XML text (U+FFFD for what XML cannot carry)
+	// Never seen; the token is the last key as text. tokenDecoded sends it
+	// URL-encoded only where XML cannot carry it, and always decodes it.
+	// tokenPlus encodes it as a query (a space is +) and decodes it as a
+	// path (+ is +).
+	tokenDecoded, tokenPlus bool
+	tigrisVersionsFirst     bool // a versions page sends its versions before its delete markers
+	tigrisMaxKeys           bool // max-keys over 1,000 is honored (LocalStack, moto too)
 	// Never seen; plausible ways to get S3 wrong.
 	inclusiveStartAfter bool // start-after lists the bound itself
 	truncatedNoToken    bool // a truncated page carries no token
@@ -166,7 +171,9 @@ func refText(s string) string {
 
 // textTokens reports whether the continuation token is the last key as
 // text (Tigris's XML text, Ceph's references), not opaque.
-func (f *fake) textTokens() bool { return f.q.tigrisTextTokens || f.q.rawEchoes }
+func (f *fake) textTokens() bool {
+	return f.q.tigrisTextTokens || f.q.rawEchoes || f.q.tokenDecoded || f.q.tokenPlus
+}
 
 // asText is s as S3 reads a request parameter: each byte that is not part
 // of valid UTF-8 becomes U+FFFD (measured on AWS, 2026-11-29).
@@ -533,6 +540,12 @@ func (f *fake) list(w http.ResponseWriter, b *fakeBucket, q url.Values) {
 	bound, byToken := asText(q.Get("start-after")), false
 	if t := q.Get("continuation-token"); t != "" {
 		bound, byToken = t, true
+		if u, err := url.QueryUnescape(t); err == nil && f.q.tokenDecoded {
+			bound = u
+		}
+		if u, err := url.PathUnescape(t); err == nil && f.q.tokenPlus {
+			bound = u
+		}
 		if !f.textTokens() {
 			raw, err := hex.DecodeString(strings.TrimPrefix(t, "t"))
 			if err != nil {
@@ -651,6 +664,13 @@ func (f *fake) list(w http.ResponseWriter, b *fakeBucket, q url.Values) {
 		switch {
 		case f.q.rawEchoes:
 			out.WriteString(refText(lastEntry))
+		case f.q.tokenDecoded:
+			if xmlText(lastEntry) != lastEntry {
+				lastEntry = url.QueryEscape(lastEntry)
+			}
+			xml.EscapeText(&out, []byte(lastEntry))
+		case f.q.tokenPlus:
+			xml.EscapeText(&out, []byte(url.QueryEscape(lastEntry)))
 		case f.q.tigrisTextTokens:
 			xml.EscapeText(&out, []byte(xmlText(lastEntry)))
 		default:

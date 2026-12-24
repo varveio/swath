@@ -230,7 +230,9 @@ proven by its names keeps the listing's scope and count (`f.txt` begins with `f`
 keeps the listing's scope and count. The listing's own gaps stay
 unlocated unless its coverage records each place (`Coverage.Unread`, `Located`): then its places leave out the keys
 no refreshed range holds, as a range's do, and the rest is proven. A summary target is `Complete` only when its question is proven and its
-key's state is known. A partial refreshed range (`RefreshedRange.Unread`, or `UnreadTruncated` for places counted
+key's state is known. A dataset made from a store's report (`Metadata.Origin`) has no `Unlocated`, as the report can
+lag: outside refreshed ranges it proves no key absent and no walk or summary target complete, even one that holds
+only present objects. A partial refreshed range (`RefreshedRange.Unread`, or `UnreadTruncated` for places counted
 alone) proves nothing at or under a place it records, for its own keys: a lookup there is unknown with the place's
 class as its reason, a walk hands the places that bear on its prefix on as `Unread`, and `Inventory.Gaps(key,
 subtree)` lists them, and says whether the question also reads keys whose unread entries are a count alone. A program that takes a refreshed range from elsewhere, as `refresh.ApplyPatch` does, refuses one a manifest may not record with `RefreshedRange.Check`. The view checks every value it reads (a missing column, a negative size, a local kind swath
