@@ -13,7 +13,6 @@ import (
 	"sync/atomic"
 	"testing"
 	"testing/synctest"
-	"time"
 
 	"github.com/parquet-go/parquet-go"
 
@@ -201,24 +200,13 @@ func readRuns(t *testing.T, runs []*Run) string {
 	return strings.Join(out, " | ")
 }
 
-// busy counts what is done at once.
-type busy struct{ now, most atomic.Int64 }
-
-func (b *busy) work() {
-	n := b.now.Add(1)
-	defer b.now.Add(-1)
-	for m := b.most.Load(); n > m && !b.most.CompareAndSwap(m, n); m = b.most.Load() {
-	}
-	time.Sleep(time.Second) // which ends once no goroutine can go on
-}
-
-// counted is an input whose reads are counted.
-type counted struct {
+// held is an input each of whose reads waits to be let go.
+type held struct {
 	input
-	busy *busy
+	hold func()
 }
 
-func (c *counted) Read() ([]row, error) { c.busy.work(); return c.input.Read() }
+func (h *held) Read() ([]row, error) { h.hold(); return h.input.Read() }
 
 // TestReadsBounded: Workers files are opened or read at once, whether merged,
 // alone or again to be sorted; and as many of one merge.
@@ -235,18 +223,31 @@ func TestReadsBounded(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
-				var open atomic.Int64
-				var b busy
+				var open, waiting atomic.Int64
+				letGo := make(chan struct{})
+				hold := func() { waiting.Add(1); <-letGo }
 				files := Files[from]{Names: make([]string, len(tc.keys)), Workers: 2, Open: func(_ context.Context, i int) (Input[from], error) {
-					b.work()
+					hold()
 					open.Add(1)
-					return &counted{input{file: i, keys: strings.Fields(tc.keys[i]), open: &open}, &b}, nil
+					return &held{input{file: i, keys: strings.Fields(tc.keys[i]), open: &open}, hold}, nil
 				}, Span: func(i int) (lo, hi string, ok bool) {
 					return []string{"a", "a", "a", "d", "e"}[i], []string{"c", "c", "c", "d", "i"}[i], true
 				}}
-				_, st, err := newEncoder(t).byStream(t.Context(), files)
-				if err != nil || st.Runs != tc.runs || st.SortedInMemory != tc.sorted || b.most.Load() != 2 {
-					t.Errorf("%+v, %d files read at once, %v; want %d runs and 2 files", st, b.most.Load(), err, tc.runs)
+				var st *StreamStats
+				var err error
+				e := newEncoder(t)
+				go func() { _, st, err = e.byStream(t.Context(), files) }()
+				// Until nothing waits, let all go that wait once no more can come.
+				most := int64(0)
+				for synctest.Wait(); waiting.Load() > 0; synctest.Wait() {
+					n := waiting.Swap(0)
+					most = max(most, n)
+					for range n {
+						letGo <- struct{}{}
+					}
+				}
+				if err != nil || st == nil || st.Runs != tc.runs || st.SortedInMemory != tc.sorted || most != 2 {
+					t.Errorf("%+v, %d files read at once, %v; want %d runs and 2 files", st, most, err, tc.runs)
 				}
 			})
 		})
