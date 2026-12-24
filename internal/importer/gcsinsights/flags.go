@@ -67,6 +67,5 @@ func define(f *pflag.FlagSet) importer.RunFunc {
 
 // Summary is the closing line's account, with the snapshot imported.
 func (r *Report) Summary() importer.Summary {
-	return importer.Summary{Rows: r.Rows, Parts: r.Parts, ParquetBytes: r.ParquetBytes, WallMs: r.Timings.WallMs,
-		Note: "snapshot of " + r.SnapshotTime + ", " + textout.Size(r.BytesBilled) + " billed"}
+	return r.Published.Summary(r.Timings.WallMs, "snapshot of "+r.SnapshotTime+", "+textout.Size(r.BytesBilled)+" billed")
 }

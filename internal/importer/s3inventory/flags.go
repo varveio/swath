@@ -80,5 +80,5 @@ func (r *Report) Summary() importer.Summary {
 	if r.Fallback != "" {
 		note += ", after the stream mode: " + r.Fallback
 	}
-	return importer.Summary{Rows: r.Rows, Parts: r.Parts, ParquetBytes: r.ParquetBytes, WallMs: r.Timings.WallMs, Note: note}
+	return r.Published.Summary(r.Timings.WallMs, note)
 }

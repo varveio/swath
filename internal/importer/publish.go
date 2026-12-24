@@ -372,6 +372,11 @@ func (p *Published) account(parts []dataset.Part, objects *int64) {
 	p.ObjectBytes = objects
 }
 
+// Summary is the closing line's account of p.
+func (p Published) Summary(wallMs int64, note string) Summary {
+	return Summary{Rows: p.Rows, Parts: p.Parts, ParquetBytes: p.ParquetBytes, WallMs: wallMs, Note: note}
+}
+
 // writeCuts writes the cut file with put: advisory, its failure is the
 // report's, not the import's.
 func writeCuts(b []byte, err error, put func([]byte) error) string {
