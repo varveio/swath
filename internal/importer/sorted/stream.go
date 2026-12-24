@@ -257,8 +257,13 @@ func (s *stream[P]) encodeGroup(ctx context.Context, files []int, encoders int) 
 	return r, err
 }
 
-// openFile opens file i, each of its reads one of s.reads.
+// openFile opens file i, which counts as one of s.reads, as each of its
+// reads does.
 func (s *stream[P]) openFile(ctx context.Context, i int) (Input[P], error) {
+	if err := s.reads.Acquire(ctx, 1); err != nil {
+		return nil, context.Cause(ctx)
+	}
+	defer s.reads.Release(1)
 	rd, err := s.files.Open(ctx, i)
 	if err != nil {
 		return nil, err
