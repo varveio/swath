@@ -9,6 +9,9 @@
 # (`nothing to resume`, exit 0). The rows read back must equal the manifest's row total, and
 # the manifest must record complete coverage.
 #
+# Then, as an arbitrary user without a home, it loads each DuckDB extension the image holds and
+# imports the repository's copy of an S3 Metadata table, which swath reads and sorts with duckdb.
+#
 # Correctness is judged by an INDEPENDENT Parquet reader (DuckDB), not by swath re-reading
 # its own output: the promise in the docs is that any Parquet reader queries the dataset
 # directly, so that is what gets tested. Exit status alone proves nothing here — a run can
@@ -84,13 +87,14 @@ if [[ -n $ENDPOINT ]]; then
   list+=(--endpoint-url "$ENDPOINT" --s3-path-style)
 fi
 
+# count_objects DATASET: the rows DuckDB reads from the dataset's parts.
 count_objects() {
-  local manifest=$workdir/data/manifest.json parts rows read
+  local manifest=$workdir/$1/manifest.json parts rows read
   jq -e '.extensions.swath.coverage.complete == true' "$manifest" >/dev/null || {
     echo "smoke failed: the manifest does not record complete coverage" >&2
     return 1
   }
-  parts=$(jq -r --arg dir "$workdir/data" --arg q "'" '[.parts[] | $q + $dir + "/" + .path + $q] | join(", ")' "$manifest")
+  parts=$(jq -r --arg dir "$workdir/$1" --arg q "'" '[.parts[] | $q + $dir + "/" + .path + $q] | join(", ")' "$manifest")
   rows=$(jq '[.parts[].rows] | add // 0' "$manifest")
   [[ -n $parts ]] || { echo 0; return; }
   read=$(duckdb -noheader -list -c "select count(*) from read_parquet([$parts], union_by_name = true)")
@@ -104,7 +108,7 @@ count_objects() {
 echo "smoking $image"
 "${run[@]}" "$image" "${list[@]}"
 
-objects=$(count_objects)
+objects=$(count_objects data)
 echo "objects read back from Parquet: $objects"
 test "$objects" -ge 1 || {
   echo "smoke failed: no objects readable from the written dataset" >&2
@@ -115,10 +119,29 @@ test "$objects" -ge 1 || {
 # the object count must be UNCHANGED, not merely a zero exit.
 "${run[@]}" "$image" resume /out/data
 
-after=$(count_objects)
+after=$(count_objects data)
 echo "objects after resume no-op: $after"
 test "$after" -eq "$objects" || {
   echo "smoke failed: resume changed the object count ($objects -> $after)" >&2
+  exit 1
+}
+
+docker run --rm --user 12345:12345 --entrypoint duckdb "$image" -bail -c "
+  SET autoinstall_known_extensions=false;
+  SET extension_directories=['/opt/duckdb/extensions'];
+  LOAD avro; LOAD aws; LOAD httpfs; LOAD iceberg; LOAD orc;
+  SELECT extension_name, extension_version FROM duckdb_extensions() WHERE loaded;"
+
+testdata=$(dirname "$0")/../../internal/importer/s3metadata/testdata
+mkdir "$workdir/table"
+tar -xzf "$testdata/versioned.tar.gz" -C "$workdir/table"
+"${run[@]}" --user 12345:12345 "$image" import s3-metadata /out/table/versioned -o /out/imported
+
+imported=$(count_objects imported)
+want=$(jq '.current_keys | length' "$testdata/versioned.expected.json")
+echo "objects imported from the S3 Metadata table: $imported"
+test "$imported" -eq "$want" || {
+  echo "smoke failed: the import holds $imported objects, the table $want" >&2
   exit 1
 }
 

@@ -19,7 +19,7 @@ workflows are in `.github/workflows/`. The one required check is `ci.yml` `ci-ga
 | Race tests: every other package | the same for the rest of the module | PR: main module selected; main, dispatch: always | ubuntu-latest | `ci.yml` `go-race (rest-replay)`, `(rest-source)`, `(rest)` |
 | Race tests, unsharded | `go test -race ./...` on amd64: the daily amd64 race coverage of `internal/inventory` and `command` on `main`, every package beside the others | nightly; dispatch `jobs=all` or `go-race-nightly` | ubuntu-latest | `nightly.yml` `go-race-nightly` |
 | Release gate | on the tag SHA: the race shards of the module, every one on amd64, each package the shards split raced whole (all its tests in one process), and the module's build and strict `go mod tidy -diff` as an outside project, `go vet` and the shard check; the six targets' builds and their exact `--version` ([RELEASING.md](../../RELEASING.md#what-gates-a-release)) | a qualifying release tag | ubuntu-latest | `release.yml` `go-tests (SHARD)`, `go-tests (whole-inventory)`, `(whole-command)`, `go-tests (vet)`, `build` |
-| Release image smoke | the pushed lister digest lists a public S3 prefix over HTTPS, reads the dataset back with DuckDB and resumes it as a no-op; the replay digest serves it | a qualifying release tag, when the repository is public and `PUBLIC_RELEASE_ENABLED` is `true` | ubuntu-latest | `release.yml` `publish` |
+| Release image smoke | the pushed lister digest lists a public S3 prefix over HTTPS, reads the dataset back with DuckDB and resumes it as a no-op, then loads the image's DuckDB extensions and imports the S3 Metadata test table with them; the replay digest serves it | a qualifying release tag, when the repository is public and `PUBLIC_RELEASE_ENABLED` is `true` | ubuntu-latest | `release.yml` `publish` |
 | Heap gates (`SWATH_HEAP_GATES=1`) | the writer admission covers the measured live heap | PR: main module selected; main, dispatch: always | ubuntu-latest | `ci.yml` `go-nonrace` |
 | Shape suite, per push (`TestShapes`) | 21 shapes at 200,000 keys: exact keys, byte-identical Parquet at 16 and 5 workers, tenfold bounds | PR: main module selected; main, dispatch: always | ubuntu-latest | `ci.yml` `go-nonrace` |
 | Shape suite, full (`bench/shapes`, 88 arms) | about 2M keys per shape behind the fake's service behaviors: output key for key; numbers against a baseline, annotated | nightly; dispatch `jobs=all` or `go-shapes` | ubuntu-latest | `nightly.yml` `go-shapes` |
@@ -230,7 +230,7 @@ and removes CodeQL PR dependency copies, preserving scanning and main's shared c
 Deletion uses a deduplicated snapshot and creation order, so overlapping main runs cannot delete
 a newer cache just because it belongs to another commit. `ci-gate` does not need housekeeping.
 See [CI architecture](../ops/dev/CI.md#caching) for the policy and trust boundary.
-The DuckDB downloads of the Go image smoke, `release.yml` and `acceptance.yml` do not retry.
+The DuckDB downloads of the Go image and its smoke, `release.yml` and `acceptance.yml` do not retry.
 SeekParquet conformance's `pip install` retries ten times.
 
 No per-push job races `internal/inventory` or `command` on linux/amd64 (`go-nonrace` runs one `inventory` test there, without `-race`): they are raced on arm64 when main is selected and on

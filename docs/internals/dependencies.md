@@ -31,6 +31,16 @@ Linked into `cmd/swath` unless marked tests.
 | `google.golang.org/api` (`storage/v1`, `option`) (tests) | BSD-3 | Test-only differential oracle for the GCS list client (`oracle_test.go`) and replay evidence tests; not linked into `cmd/swath` or `objfile`. |
 | `github.com/johannesboyne/gofakes3` | MIT | Tests and `bench/s3fake`: an in-process S3 server. |
 
+## Run, not linked
+
+`swath import` runs the `duckdb` command line (MIT) where rows must be sorted by range, and to read ORC reports and S3
+Metadata tables ([import.md](import.md)). The archives do not hold it; the user installs 1.5 or later. The `swath` image
+holds DuckDB 2.0.0 for its architecture with the extensions the kinds load: `iceberg`, the `avro` it loads, `httpfs` and
+`aws` from DuckDB's repository, and `orc` from the community repository. `scripts/ci/fetch-duckdb.sh` pins each file by
+SHA-256; the versions raised with it are listed in [CI.md](../ops/dev/CI.md#the-workflows). The files are in `/opt/duckdb`:
+`FindDuckDB` has `duckdb` load extensions from an `extensions` directory beside it, because an image run with `--user` has
+no home directory to find them in.
+
 ## Built here, and the package considered
 
 | Component | Where | Considered | Why not adopted |

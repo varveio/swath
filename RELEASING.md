@@ -73,12 +73,15 @@ For each final or candidate tag, once the environment is approved:
   to every archive of both sets;
 - `SHA256SUMS` over all of them, and a keyless (cosign) signature bundle per asset;
 - multi-arch (`linux/amd64`, `linux/arm64`) images `ghcr.io/varveio/swath` (the lister, on
-  distroless static, for its CA certificates) and `ghcr.io/varveio/swath-replay` (on
+  distroless cc, for its CA certificates and the C and C++ libraries `duckdb` links) and `ghcr.io/varveio/swath-replay` (on
   `scratch`), both from the `Dockerfile`, signed and attested. They carry the archived linux
   binaries byte for byte, and the archives' three legal files in `/licenses/`: the publish job
   replaces the Dockerfile's build stage with the binaries and notices unpacked from the
   verified archives (`release-assets.sh image-context`): `swath` and its notices from the `swath` set,
-  `swath-replay` and the tools notices from `swath-tools`. `swath-s3check` has no image: it runs
+  `swath-replay` and the tools notices from `swath-tools`. The lister image also holds the DuckDB
+  command line and extensions `swath import` runs, which its build downloads and checks against the
+  SHA-256 pins in `scripts/ci/fetch-duckdb.sh`: DuckDB can replace an extension at its address, and
+  the build then fails until the pin is raised on `main`. `swath-s3check` has no image: it runs
   from an archive against a scratch bucket, by hand or on a CI runner (`s3check-local.yml`), and its journal, the record of what it wrote, must outlive the run
   until its cleanup succeeds, which a container's filesystem does not unless a directory is mounted.
   The static binary in the archive needs only the host's CA certificates and a writable working
@@ -144,7 +147,8 @@ what guards the bytes it ships, on the tag SHA, from a cold cache:
 - `publish`, before any tag exists: both images' `--version` against the pushed digests,
   the image smoke (`scripts/ci/smoke-container.sh`: an anonymous listing of a
   small public S3 prefix over HTTPS into a dataset, read back with DuckDB by the manifest's
-  part list, then resumed as a no-op), and the replay image serving that dataset.
+  part list, then resumed as a no-op, and an import of the repository's S3 Metadata table with the
+  image's DuckDB), and the replay image serving that dataset.
 
 The whole-package legs come from the shard table (`go-race-shards.sh --whole-matrix`), so a
 package the table splits later is raced whole at the tag without an edit here. Nightly's

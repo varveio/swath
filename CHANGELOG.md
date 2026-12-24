@@ -95,6 +95,11 @@ Notable changes per release. The human summary of the current release is in the
   report.
 - `swath import` to a bucket uploads each part as it is encoded, as `swath list` does, and keeps none on disk.
   The `--report` file counts the uploads it could not delete (`orphans_left`) or prove its own (`orphans_unproven`).
+- The image `ghcr.io/varveio/swath` includes the DuckDB 2.0.0 command line and its `avro`, `aws`, `httpfs`, `iceberg` and
+  `orc` extensions, so every `swath import` kind works in it. Its base is now distroless cc for Debian 13
+  (`gcr.io/distroless/cc-debian13:nonroot`), which has the C and C++ libraries `duckdb` links, instead of distroless
+  static, and it is about 300 MB larger uncompressed.
+- `swath import` has `duckdb` load its extensions from a directory named `extensions` beside the command, when there is one.
 
 ### Changed
 

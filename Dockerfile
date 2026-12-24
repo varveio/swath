@@ -2,7 +2,8 @@
 # SPDX-License-Identifier: Apache-2.0
 #
 # The Go images, one target each: `swath` (the lister, the default target) and `swath-replay`
-# (the replay server). Each holds its static binary and nothing it does not need:
+# (the replay server). Each holds its static binary and nothing it does not need; the lister's
+# also needs DuckDB, which `swath import` runs:
 #
 #   docker build --build-arg SWATH_REVISION="$(git rev-parse HEAD)" -t swath:dev .
 #   docker run --rm -v "$PWD/out:/out" swath:dev list s3://bucket/prefix/ -o /out/inventory
@@ -19,9 +20,15 @@
 # (`build-contexts: build=DIR`, DIR holding out/linux-amd64/, out/linux-arm64/ and both
 # sets of notices), so the images carry the archived bytes.
 # Each image holds LICENSE, NOTICE and THIRD_PARTY_NOTICES in
-# /licenses/.
+# /licenses/, and the lister's DuckDB's license too.
 #
-# Neither runtime stage has a RUN, so a multi-architecture build pulls nothing and emulates
+# The duckdb stage, which the release runs as it is, downloads the DuckDB command line and the
+# extensions `swath import` loads for TARGETARCH, each checked against its SHA-256 in
+# scripts/ci/fetch-duckdb.sh, and runs none of them. They are in /opt/duckdb, not in a home
+# directory, because the image is also run with --user: swath has duckdb load the extensions in
+# the directory beside it.
+#
+# Neither runtime stage has a RUN, so a multi-architecture build emulates
 # nothing. Both run as 65532:65532, distroless's `nonroot` user, and the binary is owned by
 # root and not writable by it. In the lister image that user has a passwd entry and a home
 # directory (/home/nonroot), so credential files mounted under ~ (~/.aws, ~/.config/gcloud,
@@ -29,8 +36,9 @@
 # speaks plain HTTP (no CA certificates), formats every time in UTC (no zone data) and needs no
 # home directory or /etc/passwd, so it runs as the same numeric user, and there
 # is nothing in the image but the binary to patch or for a scanner to flag, and nothing to
-# exec into. The lister calls S3, GCS and Azure over HTTPS, so its runtime is distroless
-# static: CA certificates, zone data and /etc/passwd, still no shell or package manager.
+# exec into. The lister calls S3, GCS and Azure over HTTPS and runs duckdb, which links the C and
+# C++ libraries, so its runtime is distroless cc: CA certificates, zone data, /etc/passwd, glibc
+# and libstdc++, still no shell or package manager.
 #
 # Build arguments: SWATH_VERSION is the version `--version` prints (the release's X.Y.Z;
 # without it, devel) and SWATH_REVISION the commit (the context carries no .git, so without
@@ -64,6 +72,11 @@ RUN --mount=type=cache,target=/go/pkg/mod --mount=type=cache,target=/root/.cache
       GOOS=$TARGETOS GOARCH=$TARGETARCH ./build.sh -o "/out/$TARGETOS-$TARGETARCH/$cmd" "./cmd/$cmd" || exit; \
     done
 
+FROM --platform=$BUILDPLATFORM buildpack-deps:trixie-curl@sha256:0ef1f7985094f84de459839374fcab108f9d03dd4b324b68bdc6daf7a7905f4c AS duckdb
+ARG TARGETARCH
+COPY scripts/ci/fetch-duckdb.sh /
+RUN /fetch-duckdb.sh "$TARGETARCH" /duckdb
+
 FROM scratch AS swath-replay
 ARG TARGETOS
 ARG TARGETARCH
@@ -74,12 +87,17 @@ USER 65532:65532
 WORKDIR /opt/swath-replay
 ENTRYPOINT ["/opt/swath-replay/swath-replay"]
 
-FROM gcr.io/distroless/static-debian13:nonroot@sha256:8ce6dd87e9823c5b48dcfb2c8604714ccb351ce59607327bcc4957448da279b5 AS swath
+FROM gcr.io/distroless/cc-debian13:nonroot@sha256:147226966a55b5d45e282d5c504872f2b0abcc2ef2a3a7eba44f8e175f872bdd AS swath
 ARG TARGETOS
 ARG TARGETARCH
 COPY --from=build --chmod=0555 /out/${TARGETOS}-${TARGETARCH}/swath /opt/swath/swath
 COPY --chmod=0444 LICENSE NOTICE /licenses/
 COPY --from=build --chmod=0444 /out/swath-THIRD_PARTY_NOTICES /licenses/THIRD_PARTY_NOTICES
+# The modes are fetch-duckdb.sh's: 0555 duckdb, 0444 the rest.
+COPY --from=duckdb /duckdb/duckdb /opt/duckdb/duckdb
+COPY --from=duckdb /duckdb/extensions /opt/duckdb/extensions
+COPY --from=duckdb /duckdb/LICENSE /licenses/DUCKDB_LICENSE
+ENV PATH=/opt/duckdb:$PATH
 USER 65532:65532
 WORKDIR /opt/swath
 ENTRYPOINT ["/opt/swath/swath"]

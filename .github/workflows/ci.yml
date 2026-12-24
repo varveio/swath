@@ -534,7 +534,8 @@ jobs:
 
       # Three smokes on data written here, so they need no network and no recording.
       # The lister image runs the release's smoke script against a fake bucket (bench/s3fake):
-      # list into a dataset, read it back with DuckDB, resume it as a no-op. Its dataset is
+      # list into a dataset, read it back with DuckDB, resume it as a no-op, then import the
+      # repository's S3 Metadata table with the image's own DuckDB. The listed dataset is
       # sorted, so the replay server opens it as it is. The unsorted capture from
       # bench/replay/capture is refused as not servable sorted, so the replay smoke's fallback
       # sorts it with the image's own sort-fixture first; the step requires that the fallback ran.
