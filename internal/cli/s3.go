@@ -7,8 +7,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"net/url"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -22,6 +24,7 @@ import (
 	"github.com/varveio/swath/internal/source/keyrange"
 	"github.com/varveio/swath/internal/source/objhttp"
 	"github.com/varveio/swath/internal/source/s3"
+	"github.com/varveio/swath/internal/source/s3/client"
 	"github.com/varveio/swath/internal/source/tokensource"
 	"github.com/varveio/swath/internal/source/tree"
 )
@@ -30,10 +33,11 @@ func init() {
 	registry.Register(registry.Factory{
 		EncoderBytes: parquetout.EncoderBytes(&s3.Schema), Schemas: []schema.Info{s3.Schema.Info, s3.VersionsSchema.Info}, Classify: objhttp.Label,
 		Scheme: "s3", KeyPrefix: s3.KeyPrefix, WithPrefix: s3.WithPrefix, Suggest: s3Suggest,
+		Aliases: slices.Sorted(maps.Keys(s3Aliases)), AliasFlags: s3AliasFlags,
 		Flags: s3Flags, Shared: []*registry.FlagGroup{StoreGroup, EngineGroup}, Defaults: s3Defaults, Open: openS3,
 		Secrets:     []registry.Secret{{Flag: "s3-bearer-token-command"}},
-		Operational: []string{"s3-profile", "s3-bearer-token-refresh-interval"},
-		Title:       "S3", Example: "s3://bucket/logs/", ExampleRank: 1, Usage: "s3://bucket[/prefix]"})
+		Operational: []string{"s3-profile", "s3-credentials-file", "s3-bearer-token-refresh-interval"},
+		Title:       "S3", Example: "s3://bucket/logs/", ExampleRank: 1, Usage: "s3://bucket[/prefix] (or b2://, r2:// or t3://bucket[/prefix], on Backblaze B2, Cloudflare R2 or Tigris)"})
 }
 
 // s3Suggest is the s3:// root of a source given as another tool's S3
@@ -99,11 +103,11 @@ func tracked(p *bool, on bool, set *bool) pflag.Value {
 
 func s3Defaults() any { return &s3Flagged{} }
 
-// What --s3-region and --s3-profile say, here and where swath import
-// s3-inventory reads an s3:// SOURCE with them.
+// What --s3-region and --s3-profile say, here and where a kind of
+// swath import reads an s3:// SOURCE with them.
 const (
 	S3RegionLong   = "Default: AWS_REGION, AWS_DEFAULT_REGION, the profile's, else us-east-1."
-	S3ProfileUsage = "the shared config profile to take credentials and region from"
+	S3ProfileUsage = "the shared config profile: its credentials, region and endpoint"
 	S3ProfileLong  = "Default: the AWS SDK chain (environment, AWS_PROFILE or default, SSO, web identity, IMDS)."
 )
 
@@ -113,6 +117,8 @@ func s3Flags(f *pflag.FlagSet, diag bool, shared registry.SharedValues) any {
 	o := &s3Flagged{store: registry.Shared[source.Store](shared, StoreGroup), common: registry.Shared[keyrange.Common](shared, EngineGroup)}
 	Define(f, Flag{Name: "s3-region", Familiar: []string{"region"}, Value: Text(&o.Region), Metavar: "NAME", Usage: "the bucket's region", Long: S3RegionLong})
 	Define(f, Flag{Name: "s3-profile", Familiar: []string{"profile"}, Value: Text(&o.Profile), Metavar: "NAME", Usage: S3ProfileUsage, Long: S3ProfileLong})
+	Define(f, Flag{Name: "s3-credentials-file", Value: Text(&o.CredentialsFile), Metavar: "FILE", Usage: "read this shared credentials file in place of ~/.aws/credentials",
+		Long: "Default: AWS_SHARED_CREDENTIALS_FILE, else ~/.aws/credentials. Credentials in the environment still come first, unless --s3-profile names a profile."})
 	Define(f, Flag{Name: "s3-requester-pays", Familiar: []string{"requester-pays", "request-payer"}, Value: Switch(&o.RequestPayer), Usage: "accept the request charges of a requester-pays bucket"})
 	Define(f, Flag{Name: "s3-path-style", Familiar: []string{"path-style", "force-path-style"}, Value: tracked(&o.PathStyle, true, &o.pathStyleSet), Usage: "address the bucket in the path (default with --endpoint-url)"})
 	Define(f, Flag{Name: "no-s3-path-style", Familiar: []string{"no-force-path-style"}, Value: tracked(&o.PathStyle, false, &o.pathStyleSet), Usage: "address the bucket in the host name, also with --endpoint-url"})
@@ -165,7 +171,7 @@ func openS3(ctx context.Context, req registry.Request) (registry.Source, error) 
 	switch o := req.Options.(type) {
 	case *s3Flagged: // the command line
 		var err error
-		if opt, err = o.options(); err != nil {
+		if opt, err = o.options(ctx); err != nil {
 			return nil, err
 		}
 	case *s3.Options: // a library caller
@@ -249,11 +255,11 @@ var (
 )
 
 // options are the S3 options the command line gives: the S3 flags, the
-// shared groups' values, the AWS CLI's endpoint variables where no flag
-// was given (environment), and path-style addressing for a custom
+// shared groups' values, the AWS CLI's endpoint variables and the profile's
+// endpoint where no flag was given (environment), and path-style addressing for a custom
 // endpoint unless a flag says otherwise. Credentials that exclude each
 // other are refused.
-func (o *s3Flagged) options() (s3.Options, error) {
+func (o *s3Flagged) options(ctx context.Context) (s3.Options, error) {
 	opt := o.Options
 	if o.store != nil {
 		opt.Endpoint, opt.Timeout, opt.Anonymous, opt.Trust = o.store.Endpoint, o.store.Timeout, o.store.Anonymous, o.store.Trust
@@ -261,7 +267,7 @@ func (o *s3Flagged) options() (s3.Options, error) {
 	if o.common != nil {
 		opt.Policy, opt.Admission, opt.AllVersions = o.common.Policy, o.common.Admission, o.common.AllVersions
 	}
-	if err := o.environment(&opt); err != nil {
+	if err := o.environment(ctx, &opt); err != nil {
 		return s3.Options{}, err
 	}
 	if !o.pathStyleSet && opt.Endpoint != "" {
@@ -273,28 +279,32 @@ func (o *s3Flagged) options() (s3.Options, error) {
 		return s3.Options{}, source.Unsupported(errors.New("--s3-bearer-token-refresh-interval requires --s3-bearer-token-command"))
 	case opt.Anonymous && opt.Profile != "":
 		return s3.Options{}, source.AnonymousConflict("--s3-profile")
+	case opt.Anonymous && opt.CredentialsFile != "":
+		return s3.Options{}, source.AnonymousConflict("--s3-credentials-file")
 	case opt.Anonymous && opt.BearerCommand != "":
 		return s3.Options{}, source.AnonymousConflict("--s3-bearer-token-command")
 	case opt.BearerCommand != "" && opt.Profile != "":
 		return s3.Options{}, source.Unsupported(errors.New("--s3-bearer-token-command excludes --s3-profile: the token is the credential"))
+	case opt.BearerCommand != "" && opt.CredentialsFile != "":
+		return s3.Options{}, source.Unsupported(errors.New("--s3-bearer-token-command excludes --s3-credentials-file: the token is the credential"))
 	}
 	return opt, nil
 }
 
-// environment applies the AWS CLI's endpoint variables where no flag was
-// given: AWS_ENDPOINT_URL_S3, else AWS_ENDPOINT_URL, as --endpoint-url
-// (unless AWS_IGNORE_CONFIGURED_ENDPOINT_URLS is true), and
+// environment applies the AWS CLI's settings where no flag was given: its
+// endpoint (client.ConfiguredEndpoint) as --endpoint-url, and
 // AWS_USE_FIPS_ENDPOINT and AWS_USE_DUALSTACK_ENDPOINT as --s3-fips and
 // --s3-dualstack. FIPS and dual-stack select among AWS's own endpoints, so
 // either with a custom endpoint is refused, whichever named them.
-func (o *s3Flagged) environment(opt *s3.Options) error {
+func (o *s3Flagged) environment(ctx context.Context, opt *s3.Options) error {
 	endpoint, fips, dualStack := "--endpoint-url", "--s3-fips", "--s3-dualstack"
-	if opt.Endpoint == "" && !envTrue("AWS_IGNORE_CONFIGURED_ENDPOINT_URLS") {
-		for _, v := range []string{"AWS_ENDPOINT_URL_S3", "AWS_ENDPOINT_URL"} {
-			if opt.Endpoint = os.Getenv(v); opt.Endpoint != "" {
-				endpoint = v
-				break
-			}
+	if opt.Endpoint == "" {
+		e, from, err := client.ConfiguredEndpoint(ctx, opt.Profile, opt.CredentialsFile)
+		if err != nil {
+			return err
+		}
+		if e != "" {
+			opt.Endpoint, endpoint = e, from
 		}
 	}
 	if !o.fipsSet && envTrue("AWS_USE_FIPS_ENDPOINT") {

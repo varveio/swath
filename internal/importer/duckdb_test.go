@@ -241,3 +241,83 @@ func TestDuckDBCancelled(t *testing.T) {
 		t.Errorf("CheckORC: %v; want context.Canceled", err)
 	}
 }
+
+// TestSetup: a session runs Duck.Setup before its SQL, and nothing the
+// setup prints (CREATE SECRET's result, a SELECT's) reaches what the
+// runner parses; a Local session does not run it; a setup that fails fails
+// the run.
+func TestSetup(t *testing.T) {
+	bin := needDuckDB(t)
+	ctx := context.Background()
+	d, err := FindDuckDB(ctx, bin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	d.Temp = filepath.Join(dir, "duckdb")
+	d.Setup = "SELECT 'noise' AS startup;\nCREATE TABLE src AS SELECT key FROM (VALUES ('c'), ('a'), ('d'), ('b')) t(key);\nSELECT * FROM src;\n"
+	s := Session{Threads: 1, Memory: MinMemory}
+	const src = "SELECT key FROM src"
+	if out, err := d.Run(ctx, s, "SELECT count(*) AS n FROM src;\n"); err != nil || strings.TrimSpace(string(out)) != "n\n4" {
+		t.Fatalf("Run: %q, %v; want its own output alone", out, err)
+	}
+	if keys, err := d.Sample(ctx, s, src, 2); err != nil || len(keys) != 1 {
+		t.Fatalf("Sample: %q, %v", keys, err)
+	}
+	byBucket, err := d.Partition(ctx, s, src, []string{"b"}, filepath.Join(dir, "spool"))
+	if err != nil || len(byBucket) != 2 || byBucket[0][0].Rows != 2 || byBucket[1][0].Rows != 2 {
+		t.Fatalf("Partition: %+v, %v", byBucket, err)
+	}
+	local := s
+	local.Local = true
+	if _, err := d.Run(ctx, local, "SELECT count(*) FROM src;\n"); !errors.Is(err, ErrDuckDB) || !strings.Contains(err.Error(), "src") {
+		t.Fatalf("a Local session: %v; want no table src", err)
+	}
+	d.Env = func(context.Context) ([]string, error) { return []string{"SWATH_TEST_SETUP=on"}, nil }
+	const env = "SELECT coalesce(getenv('SWATH_TEST_SETUP'), '') AS e;\n"
+	if out, err := d.Run(ctx, s, env); err != nil || strings.TrimSpace(string(out)) != "e\non" {
+		t.Fatalf("Env: %q, %v", out, err)
+	}
+	if out, err := d.Run(ctx, local, env); err != nil || strings.Contains(string(out), "on") {
+		t.Fatalf("a Local session has the source's environment: %q, %v", out, err)
+	}
+	d.Env = nil
+	d.Setup = "SELECT nope;\n"
+	if _, err := d.Run(ctx, s, "SELECT 1;\n"); !errors.Is(err, ErrDuckDB) || !strings.Contains(err.Error(), "nope") {
+		t.Fatalf("a setup that fails: %v; want its error", err)
+	}
+}
+
+// TestRequireMissing: an extension that does not load is named, with the
+// command that installs it.
+func TestRequireMissing(t *testing.T) {
+	bin := needDuckDB(t)
+	d, err := FindDuckDB(context.Background(), bin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = d.Require(context.Background(), "a tape", Extension{"swath_no_such_extension", "INSTALL swath_no_such_extension"})
+	if !errors.Is(err, ErrDuckDB) || !strings.Contains(err.Error(), "a tape needs DuckDB's swath_no_such_extension extension ("+d.Path+` -c "INSTALL swath_no_such_extension")`) || d.Setup != "" {
+		t.Fatalf("%v, setup %q", err, d.Setup)
+	}
+}
+
+// TestAgentMode: duckdb's agent mode, forced on in the user's
+// environment, changes neither what a run prints nor a refusal's message.
+func TestAgentMode(t *testing.T) {
+	bin := needDuckDB(t)
+	t.Setenv("DUCKDB_AGENT_MODE", "1")
+	t.Setenv("AI_AGENT", "test")
+	ctx := context.Background()
+	d, err := FindDuckDB(ctx, bin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := Session{Threads: 1, Memory: MinMemory}
+	if out, err := d.Run(ctx, s, "SELECT 1 AS n;\n"); err != nil || strings.TrimSpace(string(out)) != "n\n1" {
+		t.Fatalf("%q, %v", out, err)
+	}
+	if _, err := d.Run(ctx, s, "SELECT "+Refuse("'key \"x\"'")+";\n"); err == nil || err.Error() != `malformed inventory entry: key "x"` {
+		t.Fatalf("%v; want the refusal as written", err)
+	}
+}

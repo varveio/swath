@@ -30,6 +30,7 @@ import (
 	"github.com/varveio/swath/internal/shapes"
 	"github.com/varveio/swath/internal/source"
 	"github.com/varveio/swath/internal/source/s3/s3test"
+	store "github.com/varveio/swath/source"
 )
 
 // tree is a directory holding the files names, empty.
@@ -60,9 +61,13 @@ func TestListOptionsCoverFlags(t *testing.T) {
 			tagged = append(tagged, strings.Split(tag, ",")...)
 		}
 	}
+	connected := connectionFlags(t)
 	for _, n := range taken {
-		if !slices.Contains(tagged, n) {
-			t.Errorf("--%s: no ListOptions field", n)
+		if slices.Contains(tagged, n) && slices.Contains(connected, n) && n != "workers" {
+			t.Errorf("--%s: both a ListOptions field and in Connection", n)
+		}
+		if !slices.Contains(tagged, n) && !slices.Contains(connected, n) {
+			t.Errorf("--%s: neither a ListOptions field nor in Connection", n)
 		}
 	}
 	for _, n := range tagged {
@@ -82,12 +87,12 @@ func TestListArgs(t *testing.T) {
 	since := time.Date(2026, 1, 2, 3, 4, 5, 6, time.FixedZone("x", 3600))
 	got := listArgs(&ListOptions{
 		Source: "-dir", Output: "-o.tsv", Include: []string{"a/*", "-b"}, MinSize: &zero, MaxSize: &zero, StallTimeout: &hour,
-		ModifiedSince: since, Verbose: 2, ProgressLine: &off, S3FIPS: &off, S3PathStyle: new(true), RequestRate: 2.5,
+		ModifiedSince: since, Verbose: 2, ProgressLine: &off, Stats: new(true), S3FetchOwner: true,
 		SortBuffer: 1 << 30, Overwrite: true, NoSort: true,
 	})
 	want := []string{"--output=-o.tsv", "--overwrite", "--no-sort", "--include=a/*", "--include=-b", "--min-size=0", "--max-size=0", "--modified-since=2026-01-02T03:04:05.000000006+01:00",
-		"--sort-buffer=1073741824", "--stall-timeout=" + source.FormatDuration(time.Hour), "--request-rate=2.5", "--verbose", "--verbose", "--no-progress",
-		"--s3-path-style", "--s3-fips=false", "--", "-dir"}
+		"--sort-buffer=1073741824", "--stall-timeout=" + source.FormatDuration(time.Hour), "--verbose", "--verbose", "--no-progress", "--stats",
+		"--s3-fetch-owner", "--", "-dir"}
 	if !slices.Equal(got, want) {
 		t.Errorf("args\n got %q\nwant %q", got, want)
 	}
@@ -185,10 +190,10 @@ func TestListSourceNotFound(t *testing.T) {
 	}{
 		{"local", ListOptions{Source: filepath.Join(t.TempDir(), "nothing")}},
 		{"local, a dataset", ListOptions{Source: filepath.Join(t.TempDir(), "nothing"), Output: filepath.Join(t.TempDir(), "ds")}},
-		{"s3", ListOptions{Source: "s3://nobucket/p/", EndpointURL: endpoint, S3PathStyle: new(true), Anonymous: true, Workers: 1,
+		{"s3", ListOptions{Source: "s3://nobucket/p/", Connection: &store.Options{Endpoint: endpoint, Anonymous: true, S3: store.S3Options{PathStyle: true}}, Workers: 1,
 			Output: filepath.Join(t.TempDir(), "ds")}},
 		// A bucket output that is there: the source's failure is still the source's.
-		{"s3, a bucket output", ListOptions{Source: "s3://nobucket/p/", EndpointURL: endpoint, S3PathStyle: new(true), Anonymous: true, Workers: 1,
+		{"s3, a bucket output", ListOptions{Source: "s3://nobucket/p/", Connection: &store.Options{Endpoint: endpoint, Anonymous: true, S3: store.S3Options{PathStyle: true}}, Workers: 1,
 			Output: "s3://bkt/ds-s3/", OutputEndpointURL: endpoint, WorkDir: filepath.Join(t.TempDir(), "work")}},
 		{"local, a bucket output", ListOptions{Source: filepath.Join(t.TempDir(), "nothing"),
 			Output: "s3://bkt/ds-local/", OutputEndpointURL: endpoint, WorkDir: filepath.Join(t.TempDir(), "work")}},
@@ -206,11 +211,11 @@ func TestListSourceNotFound(t *testing.T) {
 	}
 	for name, opts := range map[string]ListOptions{
 		"an output below a file": {Source: tree(t, "a"), Output: filepath.Join(file, "ds")},
-		"a --seed-from not there": {Source: "s3://bkt/", EndpointURL: endpoint, S3PathStyle: new(true), Anonymous: true, Workers: 1,
+		"a --seed-from not there": {Source: "s3://bkt/", Connection: &store.Options{Endpoint: endpoint, Anonymous: true, S3: store.S3Options{PathStyle: true}}, Workers: 1,
 			SeedFrom: filepath.Join(t.TempDir(), "nothing"), Output: filepath.Join(t.TempDir(), "ds")},
-		"a --ca-bundle not there": {Source: "s3://bkt/p/", EndpointURL: endpoint, S3PathStyle: new(true), Anonymous: true, Workers: 1,
-			CABundle: filepath.Join(t.TempDir(), "nothing.pem"), Output: filepath.Join(t.TempDir(), "ds")},
-		"an output bucket not there": {Source: "s3://bkt/", EndpointURL: endpoint, S3PathStyle: new(true), Anonymous: true, Workers: 1,
+		"a --ca-bundle not there": {Source: "s3://bkt/p/", Connection: &store.Options{Endpoint: endpoint, Anonymous: true, CABundle: filepath.Join(t.TempDir(), "nothing.pem"), S3: store.S3Options{PathStyle: true}}, Workers: 1,
+			Output: filepath.Join(t.TempDir(), "ds")},
+		"an output bucket not there": {Source: "s3://bkt/", Connection: &store.Options{Endpoint: endpoint, Anonymous: true, S3: store.S3Options{PathStyle: true}}, Workers: 1,
 			Output: "s3://nobucket/ds/", OutputEndpointURL: endpoint, WorkDir: filepath.Join(t.TempDir(), "work")},
 		"an output bucket not there, a local source": {Source: tree(t, "a"),
 			Output: "s3://nobucket/ds/", OutputEndpointURL: endpoint, WorkDir: filepath.Join(t.TempDir(), "work")},
@@ -274,7 +279,7 @@ func TestListSourceDeniedBucketOutput(t *testing.T) {
 	t.Setenv("AWS_ACCESS_KEY_ID", "key")
 	t.Setenv("AWS_SECRET_ACCESS_KEY", "secret")
 	endpoint := deniedBucket(t)
-	src := ListOptions{Source: "s3://denied/p/", EndpointURL: endpoint, S3PathStyle: new(true), Workers: 1}
+	src := ListOptions{Source: "s3://denied/p/", Connection: &store.Options{Endpoint: endpoint, S3: store.S3Options{PathStyle: true}}, Workers: 1}
 	for name, out := range map[string]ListOptions{
 		"a directory output": {Output: filepath.Join(t.TempDir(), "ds")},
 		"a bucket output":    {Output: "s3://bkt/ds/", OutputEndpointURL: endpoint, WorkDir: filepath.Join(t.TempDir(), "work")},
@@ -286,7 +291,7 @@ func TestListSourceDeniedBucketOutput(t *testing.T) {
 			t.Errorf("%s: %+v %v", name, r, err)
 		}
 	}
-	r, err := List(context.Background(), ListOptions{Source: "s3://bkt/", EndpointURL: endpoint, S3PathStyle: new(true), Workers: 1,
+	r, err := List(context.Background(), ListOptions{Source: "s3://bkt/", Connection: &store.Options{Endpoint: endpoint, S3: store.S3Options{PathStyle: true}}, Workers: 1,
 		Output: "s3://denied/ds/", OutputEndpointURL: endpoint, WorkDir: filepath.Join(t.TempDir(), "work")})
 	if err == nil || errors.Is(err, ErrSourceDenied) || errors.Is(err, ErrSourceNotFound) {
 		t.Errorf("a bucket output that refuses access: %+v %v", r, err)
@@ -300,7 +305,7 @@ func TestListUsage(t *testing.T) {
 	for _, opts := range []ListOptions{
 		{Source: tree(t, "a"), Output: out, Format: "csv"},
 		{Source: "", Output: out},
-		{Source: tree(t, "a"), Output: out, AzureAssumeFlat: true}, // another provider's flag
+		{Source: tree(t, "a"), Output: out, AzureFetchTags: true}, // another provider's flag
 	} {
 		r, err := List(context.Background(), opts)
 		if !errors.Is(err, ErrUsage) || r.ExitCode != 2 || r.Class != "usage" || r.Status != ListFailed {
@@ -332,7 +337,7 @@ func TestListCanceled(t *testing.T) {
 			cancel(cause)
 		}()
 		out := filepath.Join(t.TempDir(), "ds")
-		r, err := List(ctx, ListOptions{Source: "s3://bkt/p/", EndpointURL: srv.URL, S3PathStyle: new(true), Anonymous: true, Workers: 1, Output: out})
+		r, err := List(ctx, ListOptions{Source: "s3://bkt/p/", Connection: &store.Options{Endpoint: srv.URL, Anonymous: true, S3: store.S3Options{PathStyle: true}}, Workers: 1, Output: out})
 		srv.Close()
 		select {
 		case <-reached:
@@ -363,7 +368,7 @@ func TestListProgressWhileRunning(t *testing.T) {
 	out := filepath.Join(t.TempDir(), "ds")
 	var during *ListProgress
 	// MaxDuration ends a run that no progress reached, which fails here.
-	r, _ := List(ctx, ListOptions{Source: "s3://bkt/p/", EndpointURL: srv.URL, S3PathStyle: new(true), Anonymous: true, Workers: 1, Output: out,
+	r, _ := List(ctx, ListOptions{Source: "s3://bkt/p/", Connection: &store.Options{Endpoint: srv.URL, Anonymous: true, S3: store.S3Options{PathStyle: true}}, Workers: 1, Output: out,
 		MaxDuration: 20 * time.Second,
 		Progress: func(p ListProgress) {
 			select {
@@ -467,7 +472,7 @@ func TestListCanceledAfterFailure(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	var final string
-	r, err := List(ctx, ListOptions{Source: "s3://nobucket/p/", EndpointURL: endpoint, S3PathStyle: new(true), Anonymous: true, Workers: 1,
+	r, err := List(ctx, ListOptions{Source: "s3://nobucket/p/", Connection: &store.Options{Endpoint: endpoint, Anonymous: true, S3: store.S3Options{PathStyle: true}}, Workers: 1,
 		Output: filepath.Join(t.TempDir(), "ds"),
 		Progress: func(p ListProgress) {
 			if p.State == "failed" {
@@ -528,7 +533,7 @@ func TestListQueuedCanceled(t *testing.T) {
 	defer stop()
 	done := make(chan ListResult, 1)
 	go func() {
-		r, _ := List(first, ListOptions{Source: "s3://bkt/p/", EndpointURL: srv.URL, S3PathStyle: new(true), Anonymous: true, Workers: 1,
+		r, _ := List(first, ListOptions{Source: "s3://bkt/p/", Connection: &store.Options{Endpoint: srv.URL, Anonymous: true, S3: store.S3Options{PathStyle: true}}, Workers: 1,
 			Output: filepath.Join(t.TempDir(), "ds")})
 		done <- r
 	}()
@@ -572,7 +577,7 @@ func TestListCanceledAfterRun(t *testing.T) {
 		opts  func(t *testing.T) ListOptions
 	}{
 		{"no cause", nil, func(*testing.T) ListOptions {
-			return ListOptions{Source: "s3://nobucket/p/", EndpointURL: endpoint, S3PathStyle: new(true), Anonymous: true, Workers: 1}
+			return ListOptions{Source: "s3://nobucket/p/", Connection: &store.Options{Endpoint: endpoint, Anonymous: true, S3: store.S3Options{PathStyle: true}}, Workers: 1}
 		}},
 		{"the run's error as the cause", os.ErrNotExist, func(t *testing.T) ListOptions {
 			return ListOptions{Source: filepath.Join(t.TempDir(), "missing")}
@@ -691,8 +696,8 @@ func TestResume(t *testing.T) {
 	defer stop()
 	done := make(chan ListResult, 1)
 	go func() {
-		r, _ := List(ctx, ListOptions{Source: "s3://bkt", EndpointURL: endpoint, S3Region: "us-east-1",
-			S3PathStyle: new(true), Workers: 1, Output: dir, PartMaxRows: 100, SortBuffer: 512 << 10})
+		r, _ := List(ctx, ListOptions{Source: "s3://bkt", Connection: &store.Options{Endpoint: endpoint, S3: store.S3Options{Region: "us-east-1", PathStyle: true}},
+			Workers: 1, Output: dir, PartMaxRows: 100, SortBuffer: 512 << 10})
 		done <- r
 	}()
 	select {

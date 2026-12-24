@@ -69,8 +69,8 @@ Check the path from the listing account’s working directory. Retry with an abs
 
 > `give --s3-region eu-west-1`
 
-Exit 1, `region_redirect`. Start over with `--s3-region` or `AWS_REGION` set to the bucket region S3
-returned in `X-Amz-Bucket-Region`.
+Exit 1, `region_redirect`. Start over with `--s3-region` or `AWS_REGION` set to the region S3
+returned in `X-Amz-Bucket-Region`, and `--endpoint-url` if named.
 [Amazon S3](sources/s3.md).
 
 ## Unknown flag

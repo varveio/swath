@@ -5,9 +5,11 @@ package s3inventory
 
 import (
 	"cmp"
+	"io"
 	"slices"
 	"strings"
 
+	"github.com/varveio/swath/internal/importer/sorted"
 	"github.com/varveio/swath/internal/schema"
 	"github.com/varveio/swath/reader"
 )
@@ -42,15 +44,12 @@ type Row = schema.Row[Object]
 
 // batchRows is the entries a reader reads at once, and the rows of a
 // batch the encoders are handed.
-const batchRows = 4096
+const batchRows = sorted.BatchRows
 
-// rowReader reads one input's kept rows in input order. Each Read returns
-// the kept rows of at most batchRows entries, none when it keeps none of
-// them, so its caller can stop between Reads; the rows are its own: their
-// strings view memory the reader never reuses.
+// rowReader reads one input's kept rows in input order.
 type rowReader interface {
-	Read() ([]Row, error) // io.EOF after the last
-	Close() error
+	sorted.Reader[Object]
+	io.Closer
 }
 
 // The inventory's fields, by the canonical (snake_case) names S3 Inventory

@@ -70,9 +70,14 @@ See [Resume an interrupted run](../resume-and-refresh.md#resume-an-interrupted-r
 ### S3
 
 - <a id="option-s3-profile"></a>[`--s3-profile NAME`](#option-s3-profile)\
-  the shared config profile to take credentials and region from
+  the shared config profile: its credentials, region and endpoint
 
   Default: the AWS SDK chain (environment, AWS_PROFILE or default, SSO, web identity, IMDS).
+
+- <a id="option-s3-credentials-file"></a>[`--s3-credentials-file FILE`](#option-s3-credentials-file)\
+  read this shared credentials file in place of \~/.aws/credentials
+
+  Default: AWS_SHARED_CREDENTIALS_FILE, else \~/.aws/credentials. Credentials in the environment still come first, unless --s3-profile names a profile.
 
 - <a id="option-s3-bearer-token-command"></a>[`--s3-bearer-token-command COMMAND`](#option-s3-bearer-token-command)\
   a shell command printing a bearer token, sent instead of SigV4

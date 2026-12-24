@@ -34,7 +34,7 @@ swath: --anonymous excludes --gcs-credentials-file: anonymous requests carry no 
 ```
 
 Remove the credential option for public access, or remove `--anonymous` to use the credential.
-The same conflict applies to `--s3-profile`, `--s3-bearer-token-command`, `--azure-sas-token` and
+The same conflict applies to `--s3-profile`, `--s3-credentials-file`, `--s3-bearer-token-command`, `--azure-sas-token` and
 a SAS in the Azure source URL. The SAS and the S3 token command are the two source flags that
 accept secrets. Swath redacts their values as `[redacted]` in the journal, report and terminal.
 Supply the secret again on resume.

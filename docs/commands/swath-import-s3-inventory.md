@@ -53,8 +53,9 @@ that check the schema ignore them. Its other columns are dropped and named in th
 - ETags lose their quotes; an empty one is null. A delete marker's size is null. Times are microseconds, UTC.
   The owner and checksum-type columns are null: a report has no such fields.
 - The manifest records the bucket as the source (the whole bucket, or `--prefix`), and the report it came
-  from under `origin`. The report is as of its creation time; S3 does not promise it is a point-in-time
-  snapshot.
+  from under `origin`. Its `source_time` is the report's creation time (`creationTimestamp`), left out when
+  the report has none; a value that is no time in milliseconds fails the import. Its coverage's `consistency` is
+  `eventual`: S3 does not promise that a report holds every recent write or delete.
 - An empty bucket's report (a manifest that lists no files) gives an empty dataset.
 
 ## Ordering
@@ -96,8 +97,10 @@ are read through `duckdb` in every mode, with its `orc` extension (`INSTALL orc 
 - <a id="option-endpoint-url"></a>[`--endpoint-url URL`](#option-endpoint-url)\
   an S3-compatible endpoint for an s3:// SOURCE (path-style)
 
+  Default: AWS_ENDPOINT_URL_S3, AWS_ENDPOINT_URL or the profile's endpoint_url, as swath list reads them.
+
 - <a id="option-s3-profile"></a>[`--s3-profile NAME`](#option-s3-profile)\
-  the shared config profile to take credentials and region from
+  the shared config profile: its credentials, region and endpoint
 
   Default: the AWS SDK chain (environment, AWS_PROFILE or default, SSO, web identity, IMDS).
 

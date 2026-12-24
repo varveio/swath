@@ -43,9 +43,7 @@ func TestRequestURL(t *testing.T) {
 		{"Vercel Blob, another provider's endpoint", "vercel://store_AbC123", "", "http://127.0.0.1:10000", false, "https://vercel.com"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			u, err := source.RequestURL(t.Context(), tc.address, source.Options{
-				Region: tc.region, Endpoint: tc.endpoint, PathStyle: tc.pathStyle,
-			})
+			u, err := source.RequestURL(t.Context(), tc.address, source.Options{Endpoint: tc.endpoint, S3: source.S3Options{Region: tc.region, PathStyle: tc.pathStyle}})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -80,7 +78,7 @@ func TestRequestURLReadsLocalRegionOnly(t *testing.T) {
 	defer metadata.Close()
 	t.Setenv("AWS_EC2_METADATA_SERVICE_ENDPOINT", metadata.URL)
 
-	u, err := source.RequestURL(t.Context(), "s3://archive", source.Options{Profile: "example"})
+	u, err := source.RequestURL(t.Context(), "s3://archive", source.Options{S3: source.S3Options{Profile: "example"}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -110,7 +108,7 @@ func TestRequestURLRejectsInvalidSettings(t *testing.T) {
 
 func TestAddressRejectsUserInfo(t *testing.T) {
 	s3test.NoCredentials(t)
-	opts := source.Options{Region: "us-east-1", PathStyle: true, Anonymous: true}
+	opts := source.Options{Anonymous: true, S3: source.S3Options{Region: "us-east-1", PathStyle: true}}
 	for _, address := range []string{"s3://user:SAMPLESECRET@archive", "az://user:SAMPLESECRET@media/archive"} {
 		t.Run(strings.SplitN(address, ":", 2)[0], func(t *testing.T) {
 			u, err := source.RequestURL(t.Context(), address, opts)

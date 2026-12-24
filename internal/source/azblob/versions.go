@@ -54,7 +54,7 @@ func (p *provider[P]) version(it *client.Item) Version {
 // once per entry, so the schema is grouped.
 var VersionSchema = schema.Bind(reader.AzureVersionsV1, schema.Schema[Version]{
 	Info: schema.Info{Name: "swath_listing", StorageClass: "storage_class"},
-	Columns: append(lift(objectColumns),
+	Columns: append(schema.Lift(objectColumns, func(v *Version) *Object { return &v.Object }),
 		// Version ids are unique per name (timestamps): a dictionary rarely pays.
 		schema.Column[Version]{Str: schema.NonEmpty(func(v *Version) string { return v.VersionID }), Delta: true},
 		schema.Column[Version]{Bool: func(v *Version) (bool, bool) { return v.IsLatest, true }},
@@ -66,24 +66,6 @@ var VersionSchema = schema.Bind(reader.AzureVersionsV1, schema.Schema[Version]{
 	Heap:  versionHeap,
 	Codec: versionCodec{},
 })
-
-// lift binds the current-blob columns to a Version's Object, so the two
-// schemas share their columns' names, types and accessors.
-func lift(cols []schema.Column[Object]) []schema.Column[Version] {
-	out := make([]schema.Column[Version], len(cols))
-	for i, c := range cols {
-		out[i] = schema.Column[Version]{Spec: c.Spec, Delta: c.Delta}
-		switch {
-		case c.Str != nil:
-			out[i].Str = func(v *Version) (string, bool) { return c.Str(&v.Object) }
-		case c.Int != nil:
-			out[i].Int = func(v *Version) (int64, bool) { return c.Int(&v.Object) }
-		case c.Bool != nil:
-			out[i].Bool = func(v *Version) (bool, bool) { return c.Bool(&v.Object) }
-		}
-	}
-	return out
-}
 
 // versionBytes is the Object's logical size, the two flags, the integers
 // with a value and the strings.

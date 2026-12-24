@@ -78,6 +78,24 @@ func NonEmpty[P any](get func(*P) string) func(*P) (string, bool) {
 	}
 }
 
+// Lift binds P's columns to a payload Q that holds a P, which of finds:
+// two schemas share the columns' names, types and accessors.
+func Lift[Q, P any](cols []Column[P], of func(*Q) *P) []Column[Q] {
+	out := make([]Column[Q], len(cols))
+	for i, c := range cols {
+		out[i] = Column[Q]{Spec: c.Spec, Delta: c.Delta, Values: c.Values}
+		switch {
+		case c.Str != nil:
+			out[i].Str = func(q *Q) (string, bool) { return c.Str(of(q)) }
+		case c.Int != nil:
+			out[i].Int = func(q *Q) (int64, bool) { return c.Int(of(q)) }
+		case c.Bool != nil:
+			out[i].Bool = func(q *Q) (bool, bool) { return c.Bool(of(q)) }
+		}
+	}
+	return out
+}
+
 // Info is what the pipeline needs to know about a schema without its row
 // type: the names it stamps and the key rules it enforces.
 type Info struct {
