@@ -171,8 +171,8 @@ func (l *Live) List(ctx context.Context, prefix []byte, token string, max int) (
 	case (token == "" || cur.form == sortedCursor) && out.NextCursor == "":
 		return serveSorted(children, cur.last, max)
 	case cur.form == sortedCursor:
-		return nil, fmt.Errorf("%w: Vercel Blob store: the level of %q, which was sorted, no longer fits one answer of %d entries",
-			listing.ErrUnsupported, prefix, client.MaxPageSize)
+		return nil, source.Because(listing.ErrUnorderedLevel, fmt.Errorf("%w: Vercel Blob store: the level of %q, which was sorted, no longer fits one answer of %d entries",
+			listing.ErrUnsupported, prefix, client.MaxPageSize))
 	}
 	// An answer lists its blobs and its folders apart: each must ascend,
 	// and the two are merged in byte order before the chain is checked.
@@ -201,8 +201,8 @@ func firstDescent(entries []listing.Entry) [][]byte {
 // unordered refuses a level longer than one answer whose order is not
 // byte order: key came after prev.
 func unordered(prefix, key, prev []byte) error {
-	return fmt.Errorf("%w: Vercel Blob lists the level of %q in an order that is not byte order (%q after %q), "+
-		"and it is longer than one answer of %d entries, which could be sorted", listing.ErrUnsupported, prefix, key, prev, client.MaxPageSize)
+	return source.Because(listing.ErrUnorderedLevel, fmt.Errorf("%w: Vercel Blob lists the level of %q in an order that is not byte order (%q after %q), "+
+		"and it is longer than one answer of %d entries, which could be sorted", listing.ErrUnsupported, prefix, key, prev, client.MaxPageSize))
 }
 
 // levelEntries are one answer's blobs as objects, then its folders as
