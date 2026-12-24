@@ -1,7 +1,7 @@
 # swath import
 
-`swath import` converts a store's own record of its keys, such as an AWS S3 Inventory report, into a Swath
-dataset, without listing the store. Experimental.
+`swath import` converts a store's own record of its keys, such as an AWS S3 Inventory report, or a listing another tool
+made, into a Swath dataset, without listing the source. Experimental.
 
 ## Synopsis
 
@@ -18,10 +18,10 @@ Each kind writes the dataset a listing would, with a `cuts.txt` that `swath list
 the [options](#options) below and its own; a flag of another kind is an unknown flag. In every kind `--prefix`
 imports only the keys under it, recorded as the dataset's scope.
 
-The manifest records the source as complete for its scope, with no listing time. Under `origin` it says what
-it was made from, its `kind` the KIND ([The dataset format](../dataset.md#the-swath-extension)). Only
-`s3-inventory` and `gcs-inventory` write `source_time` and `consistency` `eventual` so far. The `--report` file
-names the KIND in its `kind` member too.
+The manifest records no listing time, and its scope as complete (`listing` can say otherwise). Its `origin` says
+what it was made from, `kind` being the KIND ([The dataset format](../dataset.md#the-swath-extension)). Only
+`s3-inventory`, `gcs-inventory` and `listing` write `source_time` and `consistency` `eventual`. The `--report`
+names the KIND too.
 
 ## Kinds
 
@@ -31,6 +31,7 @@ names the KIND in its `kind` member too.
 | `s3-metadata` | the bucket an AWS S3 Metadata live inventory table is of (`s3://BUCKET`), or a local copy of the table's directory | [`swath import s3-metadata`](swath-import-s3-metadata.md) |
 | `gcs-insights` | the linked BigQuery dataset of a GCS Storage Insights dataset, `bq://PROJECT.DATASET`, with `--bucket` | [`swath import gcs-insights`](swath-import-gcs-insights.md) |
 | `gcs-inventory` | the `_manifest.json` of a GCS inventory report in Parquet, local or `gs://BUCKET/PATH` | [`swath import gcs-inventory`](swath-import-gcs-inventory.md) |
+| `listing` | a local Parquet file, or a directory of them, with a row per entry of a source Swath does not list | [`swath import listing`](swath-import-listing.md) |
 
 ## Destinations
 
@@ -93,7 +94,7 @@ Every kind takes these; each kind's page lists them with its own.
 ## Examples
 
 An S3 Inventory report on local disk, a bucket's S3 Metadata inventory table, a bucket in a GCS Storage Insights
-dataset, and a GCS inventory report in a bucket:
+dataset, a GCS inventory report in a bucket, and a listing another tool made:
 
 <!-- import-kinds:begin -->
 ```sh
@@ -101,6 +102,7 @@ swath import s3-inventory ./inventory/manifest.json -o bucket-inventory
 swath import s3-metadata s3://logs -o logs-inventory
 swath import gcs-insights bq://my-project.my_insights --bucket logs -o logs-inventory
 swath import gcs-inventory gs://logs-reports/daily/report_manifest.json -o logs-inventory
+swath import listing mirror.parquet --source-uri https://example.org/pub/ -o mirror-inventory
 ```
 <!-- import-kinds:end -->
 
@@ -123,4 +125,5 @@ written exits 1 though the dataset is committed.
 [`swath import s3-metadata`](swath-import-s3-metadata.md),
 [`swath import gcs-insights`](swath-import-gcs-insights.md),
 [`swath import gcs-inventory`](swath-import-gcs-inventory.md),
+[`swath import listing`](swath-import-listing.md),
 [`swath list`](swath-list.md), [`swath show`](swath-show.md), [The Swath dataset format](../dataset.md)

@@ -121,6 +121,12 @@ func TestImportKindUsage(t *testing.T) {
 		{"gcs-inventory", []string{"gs://reports"}, "want gs://BUCKET/PATH"},
 		{"gcs-inventory", []string{"x_manifest.json", "--gcs-credentials-file", "f"}, "--gcs-credentials-file is for a gs:// MANIFEST"},
 		{"gcs-inventory", []string{"gs://reports/x_manifest.json", "--all-versions"}, "--all-versions"}, // gcs-insights'
+		{"listing", []string{"l.parquet"}, "--source-uri is required"},
+		{"listing", []string{"https://example.org/l.parquet", "--source-uri", "https://example.org/"}, "want a local path"},
+		{"listing", []string{"l.parquet", "--source-uri", "example.org"}, "want an address with a scheme"},
+		{"listing", []string{"l.parquet", "--source-uri", "https://user:secret@example.org/"}, "without credentials"},
+		{"listing", []string{"l.parquet", "--source-uri", "s3://logs/"}, "swath lists this itself"},
+		{"listing", []string{"l.parquet", "--source-uri", "https://example.org/", "--listed-at", "yesterday"}, "want a time in RFC 3339"},
 	} {
 		out := filepath.Join(t.TempDir(), "ds")
 		report := filepath.Join(t.TempDir(), "r.json")
@@ -160,7 +166,7 @@ func helpSections(help string) (titles []string, flags map[string][]string) {
 // options of a bucket -o in Output store after it, then Performance and
 // Reporting.
 func TestImportHelpGroups(t *testing.T) {
-	titles := map[string]string{"s3-inventory": "S3 Inventory", "s3-metadata": "S3 Metadata", "gcs-insights": "GCS Storage Insights", "gcs-inventory": "GCS inventory report"}
+	titles := map[string]string{"s3-inventory": "S3 Inventory", "s3-metadata": "S3 Metadata", "gcs-insights": "GCS Storage Insights", "gcs-inventory": "GCS inventory report", "listing": "Listing"}
 	check := func(args []string, own string) {
 		t.Helper()
 		var b bytes.Buffer

@@ -1,0 +1,169 @@
+# swath import listing
+
+`swath import listing` converts a listing another tool made, of a source Swath does not list, into a Swath dataset.
+Experimental: its flags, its input and its output may change.
+
+## Synopsis
+
+<!-- synopsis:begin -->
+```text
+swath import listing FILE -o OUT [OPTIONS]
+```
+<!-- synopsis:end -->
+
+## Description
+
+Many sources have paths, and often sizes and times, but no provider in Swath: a web mirror, a package's contents, an
+archive's members. Write what you know of them as Parquet, one row per entry, and `swath import listing` makes
+the dataset: rows checked and sorted by path, in schema
+[`swath/external-entries/v1`](../format/schemas.md#external-entries), with a manifest. `swath show`,
+`swath du --from-dataset` and any Parquet reader read it. The output and the options every kind shares are described
+with [`swath import`](swath-import.md).
+
+For a source Swath lists itself (`s3://`, a local directory), use [`swath list`](swath-list.md): `--source-uri`
+refuses those addresses.
+
+## File
+
+FILE is a local Parquet file, or a directory whose `.parquet` files are one listing and have the same columns. Its
+columns are found by name, in any order:
+
+| Column | Type | If absent or null |
+|---|---|---|
+| `key` | string or binary | refused: every row needs one |
+| `size` | integer | unknown |
+| `last_modified` | timestamp | unknown |
+| `kind` | string: `file`, `dir`, `symlink`, `hardlink` or `other` | `dir` for a key that ends in `/`, else `file` |
+| `link_target` | string or binary | refused for a `symlink` or `hardlink`; any other kind must have none |
+
+A key is a path relative to the source: `/` between names, none in front, no empty, `.` or `..` name, and UTF-8. A
+directory's key ends in `/` and no other does. Directories need no rows: a dataset without them has the same files.
+
+Any other column is an **extra column**, kept under its own name when it holds strings, binary, integers, timestamps or
+booleans. A column of another type (a float, a decimal, a list) is left out, and the `--report` file names it in
+`dropped_columns`.
+
+DuckDB can make such a file from anything it reads, here a CSV with a path, a size and a checksum:
+
+<!-- example: from-csv -->
+```sh
+duckdb -c "COPY (SELECT path AS key, bytes AS size, sha256 FROM 'mirror.csv') TO 'mirror.parquet'"
+```
+
+## Hard links
+
+A `hardlink` row is another name of a file that has its own row: `link_target` is that row's key, and the import
+records its `size` as 0, as a tar archive does. So a sum of `size` counts the bytes once. A total of a directory that
+holds only the link does not include them. The import does not check that the target has a row.
+
+## How current the dataset is
+
+Swath did not see the source, so the manifest has no listing time. `--listed-at` records when the source was listed, as
+`source_time` with the basis `stated`; without it the time is unknown. The dataset is recorded as `eventual`: a key
+that is missing may exist. `--partial` records a listing known to lack entries, and the dataset is then not complete.
+
+## Ordering
+
+Rows need not be in order. Up to 5 million rows are sorted in memory; more are sorted in key ranges by the `duckdb`
+command line (`--duckdb`, 1.5 or later), which spills to `--scratch`. Files already in key order are merged as they are
+read and need neither. The `--report` file says which way was taken (`mode_used`, `stream` or `range`) and why
+(`fallback_reason`).
+
+## What the dataset does not do
+
+[`refresh`](../resume-and-refresh.md) and the Go inventory view (`reader/view`) refuse it: the first reads the source
+again, which Swath cannot, and the second does not yet know this schema.
+
+A key that repeats, or a row that breaks a rule above, fails the import, which then leaves no dataset.
+
+## Options
+
+<!-- flags:begin -->
+### Output
+
+- <a id="option-output"></a>[`-o, --output PATH`](#option-output)\
+  the dataset: a local DIR, or a bucket prefix (s3://, gs://, az://)
+
+- <a id="option-overwrite"></a>[`--overwrite`](#option-overwrite)\
+  replace a previous dataset in a local -o
+
+- <a id="option-prefix"></a>[`--prefix PREFIX`](#option-prefix)\
+  only the keys under PREFIX (default: everything the source holds)
+
+  A path prefix (docs/): the dataset holds the paths that start with it, and the manifest records it as the scope.
+
+### Listing
+
+- <a id="option-listed-at"></a>[`--listed-at TIME`](#option-listed-at)\
+  when the source was listed, in RFC 3339 (default: not recorded)
+
+- <a id="option-partial"></a>[`--partial`](#option-partial)\
+  record that the listing is known to lack entries of the source
+
+- <a id="option-source-uri"></a>[`--source-uri URI`](#option-source-uri)\
+  what was listed, which the manifest records (required)
+
+  An address with a scheme, such as https://example.org/pub/. swath does not read it.
+
+### Output store
+
+- <a id="option-output-azure-sas-token"></a>[`--output-azure-sas-token TOKEN`](#option-output-azure-sas-token)\
+  a shared access signature for an Azure -o
+
+- <a id="option-output-endpoint-url"></a>[`--output-endpoint-url URL`](#option-output-endpoint-url)\
+  the endpoint of a bucket -o (default: the provider's)
+
+- <a id="option-output-gcs-credentials-file"></a>[`--output-gcs-credentials-file FILE`](#option-output-gcs-credentials-file)\
+  credentials for a GCS -o (default: Application Default Credentials)
+
+- <a id="option-output-s3-profile"></a>[`--output-s3-profile NAME`](#option-output-s3-profile)\
+  the shared config profile an S3 -o takes credentials (and region) from
+
+- <a id="option-output-s3-region"></a>[`--output-s3-region NAME`](#option-output-s3-region)\
+  the region of an S3 -o
+
+### Performance
+
+- <a id="option-duckdb"></a>[`--duckdb COMMAND`](#option-duckdb)\
+  the duckdb command line that sorts a listing too large to sort in memory (default `duckdb`)
+
+- <a id="option-part-size"></a>[`--part-size SIZE`](#option-part-size)\
+  the encoded size a part is cut at (default `64MiB`)
+
+- <a id="option-scratch"></a>[`--scratch DIR`](#option-scratch)\
+  where temporary files go (default: in the output's workspace, or the system's for a bucket -o)
+
+- <a id="option-workers"></a>[`-j, --workers N`](#option-workers)\
+  goroutines reading, sorting and encoding at once (default: one per CPU)
+
+### Reporting
+
+- <a id="option-report"></a>[`--report FILE`](#option-report)\
+  write the import's JSON report to FILE (- for stdout)
+
+<!-- flags:end -->
+
+`swath import listing` also takes `-v`, `-q`, `--color` and `--log-format` ([swath(1)](swath.md#options)).
+
+## Examples
+
+A listing in one file:
+
+<!-- import-file:begin -->
+```sh
+swath import listing mirror.parquet --source-uri https://example.org/pub/ -o mirror-inventory
+```
+<!-- import-file:end -->
+
+A listing in several, with the time it was made and a JSON account of the import:
+
+<!-- import-directory:begin -->
+```sh
+swath import listing ./parts --source-uri https://example.org/pub/ --listed-at 2026-12-01T00:00:00Z -o mirror-inventory --report import.json
+```
+<!-- import-directory:end -->
+
+## See also
+
+[`swath import`](swath-import.md#exit-status) (exit status), [`swath list`](swath-list.md),
+[`swath du`](swath-du.md), [`swath show`](swath-show.md), [The Swath dataset format](../dataset.md)

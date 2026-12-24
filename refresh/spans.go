@@ -33,6 +33,9 @@ func ruleOf(id reader.SchemaID) (keyRule, error) {
 	if id == reader.LocalV1 {
 		return entryKeys, nil
 	}
+	if id == reader.ExternalV1 {
+		return 0, fmt.Errorf("%w: another tool made the listing, of a source swath does not read", ErrIncompatibleDataset)
+	}
 	if _, ok := reader.Schema(id); !ok {
 		return 0, fmt.Errorf("%w: the listing's schema is %s, which this build does not know", ErrIncompatibleDataset, id)
 	}

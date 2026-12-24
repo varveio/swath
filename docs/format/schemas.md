@@ -21,6 +21,7 @@ key's encoding and uniqueness, and the meaning of a row.
 | `swath/azure-versions/v1` | an Azure Blob version, snapshot, soft-deleted blob or current blob (`--all-versions`) | UTF-8 | no: one row per entry | 3,072 bytes |
 | `swath/vercel-objects/v1` | a current Vercel Blob object | UTF-8 | yes | no schema bound |
 | `swath/local-entries/v1` | a filesystem entry below the root, directories included | arbitrary bytes (unannotated `BYTE_ARRAY`) | yes | none |
+| `swath/external-entries/v1` | an entry of a source Swath does not list, from a listing another tool made | arbitrary bytes | yes | none |
 
 Each `key` is required. Other columns are nullable unless marked required. Every part must contain
 every declared column as a top-level, non-repeated field. Look up columns by name and ignore unknown
@@ -158,3 +159,22 @@ See [File sizes and hard links](../concepts/sizes.md#how-sizes-are-counted).
 A null size or time is unknown. A sum that skips unknown sizes gives a lower bound. If all sizes
 are null, as with the names tier, SQL returns null. Count missing values alongside an aggregate, as
 Swath does with `size_missing`. A maximum skips missing dates too.
+
+## External entries
+
+**`swath/external-entries/v1`** stores one row per entry of a listing another tool made
+([`swath import listing`](../commands/swath-import-listing.md)). Swath did not read the source, so the columns say what
+that tool did, and are not what a filesystem reported.
+
+| Column | Type | Meaning |
+|---|---|---|
+| `key` | binary, required | the path relative to `source.uri`, `/`-separated with no leading `/`; a directory's ends in `/` |
+| `size` | int64 | bytes, null when unknown; 0 for a `hardlink`, whose bytes its target's row counts. Exclude `kind = 'dir'` when totaling file bytes |
+| `last_modified` | timestamp | the time the source gives the entry, null when unknown |
+| `kind` | STRING, required | `file`, `dir`, `symlink`, `hardlink` (another name of a file that has its own row) or `other` |
+| `link_target` | binary | of a `symlink`, the target as the source has it; of a `hardlink`, the key of the file it names; else null |
+
+A directory may have no row. A part can have more columns, those the listing had beyond these. The manifest's
+`origin.extra_columns` lists each with its `name` and `type`: `string`, `binary`, `int64`, `timestamp` or `bool`, the
+types above. Two datasets of this schema can have different extra columns, and a column of the same name can mean
+something else.

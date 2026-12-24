@@ -79,6 +79,11 @@ Notable changes per release. The human summary of the current release is in the
   report must be in Parquet. Its shards are merged as they are read; one of more than about 100 shards needs the
   `duckdb` command line. The manifest records the report's snapshot as `source_time` and under `origin`
   (`reader.OriginGCSInventory`), and `consistency` `eventual`. Noncurrent generations are counted and left out.
+- `swath import listing` (experimental) converts a listing another tool made, in Parquet, of a source Swath does not list.
+  Its datasets have a new schema, `swath/external-entries/v1`: a path and a kind, with a size, time and link target where
+  known, and the listing's other columns kept as typed extra columns that the manifest names. `swath show` and
+  `swath du --from-dataset` read them; `reader/view` and refresh refuse them. In Go, `reader.ExternalV1` and
+  `reader.DecodeExternalEntry`.
 
 ### Changed
 

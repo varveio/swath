@@ -9,7 +9,7 @@ import (
 )
 
 func TestSchema(t *testing.T) {
-	for _, id := range []SchemaID{S3ObjectsV1, S3VersionsV1, GCSObjectsV1, GCSGenerationsV1, AzureObjectsV1, AzureVersionsV1, VercelObjectsV1, LocalV1} {
+	for _, id := range []SchemaID{S3ObjectsV1, S3VersionsV1, GCSObjectsV1, GCSGenerationsV1, AzureObjectsV1, AzureVersionsV1, VercelObjectsV1, LocalV1, ExternalV1} {
 		s, ok := Schema(id)
 		if !ok || s.ID != id || s.Key.Name != "key" || !s.Key.Required || len(s.Columns) == 0 {
 			t.Fatalf("%s: %+v, %v", id, s, ok)
@@ -91,7 +91,7 @@ func TestVersionSpecs(t *testing.T) {
 		GCSGenerationsV1: {ID: "generation", Latest: "is_latest"},
 		AzureVersionsV1:  {ID: "version_id", Latest: "is_latest"},
 	}
-	for _, id := range []SchemaID{S3ObjectsV1, S3VersionsV1, GCSObjectsV1, GCSGenerationsV1, AzureObjectsV1, AzureVersionsV1, VercelObjectsV1, LocalV1} {
+	for _, id := range []SchemaID{S3ObjectsV1, S3VersionsV1, GCSObjectsV1, GCSGenerationsV1, AzureObjectsV1, AzureVersionsV1, VercelObjectsV1, LocalV1, ExternalV1} {
 		s, _ := Schema(id)
 		if s.Versions != want[id] {
 			t.Errorf("%s: versions %+v, want %+v", id, s.Versions, want[id])

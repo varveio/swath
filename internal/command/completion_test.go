@@ -146,7 +146,7 @@ func TestBashCompletes(t *testing.T) {
 		{[]string{"swath", "resume", "tree", "--no-an"}, []string{"--no-anonymous"}, nil},
 		{[]string{"swath", "completion", ""}, []string{"bash", "zsh", "fish"}, nil},
 		{[]string{"swath", "help", "d"}, []string{"du", "diag"}, nil},
-		{[]string{"swath", "import", ""}, []string{"s3-inventory", "s3-metadata", "gcs-insights", "gcs-inventory"}, []string{"tree", "s3://"}},
+		{[]string{"swath", "import", ""}, []string{"s3-inventory", "s3-metadata", "gcs-insights", "gcs-inventory", "listing"}, []string{"tree", "s3://"}},
 		{[]string{"swath", "import", "s3-inventory", "s"}, []string{"s3://"}, []string{"s3-inventory"}},
 		{[]string{"swath", "import", "s3-inventory", ""}, []string{"s3://", "tree", "top"}, []string{"gs://", "az://"}},
 		{[]string{"swath", "import", "s3-inventory", "--mo"}, []string{"--mode"}, nil},
@@ -157,6 +157,8 @@ func TestBashCompletes(t *testing.T) {
 		{[]string{"swath", "import", "gcs-insights", "--b"}, []string{"--bucket", "--billing-project"}, []string{"--duckdb"}},
 		{[]string{"swath", "import", "gcs-inventory", "g"}, []string{"gs://"}, []string{"s3://", "bq://"}},
 		{[]string{"swath", "import", "gcs-inventory", "--g"}, []string{"--gcs-credentials-file"}, []string{"--bucket"}},
+		{[]string{"swath", "import", "listing", ""}, []string{"tree", "top"}, []string{"s3://", "gs://"}},
+		{[]string{"swath", "import", "listing", "--so"}, []string{"--source-uri"}, nil},
 		{[]string{"swath", "-q", "import", "s3-inventory", "./inv", "--out"}, []string{"--output", "--output-s3-region"}, nil},
 	} {
 		var quoted []string

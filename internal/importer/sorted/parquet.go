@@ -302,6 +302,31 @@ func SameColumns(paths []string) error {
 	return nil
 }
 
+// Column is a top-level column of a Parquet file; Leaf is nil for one that
+// is nested or repeated, which no row of a dataset holds.
+type Column struct {
+	Name string
+	Leaf *parquet.LeafColumn
+}
+
+// Columns are the columns of the Parquet file at path, in its order.
+func Columns(path string) ([]Column, error) {
+	f, pf, err := openParquet(path)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	var out []Column
+	for _, field := range pf.Schema().Fields() {
+		c := Column{Name: field.Name()}
+		if leaf, ok := pf.Schema().Lookup(c.Name); ok && field.Leaf() && leaf.MaxRepetitionLevel == 0 {
+			c.Leaf = &leaf
+		}
+		out = append(out, c)
+	}
+	return out, nil
+}
+
 // Footer is what a Parquet file's footer says of its rows, before any is
 // read: how many, and, when Known, a range that holds the values of a
 // column, by its row groups' statistics (min_value and max_value).

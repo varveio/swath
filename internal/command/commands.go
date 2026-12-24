@@ -21,6 +21,7 @@ import (
 
 	"github.com/varveio/swath/internal/cli"
 	"github.com/varveio/swath/internal/dataset"
+	"github.com/varveio/swath/internal/external"
 	"github.com/varveio/swath/internal/filter"
 	"github.com/varveio/swath/internal/inventory"
 	"github.com/varveio/swath/internal/journal"
@@ -561,6 +562,8 @@ func writeSummary(w io.Writer, name string, m *dataset.Manifest, width int, verb
 			whole = "tree"
 		case "azure":
 			whole = "container"
+		case external.SourceKind:
+			whole = "source"
 		}
 		src += " (whole " + whole + ")"
 	}
@@ -571,7 +574,7 @@ func writeSummary(w io.Writer, name string, m *dataset.Manifest, width int, verb
 		label(w, "imported", "from "+originText(m.Origin))
 	}
 	spec, _ := reader.Schema(reader.SchemaID(m.SchemaID))
-	n := rowNouns(m.Source.Kind == "local", spec.Versions.ID != "")
+	n := rowNouns(m.Source.Kind == "local" || m.Source.Kind == external.SourceKind, spec.Versions.ID != "")
 	t := m.Totals()
 	contents := n.of(t.Rows)
 	if b := t.CommittedObjectBytes; b != nil {
@@ -663,6 +666,8 @@ func originText(raw json.RawMessage) string {
 			return "a GCS inventory report"
 		}
 		return "a GCS inventory report, snapshot of " + localTime(o.Taken)
+	case reader.OriginListing:
+		return "a listing another tool made"
 	}
 	return "a source of kind " + strconv.Quote(o.Kind)
 }

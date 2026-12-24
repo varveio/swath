@@ -109,6 +109,9 @@ func Open(d *reader.Dataset) (*Inventory, error) {
 	if !ok {
 		return nil, fmt.Errorf("%w: schema id %q is not one swath writes", listing.ErrUnsupported, m.SchemaID)
 	}
+	if spec.ID == reader.ExternalV1 { // its directories would read as objects
+		return nil, fmt.Errorf("%w: %s, a listing another tool made, has no view yet", listing.ErrUnsupported, spec.ID)
+	}
 	if !spec.UniqueKeys {
 		return nil, fmt.Errorf("%w: %s lists versions, whose keys repeat", listing.ErrUnsupported, spec.ID)
 	}

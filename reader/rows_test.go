@@ -179,3 +179,21 @@ func TestDecodeVercelObject(t *testing.T) {
 		t.Fatalf("null etag: %+v %v", v, err)
 	}
 }
+
+func TestDecodeExternalEntry(t *testing.T) {
+	values := map[string]seekparquet.Value{"size": seekparquet.Int64Value(0), "last_modified": seekparquet.Int64Value(1234567),
+		"kind": seekparquet.ByteArrayValue([]byte("hardlink")), "link_target": seekparquet.ByteArrayValue([]byte("a\xff"))}
+	e, err := DecodeExternalEntry(row(t, ExternalV1, "b\xff", 0, values))
+	if err != nil || string(e.Key) != "b\xff" || *e.Size != 0 || e.LastModified.UnixMicro() != 1234567 || e.Kind != "hardlink" || string(*e.LinkTarget) != "a\xff" {
+		t.Fatalf("decoded %+v, %v", e, err)
+	}
+	e, err = DecodeExternalEntry(row(t, ExternalV1, "b", 0, map[string]seekparquet.Value{"size": seekparquet.NullValue(), "last_modified": seekparquet.NullValue(),
+		"kind": seekparquet.ByteArrayValue([]byte("file")), "link_target": seekparquet.NullValue()}))
+	if err != nil || e.Size != nil || e.LastModified != nil || e.LinkTarget != nil {
+		t.Fatalf("nulls: %+v, %v", e, err)
+	}
+	values["kind"] = seekparquet.NullValue()
+	if _, err := DecodeExternalEntry(row(t, ExternalV1, "b", 0, values)); !errors.Is(err, ErrRow) {
+		t.Fatalf("null kind: %v", err)
+	}
+}

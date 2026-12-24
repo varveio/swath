@@ -20,6 +20,7 @@ import (
 	"github.com/varveio/swath/internal/importer/gcsinventory"
 	"github.com/varveio/swath/internal/importer/gcsinventory/inventorytest"
 	"github.com/varveio/swath/internal/importer/importertest"
+	"github.com/varveio/swath/internal/importer/listingfile"
 	"github.com/varveio/swath/internal/importer/s3metadata"
 	"github.com/varveio/swath/internal/shapes"
 	"github.com/varveio/swath/objfile/gcs/gcsfake"
@@ -157,6 +158,32 @@ func TestDocsImportGCSInventory(t *testing.T) {
 			t.Fatal(err)
 		}
 		if want := []string{"a", "b"}; !slices.Equal(keys, want) {
+			t.Fatalf("%s: saved keys %q, want %q", examples[i], keys, want)
+		}
+	}
+}
+
+// The kind page's examples import a listing made as its DuckDB command
+// makes one: a file, then a directory of them; the totals are of the tree.
+func TestDocsImportListing(t *testing.T) {
+	const page = "commands/swath-import-listing.md"
+	examples := listingfile.Kind.Help.Examples
+	docBlock(t, page, "import-file", "sh", examples[0]+"\n")
+	docBlock(t, page, "import-directory", "sh", examples[1]+"\n")
+
+	t.Chdir(t.TempDir())
+	if err := os.Mkdir("parts", 0o755); err != nil {
+		t.Fatal(err)
+	}
+	listingFile(t, "mirror.parquet")
+	listingFile(t, filepath.Join("parts", "1.parquet"))
+	for i, more := range [][]string{nil, {"--overwrite"}} {
+		docImport(t, examples[i], more...)
+		keys, err := shapes.DatasetKeys("mirror-inventory")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if want := []string{"pub/", "pub/a", "pub/b", "pub/latest"}; !slices.Equal(keys, want) {
 			t.Fatalf("%s: saved keys %q, want %q", examples[i], keys, want)
 		}
 	}

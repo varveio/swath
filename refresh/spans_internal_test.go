@@ -81,6 +81,9 @@ func TestReplaced(t *testing.T) {
 	if _, err := ruleOf("swath/unknown/v9"); !errors.Is(err, ErrIncompatibleDataset) {
 		t.Errorf("an unknown schema: %v, want ErrIncompatibleDataset", err)
 	}
+	if _, err := ruleOf(reader.ExternalV1); !errors.Is(err, ErrIncompatibleDataset) {
+		t.Errorf("an external listing: %v, want ErrIncompatibleDataset", err)
+	}
 }
 
 // TestLinkCheck: in a listing that collected link targets, a symbolic

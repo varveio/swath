@@ -17,6 +17,7 @@ import (
 	"golang.org/x/term"
 
 	"github.com/varveio/swath/internal/cli"
+	"github.com/varveio/swath/internal/importer/listingfile"
 	"github.com/varveio/swath/internal/inventory"
 	"github.com/varveio/swath/internal/source"
 	"github.com/varveio/swath/internal/textout"
@@ -649,6 +650,8 @@ func coverageVerdict(complete bool, stopReason string, unreadable int64) string 
 		return "partial: the reader closed the output"
 	case "", source.StopEndOfScope:
 		return "partial: the listing did not reach the end of its scope"
+	case listingfile.StopPartial:
+		return "partial: imported as lacking entries of the source"
 	}
 	return "partial: the listing stopped early (" + stopReason + ")"
 }

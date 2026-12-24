@@ -364,3 +364,16 @@ func TestReportRefreshedProvesAbsence(t *testing.T) {
 		}
 	}
 }
+
+// TestOpenExternal: a listing another tool made is refused, not read as
+// objects: its directories have rows.
+func TestOpenExternal(t *testing.T) {
+	d, err := reader.OpenDir(t.Context(), write(t, fixture{id: reader.ExternalV1, rows: []rec{{key: "a/", kind: "dir"}}}), seekparquet.OpenOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.Close()
+	if _, err := Open(d); !errors.Is(err, listing.ErrUnsupported) {
+		t.Errorf("Open: %v, want ErrUnsupported", err)
+	}
+}
