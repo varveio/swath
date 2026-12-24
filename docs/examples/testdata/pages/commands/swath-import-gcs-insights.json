@@ -3,6 +3,7 @@
     "synopsis",
     "import-bucket",
     "import-generations",
-    "import-billing"
+    "import-billing",
+    "import-staging"
   ]
 }

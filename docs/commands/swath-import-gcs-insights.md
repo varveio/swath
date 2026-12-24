@@ -60,9 +60,11 @@ BigQuery refuses to return a sorted result past a size it sets (`responseTooLarg
 With `--staging gs://BUCKET/PREFIX` it instead exports the sorted rows as Parquet files, which `swath` imports as it does a
 [GCS inventory report](swath-import-gcs-inventory.md)'s:
 
-```bash
+<!-- import-staging:begin -->
+```sh
 swath import gcs-insights bq://my-project.my_insights --bucket logs --staging gs://my-staging/tmp -o gs://my-inventories/logs
 ```
+<!-- import-staging:end -->
 
 - The files go to a directory of the import's own, `PREFIX/swath-import-ID/`. `swath` deletes them at the end, also after
   a failure or an interruption, once the BigQuery job is stopped. If it cannot, or is killed, they stay: a lifecycle rule
