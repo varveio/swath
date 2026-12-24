@@ -290,6 +290,17 @@ func TestManifestRefused(t *testing.T) {
 			}
 		})
 	}
+	t.Run("shard named twice", func(t *testing.T) {
+		for _, dir := range []string{"", "elsewhere/"} { // shards are found beside the manifest by their last element
+			files := inventorytest.Report(t, func(m, _ map[string]any) {
+				names := m["reportNames"].([]string)
+				names[0] = strings.Replace(names[1], "logs/", dir+"logs/", 1)
+			}, shards()[1][:1], shards()[1][1:2])
+			if _, err := load(context.Background(), inventorytest.Local(t, files), "", nil); err == nil || !strings.Contains(err.Error(), "it names the shard ") {
+				t.Errorf("%q: %v", dir, err)
+			}
+		}
+	})
 	t.Run("missing shard", func(t *testing.T) {
 		files := inventorytest.Report(t, nil, shards()...)
 		delete(files, inventorytest.Dir+"6b1f_2026-12-01T01:51_1.parquet")

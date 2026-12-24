@@ -33,7 +33,13 @@ func (im *job) source(ctx context.Context) (src sorted.Source[Object], err error
 	case FormatCSV:
 		gz, err = gzipped(paths[0])
 	case FormatParquet:
-		err = sorted.SameColumns(paths)
+		var columns []string
+		for i, f := range im.inv.fieldAt {
+			if f >= 0 {
+				columns = append(columns, im.inv.Columns[i])
+			}
+		}
+		err = sorted.SameColumns(paths, columns)
 	}
 	if err != nil {
 		return src, err

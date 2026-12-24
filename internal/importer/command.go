@@ -12,6 +12,7 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/spf13/pflag"
 
@@ -187,6 +188,9 @@ func (c *Common) Resolve() error {
 func (c *Common) Complete() error {
 	if c.Workers < 0 || c.PartSize < 0 {
 		return errors.New("--workers and --part-size cannot be negative")
+	}
+	if !utf8.ValidString(c.Prefix) {
+		return errors.New("--prefix: not UTF-8, as every key is")
 	}
 	c.Workers = cmp.Or(c.Workers, runtime.GOMAXPROCS(0))
 	c.PartSize = cmp.Or(c.PartSize, parquetout.DefaultPartSize)

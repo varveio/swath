@@ -252,7 +252,9 @@ func (im *job) source(ctx context.Context, scratch string, n *tally) (src sorted
 	d.Temp = filepath.Join(scratch, "duckdb")
 	im.rep.DuckDB = &importer.DuckDBInfo{Path: d.Path, Version: d.Version}
 	exprs, paths := []string{"coalesce(name, '') AS key", "bucket"}, make([]string, len(im.inv.shards))
+	columns := []string{"bucket"}
 	for _, f := range im.inv.fields {
+		columns = append(columns, f.Name)
 		if f.Name != "name" {
 			exprs = append(exprs, importer.Ident(f.Name))
 		}
@@ -260,7 +262,7 @@ func (im *job) source(ctx context.Context, scratch string, n *tally) (src sorted
 	for i, f := range im.inv.shards {
 		paths[i] = f.Path
 	}
-	if err := sorted.SameColumns(paths); err != nil {
+	if err := sorted.SameColumns(paths, columns); err != nil {
 		return src, err
 	}
 	// DuckDB would read a column, bucket among them, from a NAME=VALUE

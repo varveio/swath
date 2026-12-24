@@ -111,8 +111,17 @@ func load(ctx context.Context, src, root string, bucket *remote.Store) (*invento
 	if err != nil {
 		return nil, err
 	}
+	seen := map[string]bool{}
 	for i := range inv.shards {
 		f := &inv.shards[i]
+		at := f.Key
+		if bucket == nil {
+			at = filepath.Base(at)
+		}
+		if seen[at] { // in place of another, whose rows would be missed
+			return nil, fmt.Errorf("manifest %s: it names the shard %s twice", src, registry.RedactPlace(f.Key))
+		}
+		seen[at] = true
 		if bucket != nil {
 			var ok bool
 			if f.Key, ok = strings.CutPrefix(f.Key, root+"/"); !ok {
@@ -120,7 +129,7 @@ func load(ctx context.Context, src, root string, bucket *remote.Store) (*invento
 			}
 			continue
 		}
-		f.Path = filepath.Join(filepath.Dir(src), filepath.Base(f.Key))
+		f.Path = filepath.Join(filepath.Dir(src), at)
 		fi, err := os.Stat(f.Path)
 		if err != nil {
 			return nil, fmt.Errorf("manifest %s: a shard is not beside it: %w", src, err)

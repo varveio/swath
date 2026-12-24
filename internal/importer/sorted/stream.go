@@ -76,13 +76,14 @@ type stream[P any] struct {
 	*Encoder[P]
 	files  Files[P]
 	open   *semaphore.Weighted // files, maxMerge
+	reads  *semaphore.Weighted // of files merged, at once: Workers
 	memory sync.Mutex          // one group's rows sorted in memory at a time
 }
 
 // byStream converts files into runs by the stream path. It leaves no run
 // when it fails: the range path then sorts in the same work directory.
 func (e *Encoder[P]) byStream(ctx context.Context, files Files[P]) (runs []*Run, st *StreamStats, err error) {
-	s := &stream[P]{Encoder: e, files: files, open: semaphore.NewWeighted(maxMerge)}
+	s := &stream[P]{Encoder: e, files: files, open: semaphore.NewWeighted(maxMerge), reads: semaphore.NewWeighted(int64(files.Workers))}
 	st = &StreamStats{Files: len(files.Names), FooterOverlaps: -1}
 	defer func() {
 		if err != nil {
@@ -270,7 +271,7 @@ func (s *stream[P]) encodeMerged(ctx context.Context, files []int, encoders int)
 			return nil, err
 		}
 		if len(files) > 1 {
-			rd = readAhead(ctx, rd)
+			rd = readAhead(ctx, rd, s.reads)
 		}
 		m.in = append(m.in, rd)
 	}

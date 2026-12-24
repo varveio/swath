@@ -57,7 +57,7 @@ func TestComplete(t *testing.T) {
 	if err := c.Complete(); err != nil || c.Workers != 20 || c.PartSize != 5 || c.Uploads != 8 {
 		t.Errorf("%+v, %v", c, err)
 	}
-	for _, c := range []Common{{Workers: -1}, {PartSize: -1}} {
+	for _, c := range []Common{{Workers: -1}, {PartSize: -1}, {Prefix: "logs/\xc3"}} {
 		if err := c.Complete(); err == nil {
 			t.Errorf("%+v accepted", c)
 		}

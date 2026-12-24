@@ -302,8 +302,14 @@ func TestParquetColumnsChecked(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
-		write("f000.parquet", parquet.Int(32), map[string]any{"bucket": testBucket, "key": "a", "size": int32(1), "replication_status": int32(5)})
 		write("f001.parquet", parquet.Int(64), map[string]any{"bucket": testBucket, "key": "b", "size": int64(3_000_000_000), "replication_status": int32(5)})
+		if out, _, err = importInto(t, src, o); err != nil { // f001 alone has the column
+			t.Fatalf("%s: %v", mode, err)
+		}
+		if got := keysOf(scan(t, out)); !slices.Equal(got, []string{"a", "b"}) {
+			t.Errorf("%s: keys %q", mode, got)
+		}
+		write("f000.parquet", parquet.Int(32), map[string]any{"bucket": testBucket, "key": "a", "size": int32(1), "replication_status": int32(5)})
 		want := "column size: type DECIMAL(10,2) is not an integer"
 		if out, _, err = importInto(t, src, o); mode == ModeRange {
 			if want = "f001.parquet: column size is "; err == nil || !strings.Contains(err.Error(), want) {

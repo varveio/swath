@@ -4,13 +4,11 @@
 package sorted
 
 import (
-	"cmp"
 	"errors"
 	"fmt"
 	"io"
 	"math"
 	"os"
-	"strings"
 	"time"
 
 	"github.com/parquet-go/parquet-go"
@@ -271,32 +269,27 @@ func int96Micros(i deprecated.Int96) (int64, error) {
 	return day*dayMicros + us, nil
 }
 
-// SameColumns refuses Parquet files whose columns are not the first one's:
-// duckdb reads files together as it reads the first, a value of another type
-// cast.
-func SameColumns(paths []string) error {
-	var first map[string]string // each column's type
+// SameColumns refuses Parquet files whose columns, those read, are not of the
+// first one's types: duckdb reads files together as it reads the first, a
+// value of another type cast.
+func SameColumns(paths, columns []string) error {
+	first := make([]string, len(columns)) // their types
 	for i, path := range paths {
 		f, pf, err := openParquet(path)
 		if err != nil {
 			return err
 		}
 		_ = f.Close()
-		types := map[string]string{}
-		for _, c := range pf.Schema().Columns() {
-			leaf, _ := pf.Schema().Lookup(c...)
-			types[strings.Join(c, ".")] = leaf.Node.Type().String()
-		}
-		if i == 0 {
-			first = types
-		}
-		for name, t := range first {
-			if types[name] != t {
-				return fmt.Errorf("%s: column %s is %s, and %s in %s", path, name, cmp.Or(types[name], "missing"), t, paths[0])
+		for c, name := range columns {
+			typ := "missing"
+			if leaf, ok := pf.Schema().Lookup(name); ok {
+				typ = leaf.Node.Type().String()
 			}
-		}
-		if len(types) > len(first) {
-			return fmt.Errorf("%s: %d columns, and %d in %s", path, len(types), len(first), paths[0])
+			if i == 0 {
+				first[c] = typ
+			} else if typ != first[c] {
+				return fmt.Errorf("%s: column %s is %s, and %s in %s", path, name, typ, first[c], paths[0])
+			}
 		}
 	}
 	return nil

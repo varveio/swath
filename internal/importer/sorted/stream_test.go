@@ -12,6 +12,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/parquet-go/parquet-go"
 
@@ -196,6 +197,35 @@ func readRuns(t *testing.T, runs []*Run) string {
 		out = append(out, strings.Join(rows, " "))
 	}
 	return strings.Join(out, " | ")
+}
+
+// counted is an input that says how many are being read at once.
+type counted struct {
+	input
+	reading, most *atomic.Int64
+}
+
+func (c *counted) Read() ([]row, error) {
+	n := c.reading.Add(1)
+	defer c.reading.Add(-1)
+	for m := c.most.Load(); n > m && !c.most.CompareAndSwap(m, n); m = c.most.Load() {
+	}
+	time.Sleep(time.Millisecond) // for the others to start
+	return c.input.Read()
+}
+
+// TestReadsBounded: of the files merged, no more than Workers are read at
+// once.
+func TestReadsBounded(t *testing.T) {
+	var open, reading, most atomic.Int64
+	files := Files[from]{Names: make([]string, 20), Workers: 2, Open: func(_ context.Context, i int) (Input[from], error) {
+		open.Add(1)
+		return &counted{input{file: i, keys: strings.Fields("a b c"), open: &open}, &reading, &most}, nil
+	}, Span: func(int) (lo, hi string, ok bool) { return "a", "c", true }}
+	runs, _, err := newEncoder(t).byStream(context.Background(), files)
+	if err != nil || len(runs) != 1 || most.Load() > 2 {
+		t.Errorf("%d runs, %d files read at once, %v; want 1 and at most 2", len(runs), most.Load(), err)
+	}
 }
 
 // TestStreamCanceled: a conversion stops with its cause before it reads on,

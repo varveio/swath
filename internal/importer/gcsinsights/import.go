@@ -22,7 +22,6 @@ import (
 	"regexp"
 	"strings"
 	"time"
-	"unicode/utf8"
 
 	"github.com/varveio/swath/internal/dataset"
 	"github.com/varveio/swath/internal/importer"
@@ -189,8 +188,6 @@ func (opt *Options) check() (DatasetID, error) {
 		return id, fmt.Errorf("--billing-project %q: want a project ID", opt.BillingProject)
 	case opt.Location != "" && !location.MatchString(opt.Location):
 		return id, fmt.Errorf("--location %q: want a BigQuery location, such as US or europe-west1", opt.Location)
-	case !utf8.ValidString(opt.Prefix):
-		return id, errors.New("--prefix: not UTF-8, as every object name is")
 	case opt.MaxBytesBilled < 0:
 		return id, errors.New("--max-bytes-billed cannot be negative")
 	}
