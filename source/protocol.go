@@ -442,5 +442,16 @@ var protocols = []protocol{{
 		Credentials: "The BLOB_READ_WRITE_TOKEN environment variable",
 		SourceKind:  "vercel", Schema: reader.VercelObjectsV1,
 	},
-	options: []option{caBundle},
+	options: []option{
+		caBundle,
+		{
+			Option: Option{
+				Name: "token_env", Type: OptionString, Class: ClassCredentialRef,
+				Pattern: `^[A-Z][A-Z0-9_]{0,100}_READ_WRITE_TOKEN$`,
+				Label:   "Token variable",
+				Help:    "The environment variable that holds the store's token, such as MEDIA_READ_WRITE_TOKEN",
+			},
+			text: func(o *Options) *string { return &o.Vercel.TokenEnv },
+		},
+	},
 }}

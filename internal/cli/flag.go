@@ -67,15 +67,17 @@ type Flag struct {
 	Familiar []string
 	// Shown is how a recorded or reported command line shows the value:
 	// as typed (""), as a URL (ShownURL: one that may carry a credential,
-	// its userinfo, query and fragment redacted) or never (ShownNever: a
-	// secret).
+	// its userinfo, query and fragment redacted), as typed unless the flag
+	// refuses it (ShownAccepted: a name that a secret may be typed in place
+	// of) or never (ShownNever: a secret).
 	Shown string
 }
 
 // The values of Flag.Shown.
 const (
-	ShownURL   = "url"
-	ShownNever = "never"
+	ShownURL      = "url"
+	ShownAccepted = "accepted"
+	ShownNever    = "never"
 )
 
 // The annotations Define records a Flag's help fields under.

@@ -23,7 +23,6 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
-	"os"
 
 	"github.com/varveio/swath/internal/live"
 	sourcetrust "github.com/varveio/swath/internal/source"
@@ -40,9 +39,14 @@ import (
 // the swath command does.
 type Options struct {
 	// Token is the store's read-write token, vercel_blob_rw_ID_SECRET,
-	// whose ID is the store's without "store_". Empty reads
-	// BLOB_READ_WRITE_TOKEN.
+	// whose ID is the store's without "store_". Empty reads the environment
+	// variable TokenEnv names.
 	Token string
+	// TokenEnv names the environment variable that holds the token when Token
+	// is empty: PREFIX_READ_WRITE_TOKEN, as Vercel names one for each store of
+	// a project. Empty is BLOB_READ_WRITE_TOKEN; a name of another form is
+	// listing.ErrInvalidRequest, so that no other variable is ever sent.
+	TokenEnv string
 	// MaxRequests bounds the requests in flight at once across every call
 	// on the source, through an adaptive limiter that lowers the bound
 	// while the service throttles and raises it back. Zero sets no bound.
@@ -73,13 +77,15 @@ func open(ctx context.Context, store string, opts Options, hc *http.Client) (*so
 	if opts.MaxRequests < 0 || opts.RequestRate < 0 {
 		return nil, fmt.Errorf("%w: a negative MaxRequests or RequestRate", listing.ErrInvalidRequest)
 	}
-	token := opts.Token
-	if token == "" {
-		token = os.Getenv(vercelsource.TokenEnv)
+	if opts.TokenEnv != "" {
+		if err := vercelsource.CheckTokenEnv(opts.TokenEnv); err != nil {
+			return nil, fmt.Errorf("%w: TokenEnv: %w", listing.ErrInvalidRequest, err)
+		}
 	}
 
 	st, err := vercelsource.OpenLive(ctx, store, vercelsource.Options{
-		Token:      token,
+		Token:      opts.Token,
+		TokenEnv:   opts.TokenEnv,
 		Trust:      sourcetrust.Trust{CABundle: opts.CABundle},
 		Workers:    opts.MaxRequests,
 		Admission:  objhttp.Admission{Limiter: opts.MaxRequests > 0, RequestRate: opts.RequestRate},
@@ -106,13 +112,14 @@ func init() {
 	}})
 }
 
-// optionsOf is o as Open takes it: the shared options Vercel reads. The
-// token comes from the environment.
+// optionsOf is o as Open takes it: the shared options Vercel reads and the
+// Vercel group. The token comes from the environment.
 func optionsOf(o live.Options) Options {
 	return Options{
 		MaxRequests: o.MaxRequests,
 		RequestRate: o.RequestRate,
 		CABundle:    o.CABundle,
+		TokenEnv:    o.Vercel.TokenEnv,
 	}
 }
 

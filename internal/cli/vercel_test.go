@@ -38,8 +38,20 @@ func TestVercelFlags(t *testing.T) {
 			t.Errorf("%v: source %T error %v", args, src, err)
 		}
 	}
+	t.Setenv("OTHER_READ_WRITE_TOKEN", "vercel_blob_rw_other_secret")
+	if _, err := openArgs(t, "vercel://store_test", false, nil, "--vercel-token-env=OTHER_READ_WRITE_TOKEN"); err == nil || !strings.Contains(err.Error(), "credentials (OTHER_READ_WRITE_TOKEN)") {
+		t.Errorf("another store's token in the named variable: %v", err)
+	}
+	if _, err := openArgs(t, "vercel://store_other", false, nil, "--vercel-token-env=OTHER_READ_WRITE_TOKEN"); err != nil {
+		t.Errorf("the token of the named variable: %v", err)
+	}
 	root := "vercel://store_test"
 	f := factory(t, root)
+	refused := pflag.NewFlagSet("vercel", pflag.ContinueOnError)
+	f.RegisterFlags(refused, false)
+	if err := refused.Parse([]string{"--vercel-token-env=AWS_SECRET_ACCESS_KEY"}); err == nil {
+		t.Error("the flag takes a variable that holds no Vercel token")
+	}
 	fs := pflag.NewFlagSet("vercel", pflag.ContinueOnError)
 	options := f.RegisterFlags(fs, true)
 	if fs.Lookup("s3-listing") != nil || fs.Lookup("listing") != nil {

@@ -94,6 +94,7 @@ func TestConnectionArgs(t *testing.T) {
 		"GCS.UserProject":     {"gs": "--gcs-billing-project=v"},
 		"Azure.RefuseHNS":     {"az": "--azure-refuse-hns"},
 		"Azure.AssumeFlat":    {"az": "--azure-assume-flat"},
+		"Vercel.TokenEnv":     {"vercel": "--vercel-token-env=v"},
 	}
 	none := map[string][]string{"s3": {"--no-s3-path-style", "--s3-fips=false", "--s3-dualstack=false"}, "gs": nil, "az": nil, "vercel": nil}
 

@@ -30,7 +30,7 @@ import (
 // it after its last published key to exactly the dataset of an
 // uninterrupted run: every key once, in byte order, each part byte for
 // byte. The resume keeps the published parts and fetches only the rows
-// after them. The fake answers through vercel.CommandHTTPClient, as the
+// after them. It takes the token from another variable than the run did. The fake answers through vercel.CommandHTTPClient, as the
 // command refuses --endpoint-url for Vercel Blob; it lists every level in
 // reverse byte order.
 func TestVercelRunInterruptedResumes(t *testing.T) {
@@ -101,9 +101,11 @@ func TestVercelRunInterruptedResumes(t *testing.T) {
 		t.Fatalf("outcome %s: want resumable", b)
 	}
 
+	t.Setenv(vercel.TokenEnv, "")
+	t.Setenv("MEDIA_READ_WRITE_TOKEN", verceltest.Token)
 	sent := len(f.Sent())
 	report := filepath.Join(t.TempDir(), "resume.json")
-	if err := resume(context.Background(), []string{dir, "--max-duration", "0", "--report", report}, &out); err != nil {
+	if err := resume(context.Background(), []string{dir, "--vercel-token-env", "MEDIA_READ_WRITE_TOKEN", "--max-duration", "0", "--report", report}, &out); err != nil {
 		t.Fatalf("resume: exit %d: %v\n%s", exitOf(err), err, stderr)
 	}
 	if got, err := shapes.DatasetKeys(dir); err != nil || !slices.Equal(got, keys) {
