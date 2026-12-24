@@ -52,6 +52,8 @@ type Published struct {
 	ObjectBytes  *int64 `json:"committed_object_bytes,omitempty"`
 	Cuts         string `json:"cuts_file"` // written, or why not
 	// OrphansLeft is the uploads not in the dataset that could not be deleted.
+	// Both counts are -1 when the record of the uploads could not be read:
+	// none was deleted, and how many are left is not known.
 	OrphansLeft int64 `json:"orphans_left,omitempty"`
 	// OrphansUnproven is the uploads started with no creation recorded, left alone.
 	OrphansUnproven int64 `json:"orphans_unproven,omitempty"`
@@ -310,12 +312,15 @@ func toBucket(ctx context.Context, d Destination, produce Produce) (pub Publishe
 		if unresolved {
 			return // nothing of a commit that may stand is touched
 		}
-		if l, err := dataset.ReadAllocations(root); err == nil {
-			cctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), finalize)
-			defer cancel()
-			st := dataset.DeleteOwned(cctx, rem, l, keep)
-			pub.OrphansLeft, pub.OrphansUnproven = st.Failed, st.Unproven
+		l, err := dataset.ReadAllocations(root)
+		if err != nil {
+			pub.OrphansLeft, pub.OrphansUnproven = -1, -1
+			return
 		}
+		cctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), finalize)
+		defer cancel()
+		st := dataset.DeleteOwned(cctx, rem, l, keep)
+		pub.OrphansLeft, pub.OrphansUnproven = st.Failed, st.Unproven
 	}()
 	id := RandomID()
 	parts, meta, err := produce(ctx, Output{Create: func(ctx context.Context, run string, ordinal int) (dataset.Artifact, error) {
