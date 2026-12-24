@@ -17,23 +17,19 @@ package gcsinsights
 import (
 	"cmp"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"regexp"
-	"runtime"
 	"strings"
 	"time"
-	"unicode/utf8"
 
 	"github.com/varveio/swath/internal/dataset"
 	"github.com/varveio/swath/internal/importer"
+	"github.com/varveio/swath/internal/importer/gcsobject"
 	"github.com/varveio/swath/internal/importer/sorted"
 	"github.com/varveio/swath/internal/jsontime"
-	"github.com/varveio/swath/internal/parquetout"
 	"github.com/varveio/swath/internal/registry"
 	"github.com/varveio/swath/internal/schema"
-	"github.com/varveio/swath/internal/source"
 	"github.com/varveio/swath/internal/source/objhttp"
 	"github.com/varveio/swath/internal/textout"
 )
@@ -71,30 +67,25 @@ type DatasetID struct {
 // Report is an import's account, the --report file. Places are redacted
 // (registry.RedactPlace).
 type Report struct {
-	Source         string           `json:"source"`
-	Bucket         string           `json:"bucket"`
-	Dataset        DatasetID        `json:"dataset"`
-	SnapshotTime   string           `json:"snapshot_time,omitempty"` // RFC 3339, UTC
-	SchemaID       string           `json:"schema_id"`
-	ExtraColumns   []string         `json:"extra_columns"`
-	Dropped        []string         `json:"dropped_columns"` // never read
-	BillingProject string           `json:"billing_project"`
-	JobID          string           `json:"job_id,omitempty"` // of the query of the rows; absent when no row was asked for
-	MaxBytesBilled int64            `json:"max_bytes_billed"`
-	BytesProcessed int64            `json:"bytes_processed"` // of all the queries, as bytes_billed
-	BytesBilled    int64            `json:"bytes_billed"`
-	Queries        []*QueryReport   `json:"queries"`
-	Attempts       int64            `json:"attempts"` // requests sent to BigQuery
-	Retries        int64            `json:"retries"`
-	Counts         Counts           `json:"counts"`
-	Output         string           `json:"output"`
-	Replaced       bool             `json:"replaced,omitempty"`
-	Rows           int64            `json:"rows"`
-	Parts          int              `json:"parts"`
-	ParquetBytes   int64            `json:"parquet_bytes"`
-	ObjectBytes    *int64           `json:"committed_object_bytes,omitempty"`
-	Cuts           string           `json:"cuts_file"` // written, or why not
-	Timings        importer.Timings `json:"timings"`   // stage_ms: until the first page of the rows
+	Source         string         `json:"source"`
+	Bucket         string         `json:"bucket"`
+	Dataset        DatasetID      `json:"dataset"`
+	SnapshotTime   string         `json:"snapshot_time,omitempty"` // RFC 3339, UTC
+	SchemaID       string         `json:"schema_id"`
+	ExtraColumns   []string       `json:"extra_columns"`
+	Dropped        []string       `json:"dropped_columns"` // never read
+	BillingProject string         `json:"billing_project"`
+	JobID          string         `json:"job_id,omitempty"` // of the query of the rows; absent when no row was asked for
+	MaxBytesBilled int64          `json:"max_bytes_billed"`
+	BytesProcessed int64          `json:"bytes_processed"` // of all the queries, as bytes_billed
+	BytesBilled    int64          `json:"bytes_billed"`
+	Queries        []*QueryReport `json:"queries"`
+	Attempts       int64          `json:"attempts"` // requests sent to BigQuery
+	Retries        int64          `json:"retries"`
+	Counts         Counts         `json:"counts"`
+	Output         string         `json:"output"`
+	importer.Published
+	Timings importer.Timings `json:"timings"` // stage_ms: until the first page of the rows
 }
 
 // Counts account for the bucket's rows in the snapshot. The skipped rows
@@ -114,7 +105,6 @@ type job struct {
 	rep     *Report
 	bq      *bq
 	schema  *schema.Schema[Object]
-	workers int
 	started time.Time
 	// Set before the output is made: the rows to import, and the finished
 	// query of them, nil when there are none.
@@ -127,26 +117,17 @@ type job struct {
 func Run(ctx context.Context, opt Options) (*Report, error) {
 	start := time.Now()
 	opt.MaxBytesBilled = cmp.Or(opt.MaxBytesBilled, DefaultMaxBytesBilled)
-	im := &job{opt: opt, started: start, workers: opt.Workers, schema: objectsSchema}
-	if opt.AllVersions {
-		im.schema = generationsSchema
-	}
-	if im.workers == 0 {
-		im.workers = runtime.GOMAXPROCS(0)
-	}
+	sch, extra := gcsobject.NewSchema(opt.AllVersions, columns)
 	rep := &Report{Source: registry.RedactPlace(opt.Source), Bucket: opt.Bucket, Output: registry.RedactPlace(opt.Out),
-		SchemaID: im.schema.ID, ExtraColumns: []string{}, Dropped: dropped, MaxBytesBilled: opt.MaxBytesBilled, Queries: []*QueryReport{},
+		SchemaID: sch.ID, ExtraColumns: extra, Dropped: dropped, MaxBytesBilled: opt.MaxBytesBilled, Queries: []*QueryReport{},
 		Timings: importer.Timings{StartedAt: jsontime.Of(start)}}
-	im.rep = rep
-	for _, c := range extraColumns {
-		rep.ExtraColumns = append(rep.ExtraColumns, c.Name)
-	}
 	defer func() { rep.Timings.WallMs = time.Since(start).Milliseconds() }()
 	id, err := opt.check()
 	if err != nil {
 		return rep, importer.UsageError{Err: err}
 	}
 	rep.Dataset, rep.BillingProject = id, cmp.Or(opt.BillingProject, id.Project)
+	im := &job{opt: opt, rep: rep, schema: sch, started: start}
 	if im.bq, err = openBQ(ctx, &opt, rep.BillingProject); err != nil {
 		return rep, err
 	}
@@ -154,28 +135,20 @@ func Run(ctx context.Context, opt Options) (*Report, error) {
 		n := im.bq.tally.Load()
 		rep.Attempts, rep.Retries = n.Attempts, n.Retries
 	}()
-	dest := opt.Destination
-	dest.Uploads = min(8, im.workers)
 	// A destination that cannot be written is refused before anything is
 	// billed, and what BigQuery refuses is before Publish makes the output:
 	// only the pages of a finished query are read inside.
-	if err := dest.Preflight(ctx, im.schema.ID); err != nil {
+	if err := opt.Preflight(ctx, sch.ID); err != nil {
 		return rep, err
 	}
 	if err := im.ask(ctx); err != nil {
 		return rep, err
 	}
-	pub, err := importer.Publish(ctx, dest, im.schema.ID, im.produce)
+	pub, err := importer.Publish(ctx, opt.Destination, sch.ID, im.produce)
 	if err != nil {
 		return rep, err
 	}
-	rep.Replaced = pub.Replaced
-	rep.Rows = pub.Rows
-	rep.Parts = pub.Parts
-	rep.ParquetBytes = pub.ParquetBytes
-	rep.ObjectBytes = pub.ObjectBytes
-	rep.Cuts = pub.Cuts
-	rep.Timings.PublishMs = pub.PublishMs
+	rep.Published, rep.Timings.PublishMs = pub, pub.PublishMs
 	return rep, nil
 }
 
@@ -215,10 +188,11 @@ func (opt *Options) check() (DatasetID, error) {
 		return id, fmt.Errorf("--billing-project %q: want a project ID", opt.BillingProject)
 	case opt.Location != "" && !location.MatchString(opt.Location):
 		return id, fmt.Errorf("--location %q: want a BigQuery location, such as US or europe-west1", opt.Location)
-	case !utf8.ValidString(opt.Prefix):
-		return id, errors.New("--prefix: not UTF-8, as every object name is")
-	case opt.Workers < 0, opt.PartSize < 0, opt.MaxBytesBilled < 0:
-		return id, errors.New("--workers, --part-size and --max-bytes-billed cannot be negative")
+	case opt.MaxBytesBilled < 0:
+		return id, errors.New("--max-bytes-billed cannot be negative")
+	}
+	if err := opt.Complete(); err != nil {
+		return id, err
 	}
 	if opt.Endpoint != "" {
 		if _, err := objhttp.ParseEndpoint(opt.Endpoint, "http(s)://host[:port]/bigquery/v2/"); err != nil {
@@ -291,12 +265,14 @@ func (im *job) convert(ctx context.Context, work string) ([]dataset.Part, error)
 		im.rep.Timings.ConvertMs = time.Since(t).Milliseconds()
 		n.RowsRead = res.rep.RowsRead
 	}()
-	enc := &sorted.Encoder[Object]{Work: work, Schema: im.schema, PartSize: cmp.Or(im.opt.PartSize, parquetout.DefaultPartSize),
+	enc := &sorted.Encoder[Object]{Work: work, Schema: im.schema, PartSize: im.opt.PartSize,
 		Order: func(emit func([]Row) error) sorted.Order[Object] {
-			c := &checker{emit: emit, n: &n.RowsEmitted}
-			return sorted.Order[Object]{Add: c.add, Flush: func() error { return nil }}
+			return gcsobject.Checked(func(rows []Row) error {
+				n.RowsEmitted += int64(len(rows))
+				return emit(rows)
+			})
 		}}
-	run, err := enc.Encode(ctx, &pages{ctx: ctx, res: res, cols: selected(im.opt.AllVersions), bucket: im.opt.Bucket}, im.workers)
+	run, err := enc.Encode(ctx, &pages{ctx: ctx, res: res, cols: selected(im.opt.AllVersions), bucket: im.opt.Bucket}, im.opt.Workers)
 	if err != nil {
 		return nil, err
 	}
@@ -310,26 +286,10 @@ func (im *job) convert(ctx context.Context, work string) ([]dataset.Part, error)
 // prefix it holds) as the source, as a GCS listing records it, complete for
 // its scope, without listing times (no listing made it), and its origin.
 func (im *job) meta(parts []dataset.Part) (dataset.Meta, error) {
-	origin, err := json.Marshal(struct {
+	return importer.Meta(dataset.Source{Kind: "gcs", URI: "gs://" + im.opt.Bucket, Container: im.opt.Bucket}, im.opt.Prefix, im.schema.Info, parts, struct {
 		Kind string `json:"kind"`
 		DatasetID
 		SnapshotTime string `json:"snapshot_time"`
 		JobID        string `json:"job_id,omitempty"`
 	}{Name, im.rep.Dataset, im.rep.SnapshotTime, im.rep.JobID})
-	if err != nil {
-		return dataset.Meta{}, err
-	}
-	m := dataset.Meta{SchemaID: im.schema.ID, Groups: im.schema.Groups,
-		Source:               dataset.Source{Kind: "gcs", URI: "gs://" + im.opt.Bucket, Container: im.opt.Bucket},
-		Scope:                dataset.Scope{Kind: "whole"},
-		Coverage:             dataset.Coverage{Complete: true, StopReason: source.StopEndOfScope},
-		Collected:            dataset.Collected{Columns: []string{}},
-		CommittedObjectBytes: dataset.ObjectBytes(parts, true),
-		Origin:               origin,
-	}
-	if p := im.opt.Prefix; p != "" {
-		m.Source.URI += "/" + p
-		m.Scope = dataset.Scope{Kind: "prefix", Prefix: p}
-	}
-	return m, nil
 }

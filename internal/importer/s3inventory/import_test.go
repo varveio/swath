@@ -34,6 +34,7 @@ import (
 	"github.com/varveio/swath/internal/faults"
 	"github.com/varveio/swath/internal/importer"
 	"github.com/varveio/swath/internal/importer/importertest"
+	"github.com/varveio/swath/internal/importer/sorted"
 	"github.com/varveio/swath/internal/inventory"
 	"github.com/varveio/swath/internal/source/s3/client"
 	"github.com/varveio/swath/internal/source/s3/s3test"
@@ -587,12 +588,21 @@ func interleaved(t *testing.T, n, per int) (string, []string) {
 	return writeInventory(t, t.TempDir(), currentCols, files...), keys
 }
 
-// TestStreamWidespread: disorder past local repair fails the stream mode;
-// auto then sorts by range.
+// TestStreamWidespread: files that all overlap are merged, up to a limit;
+// past it the stream mode fails, and auto mode sorts by range.
 func TestStreamWidespread(t *testing.T) {
 	src, keys := interleaved(t, 10, 30)
+	out, rep, err := importInto(t, src, Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := keysOf(scan(t, out)); rep.ModeUsed != ModeStream || rep.Stream.MergedRuns != 10 || !slices.Equal(got, keys) {
+		t.Fatalf("%s, %+v: %d keys, want %d in order", rep.ModeUsed, rep.Stream, len(got), len(keys))
+	}
+
+	src, keys = interleaved(t, 103, 3)
 	var fb *importer.FallbackError
-	out, _, err := importInto(t, src, Options{Mode: ModeStream})
+	out, _, err = importInto(t, src, Options{Mode: ModeStream})
 	if !errors.As(err, &fb) {
 		t.Fatalf("stream: %v, want a importer.FallbackError", err)
 	}
@@ -600,7 +610,7 @@ func TestStreamWidespread(t *testing.T) {
 		t.Fatal("the failed stream committed")
 	}
 	bin := importertest.DuckDB(t)
-	out, rep, err := importInto(t, src, Options{DuckDB: bin})
+	out, rep, err = importInto(t, src, Options{DuckDB: bin})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1102,10 +1112,9 @@ func TestStageBounded(t *testing.T) {
 		inv.Files[i].Key = fmt.Sprintf("inv/data/f%04d.csv.gz", i)
 	}
 	h := heldOpener{opened: make(chan struct{}, files), release: make(chan struct{})}
-	rs := &remoteSource{bucket: "inv", opener: h}
 	before := runtime.NumGoroutine()
 	done := make(chan error, 1)
-	go func() { done <- rs.stage(context.Background(), inv, t.TempDir(), parallel) }()
+	go func() { done <- importer.Stage(context.Background(), "s3://inv", h, inv.Files, t.TempDir(), parallel) }()
 	for range parallel {
 		<-h.opened
 	}
@@ -1144,7 +1153,7 @@ func TestLocalNames(t *testing.T) {
 	inv := &Inventory{Files: []File{{Key: key}}}
 	h := heldOpener{opened: make(chan struct{}, 1), release: make(chan struct{})}
 	close(h.release)
-	_ = (&remoteSource{bucket: "inv", opener: h}).stage(context.Background(), inv, staged, 1)
+	_ = importer.Stage(context.Background(), "s3://inv", h, inv.Files, staged, 1)
 	if filepath.Dir(inv.Files[0].Path) != staged {
 		t.Fatalf("%s stages to %s, outside %s", key, inv.Files[0].Path, staged)
 	}
@@ -1156,7 +1165,7 @@ func TestLocalNames(t *testing.T) {
 // refused.
 func TestEmptyInventory(t *testing.T) {
 	src := writeInventory(t, t.TempDir(), currentCols)
-	for _, mode := range modes {
+	for _, mode := range sorted.Modes {
 		t.Run(mode, func(t *testing.T) {
 			// A duckdb that is not there: the range mode has nothing
 			// to sort.

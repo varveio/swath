@@ -193,9 +193,9 @@ func (c *csvReader) record() error {
 }
 
 func (c *csvReader) Read() ([]Row, error) {
-	rows := make([]Row, 0, batchRows)
+	rows := make([]Row, 0, sorted.BatchRows)
 	var ar sorted.Arena
-	for range batchRows {
+	for range sorted.BatchRows {
 		if err := c.record(); err == io.EOF {
 			if len(rows) == 0 {
 				return nil, io.EOF

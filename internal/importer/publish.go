@@ -8,6 +8,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -22,6 +23,8 @@ import (
 	"github.com/varveio/swath/internal/journal"
 	"github.com/varveio/swath/internal/parquetout"
 	"github.com/varveio/swath/internal/registry"
+	"github.com/varveio/swath/internal/schema"
+	"github.com/varveio/swath/internal/source"
 )
 
 // Destination is where an import publishes its dataset.
@@ -37,15 +40,39 @@ type Destination struct {
 // for anything else, and returns them with the manifest's description.
 type Produce func(ctx context.Context, work, scratch string) ([]dataset.Part, dataset.Meta, error)
 
-// Published accounts for a committed dataset.
+// Published accounts for a committed dataset, in every kind's report.
 type Published struct {
-	Replaced     bool
-	Rows         int64
-	Parts        int
-	ParquetBytes int64
-	ObjectBytes  *int64
-	Cuts         string // "written", or why not
-	PublishMs    int64
+	Replaced     bool   `json:"replaced,omitempty"`
+	Rows         int64  `json:"rows"`
+	Parts        int    `json:"parts"`
+	ParquetBytes int64  `json:"parquet_bytes"`
+	ObjectBytes  *int64 `json:"committed_object_bytes,omitempty"`
+	Cuts         string `json:"cuts_file"` // written, or why not
+	PublishMs    int64  `json:"-"`         // the kind's Timings have it
+}
+
+// Meta is the manifest's description of a dataset made from a store's own
+// record of a bucket: src the bucket (or the prefix of it the dataset
+// holds), complete for its scope, without listing times (no listing made
+// it), and origin what it was made from, encoded as JSON.
+func Meta(src dataset.Source, prefix string, s schema.Info, parts []dataset.Part, origin any) (dataset.Meta, error) {
+	b, err := json.Marshal(origin)
+	if err != nil {
+		return dataset.Meta{}, err
+	}
+	m := dataset.Meta{SchemaID: s.ID, Groups: s.Groups,
+		Source:               src,
+		Scope:                dataset.Scope{Kind: "whole"},
+		Coverage:             dataset.Coverage{Complete: true, StopReason: source.StopEndOfScope},
+		Collected:            dataset.Collected{Columns: []string{}},
+		CommittedObjectBytes: dataset.ObjectBytes(parts, true),
+		Origin:               b,
+	}
+	if prefix != "" {
+		m.Source.URI += "/" + prefix
+		m.Scope = dataset.Scope{Kind: "prefix", Prefix: prefix}
+	}
+	return m, nil
 }
 
 // Publish runs produce and commits what it writes as a listing commits

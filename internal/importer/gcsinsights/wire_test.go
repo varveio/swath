@@ -11,8 +11,11 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
+	"path/filepath"
 	"reflect"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -121,6 +124,33 @@ func testTokens(t *testing.T) *client.Tokens {
 		t.Fatal(err)
 	}
 	return tokens
+}
+
+// TestTokenRedirectRefused: a redirect from the token endpoint is not
+// followed, so the refresh token goes nowhere else.
+func TestTokenRedirectRefused(t *testing.T) {
+	var followed atomic.Int64
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/token" {
+			http.Redirect(w, r, "/elsewhere", http.StatusTemporaryRedirect) // which has the body sent again
+			return
+		}
+		followed.Add(1)
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"access_token":"tok","token_type":"Bearer","expires_in":3600}`)
+	}))
+	t.Cleanup(srv.Close)
+	file := filepath.Join(t.TempDir(), "credentials.json")
+	if err := os.WriteFile(file, fmt.Appendf(nil, `{"type":"authorized_user","client_id":"id","client_secret":"s","refresh_token":"r","token_uri":%q}`, srv.URL+"/token"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	c, err := openBQ(t.Context(), &Options{CredentialsFile: file}, "p")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.tokens.Wait(t.Context(), time.Minute); err == nil || followed.Load() != 0 {
+		t.Fatalf("%v, the redirect followed %d times", err, followed.Load())
+	}
 }
 
 // TestRefusal: what is read of an answer that is not a 2xx, its error

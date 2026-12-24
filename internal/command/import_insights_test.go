@@ -64,21 +64,33 @@ func insightsArgs(s *bigquerytest.Server) []string {
 	return []string{bigquerytest.Source, "--bucket", "logs", "--endpoint-url", s.Endpoint(), "--gcs-credentials-file", s.CredentialsFile()}
 }
 
-// TestInsightsParity: a bucket's objects listed by swath list gs:// and the
-// same objects imported from a Storage Insights dataset, which spells their
-// checksums otherwise, give the same rows in every column of the schema, and
-// manifests that name the same source.
+// parityNames are the names of a bucket's objects, in the order of their
+// bytes.
+func parityNames() []string {
+	return slices.Sorted(slices.Values(append(gcstest.Keys(700), "a\uE000", "a\uFFFF", "a\U0001F600", "folder/", "with space&+%2F")))
+}
+
+// TestInsightsParity: a Storage Insights dataset spells an object's
+// checksums otherwise than a listing.
 func TestInsightsParity(t *testing.T) {
+	listingParity(t, "gcs-insights", insightsArgs(insightsServer(t, parityNames()...))...)
+}
+
+// listingParity: a bucket's objects (insightsObject, of parityNames) listed
+// by swath list gs:// and the same objects imported by kind, from what args
+// give it, are the same rows in every column of the schema, and their
+// manifests name the same source.
+func listingParity(t *testing.T, kind string, args ...string) {
+	t.Helper()
 	captureStderr(t)
-	names := append(gcstest.Keys(700), "a\uE000", "a\uFFFF", "a\U0001F600", "folder/", "with space&+%2F")
+	names := parityNames()
 	fake := gcstest.NewStrict(names)
-	sorted := slices.Sorted(slices.Values(names))
 	fake.Resource = func(i int, k string) map[string]any { return listedObject(insightsObject(i, k)) }
 	dir := t.TempDir()
 	listed, imported := filepath.Join(dir, "listed"), filepath.Join(dir, "imported")
 	for _, args := range [][]string{
 		{"list", "gs://logs", "--anonymous", "--endpoint-url", fake.Serve(t), "-o", listed, "-q"},
-		append([]string{"import", "gcs-insights", "-o", imported, "-q"}, insightsArgs(insightsServer(t, sorted...))...),
+		append([]string{"import", kind, "-o", imported, "-q"}, args...),
 	} {
 		if err := dispatch(context.Background(), args, &bytes.Buffer{}); err != nil {
 			t.Fatalf("%q: %v", args, err)

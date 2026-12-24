@@ -86,6 +86,12 @@ Notable changes per release. The human summary of the current release is in the
   or with `--all-versions` of its live and noncurrent generations, without listing the bucket. BigQuery bills the bytes
   its queries scan; `--max-bytes-billed` (20 GiB) caps them. The manifest's `origin` records the snapshot
   (`reader.OriginGCSInsights`).
+- `swath import gcs-inventory` (experimental) converts a Google Cloud Storage inventory report, its manifest local or at
+  `gs://BUCKET/PATH`, into a dataset of the bucket's live objects, without listing the bucket and without BigQuery. The
+  report must be in Parquet. Its shards are merged as they are read; more than 102 that overlap, or more than 5 million
+  rows in a group with one out of order, need the `duckdb` command line (1.5 or later). The manifest records the
+  report's snapshot as `source_time` and under `origin` (`reader.OriginGCSInventory`), and `consistency` `eventual`.
+  Noncurrent generations are counted and left out.
 
 ### Changed
 

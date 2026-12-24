@@ -632,7 +632,7 @@ func writeSummary(w io.Writer, name string, m *dataset.Manifest, width int, verb
 // originText is what an imported dataset was made from, dated as well as
 // its origin allows: an S3 Inventory report by when S3 began it, an S3
 // Metadata table by when AWS committed the snapshot read, a Storage
-// Insights dataset by its snapshot's time.
+// Insights dataset or a GCS inventory report by its snapshot's time.
 func originText(raw json.RawMessage) string {
 	var o struct {
 		Kind      string    `json:"kind"`
@@ -658,6 +658,11 @@ func originText(raw json.RawMessage) string {
 			return "a GCS Storage Insights dataset"
 		}
 		return "a GCS Storage Insights dataset, snapshot of " + localTime(o.Taken)
+	case reader.OriginGCSInventory:
+		if o.Taken.IsZero() {
+			return "a GCS inventory report"
+		}
+		return "a GCS inventory report, snapshot of " + localTime(o.Taken)
 	}
 	return "a source of kind " + strconv.Quote(o.Kind)
 }

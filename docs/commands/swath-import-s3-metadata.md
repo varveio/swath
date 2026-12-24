@@ -44,8 +44,8 @@ goes while it is read, fails the import, which never reads a later one in its pl
 
 ## Credentials and DuckDB
 
-The `duckdb` command line (`--duckdb`) reads and sorts the table, with its `iceberg` extension, and for
-`s3://BUCKET` its `httpfs` and `aws` extensions too; `s3://BUCKET` needs DuckDB 2.0 or later. Swath does not
+The `duckdb` command line (`--duckdb`) reads and sorts the table. A local copy needs DuckDB 1.5 or later with its
+`iceberg` extension; `s3://BUCKET` needs 2.0 or later, and the `httpfs` and `aws` extensions too. Swath does not
 install the extensions; the import fails naming the one that is missing:
 
 <!-- import-extensions:begin -->
@@ -54,7 +54,7 @@ duckdb -c "INSTALL iceberg; INSTALL httpfs; INSTALL aws"
 ```
 <!-- import-extensions:end -->
 
-The credentials are those of `--s3-profile` or the AWS SDK's chain, as `swath list` takes them. `duckdb` is
+For `s3://BUCKET` the credentials are those of `--s3-profile` or the AWS SDK's chain, as `swath list` takes them. `duckdb` is
 given them in its environment, never on its command line, afresh for each of its runs; one run cannot outlast
 the credentials it began with. They need `s3:GetBucketMetadataTableConfiguration` on the bucket, and read access
 to the table in S3 Tables.

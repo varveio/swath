@@ -87,6 +87,7 @@ _swath_flags() {
     'import s3-inventory') echo '--all-versions --anonymous --color --duckdb --endpoint-url --log-format --mode --output -o --output-azure-sas-token --output-endpoint-url --output-gcs-credentials-file --output-s3-profile --output-s3-region --overwrite --part-size --prefix --quiet -q --report --s3-profile --s3-region --scratch --seed-from --verbose -v --workers -j --help -h';;
     'import s3-metadata') echo '--all-versions --color --duckdb --log-format --output -o --output-azure-sas-token --output-endpoint-url --output-gcs-credentials-file --output-s3-profile --output-s3-region --overwrite --part-size --prefix --quiet -q --report --s3-profile --s3-region --scratch --seed-from --snapshot --verbose -v --workers -j --help -h';;
     'import gcs-insights') echo '--all-versions --billing-project --bucket --color --endpoint-url --gcs-credentials-file --location --log-format --max-bytes-billed --output -o --output-azure-sas-token --output-endpoint-url --output-gcs-credentials-file --output-s3-profile --output-s3-region --overwrite --part-size --prefix --quiet -q --report --scratch --verbose -v --workers -j --help -h';;
+    'import gcs-inventory') echo '--color --duckdb --gcs-credentials-file --log-format --output -o --output-azure-sas-token --output-endpoint-url --output-gcs-credentials-file --output-s3-profile --output-s3-region --overwrite --part-size --prefix --quiet -q --report --scratch --verbose -v --workers -j --help -h';;
     esac
 }
 
@@ -145,7 +146,7 @@ _swath() {
     '') COMPREPLY=($(compgen -W 'list ls du resume show import diag completion help version' -- "$cur"));;
     help) COMPREPLY=($(compgen -W 'list ls du resume show import diag completion help version' -- "$cur"));;
     diag) COMPREPLY=($(compgen -W 'list count' -- "$cur"));;
-    import) COMPREPLY=($(compgen -W 's3-inventory s3-metadata gcs-insights' -- "$cur"));;
+    import) COMPREPLY=($(compgen -W 's3-inventory s3-metadata gcs-insights gcs-inventory' -- "$cur"));;
     completion) COMPREPLY=($(compgen -W 'bash zsh fish' -- "$cur"));;
     'list'|'du'|'diag list'|'diag count')
         COMPREPLY=($(compgen -W 'az:// b2:// gs:// r2:// s3:// t3:// tigris:// vercel://' -- "$cur") $(compgen -f -- "$cur"))
@@ -157,6 +158,10 @@ _swath() {
         [[ ${#COMPREPLY[@]} -eq 1 && ${COMPREPLY[0]} == *:// ]] && compopt -o nospace 2>/dev/null;;
     'import gcs-insights')
         COMPREPLY=($(compgen -W 'bq://' -- "$cur") $(compgen -f -- "$cur"))
+        compopt -o filenames 2>/dev/null
+        [[ ${#COMPREPLY[@]} -eq 1 && ${COMPREPLY[0]} == *:// ]] && compopt -o nospace 2>/dev/null;;
+    'import gcs-inventory')
+        COMPREPLY=($(compgen -W 'gs://' -- "$cur") $(compgen -f -- "$cur"))
         compopt -o filenames 2>/dev/null
         [[ ${#COMPREPLY[@]} -eq 1 && ${COMPREPLY[0]} == *:// ]] && compopt -o nospace 2>/dev/null;;
     'resume'|'show') COMPREPLY=($(compgen -d -- "$cur")); compopt -o filenames 2>/dev/null;;

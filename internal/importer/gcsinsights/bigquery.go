@@ -124,7 +124,7 @@ type bq struct {
 // openBQ loads the credentials and builds the client; it sends no query.
 func openBQ(ctx context.Context, opt *Options, project string) (*bq, error) {
 	pool := objhttp.Pool(1, nil, nil, nil)[0]
-	tokens, err := client.FindTokens(ctx, opt.CredentialsFile, scope, &http.Client{Transport: pool.Transport, Timeout: requestTimeout})
+	tokens, err := client.FindTokens(ctx, opt.CredentialsFile, scope, &http.Client{Transport: pool.Transport, CheckRedirect: pool.CheckRedirect, Timeout: requestTimeout})
 	if err != nil {
 		return nil, err
 	}

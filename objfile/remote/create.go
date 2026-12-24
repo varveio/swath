@@ -303,7 +303,7 @@ func azureClient(account string, o Options, tr http.RoundTripper) (*azsdk.Client
 		tr = scrubbed{next: tr, scrub: redact.SAS(sas)}
 	}
 	// As the S3 client: a redirect is the answer.
-	hc := &http.Client{Transport: tr, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	hc := &http.Client{Transport: tr, CheckRedirect: noRedirect}
 	opts := &azsdk.ClientOptions{ClientOptions: azcore.ClientOptions{Transport: hc}}
 	if sas != "" {
 		client, err := azsdk.NewClientWithNoCredential(service+"?"+sas, opts)

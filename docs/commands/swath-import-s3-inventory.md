@@ -60,13 +60,18 @@ that check the schema ignore them. Its other columns are dropped and named in th
 
 ## Ordering
 
-The rows are put in key order in one of two ways (`--mode`). The stream mode reads every file at once and
-encodes it as it reads, checking the order of every row; a file out of order is sorted in memory, and files
-whose key ranges overlap are merged. Where the disorder is too widespread to repair locally, the stream mode
-fails and the default mode, `auto`, sorts by range instead: the range mode routes the rows into key ranges,
-from a sample or from a previous dataset's `cuts.txt` (`--seed-from`), and sorts each with the `duckdb`
-command line (1.5 or later). The import chooses the number of key ranges from the report's size. ORC reports
-are read through `duckdb` in every mode, with its `orc` extension (`INSTALL orc FROM community`).
+The rows are put in key order in one of two ways (`--mode`):
+
+- **`stream`** reads the files in parallel, encodes them as it reads, and checks the order of every row. Files whose
+  key ranges overlap are merged, at most 102 of them. Files out of order are sorted in memory, at most 5 million rows
+  merged together. Past either limit the stream mode fails.
+- **`range`** routes the rows into key ranges, from a sample or from a previous dataset's `cuts.txt` (`--seed-from`),
+  and sorts each with the `duckdb` command line (1.5 or later). The import chooses the number of ranges from the
+  report's size.
+
+The default, `auto`, streams, and sorts by range past either limit; anything else wrong with the report fails the
+import. `--seed-from` is for `auto` and `range`. ORC reports are read through `duckdb` in every mode, with its `orc`
+extension (`INSTALL orc FROM community`).
 
 ## Options
 
@@ -134,7 +139,7 @@ are read through `duckdb` in every mode, with its `orc` extension (`INSTALL orc 
 - <a id="option-mode"></a>[`--mode auto|stream|range`](#option-mode)\
   how rows are put in order: auto streams, and sorts by range when it must (default `auto`)
 
-  stream reads every file at once and repairs local disorder (a file out of order, files overlapping at a seam); it fails where disorder is widespread, which auto then sorts by range. range sorts with duckdb in key ranges. ORC is read through duckdb in every mode.
+  stream reads the files in parallel and repairs disorder (files that overlap are merged, files out of order sorted in memory); it fails where there is too much of either, which auto then sorts by range. range sorts with duckdb in key ranges. ORC is read through duckdb in every mode.
 
 - <a id="option-part-size"></a>[`--part-size SIZE`](#option-part-size)\
   the encoded size a part is cut at (default `64MiB`)

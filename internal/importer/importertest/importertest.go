@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 // Package importertest is what tests of imports share: the duckdb command
-// line they run, and fixtures kept as one archive.
+// line they run, fixtures kept as one archive, and a dataset's rows as text.
 package importertest
 
 import (

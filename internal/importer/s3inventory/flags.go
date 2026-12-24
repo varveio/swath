@@ -11,6 +11,7 @@ import (
 
 	"github.com/varveio/swath/internal/cli"
 	"github.com/varveio/swath/internal/importer"
+	"github.com/varveio/swath/internal/importer/sorted"
 	"github.com/varveio/swath/reader"
 )
 
@@ -28,7 +29,7 @@ var Kind = importer.Kind{
 		About:   "Convert an AWS S3 Inventory report into a sorted Parquet dataset of the bucket, as a listing writes it, without listing the bucket. SOURCE is the report's manifest.json (or its directory), local or s3://BUCKET/PATH; OUT a dataset directory or a bucket prefix.",
 		Detail: "The report (CSV, Parquet or ORC) becomes the bucket's current objects (s3-objects/v1), or every version with --all-versions (s3-versions/v1), " +
 			"with the inventory's own fields (replication, encryption, object lock, tiering) as extra columns. " +
-			"The stream mode reads every file at once and repairs order locally; the range mode sorts with the duckdb command line (ORC always needs it, with its orc extension). " +
+			"The stream mode reads the files in parallel and repairs order locally; the range mode sorts with the duckdb command line (ORC always needs it, with its orc extension). " +
 			"The manifest records the report it was made from, not a listing time.",
 		Prefix: "A key prefix (logs/): the dataset holds the report's keys that start with it, and the manifest records it as the scope. Every entry is checked, also one outside it.",
 		Examples: []string{
@@ -58,9 +59,9 @@ func define(f *pflag.FlagSet) importer.RunFunc {
 		Long:  "Default: AWS_ENDPOINT_URL_S3, AWS_ENDPOINT_URL or the profile's endpoint_url, as swath list reads them."})
 
 	g := cli.GroupPerformance
-	cli.Define(f, cli.Flag{Name: "mode", Value: cli.Text(&o.Mode), Metavar: strings.Join(modes, "|"), Default: ModeAuto, Group: g,
+	cli.Define(f, cli.Flag{Name: "mode", Value: cli.Text(&o.Mode), Metavar: strings.Join(sorted.Modes, "|"), Default: ModeAuto, Group: g,
 		Usage: "how rows are put in order: auto streams, and sorts by range when it must",
-		Long: "stream reads every file at once and repairs local disorder (a file out of order, files overlapping at a seam); it fails where disorder is widespread, which auto then sorts by range. " +
+		Long: "stream reads the files in parallel and repairs disorder (files that overlap are merged, files out of order sorted in memory); it fails where there is too much of either, which auto then sorts by range. " +
 			"range sorts with duckdb in key ranges. ORC is read through duckdb in every mode."})
 	cli.Define(f, cli.Flag{Name: "seed-from", Value: cli.Text(&o.SeedFrom), Metavar: "PATH", Group: g,
 		Usage: "the range mode's key ranges from a dataset of the bucket (its cuts.txt), not a sample"})
