@@ -316,8 +316,8 @@ func TestOpenWithAzure(t *testing.T) {
 
 // TestOpenWithAnonymous: no request of an anonymous Store carries a
 // credential, given in the Options or in the environment, or waits for one
-// to be found, and its scope is a signed Store's, so that a snapshot
-// restores under either.
+// to be found, and its scope is a signed Store's, under which its
+// snapshots are recorded.
 func TestOpenWithAnonymous(t *testing.T) {
 	missing := t.TempDir() + "/none.json"
 	for _, tc := range []struct {
@@ -327,7 +327,7 @@ func TestOpenWithAnonymous(t *testing.T) {
 	}{
 		{"s3://bkt/ds", "", map[string]string{"AWS_ACCESS_KEY_ID": "AKIDTEST", "AWS_SECRET_ACCESS_KEY": secret, "AWS_SESSION_TOKEN": secret}, Options{Region: "eu-west-3"}},
 		{"gs://bkt/ds", "/storage/v1/", map[string]string{"GOOGLE_APPLICATION_CREDENTIALS": missing}, Options{CredentialsFile: missing}},
-		{"az://acct/bkt/ds", "", map[string]string{"AZURE_TENANT_ID": "t", "AZURE_CLIENT_ID": "c", "AZURE_CLIENT_SECRET": secret}, Options{SAS: "sv=2026-06-06&sp=rl&sig=" + secret}},
+		{"az://acct/bkt/ds", "", map[string]string{"AZURE_TENANT_ID": "t", "AZURE_CLIENT_ID": "c", "AZURE_CLIENT_SECRET": secret}, Options{SAS: "%zz&sig=" + secret}},
 	} {
 		t.Run(tc.location, func(t *testing.T) {
 			isolate(t)
@@ -428,11 +428,21 @@ func refusedRedirect(t *testing.T, what string, err error, status int) {
 // request, so no SAS.
 func TestOpenWithAzureRefusesRedirect(t *testing.T) {
 	isolate(t)
-	for _, status := range []int{http.StatusTemporaryRedirect, http.StatusFound} {
-		t.Run(strconv.Itoa(status), func(t *testing.T) {
+	signed := Options{SAS: "sv=2026-06-06&sp=rl&sig=" + secret}
+	for _, tc := range []struct {
+		status int
+		o      Options
+	}{
+		{http.StatusTemporaryRedirect, signed},
+		{http.StatusFound, signed},
+		{http.StatusTemporaryRedirect, Options{Anonymous: true}},
+	} {
+		t.Run(fmt.Sprintf("%d/anonymous=%t", tc.status, tc.o.Anonymous), func(t *testing.T) {
+			status := tc.status
 			endpoint, reached := azureRedirect(t, status)
 			ctx := context.Background()
-			s, err := OpenWith(ctx, "az://acct/ctr/ds", Options{Endpoint: endpoint, SAS: "sv=2026-06-06&sp=rl&sig=" + secret})
+			tc.o.Endpoint = endpoint
+			s, err := OpenWith(ctx, "az://acct/ctr/ds", tc.o)
 			if err != nil {
 				t.Fatal(err)
 			}

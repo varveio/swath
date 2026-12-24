@@ -35,10 +35,11 @@ import (
 // defaults (Open). They do not change any other client's credentials,
 // endpoint or connection pool; the fields of another provider are ignored.
 type Options struct {
-	// Anonymous sends every request without credentials, whatever the other
-	// options and the environment hold: a public bucket's or container's.
-	// CredentialsFile and SAS are then not read, and Profile gives a region
-	// alone. OpenDestination refuses it.
+	// Anonymous reads a public bucket or container: the store is sent no
+	// credentials, whatever the other options and the environment hold.
+	// CredentialsFile and SAS are not used, and Profile gives its region and
+	// endpoint alone; an s3:// location needs a region as with credentials.
+	// OpenDestination refuses it.
 	Anonymous bool
 	// CredentialsFile (gs://) is a Google credentials JSON file (a service
 	// account's key, or authorized-user credentials); "" uses Application
@@ -298,13 +299,12 @@ func createAzure(l objfile.Location, o Options) (*Destination, error) {
 // azureClient is a client of account's blob service on o's endpoint
 // (azureService) over tr: without credentials with o.Anonymous, else
 // authorized by o's SAS, which error bodies are scrubbed of (scrubbed), or
-// else by DefaultAzureCredential, whose token
-// exchanges go through a client of their own bounded by the request
-// timeout.
+// else by DefaultAzureCredential, whose token exchanges go through a client
+// of their own bounded by the request timeout.
 func azureClient(account string, o Options, tr http.RoundTripper) (*azsdk.Client, error) {
 	service := azureService(account, o.Endpoint)
 	if o.Anonymous {
-		return azsdk.NewClientWithNoCredential(service, &azsdk.ClientOptions{ClientOptions: azcore.ClientOptions{Transport: &http.Client{Transport: tr}}})
+		o.SAS = ""
 	}
 	sas := strings.TrimPrefix(o.SAS, "?")
 	q, err := url.ParseQuery(sas)
@@ -317,6 +317,9 @@ func azureClient(account string, o Options, tr http.RoundTripper) (*azsdk.Client
 	// As the S3 client: a redirect is the answer.
 	hc := &http.Client{Transport: tr, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	opts := &azsdk.ClientOptions{ClientOptions: azcore.ClientOptions{Transport: hc}}
+	if o.Anonymous {
+		return azsdk.NewClientWithNoCredential(service, opts)
+	}
 	if sas != "" {
 		client, err := azsdk.NewClientWithNoCredential(service+"?"+sas, opts)
 		if err != nil {
