@@ -74,7 +74,8 @@ The jobs run in SOURCE's project unless `--billing-project` names another.
   (`responseTooLarge`). The import then fails, saying that the bucket is too large for the ordered read. There is no
   unsorted fallback yet: import by `--prefix`, or list the bucket.
 - The sorted rows are read in up to 64 requests at once, whatever `--workers` is. A bucket of 5.8 million objects took
-  39 seconds with 4 CPUs, 12 of them in the queries, and 0.7 GB of memory.
+  [39 seconds with 4 CPUs](../internals/measurements.md#gcs-insights-result-pages-read-in-parallel-2026-12-24), 11 of
+  them in the queries, and 0.7 GB of memory.
 - Both queries finish before the output is made, so an import they refuse leaves nothing at a new `-o`. One that
   fails later, reading or converting the rows, can leave a local directory without a dataset: run it again with
   `--overwrite`, or remove it.

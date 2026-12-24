@@ -3398,6 +3398,21 @@ SIGKILL at 25 s or 50 s, then `swath resume`; the resume's wall time against a f
 Before, no resume engaged the parallel tail (`drain.segments.reason` `listing_active` in 56 of 56); after, every
 resume did, and every resume was key-identical to the uninterrupted run.
 
+## `gcs-insights`: result pages read in parallel (2026-12-24)
+
+`swath import gcs-insights` at `ba7de6f8` on a real bucket of 5,842,323 live objects, in a cloud container outside
+Google Cloud with 4 CPUs, to a local directory. One run with the query not cached:
+
+| | |
+|---|---:|
+| Total | 39.2 s |
+| of it the two queries | 11.3 s |
+| Peak memory | 717 MB |
+
+Two runs with the query cached took 29.7 and 30.0 s. Pages are 5,000 rows, 64 at once, because BigQuery took about 0.3 s
+to answer a request and 0.15 ms more a row at every concurrency tried. The row count, total bytes and two hashes over
+nine columns equalled the same figures computed in BigQuery. A larger bucket was not run to its end.
+
 ## CI: Go caches, race shards and cross-OS legs, 2026-11-09
 
 Before (about 200 `ci.yml` runs, 2026-11-08/09, almost all Go-only changes): a warm run took 7–8 min and
