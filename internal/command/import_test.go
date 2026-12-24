@@ -20,6 +20,7 @@ import (
 
 	"github.com/varveio/swath/internal/dataset"
 	"github.com/varveio/swath/internal/importer"
+	"github.com/varveio/swath/internal/importer/gcsinventory/inventorytest"
 	"github.com/varveio/swath/internal/importer/importertest"
 	"github.com/varveio/swath/reader"
 )
@@ -198,11 +199,11 @@ func TestImportKindRequired(t *testing.T) {
 		args []string
 		want string
 	}{
-		{[]string{"import"}, "swath import takes a kind: s3-inventory, s3-metadata or gcs-insights"},
-		{[]string{"import", "-o", out, "s3-inventory", src}, "swath import takes a kind: s3-inventory, s3-metadata or gcs-insights"},
-		{[]string{"import", "s3_inventory", src, "-o", out}, `unknown kind "s3_inventory": swath import takes s3-inventory, s3-metadata or gcs-insights`},
-		{[]string{"import", src, "-o", out}, fmt.Sprintf("unknown kind %q: swath import takes s3-inventory, s3-metadata or gcs-insights", src)},
-		{[]string{"import", "s3://user:secret@bkt/manifest.json", "-o", out}, "swath import takes s3-inventory, s3-metadata or gcs-insights"},
+		{[]string{"import"}, "swath import takes a kind: s3-inventory, s3-metadata, gcs-insights or gcs-inventory"},
+		{[]string{"import", "-o", out, "s3-inventory", src}, "swath import takes a kind: s3-inventory, s3-metadata, gcs-insights or gcs-inventory"},
+		{[]string{"import", "s3_inventory", src, "-o", out}, `unknown kind "s3_inventory": swath import takes s3-inventory, s3-metadata, gcs-insights or gcs-inventory`},
+		{[]string{"import", src, "-o", out}, fmt.Sprintf("unknown kind %q: swath import takes s3-inventory, s3-metadata, gcs-insights or gcs-inventory", src)},
+		{[]string{"import", "s3://user:secret@bkt/manifest.json", "-o", out}, "swath import takes s3-inventory, s3-metadata, gcs-insights or gcs-inventory"},
 	} {
 		err := dispatch(context.Background(), c.args, &bytes.Buffer{})
 		var u usageError
@@ -306,7 +307,7 @@ func TestImportHelp(t *testing.T) {
 		if !strings.HasPrefix(h, "Usage: swath import KIND SOURCE -o OUT [OPTIONS]\n") {
 			t.Errorf("%q: usage\n%s", args, h)
 		}
-		if !strings.Contains(h, "\nKinds:\n  s3-inventory  an AWS S3 Inventory report (CSV, Parquet or ORC)\n  s3-metadata   an AWS S3 Metadata live inventory table\n  gcs-insights  a bucket in a GCS Storage Insights dataset (experimental)\n") {
+		if !strings.Contains(h, "\nKinds:\n  s3-inventory   an AWS S3 Inventory report (CSV, Parquet or ORC)\n  s3-metadata    an AWS S3 Metadata live inventory table\n  gcs-insights   a bucket in a GCS Storage Insights dataset (experimental)\n  gcs-inventory  a GCS inventory report in Parquet (experimental)\n") {
 			t.Errorf("%q: the kinds are not listed\n%s", args, h)
 		}
 		if got := slices.Sorted(slices.Values(helpFlags(h))); !slices.Equal(got, shared) {
@@ -343,11 +344,11 @@ func TestImportKinds(t *testing.T) {
 	for _, k := range importKinds {
 		names = append(names, k.Name)
 	}
-	if want := []string{"s3-inventory", "s3-metadata", "gcs-insights"}; !slices.Equal(names, want) {
+	if want := []string{"s3-inventory", "s3-metadata", "gcs-insights", "gcs-inventory"}; !slices.Equal(names, want) {
 		t.Fatalf("kinds %q, want %q", names, want)
 	}
-	if reader.OriginS3Inventory != "s3-inventory" || reader.OriginS3Metadata != "s3-metadata" || reader.OriginGCSInsights != "gcs-insights" {
-		t.Fatalf("reader's origin kinds %q, %q, %q", reader.OriginS3Inventory, reader.OriginS3Metadata, reader.OriginGCSInsights)
+	if reader.OriginS3Inventory != "s3-inventory" || reader.OriginS3Metadata != "s3-metadata" || reader.OriginGCSInsights != "gcs-insights" || reader.OriginGCSInventory != "gcs-inventory" {
+		t.Fatalf("reader's origin kinds %q, %q, %q, %q", reader.OriginS3Inventory, reader.OriginS3Metadata, reader.OriginGCSInsights, reader.OriginGCSInventory)
 	}
 	captureStderr(t)
 	sources := map[string][]string{
@@ -360,6 +361,8 @@ func TestImportKinds(t *testing.T) {
 			sources[k.Name] = []string{table, "--duckdb", bin}
 		case "gcs-insights":
 			sources[k.Name] = insightsArgs(insightsServer(t, "a", "b"))
+		case "gcs-inventory":
+			sources[k.Name] = []string{inventorytest.Local(t, gcsInventory(t, "a", "b")), "--duckdb", importertest.DuckDB(t)}
 		}
 		out := filepath.Join(t.TempDir(), "ds")
 		var stdout bytes.Buffer

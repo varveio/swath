@@ -6,7 +6,10 @@ package command
 import (
 	"bytes"
 	"context"
+	"errors"
+	"net/http/httptest"
 	"os"
+	"path"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -14,8 +17,12 @@ import (
 
 	"github.com/varveio/swath/internal/dataset"
 	"github.com/varveio/swath/internal/importer/gcsinsights"
+	"github.com/varveio/swath/internal/importer/gcsinventory"
+	"github.com/varveio/swath/internal/importer/gcsinventory/inventorytest"
+	"github.com/varveio/swath/internal/importer/importertest"
 	"github.com/varveio/swath/internal/importer/s3metadata"
 	"github.com/varveio/swath/internal/shapes"
+	"github.com/varveio/swath/objfile/gcs/gcsfake"
 )
 
 // docImport runs the first command of an import example, as the page
@@ -114,6 +121,44 @@ func TestDocsImportInsights(t *testing.T) {
 	}
 	if want := []string{"a", "b"}; !slices.Equal(keys, want) {
 		t.Fatalf("saved keys %q, want %q", keys, want)
+	}
+}
+
+// The kind page's examples import a report written to a bucket; the first
+// runs on the bucket's fake, the local one on a copy of the report.
+func TestDocsImportGCSInventory(t *testing.T) {
+	const page = "commands/swath-import-gcs-inventory.md"
+	examples := gcsinventory.Kind.Help.Examples
+	docBlock(t, page, "import-bucket", "sh", examples[0]+"\n"+
+		"swath list gs://logs --seed-from logs-inventory -o logs-listing\n")
+	docBlock(t, page, "import-local", "sh", "gcloud storage cp 'gs://logs-reports/daily/*' report/\n"+examples[1]+"\n")
+
+	files := gcsInventory(t, "a", "b")
+	local := inventorytest.Local(t, files)
+	s := gcsfake.New("logs-reports")
+	for key, b := range files {
+		key = path.Base(key)
+		if key == path.Base(inventorytest.Manifest) {
+			key, b = "report_manifest.json", bytes.ReplaceAll(b, []byte("gs://"+inventorytest.Dest+"/"+inventorytest.Dir), []byte("gs://logs-reports/daily/"))
+		}
+		s.Put("daily/"+key, b)
+	}
+	srv := httptest.NewServer(s)
+	t.Cleanup(srv.Close)
+	t.Setenv("STORAGE_EMULATOR_HOST", srv.URL)
+	t.Chdir(t.TempDir())
+	if err := errors.Join(os.CopyFS("report", os.DirFS(filepath.Dir(local))), os.Rename(filepath.Join("report", filepath.Base(local)), filepath.Join("report", "report_manifest.json"))); err != nil {
+		t.Fatal(err)
+	}
+	for i, more := range [][]string{nil, {"--overwrite"}} {
+		docImport(t, examples[i], append(more, "--duckdb", importertest.DuckDB(t))...)
+		keys, err := shapes.DatasetKeys("logs-inventory")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if want := []string{"a", "b"}; !slices.Equal(keys, want) {
+			t.Fatalf("%s: saved keys %q, want %q", examples[i], keys, want)
+		}
 	}
 }
 

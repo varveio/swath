@@ -117,6 +117,10 @@ func TestImportKindUsage(t *testing.T) {
 		{"gcs-insights", []string{"my-project.my_insights", "--bucket", "logs"}, "want bq://PROJECT.DATASET"},
 		{"gcs-insights", []string{"bq://my-project.my_insights", "--bucket", "logs", "--max-bytes-billed", "0"}, "--max-bytes-billed"},
 		{"gcs-insights", []string{"bq://my-project.my_insights", "--bucket", "logs", "--duckdb", "d"}, "--duckdb"}, // s3-inventory's
+		{"gcs-inventory", []string{"s3://reports/x_manifest.json"}, "want a local path or gs://BUCKET/PATH"},
+		{"gcs-inventory", []string{"gs://reports"}, "want gs://BUCKET/PATH"},
+		{"gcs-inventory", []string{"x_manifest.json", "--gcs-credentials-file", "f"}, "--gcs-credentials-file is for a gs:// MANIFEST"},
+		{"gcs-inventory", []string{"gs://reports/x_manifest.json", "--all-versions"}, "--all-versions"}, // gcs-insights'
 	} {
 		out := filepath.Join(t.TempDir(), "ds")
 		report := filepath.Join(t.TempDir(), "r.json")
@@ -156,7 +160,7 @@ func helpSections(help string) (titles []string, flags map[string][]string) {
 // options of a bucket -o in Output store after it, then Performance and
 // Reporting.
 func TestImportHelpGroups(t *testing.T) {
-	titles := map[string]string{"s3-inventory": "S3 Inventory", "s3-metadata": "S3 Metadata", "gcs-insights": "GCS Storage Insights"}
+	titles := map[string]string{"s3-inventory": "S3 Inventory", "s3-metadata": "S3 Metadata", "gcs-insights": "GCS Storage Insights", "gcs-inventory": "GCS inventory report"}
 	check := func(args []string, own string) {
 		t.Helper()
 		var b bytes.Buffer
