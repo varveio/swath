@@ -167,6 +167,7 @@ complete -c swath -n '__swath_cmd "import gcs-insights"' -l billing-project -x -
 complete -c swath -n '__swath_cmd "import gcs-insights"' -l bucket -x -d 'the bucket to import (required)'
 complete -c swath -n '__swath_cmd "import gcs-insights"' -l location -x -d 'the dataset\'s BigQuery location (default: BigQuery finds it)'
 complete -c swath -n '__swath_cmd "import gcs-insights"' -l max-bytes-billed -x -d 'fail rather than have BigQuery bill more bytes than this'
+complete -c swath -n '__swath_cmd "import gcs-insights"' -l staging -x -d 'have BigQuery export the rows as Parquet files under this prefix, and import those: for large buckets'
 
 complete -c swath -n '__swath_cmd "list"' -a 'az:// b2:// gs:// r2:// s3:// t3:// tigris:// vercel://'
 complete -c swath -n '__swath_cmd "list"' -F
