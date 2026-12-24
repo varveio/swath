@@ -276,13 +276,15 @@ func (im *job) convert(ctx context.Context, work string) ([]dataset.Part, error)
 		n.RowsRead = res.rep.RowsRead
 	}()
 	enc := &sorted.Encoder[Object]{Work: work, Schema: im.schema, PartSize: cmp.Or(im.opt.PartSize, parquetout.DefaultPartSize),
-		Order: gcsobject.Checked}
+		Order: func(emit func([]Row) error) sorted.Order[Object] {
+			return gcsobject.Checked(func(rows []Row) error {
+				n.RowsEmitted += int64(len(rows))
+				return emit(rows)
+			})
+		}}
 	run, err := enc.Encode(ctx, &pages{ctx: ctx, res: res, cols: selected(im.opt.AllVersions), bucket: im.opt.Bucket}, im.workers)
 	if err != nil {
 		return nil, err
-	}
-	for _, p := range run.Parts {
-		n.RowsEmitted += p.Rows
 	}
 	if n.RowsEmitted != im.want {
 		return nil, &dataset.InvariantError{Reason: fmt.Sprintf("%d rows of the snapshot, %d emitted", im.want, n.RowsEmitted)}

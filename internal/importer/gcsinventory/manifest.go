@@ -15,6 +15,7 @@ import (
 
 	"github.com/varveio/swath/internal/importer"
 	"github.com/varveio/swath/internal/importer/gcsobject"
+	"github.com/varveio/swath/internal/registry"
 	"github.com/varveio/swath/objfile/remote"
 )
 
@@ -115,7 +116,7 @@ func load(ctx context.Context, src, root string, bucket *remote.Store) (*invento
 		if bucket != nil {
 			var ok bool
 			if f.Key, ok = strings.CutPrefix(f.Key, root+"/"); !ok {
-				return nil, fmt.Errorf("manifest %s: its shard %s is in another bucket", src, f.Key)
+				return nil, fmt.Errorf("manifest %s: its shard %s is in another bucket", src, registry.RedactPlace(f.Key))
 			}
 			continue
 		}

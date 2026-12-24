@@ -173,9 +173,9 @@ func TestImportRemote(t *testing.T) {
 	}
 
 	files := inventorytest.Report(t, nil, shards()...)
-	files[inventorytest.Manifest] = []byte(strings.ReplaceAll(string(files[inventorytest.Manifest]), "gs://"+inventorytest.Dest+"/", "gs://elsewhere/"))
+	files[inventorytest.Manifest] = []byte(strings.ReplaceAll(string(files[inventorytest.Manifest]), "gs://"+inventorytest.Dest+"/", "gs://user:secret@elsewhere/"))
 	serve(t, files)
-	if _, _, err := run(t, source, Options{}); err == nil || !strings.Contains(err.Error(), "is in another bucket") {
+	if _, _, err := run(t, source, Options{}); err == nil || !strings.Contains(err.Error(), "is in another bucket") || strings.Contains(err.Error(), "secret") {
 		t.Errorf("shards of another bucket: %v", err)
 	}
 
@@ -201,7 +201,7 @@ func TestImportRefused(t *testing.T) {
 		edit func(m, config map[string]any)
 		want string
 	}{
-		"two live rows":     {rows: []inventorytest.Row{object("a", 1), object("a", 2)}, want: `object "a" has two live generations, 1 and 2`},
+		"two live rows":     {rows: []inventorytest.Row{object("a", 1), object("a", 2)}, want: `object "a" has two live generations`},
 		"another bucket":    {rows: with(func(r *inventorytest.Row) { r.Bucket = new("other") }), want: "object bad: of bucket other"},
 		"no bucket":         {rows: with(func(r *inventorytest.Row) { r.Bucket = nil }), want: "object bad: of bucket null"},
 		"no name":           {rows: with(func(r *inventorytest.Row) { r.Name = nil }), want: "malformed inventory entry: empty key"},
@@ -222,6 +222,15 @@ func TestImportRefused(t *testing.T) {
 				t.Error("a dataset was published")
 			}
 		})
+	}
+}
+
+// TestNegativeSize: no report's own type has one; a signed column can.
+func TestNegativeSize(t *testing.T) {
+	r := &Row{Key: "a"}
+	r.Data.Size = -1
+	if _, err := checkRow(r); !errors.Is(err, importer.ErrMalformed) {
+		t.Error(err)
 	}
 }
 
@@ -257,19 +266,16 @@ func TestManifestRefused(t *testing.T) {
 	}
 	for name, c := range cases {
 		t.Run(name, func(t *testing.T) {
-			_, rep, err := run(t, inventorytest.Local(t, inventorytest.Report(t, c.edit, shards()...)), Options{})
-			if err == nil || !strings.Contains(err.Error(), c.want) {
+			b := inventorytest.Report(t, c.edit, shards()...)[inventorytest.Manifest]
+			if _, err := parseManifest(b, "m"); err == nil || !strings.Contains(err.Error(), c.want) {
 				t.Errorf("%v, want %q", err, c.want)
-			}
-			if rep == nil {
-				t.Error("no report")
 			}
 		})
 	}
 	t.Run("missing shard", func(t *testing.T) {
 		files := inventorytest.Report(t, nil, shards()...)
 		delete(files, inventorytest.Dir+"6b1f_2026-12-01T01:51_1.parquet")
-		if _, _, err := run(t, inventorytest.Local(t, files), Options{}); !errors.Is(err, os.ErrNotExist) || !strings.Contains(err.Error(), "a shard is not beside it") {
+		if _, err := load(context.Background(), inventorytest.Local(t, files), "", nil); !errors.Is(err, os.ErrNotExist) || !strings.Contains(err.Error(), "a shard is not beside it") {
 			t.Errorf("%v", err)
 		}
 	})

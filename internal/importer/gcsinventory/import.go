@@ -211,24 +211,23 @@ func (im *job) produce(ctx context.Context, work, scratch string) ([]dataset.Par
 	return parts, m, err
 }
 
-// survey counts the report's rows, refusing one of another bucket and a
-// report without as many as its manifest says, and returns how many are to
-// be imported.
+// survey counts the report's rows, refusing a report without as many as its
+// manifest says, and returns how many are to be imported.
 func (im *job) survey(ctx context.Context) (int64, error) {
 	under := underPrefix(im.opt.Prefix)
-	out, err := im.duck.Run(ctx, importer.Session{Threads: im.workers, Memory: sorted.DuckBudget}, "SELECT "+
-		"count(CASE WHEN bucket = "+importer.Quote(im.inv.bucket)+" THEN 1 ELSE "+
-		importer.Refuse("'object ' || left(coalesce(name, ''), 64) || ': of bucket ' || coalesce(bucket, 'null')")+" END) AS n, "+
+	out, err := im.duck.Run(ctx, importer.Session{Threads: im.workers, Memory: sorted.DuckBudget}, "SELECT count(*) AS n, "+
 		"count(*) FILTER (WHERE "+under+" AND timeDeleted IS NOT NULL) AS noncurrent, "+
 		"count(*) FILTER (WHERE "+under+" AND timeDeleted IS NULL) AS live FROM "+from(im.inv)+";\n")
 	if err != nil {
 		return 0, err
 	}
-	recs, err := csv.NewReader(bytes.NewReader(out)).ReadAll()
+	var n [3]int64
+	cr := csv.NewReader(bytes.NewReader(out))
+	cr.FieldsPerRecord = len(n)
+	recs, err := cr.ReadAll()
 	if err != nil || len(recs) != 2 { // the header, and the counts
 		return 0, fmt.Errorf("%w: the survey printed %q", importer.ErrDuckDB, out)
 	}
-	var n [3]int64
 	for i := range n {
 		if n[i], err = strconv.ParseInt(recs[1][i], 10, 64); err != nil {
 			return 0, fmt.Errorf("%w: the survey: %w", importer.ErrDuckDB, err)
@@ -262,7 +261,7 @@ func underPrefix(prefix string) string {
 
 // selectSQL is the SELECT the range path sorts: the live objects, each of
 // the report's fields under its own name, the name as key, a time as
-// microseconds.
+// microseconds. A row of another bucket is refused.
 func selectSQL(inv *inventory, prefix string) string {
 	var exprs []string
 	for _, f := range inv.fields {
@@ -271,7 +270,8 @@ func selectSQL(inv *inventory, prefix string) string {
 		case f.Name == gcsobject.TimeDeleted: // null
 			continue
 		case f.Name == "name": // openStaged refuses an empty key
-			e, as = "coalesce(name, '')", "key"
+			e, as = "CASE WHEN bucket = "+importer.Quote(inv.bucket)+" THEN coalesce(name, '') ELSE "+
+				importer.Refuse("'object ' || left(coalesce(name, ''), 64) || ': of bucket ' || coalesce(bucket, 'null')")+" END", "key"
 		case f.Time:
 			e = "epoch_us(" + e + ")"
 		case f.Int != nil:
@@ -302,5 +302,13 @@ func openStaged(path string) (sorted.File[Object], error) {
 				f.Flag(r, v.Boolean())
 			}
 		}
-	}, func(r *Row) (Row, error) { return *r, importer.CheckKey(r.Key) })
+	}, checkRow)
+}
+
+// checkRow refuses a row no object can have.
+func checkRow(r *Row) (Row, error) {
+	if r.Data.Size < 0 {
+		return Row{}, fmt.Errorf("%w: object %.64q: size %d", importer.ErrMalformed, r.Key, r.Data.Size)
+	}
+	return *r, importer.CheckKey(r.Key)
 }

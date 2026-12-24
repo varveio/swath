@@ -38,7 +38,7 @@ func (im *job) sortByRange(ctx context.Context) ([]*sorted.Run, *sorted.RangeSta
 	return im.enc.ByRange(ctx, sorted.Source[Object]{
 		Duck:     d,
 		Select:   sourceSQL(im.inv, paths, gz, &im.rules),
-		Bytes:    im.inv.Bytes(),
+		Bytes:    im.rep.InputBytes,
 		Open:     im.openSorted,
 		SeedFrom: im.opt.SeedFrom,
 		Seed:     source.Locator{Kind: "s3", Root: "s3://" + im.inv.Bucket, Container: im.inv.Bucket},

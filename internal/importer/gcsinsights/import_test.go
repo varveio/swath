@@ -381,11 +381,12 @@ func TestRefused(t *testing.T) {
 	survey := bigquerytest.Survey(snapshot, 10, 5, 3, 2)
 	all := Options{AllVersions: true}
 	for name, c := range map[string]struct {
-		set   func(*bigquerytest.Server)
-		opt   Options
-		is    error
-		want  string
-		early bool
+		set     func(*bigquerytest.Server)
+		opt     Options
+		is      error
+		want    string
+		early   bool
+		emitted int64 // counted, of the pages before the failure
 	}{
 		"no right to query at all": {set: refuse("query", "survey", 0, bigquerytest.AccessDenied), want: "the survey query: BigQuery 403 accessDenied", early: true},
 		"BigQuery not serving":     {set: refuse("query", "survey", 0, bigquerytest.Unavailable), want: "the survey query: after 3 attempts: BigQuery 503", early: true},
@@ -424,7 +425,7 @@ func TestRefused(t *testing.T) {
 		}, is: errTooLarge, want: "too large for the ordered read of this experimental version", early: true},
 		"result too large":  {set: refuse("query", "objects", 0, &bigquerytest.Refusal{Status: 403, Reason: "responseTooLarge", Message: "Response too large to return."}), is: errTooLarge, want: "too large", early: true},
 		"no right to query": {set: refuse("query", "objects", 0, bigquerytest.AccessDenied), want: "--billing-project", early: true},
-		"a page refused":    {set: refuse("getQueryResults", "objects", 2, bigquerytest.AccessDenied), want: "page 3 of job job_1: BigQuery 403 accessDenied"},
+		"a page refused":    {set: refuse("getQueryResults", "objects", 2, bigquerytest.AccessDenied), want: "page 3 of job job_1: BigQuery 403 accessDenied", emitted: 4},
 		"a page not served": {set: refuse("getQueryResults", "objects", 1, bigquerytest.Unavailable), want: "page 2 of job job_1: after 3 attempts: BigQuery 503 backendError"},
 		"too few bytes":     {opt: Options{MaxBytesBilled: 5 << 20}, is: errBytesBilled, want: "--max-bytes-billed", early: true},
 		"bytes for one query": {opt: Options{MaxBytesBilled: 15 << 20}, is: errBytesBilled,
@@ -454,6 +455,9 @@ func TestRefused(t *testing.T) {
 			}
 			if rep.Rows != 0 || rep.Bucket != "logs" {
 				t.Errorf("report %+v", rep)
+			}
+			if c.emitted > 0 && rep.Counts.RowsEmitted != c.emitted {
+				t.Errorf("%d rows emitted, want %d", rep.Counts.RowsEmitted, c.emitted)
 			}
 		})
 	}
