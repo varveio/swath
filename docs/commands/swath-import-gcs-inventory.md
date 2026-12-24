@@ -69,8 +69,9 @@ The `--report` file says which way was taken (`mode_used`, `stream` or `range`) 
   is no `--all-versions`: it has not been verified that a report on a bucket with object versioning lists every
   noncurrent generation.
 - `--prefix PREFIX` keeps only the names that start with PREFIX, and the manifest records it as the scope.
-- A row of another bucket, a row without a name, size, generation or update time, two live rows of a name, or a number
-  of rows or shards other than the manifest's fail the import.
+- A row without a name, or a number of rows or shards other than the manifest's, fails the import. So does a row of
+  another bucket, a live one without a size, generation or update time, or a second live one of a name; with
+  `--prefix`, only the rows under it are checked for these.
 
 ## Options
 

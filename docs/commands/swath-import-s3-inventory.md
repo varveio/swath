@@ -69,8 +69,9 @@ The rows are put in key order in one of two ways (`--mode`):
   and sorts each with the `duckdb` command line (1.5 or later). The import chooses the number of ranges from the
   report's size.
 
-The default, `auto`, streams, and sorts by range where that fails. ORC reports are read through `duckdb` in every mode,
-with its `orc` extension (`INSTALL orc FROM community`).
+The default, `auto`, streams, and sorts by range past either limit; anything else wrong with the report fails the
+import. `--seed-from` is for `auto` and `range`. ORC reports are read through `duckdb` in every mode, with its `orc`
+extension (`INSTALL orc FROM community`).
 
 ## Options
 

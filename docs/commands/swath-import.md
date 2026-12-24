@@ -14,14 +14,16 @@ swath import KIND SOURCE -o OUT [OPTIONS]
 ## Description
 
 KIND names what SOURCE is: `swath import` never guesses it, and hands SOURCE to the kind, which checks it.
-Each kind writes the dataset a listing would, with a `cuts.txt` that `swath list --seed-from` takes, and takes
-the [options](#options) below and its own; a flag of another kind is an unknown flag. In every kind `--prefix`
-imports only the keys under it, recorded as the dataset's scope.
+Each kind writes the dataset a listing would, with a `cuts.txt` that `swath list --seed-from` takes, unless it has no
+row or the file cannot be written: `cuts_file` in the `--report` file says which. Each takes the [options](#options)
+below and its own; a flag of another kind is an unknown flag. In every kind `--prefix` imports only the keys under it,
+recorded as the dataset's scope.
 
 The manifest records the source as complete for its scope, with no listing time. Under `origin` it says what
 it was made from, its `kind` the KIND ([The dataset format](../dataset.md#the-swath-extension)). Only
 `s3-inventory` and `gcs-inventory` write `source_time` and `consistency` `eventual` so far. The `--report` file
-names the KIND in its `kind` member too.
+names the KIND in its `kind` member too. Varve 0.3.0 cannot read an imported dataset, because it has no
+listing time ([#872](https://github.com/varveio/swath/issues/872)).
 
 ## Kinds
 
@@ -35,7 +37,13 @@ names the KIND in its `kind` member too.
 ## Destinations
 
 The output is a local directory, owned as `swath list -o` owns it, or a bucket prefix with no manifest. Only
-`--overwrite` replaces a local dataset (readable until the new one commits) or an interrupted import's remains.
+`--overwrite` replaces a local dataset (readable until the new one commits) or an interrupted import's remains. The
+dataset it replaces must have the same schema: write to a new directory to go from current objects to `--all-versions`.
+
+## Disk space
+
+No kind needs a bucket for temporary files. `--scratch` holds the report's files when they are read from a bucket, the
+rows `duckdb` sorts, and, for an output in a bucket, all its parts before they are uploaded.
 
 ## Options
 
