@@ -20,8 +20,11 @@ import (
 	"sync/atomic"
 	"testing"
 
+	azsdk "github.com/Azure/azure-sdk-for-go/sdk/storage/azblob"
 	"github.com/varveio/swath/internal/faults"
 	"github.com/varveio/swath/objfile"
+	"github.com/varveio/swath/objfile/azblob"
+	"github.com/varveio/swath/objfile/azblob/azfake"
 	"github.com/varveio/swath/objfile/gcs"
 	"github.com/varveio/swath/objfile/gcs/gcsfake"
 )
@@ -39,6 +42,25 @@ func fakeRemote(t *testing.T) (*gcsfake.Server, *Remote) {
 	l, _ := objfile.ParseLocation("gs://b/ds")
 	w := gcs.NewWriter(c, "b", gcs.WriteOptions{ChunkSize: 256 << 10, MaxAttempts: 2})
 	return f, &Remote{Location: l, Opener: objfile.Root(gcs.New(c, "b"), l.Prefix), Writer: objfile.RootWriter(w, l.Prefix)}
+}
+
+// azureRemote is fakeRemote on the Azure fake: the container "c" of the
+// account "a".
+func azureRemote(t *testing.T) (*azfake.Server, *Remote) {
+	t.Helper()
+	f := azfake.New("a", "c")
+	srv := httptest.NewServer(f)
+	t.Cleanup(srv.Close)
+	c, err := azsdk.NewClientWithNoCredential(srv.URL+"/a/", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	l, _ := objfile.ParseLocation("az://a/c/ds")
+	w, err := azblob.NewWriter(c, "c", azblob.WriteOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return f, &Remote{Location: l, Opener: objfile.Root(azblob.New(c, "c"), l.Prefix), Writer: objfile.RootWriter(w, l.Prefix)}
 }
 
 // workspace is a prepared work directory, opened as a root.
@@ -222,6 +244,25 @@ func TestPublishRemote(t *testing.T) {
 		_, err := PublishRemote(context.Background(), workspace(t), r, meta, parts, nil, nil)
 		if err == nil || errors.Is(err, ErrCommitUnresolved) || errors.Is(err, ErrLostRace) {
 			t.Fatalf("%v", err)
+		}
+		if _, ok := f.Get("ds/manifest.json"); ok {
+			t.Fatal("created")
+		}
+	})
+	t.Run("redirected", func(t *testing.T) {
+		// An Azure creation answered with a redirect, which the client
+		// does not follow, applied nothing: no commit, settled by the
+		// one creation.
+		f, r := azureRemote(t)
+		f.SetFault(func(op, _ string, after bool) int {
+			if !after && op == azfake.OpCreate {
+				return http.StatusTemporaryRedirect
+			}
+			return 0
+		})
+		_, err := PublishRemote(context.Background(), workspace(t), r, meta, parts, nil, nil)
+		if err == nil || errors.Is(err, ErrCommitUnresolved) || errors.Is(err, ErrLostRace) || f.Count(azfake.OpCreate) != 1 {
+			t.Fatalf("%v; %d creations", err, f.Count(azfake.OpCreate))
 		}
 		if _, ok := f.Get("ds/manifest.json"); ok {
 			t.Fatal("created")
