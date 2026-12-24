@@ -23,6 +23,8 @@ import (
 	objs3 "github.com/varveio/swath/objfile/s3"
 )
 
+const scheme = "s3://"
+
 // The inventory formats S3 Inventory delivers (a manifest's fileFormat).
 const (
 	FormatCSV     = "CSV"
@@ -188,17 +190,11 @@ func manifestKey(key string) string {
 	return key + "manifest.json"
 }
 
-// remoteSource reads an inventory's objects in its destination bucket.
-type remoteSource struct {
-	bucket string
-	opener objfile.Opener // nil: the inventory is local
-}
-
-// openRemoteSource opens bucket at the endpoint a listing with the same
+// openBucket opens bucket at the endpoint a listing with the same
 // flags and AWS settings would use, and as it does: path-style at a custom
 // one, one that may carry a credential refused, unquoted, and by its rules
 // for the credentials (client.SDKConfig).
-func openRemoteSource(ctx context.Context, bucket string, o SourceOptions) (*remoteSource, error) {
+func openBucket(ctx context.Context, bucket string, o SourceOptions) (objfile.Opener, error) {
 	if o.Endpoint == "" {
 		var err error
 		if o.Endpoint, _, err = client.ConfiguredEndpoint(ctx, o.Profile, ""); err != nil {
@@ -219,48 +215,39 @@ func openRemoteSource(ctx context.Context, bucket string, o SourceOptions) (*rem
 		so.RequestChecksumCalculation = aws.RequestChecksumCalculationWhenRequired
 		so.BaseEndpoint, so.UsePathStyle = base, base != nil
 	})
-	return &remoteSource{bucket: bucket, opener: objs3.New(c, bucket)}, nil
+	return objs3.New(c, bucket), nil
 }
 
 // load reads the manifest src names: a local manifest.json, a directory
-// holding one, or an s3:// URI of a manifest.json or of the prefix holding
+// holding one, or in bucket, at root, a manifest.json or the prefix holding
 // it. A local manifest's data files are found beside it (data/NAME, NAME,
 // or ../data/NAME, as S3 Inventory lays out a report's date folder and its
 // data folder); a remote one's are copied (job.produce). NAME is the file key's
 // last element, by the platform's separators (on Windows a \ too), so no
 // key names a file outside those directories.
-func load(ctx context.Context, src string, o SourceOptions) (*Inventory, *remoteSource, error) {
-	if importer.IsS3(src) {
-		bucket, key, err := importer.SplitURI(src)
+func load(ctx context.Context, src, root string, bucket objfile.Opener) (*Inventory, error) {
+	if bucket != nil {
+		key := manifestKey(strings.TrimPrefix(strings.TrimPrefix(src, root), "/"))
+		b, _, err := objfile.ReadObject(ctx, bucket, key, importer.MaxManifestBytes)
 		if err != nil {
-			return nil, nil, err
+			return nil, fmt.Errorf("read %s/%s: %w", root, key, err)
 		}
-		key = manifestKey(key)
-		rs, err := openRemoteSource(ctx, bucket, o)
-		if err != nil {
-			return nil, nil, err
-		}
-		b, _, err := objfile.ReadObject(ctx, rs.opener, key, importer.MaxManifestBytes)
-		if err != nil {
-			return nil, nil, fmt.Errorf("read s3://%s/%s: %w", bucket, key, err)
-		}
-		inv, err := parseManifest(b, "s3://"+bucket+"/"+key)
-		return inv, rs, err
+		return parseManifest(b, root+"/"+key)
 	}
 	p, err := filepath.Abs(src)
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 	if fi, err := os.Stat(p); err == nil && fi.IsDir() {
 		p = filepath.Join(p, "manifest.json")
 	}
 	b, err := importer.ReadManifest(p)
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 	inv, err := parseManifest(b, p)
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 	dir := filepath.Dir(p)
 	for i := range inv.Files {
@@ -273,8 +260,8 @@ func load(ctx context.Context, src string, o SourceOptions) (*Inventory, *remote
 			}
 		}
 		if inv.Files[i].Path == "" {
-			return nil, nil, fmt.Errorf("manifest %s: data file %s not found (looked at %s)", p, base, strings.Join(tried, ", "))
+			return nil, fmt.Errorf("manifest %s: data file %s not found (looked at %s)", p, base, strings.Join(tried, ", "))
 		}
 	}
-	return inv, &remoteSource{}, nil
+	return inv, nil
 }

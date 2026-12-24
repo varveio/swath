@@ -1074,7 +1074,10 @@ func TestS3Endpoint(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			t.Setenv("AWS_ENDPOINT_URL", c.env)
 			asked.Store("")
-			_, _, err := load(t.Context(), "s3://inv/m/", c.o)
+			bucket, err := openBucket(t.Context(), "inv", c.o)
+			if err == nil {
+				_, err = load(t.Context(), "s3://inv/m/", "s3://inv", bucket)
+			}
 			if err == nil || !strings.Contains(err.Error(), c.err) || strings.Contains(err.Error(), "hunter2") {
 				t.Fatalf("%v, want %q", err, c.err)
 			}
@@ -1107,7 +1110,7 @@ func TestLocalNames(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "manifest.json"), m, 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if inv, _, err := load(context.Background(), dir, SourceOptions{}); err == nil {
+	if inv, err := load(context.Background(), dir, "", nil); err == nil {
 		t.Fatalf("load read %s for %s", inv.Files[0].Path, key)
 	}
 }

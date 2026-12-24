@@ -20,7 +20,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"path/filepath"
 	"strings"
 	"time"
 
@@ -152,16 +151,15 @@ func (im *job) produce(ctx context.Context, out importer.Output, scratch string)
 func (im *job) convert(ctx context.Context, out importer.Output, scratch string) ([]dataset.Part, error) {
 	start := time.Now()
 	inv, rep, n := im.inv, im.rep, &im.rep.Counts
-	from, err := importer.NewFetcher(im.root, im.bucket, inv.shards, filepath.Join(scratch, "copies"))
+	files, err := sorted.NewFiles[Object](im.root, im.bucket, inv.shards, im.opt.Common, scratch, im.opt.DuckDB)
 	if err != nil {
 		return nil, err
 	}
-	defer rep.Timings.Convert(start, from)
-	files := sorted.Files[Object]{Files: inv.shards, From: from, Workers: im.opt.Workers, Log: im.opt.Log, DuckDB: im.opt.DuckDB, Scratch: scratch}
+	defer rep.Timings.Convert(start, files.From)
 	if n.RowsRead, err = files.ReadFooters(ctx, "name"); err != nil {
 		return nil, err
 	}
-	files.Bytes = importer.TotalBytes(inv.shards)
+	files.Bytes = importer.TotalBytes(inv.shards) // the manifest gives no sizes
 	rep.InputBytes = files.Bytes
 	if n.RowsRead != inv.rows {
 		return nil, fmt.Errorf("manifest %s: recordsProcessed is %d, the report's files have %d rows", inv.manifest, inv.rows, n.RowsRead)

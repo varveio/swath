@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -18,6 +19,7 @@ import (
 
 	"github.com/varveio/swath/internal/importer"
 	"github.com/varveio/swath/internal/schema"
+	"github.com/varveio/swath/objfile"
 )
 
 // The stream path takes a report's files as they are. No report promises an
@@ -53,11 +55,25 @@ type Files[P any] struct {
 	Open    func(ctx context.Context, i int) (Input[P], error)
 	Footers []Footer // of each, for its keys; nil: not read
 	Workers int
-	Log     func(string) // nil: none
-	Scratch string       // the range path's files
-	DuckDB  string       // the duckdb command, for the range path
-	// Duck, if set, finds it in place of importer.FindDuckDB.
-	Duck func(ctx context.Context) (*importer.Duck, error)
+	Log     func(string)                                      // nil: none
+	Scratch string                                            // the range path's files
+	Duck    func(ctx context.Context) (*importer.Duck, error) // finds the range path's duckdb
+}
+
+// NewFiles are files, in the bucket at root as importer.NewFetcher has them, to
+// convert as c says, with scratch for what is not the dataset's and duckdb the
+// command. Their Open, and Footers, are the kind's to set.
+func NewFiles[P any](root string, bucket objfile.Opener, files []importer.File, c importer.Common, scratch, duckdb string) (Files[P], error) {
+	from, err := importer.NewFetcher(root, bucket, files, filepath.Join(scratch, "copies"))
+	return Files[P]{Files: files, Bytes: importer.TotalBytes(files), From: from, Workers: c.Workers, Log: c.Log, Scratch: scratch,
+		Duck: func(ctx context.Context) (*importer.Duck, error) {
+			d, err := importer.FindDuckDB(ctx, duckdb)
+			if err != nil {
+				return nil, err
+			}
+			d.Temp = filepath.Join(scratch, "duckdb")
+			return d, nil
+		}}, err
 }
 
 // ReadFooters reads the footers of Parquet files, for their column key, into

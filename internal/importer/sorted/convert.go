@@ -6,7 +6,6 @@ package sorted
 import (
 	"context"
 	"errors"
-	"path/filepath"
 
 	"github.com/varveio/swath/internal/dataset"
 	"github.com/varveio/swath/internal/importer"
@@ -64,7 +63,7 @@ func (e *Encoder[P]) Convert(ctx context.Context, mode string, files Files[P], s
 	if err := files.From.Stage(ctx); err != nil {
 		return nil, err
 	}
-	duck, err := files.duck(ctx)
+	duck, err := files.Duck(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -89,17 +88,4 @@ func (e *Encoder[P]) Convert(ctx context.Context, mode string, files Files[P], s
 		return nil, err
 	}
 	return Place(runs)
-}
-
-// duck finds the duckdb of the range path.
-func (f *Files[P]) duck(ctx context.Context) (*importer.Duck, error) {
-	if f.Duck != nil {
-		return f.Duck(ctx)
-	}
-	d, err := importer.FindDuckDB(ctx, f.DuckDB)
-	if err != nil {
-		return nil, err
-	}
-	d.Temp = filepath.Join(f.Scratch, "duckdb")
-	return d, nil
 }

@@ -19,7 +19,12 @@ import (
 func TestConvertRange(t *testing.T) {
 	bad := errors.New("not a file of the report's")
 	files := func(duckdb string) Files[from] {
-		return Files[from]{Files: []importer.File{{Path: "f0", Size: 1}}, Bytes: 20 << 28, Workers: 2, Scratch: t.TempDir(), DuckDB: duckdb}
+		fs, err := NewFiles[from]("", nil, []importer.File{{Path: "f0", Size: 1}}, importer.Common{Workers: 2}, t.TempDir(), duckdb)
+		if err != nil {
+			t.Fatal(err)
+		}
+		fs.Bytes = 20 << 28
+		return fs
 	}
 	refuse := func([]string) (Source[from], error) { return Source[from]{}, bad }
 

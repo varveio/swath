@@ -8,7 +8,6 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
-	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -145,12 +144,12 @@ func (im *job) convertExport(ctx context.Context, enc *sorted.Encoder[Object], s
 	if err != nil {
 		return nil, err
 	}
-	files := sorted.Files[Object]{Workers: im.opt.Workers, Log: im.opt.Log, DuckDB: im.opt.DuckDB, Scratch: scratch}
-	for _, o := range objects {
-		files.Files = append(files.Files, importer.File{Key: strings.TrimPrefix(o.Name, s.at.Prefix), Size: o.Size})
+	list := make([]importer.File, len(objects))
+	for i, o := range objects {
+		list[i] = importer.File{Key: strings.TrimPrefix(o.Name, s.at.Prefix), Size: o.Size}
 	}
-	files.Bytes = importer.TotalBytes(files.Files)
-	if files.From, err = importer.NewFetcher(strings.TrimSuffix(s.at.String(), "/"), s.store, files.Files, filepath.Join(scratch, "copies")); err != nil {
+	files, err := sorted.NewFiles[Object](strings.TrimSuffix(s.at.String(), "/"), s.store, list, im.opt.Common, scratch, im.opt.DuckDB)
+	if err != nil {
 		return nil, err
 	}
 	if n.RowsRead, err = files.ReadFooters(ctx, "name"); err != nil {

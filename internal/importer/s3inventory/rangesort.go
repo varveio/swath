@@ -26,6 +26,6 @@ func (im *job) source(paths []string) (src sorted.Source[Object], err error) {
 	src.Select = sourceSQL(im.inv, paths, gz, &im.rules)
 	src.Open = func(path string) (sorted.File[Object], error) { return openParquet(path, &im.rules, nil) }
 	src.SeedFrom = im.opt.SeedFrom
-	src.Seed = source.Locator{Kind: "s3", Root: "s3://" + im.inv.Bucket, Container: im.inv.Bucket}
+	src.Seed = source.Locator{Kind: "s3", Root: scheme + im.inv.Bucket, Container: im.inv.Bucket}
 	return src, err
 }
