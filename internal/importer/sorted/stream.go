@@ -341,7 +341,7 @@ func (s *stream[P]) sort(ctx context.Context, files []int) (*rowsReader[P], erro
 	return &rowsReader[P]{all}, nil
 }
 
-// remove removes runs' files.
+// remove removes runs' files (importer.Publish, those uploaded).
 func remove(runs []*Run) {
 	for _, r := range runs {
 		if r != nil {

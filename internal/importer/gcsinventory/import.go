@@ -143,7 +143,7 @@ func (opt *Options) check() (bucket string, err error) {
 }
 
 // produce is the import's importer.Produce.
-func (im *job) produce(ctx context.Context, work, scratch string) ([]dataset.Part, dataset.Meta, error) {
+func (im *job) produce(ctx context.Context, out importer.Output, scratch string) ([]dataset.Part, dataset.Meta, error) {
 	inv, rep := im.inv, im.rep
 	t := time.Now()
 	var from *importer.Fetcher
@@ -160,7 +160,7 @@ func (im *job) produce(ctx context.Context, work, scratch string) ([]dataset.Par
 	}
 	sch, extra := gcsobject.NewSchema(false, inv.fields)
 	rep.ExtraColumns = extra
-	enc := &sorted.Encoder[Object]{Work: work, Schema: sch, PartSize: im.opt.PartSize, Order: gcsobject.Checked}
+	enc := &sorted.Encoder[Object]{Out: out, Schema: sch, PartSize: im.opt.PartSize, Order: gcsobject.Checked}
 	counts := make([]tally, len(inv.shards)) // of each shard's last reading
 	files := sorted.Files[Object]{
 		From: from,

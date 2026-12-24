@@ -11,17 +11,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"os"
 	"path/filepath"
 	"time"
 
-	"golang.org/x/sync/errgroup"
-
 	"github.com/varveio/swath/internal/dataset"
 	"github.com/varveio/swath/internal/inventory"
 	"github.com/varveio/swath/internal/journal"
-	"github.com/varveio/swath/internal/parquetout"
 	"github.com/varveio/swath/internal/registry"
 	"github.com/varveio/swath/internal/schema"
 	"github.com/varveio/swath/internal/source"
@@ -33,12 +29,19 @@ type Destination struct {
 	Overwrite bool                    // replace a dataset of the same schema in a local Out
 	Remote    *inventory.RemoteOutput // set when Out is a bucket: its credentials and endpoint (its Location is Out)
 	Scratch   string                  // where the scratch directory goes (default: in the output's workspace, or the system's temporary directory)
-	Uploads   int                     // parts uploaded to a bucket at once
 }
 
-// Produce writes a dataset's parts into work, in key order, using scratch
-// for anything else, and returns them with the manifest's description.
-type Produce func(ctx context.Context, work, scratch string) ([]dataset.Part, dataset.Meta, error)
+// Output is where an import encodes its parts, in runs it names.
+type Output struct {
+	Dir string // a run's parts go to a directory of its own here
+	// Create, if set, starts the upload of a run's part instead, until ctx is
+	// done. Publish deletes those that do not end up in the dataset.
+	Create func(ctx context.Context, run string, ordinal int) (dataset.Artifact, error)
+}
+
+// Produce encodes a dataset's parts into out, using scratch for anything
+// else, and returns them in key order with the manifest's description.
+type Produce func(ctx context.Context, out Output, scratch string) ([]dataset.Part, dataset.Meta, error)
 
 // Published accounts for a committed dataset, in every kind's report.
 type Published struct {
@@ -225,7 +228,7 @@ func toDir(ctx context.Context, d Destination, schemaID string, produce Produce)
 		return pub, err
 	}
 	defer os.RemoveAll(scratch)
-	parts, meta, err := produce(ctx, filepath.Join(target, dataset.Workspace, dataset.PartsDir, "import"), scratch)
+	parts, meta, err := produce(ctx, Output{Dir: filepath.Join(target, dataset.Workspace, dataset.PartsDir, "import")}, scratch)
 	if err != nil {
 		return pub, err
 	}
@@ -236,7 +239,7 @@ func toDir(ctx context.Context, d Destination, schemaID string, produce Produce)
 		return pub, err
 	}
 	t := time.Now()
-	cuts, cutsErr := cutsFile(parts)
+	cuts, cutsErr := inventory.CutsFile(ctx, nil, parts) // while the parts are where they say
 	commit := func(install func() error) error {
 		if err := lock.Verify(); err != nil {
 			return err
@@ -261,11 +264,11 @@ func toDir(ctx context.Context, d Destination, schemaID string, produce Produce)
 	return pub, nil
 }
 
-// toBucket encodes the parts locally, uploads each under a name no other
-// run uses, and creates the manifest only if absent
-// (dataset.PublishRemote); what this run uploaded is deleted when it does
-// not commit: after a lost race, all but what the winner's manifest names;
-// after a commit that may stand (dataset.ErrCommitUnresolved), nothing.
+// toBucket uploads each part as it is encoded, under a name no other run
+// uses, and creates the manifest only if absent (dataset.PublishRemote). What
+// this run uploaded is deleted but for what the manifest names, this run's or
+// a lost race's winner's; after a commit that may stand
+// (dataset.ErrCommitUnresolved), nothing is.
 func toBucket(ctx context.Context, d Destination, produce Produce) (Published, error) {
 	var pub Published
 	rem, stats, closeFn, err := openEmpty(ctx, d)
@@ -297,54 +300,55 @@ func toBucket(ctx context.Context, d Destination, produce Produce) (Published, e
 		return pub, err
 	}
 	defer alloc.Close()
-	parts, meta, err := produce(ctx, filepath.Join(scratch, "runs"), scratch)
-	if err != nil {
-		return pub, err
-	}
-	if err := checkParts(parts); err != nil {
-		return pub, err
-	}
-	t := time.Now()
-	cuts, cutsErr := cutsFile(parts)
-	committed := false
-	var keep map[string]bool // what cleanup leaves: the parts of a race's winner
+	unresolved := false
+	var keep map[string]bool // what the manifest names
 	defer func() {
-		if committed {
-			return
+		if unresolved {
+			return // nothing of a commit that may stand is touched
 		}
-		// Not committed, never to be: the parts this run created go,
-		// within the destination's FinalizeTimeout, as a listing's do.
+		// Within the destination's FinalizeTimeout, as a listing's go.
 		if l, err := dataset.ReadAllocations(root); err == nil {
 			cctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), cmp.Or(d.Remote.FinalizeTimeout, inventory.DefaultFinalizeTimeout))
 			defer cancel()
 			dataset.DeleteOwned(cctx, rem, l, keep)
 		}
 	}()
-	rp := dataset.RemoteParts{Remote: rem, Run: randomID(), Attempt: randomID()[:8], Alloc: alloc, Stats: stats}
-	uploaded, err := upload(ctx, rp, parts, d.Uploads)
+	id := randomID()
+	parts, meta, err := produce(ctx, Output{Create: func(ctx context.Context, run string, ordinal int) (dataset.Artifact, error) {
+		rp := dataset.RemoteParts{Ctx: ctx, Remote: rem, Run: id, Attempt: run, Alloc: alloc, Stats: stats}
+		return rp.Create(ordinal)
+	}}, scratch)
 	if err != nil {
+		return pub, err
+	}
+	if err := checkParts(parts); err != nil {
 		return pub, err
 	}
 	if err := context.Cause(ctx); err != nil { // cancelled: nothing commits
 		return pub, err
 	}
+	t := time.Now()
 	// The commit, once begun, is bounded by the destination's
 	// CommitTimeout, not cut short by a cancellation, as a listing's is.
 	cctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), cmp.Or(d.Remote.CommitTimeout, inventory.DefaultCommitTimeout))
 	defer cancel()
-	if _, err := dataset.PublishRemote(cctx, root, rem, meta, uploaded, nil, nil); err != nil {
+	if _, err := dataset.PublishRemote(cctx, root, rem, meta, parts, nil, nil); err != nil {
 		var lost *dataset.LostRaceError
 		switch {
 		case errors.As(err, &lost):
 			keep = dataset.ManifestParts(lost.Winner)
 		case errors.Is(err, dataset.ErrCommitUnresolved):
-			committed = true // nothing of a commit that may stand is touched
+			unresolved = true
 		}
 		return pub, fmt.Errorf("publish: %w", err)
 	}
-	committed = true
-	pub.account(uploaded, meta.CommittedObjectBytes)
-	pub.Cuts = writeCuts(cuts, cutsErr, func(b []byte) error {
+	keep = make(map[string]bool, len(parts))
+	for _, p := range parts {
+		keep[p.Path] = true
+	}
+	pub.account(parts, meta.CommittedObjectBytes)
+	cuts, err := inventory.CutsFile(ctx, rem, parts)
+	pub.Cuts = writeCuts(cuts, err, func(b []byte) error {
 		_, err := rem.Writer.PutIfAbsent(ctx, dataset.CutsName, b)
 		return err
 	})
@@ -362,24 +366,6 @@ func (p *Published) account(parts []dataset.Part, objects *int64) {
 	p.ObjectBytes = objects
 }
 
-// cutsFile is the dataset's cut file, from its parts' key page indexes,
-// read while they are still local; nil with the reason when there is none.
-func cutsFile(parts []dataset.Part) ([]byte, error) {
-	c := dataset.NewCuts(0)
-	for _, p := range parts {
-		pages, err := parquetout.KeyPages(p.Path)
-		if err != nil {
-			return nil, err
-		}
-		ends, err := parquetout.PageEnds(pages, p.Rows)
-		if err != nil {
-			return nil, err
-		}
-		c.Part(ends)
-	}
-	return c.File()
-}
-
 // writeCuts writes the cut file with put: advisory, its failure is the
 // report's, not the import's.
 func writeCuts(b []byte, err error, put func([]byte) error) string {
@@ -393,51 +379,6 @@ func writeCuts(b []byte, err error, put func([]byte) error) string {
 		return "not written: " + err.Error()
 	}
 	return "written"
-}
-
-// upload uploads the local parts as the dataset's parts (part i under its
-// run's name for ordinal i), parallel at once. The first failure stops
-// the rest: the uploads in flight are aborted (rp.Ctx), and no other
-// starts.
-func upload(ctx context.Context, rp dataset.RemoteParts, parts []dataset.Part, parallel int) ([]dataset.Part, error) {
-	out := make([]dataset.Part, len(parts))
-	g, ctx := errgroup.WithContext(ctx)
-	g.SetLimit(max(1, parallel))
-	rp.Ctx = ctx
-	for i, p := range parts {
-		g.Go(func() (err error) {
-			if ctx.Err() != nil {
-				return context.Cause(ctx)
-			}
-			out[i], err = uploadPart(&rp, i, p)
-			return err
-		})
-	}
-	return out, g.Wait()
-}
-
-func uploadPart(rp *dataset.RemoteParts, i int, p dataset.Part) (dataset.Part, error) {
-	f, err := os.Open(p.Path)
-	if err != nil {
-		return p, err
-	}
-	defer f.Close()
-	a, err := rp.Create(i)
-	if err != nil {
-		return p, err
-	}
-	// Only Write: neither the file's WriteTo nor a ReadFrom of the
-	// artifact may bypass the artifact's write path.
-	if _, err := io.Copy(struct{ io.Writer }{a}, f); err != nil {
-		_ = a.Close()
-		return p, fmt.Errorf("upload part %d: %w", i, err)
-	}
-	if err := a.Sync(); err != nil {
-		_ = a.Close()
-		return p, err
-	}
-	p.Path, p.Identity = a.Name(), a.Identity()
-	return p, nil
 }
 
 func randomID() string {

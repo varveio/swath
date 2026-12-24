@@ -224,10 +224,10 @@ func (im *job) from() string {
 }
 
 // produce is the import's importer.Produce.
-func (im *job) produce(ctx context.Context, work, scratch string) ([]dataset.Part, dataset.Meta, error) {
+func (im *job) produce(ctx context.Context, out importer.Output, scratch string) ([]dataset.Part, dataset.Meta, error) {
 	var parts []dataset.Part
 	if im.pinned != nil { // else an empty table, an empty dataset
-		runs, err := im.convert(ctx, work, scratch)
+		runs, err := im.convert(ctx, out, scratch)
 		if err != nil {
 			return nil, dataset.Meta{}, err
 		}
@@ -241,11 +241,11 @@ func (im *job) produce(ctx context.Context, work, scratch string) ([]dataset.Par
 
 // convert sorts the snapshot's rows by range and reduces them to the
 // dataset's.
-func (im *job) convert(ctx context.Context, work, scratch string) ([]*sorted.Run, error) {
+func (im *job) convert(ctx context.Context, out importer.Output, scratch string) ([]*sorted.Run, error) {
 	t := time.Now()
 	defer func() { im.rep.Timings.ConvertMs = time.Since(t).Milliseconds() }()
 	im.duck.Temp = filepath.Join(scratch, "duckdb")
-	enc := &sorted.Encoder[Object]{Work: work, Schema: im.schema, PartSize: im.opt.PartSize,
+	enc := &sorted.Encoder[Object]{Out: out, Schema: im.schema, PartSize: im.opt.PartSize,
 		Order: func(emit func([]Row) error) sorted.Order[Object] {
 			r := &reducer{versions: im.opt.AllVersions, emit: emit, total: &im.total}
 			return sorted.Order[Object]{Add: r.add, Flush: r.flush}

@@ -144,9 +144,9 @@ func Run(ctx context.Context, opt Options) (*Report, error) {
 	for _, c := range im.schema.Columns[len(base.Columns):] {
 		rep.ExtraColumns = append(rep.ExtraColumns, c.Name)
 	}
-	pub, err := importer.Publish(ctx, opt.Destination, im.schema.ID, func(ctx context.Context, work, scratch string) ([]dataset.Part, dataset.Meta, error) {
+	pub, err := importer.Publish(ctx, opt.Destination, im.schema.ID, func(ctx context.Context, out importer.Output, scratch string) ([]dataset.Part, dataset.Meta, error) {
 		im.scratch = scratch
-		im.enc = &sorted.Encoder[Object]{Work: work, Schema: im.schema, PartSize: opt.PartSize, Order: im.newOrder}
+		im.enc = &sorted.Encoder[Object]{Out: out, Schema: im.schema, PartSize: opt.PartSize, Order: im.newOrder}
 		parts, err := im.convert(ctx, rs)
 		if err != nil {
 			return nil, dataset.Meta{}, err

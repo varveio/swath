@@ -220,6 +220,57 @@ func TestCleanupBounded(t *testing.T) {
 	}
 }
 
+// TestUploadedAsEncoded: parts go to the bucket as they are encoded, none
+// through the scratch directory; those of files found to overlap once they
+// are uploaded, which are then merged, are deleted; and the cut file is a
+// local import's.
+func TestUploadedAsEncoded(t *testing.T) {
+	src := writeInventory(t, t.TempDir(), currentCols, []string{cur("a", 1), cur("c", 2)}, []string{cur("b", 3)}, []string{cur("z", 4)})
+	dst, scratch := s3fake.New("out"), t.TempDir()
+	var uploads atomic.Int32
+	h := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if isPart(r) {
+			uploads.Add(1)
+			_ = filepath.WalkDir(scratch, func(path string, _ os.DirEntry, err error) error {
+				if filepath.Ext(path) == ".parquet" {
+					t.Errorf("%s: a part on disk", path)
+				}
+				return err
+			})
+		}
+		dst.ServeHTTP(w, r)
+	})
+	rep, err := remoteRun(t.Context(), t, h, func(o *Options) { o.Source, o.Scratch = src, scratch })
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rep.Stream == nil || rep.Stream.Clusters != 1 || rep.Cuts != "written" {
+		t.Errorf("%+v, cuts %s; want one group merged", rep.Stream, rep.Cuts)
+	}
+	manifest, _ := dst.Get("ds/" + dataset.ManifestName)
+	want := dataset.ManifestParts(manifest.Data)
+	var got int
+	for _, n := range dst.Names() {
+		if name := strings.TrimPrefix(n, "ds/"); strings.HasPrefix(name, dataset.DataDir+"/") {
+			got++
+			if !want[name] {
+				t.Errorf("%s is left, not the dataset's", name)
+			}
+		}
+	}
+	if got != rep.Parts || int(uploads.Load()) <= got {
+		t.Errorf("%d parts of %d in the bucket, %d uploaded; want more uploaded", got, rep.Parts, uploads.Load())
+	}
+	local := filepath.Join(t.TempDir(), "out")
+	if _, err := Run(t.Context(), Options{Source: src, Common: importer.Common{Workers: 2, PartSize: 1, Destination: importer.Destination{Out: local}}}); err != nil {
+		t.Fatal(err)
+	}
+	cuts, err := os.ReadFile(filepath.Join(local, dataset.CutsName))
+	if b, ok := dst.Get("ds/" + dataset.CutsName); err != nil || !ok || string(b.Data) != string(cuts) {
+		t.Errorf("cuts %q, a local import's %q, %v", b.Data, cuts, err)
+	}
+}
+
 // TestLostRace: when another run's manifest lands first, this run's parts
 // are deleted, but for any the winner's manifest names; the winner's parts
 // stay. The winner, another import's dataset made to name one of this

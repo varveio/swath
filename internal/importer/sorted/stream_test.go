@@ -37,7 +37,7 @@ var fromSchema = schema.Schema[from]{
 
 // newEncoder is an encoder of rows in key order, a key's as they come.
 func newEncoder(t *testing.T) *Encoder[from] {
-	return &Encoder[from]{Work: t.TempDir(), Schema: &fromSchema, PartSize: 1 << 20, Order: func(emit func([]row) error) Order[from] {
+	return &Encoder[from]{Out: importer.Output{Dir: t.TempDir()}, Schema: &fromSchema, PartSize: 1 << 20, Order: func(emit func([]row) error) Order[from] {
 		last := ""
 		return Order[from]{Flush: func() error { return nil }, Add: func(rows []row) error {
 			for _, r := range rows {
@@ -152,7 +152,7 @@ func TestStream(t *testing.T) {
 				if err == nil || !strings.Contains(err.Error(), c.err) || errors.As(err, &fb) != strings.HasPrefix(name, "too many") {
 					t.Errorf("%v, want %q", err, c.err)
 				}
-				if left, err := os.ReadDir(e.Work); err != nil || len(left) != 0 {
+				if left, err := os.ReadDir(e.Out.Dir); err != nil || len(left) != 0 {
 					t.Errorf("left behind: %v, %v", left, err)
 				}
 				return
@@ -163,7 +163,7 @@ func TestStream(t *testing.T) {
 			if *st != c.stats {
 				t.Errorf("%+v, want %+v", *st, c.stats)
 			}
-			if left, err := os.ReadDir(e.Work); err != nil || len(left) != len(runs) {
+			if left, err := os.ReadDir(e.Out.Dir); err != nil || len(left) != len(runs) {
 				t.Errorf("%d runs, in %v (%v)", len(runs), left, err)
 			}
 			if got := readRuns(t, runs); got != c.want {
