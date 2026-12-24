@@ -16,8 +16,8 @@ Every kind takes the same five steps. A kind writes the first and describes its 
 | Account | Rows are reconciled before the commit, and the report says what was read, made and how long it took. | `importer.Result`, `sorted.Conversion` |
 
 A run that fails before the commit leaves no dataset; a malformed row can only be found by reading it, after the output
-is made. The reconciliation is in layers. A run's parts hold the rows its `Order` handed on; the rows routed, sorted and
-read back by range are equal; and each kind but `s3-inventory`, whose manifest gives no row count, compares the rows
+is made. The reconciliation is in layers. A run's parts hold the rows its `Order` handed on; the rows sorted and read
+back by range are equal, and so are those routed when there are splitters; and each kind but `s3-inventory`, whose manifest gives no row count, compares the rows
 written with those it read or was promised.
 
 ## The ordered pass
@@ -37,26 +37,27 @@ written with those it read or was promised.
 |---|---|---|
 | `maxMerge` | 102 (`DuckBudget` / 40 MiB) | the files merged into one run, and those open at once |
 | `repairRows` | 5,000,000 | the rows sorted in memory, for one group at a time |
-| `DuckBudget` | 4 GiB | the memory of the `duckdb` processes running at once; past it they spill |
-| `MaxRanges` | 256 | the key ranges: one for each 256 MiB of input, at least 16 |
+| `DuckBudget` | 4 GiB | the memory the range sorts running at once share; past its share a `duckdb` process spills |
+| `MaxRanges` | 256 | the target number of key ranges: one for each 256 MiB of input, at least 16. The splitters found can give fewer |
 
 A BigQuery result is already one sorted stream. `gcs-insights` hands it to `Encoder.Encode` alone: its pages are fetched
 in parallel and encoded in order, and a row out of order fails the import.
 
 ## The fallback
 
-An `importer.FallbackError` ends the ordered pass when more than `maxMerge` files overlap one another, by their footers
-or once encoded, or when a group out of order has more than `repairRows` rows. With `--mode auto`, `Convert` drops the
-runs it made and sorts by range; with `stream` the import fails with it. The report has the way taken in `mode_used` and
-the error's reason in `fallback_reason`.
+An `importer.FallbackError` ends the ordered pass when a connected group of more than `maxMerge` files overlap or touch,
+by their footers or once encoded, or when a group out of order has more than `repairRows` rows. With `--mode auto`,
+`Convert` drops the runs it made, records the reason in the report's `fallback_reason` and sorts by range. With `stream`
+the import fails, and only its error names the limit. `mode_used` has the way taken.
 
-Nothing else falls back: a malformed row, a key or version listed twice, a file that changed or does not match its
-manifest, and a cancellation fail the import, as sorting would not mend them.
+Nothing else falls back: a malformed row, a key or version listed twice, a file copied from a bucket
+that changed or does not match the size or MD5 its manifest gives, and a cancellation fail the import, as sorting would
+not mend them. The files of a local S3 Inventory report are read without a check of their size or MD5.
 
-`Encoder.ByRange` cuts the keys at splitters, from a sample or from a prior dataset's cuts (`--seed-from`). One pass
-routes every row to its range's files, and up to four `duckdb` processes sort the ranges, each encoded as it lands. All
-order is on the key's bytes (`importer.KeyBytes`). A sorted range found out of order is an invariant error, never
-repaired.
+`Encoder.ByRange` cuts the keys at splitters, from a sample or from a prior dataset's cuts (`--seed-from`). When there
+are splitters, one pass routes every row to its range's files; with none, the source is sorted as one range. Up to four
+`duckdb` processes sort the ranges, each encoded as it lands. All order is on the key's bytes (`importer.KeyBytes`). A
+sorted range found out of order is an invariant error, never repaired.
 
 ## The kinds
 
@@ -91,8 +92,8 @@ A kind is one package, `internal/importer/KIND`; `gcsinventory` is the smallest.
 6. **A `Produce`** that calls `Encoder.Convert`, reconciles its counts and describes the dataset with `importer.Meta`; run
    it with `Result.Publish`.
 
-Objects of Cloud Storage already have 3 to 5 in `gcsobject.Reader`. An input that is one sorted stream needs only a
-`Reader` and an `Order`, and calls `Encode`.
+For objects of Cloud Storage, `gcsobject.Reader` supplies 3 and 5, and the kind sets `Encoder.Order` to
+`gcsobject.Checked` for 4. An input that is one sorted stream needs only a `Reader` and an `Order`, and calls `Encode`.
 
 Outside the package:
 

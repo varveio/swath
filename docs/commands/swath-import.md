@@ -49,7 +49,7 @@ at once and each into parts of its own, and checks the order of every row. Files
 and files out of order are read again and sorted in memory. The rows are sorted with the `duckdb` command line only
 when that is not enough:
 
-- more than 102 files overlap one another; or
+- more than 102 files form one connected group, in which key ranges overlap or touch from one file to the next; or
 - a file is out of order, and it and the files merged with it hold more than 5 million rows to import.
 
 `duckdb` sorts the rows a key range at a time. Anything else wrong with the source fails the import.
@@ -65,8 +65,9 @@ Each kind takes those of these flags it has a use for:
 
 - `--mode` is `auto` unless you set it, and does the above. `stream` never sorts with `duckdb`: past the limits it fails.
   `range` sorts with `duckdb` at once.
-- `--seed-from` names a previous dataset of the bucket, whose `cuts.txt` gives the key ranges to sort by. Without it
-  they come from a sample of the keys. An import that does not sort by range ignores it, and `--mode stream` refuses it.
+- `--seed-from` names a previous dataset of the bucket, whose key distribution sets the key ranges to sort by. It is read
+  from the dataset's `cuts.txt`, or from its key page index when that file is missing or refused. Without `--seed-from`,
+  Swath samples the input. An import that does not sort by range ignores it, and `--mode stream` refuses it.
 - `--duckdb` names the command, version 1.5 or later. The [container image](../guide/run-the-container.md) does not
   include it.
 

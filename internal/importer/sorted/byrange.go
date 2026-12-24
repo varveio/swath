@@ -34,9 +34,8 @@ import (
 // the one range: no routing pass. (importer.Duck.Partition names a range's
 // files by bucket_id.)
 
-// DuckBudget is the memory the duckdb processes of an import are given in
-// all, shared by those running at once; past it they spill to the scratch
-// directory.
+// DuckBudget is the memory the range sorts running at once share; past its
+// share a duckdb process spills to the scratch directory.
 const DuckBudget = 4 << 30
 
 // MaxRanges bounds the key ranges: the routing expression's depth and the
@@ -282,8 +281,8 @@ func (e *Encoder[P]) encodeSorted(ctx context.Context, src *Source[P], path stri
 	return r, rd.Rows(), err
 }
 
-// rangeCount is the key ranges of a source of about bytes: one per 256 MiB
-// of input, at least 16, at most MaxRanges.
+// rangeCount is the key ranges to aim for, of a source of about bytes: one per
+// 256 MiB of input, at least 16, at most MaxRanges.
 func rangeCount(bytes int64) int {
 	return min(MaxRanges, max(16, int(bytes>>28)+1))
 }

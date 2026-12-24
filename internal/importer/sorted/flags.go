@@ -27,7 +27,8 @@ func DefineMode(f *pflag.FlagSet, mode *string, also string) {
 // DefineSeedFrom adds --seed-from, Source.SeedFrom.
 func DefineSeedFrom(f *pflag.FlagSet, path *string) {
 	cli.Define(f, cli.Flag{Name: "seed-from", Value: cli.Text(path), Metavar: "PATH", Group: cli.GroupPerformance,
-		Usage: "the range sort's key ranges from a dataset of the bucket (its cuts.txt), not a sample"})
+		Usage: "a previous dataset of the bucket, whose key distribution sets the range sort's key ranges",
+		Long:  "It is read from the dataset's cuts.txt, or from its key page index when that file is missing or refused. Without --seed-from, swath samples the input."})
 }
 
 // DefineDuckDB adds --duckdb, the command importer.FindDuckDB takes.

@@ -152,7 +152,9 @@ is no `--mode`.
   where temporary files go (default: in the output's workspace, or the system's for a bucket -o)
 
 - <a id="option-seed-from"></a>[`--seed-from PATH`](#option-seed-from)\
-  the range sort's key ranges from a dataset of the bucket (its cuts.txt), not a sample
+  a previous dataset of the bucket, whose key distribution sets the range sort's key ranges
+
+  It is read from the dataset's cuts.txt, or from its key page index when that file is missing or refused. Without --seed-from, swath samples the input.
 
 - <a id="option-workers"></a>[`-j, --workers N`](#option-workers)\
   goroutines reading, sorting and encoding at once (default: one per CPU)

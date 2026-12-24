@@ -48,9 +48,9 @@ the bucket the report is of.
 
 ## Ordering
 
-Each shard is in key order and holds up to about a million rows, with names from the whole bucket. So the shards of a
-report overlap and are all [merged](swath-import.md#ordering), and a report of more than about 100 million objects has
-too many to merge and needs `duckdb`.
+Each shard is in key order and holds up to about a million rows, usually with names from the whole bucket. Such shards
+overlap and are all [merged](swath-import.md#ordering). By estimate, a report of more than 100 million objects whose
+shards span the bucket has too many to merge and needs `duckdb`.
 
 ## What the dataset holds
 
@@ -124,7 +124,9 @@ too many to merge and needs `duckdb`.
   where temporary files go (default: in the output's workspace, or the system's for a bucket -o)
 
 - <a id="option-seed-from"></a>[`--seed-from PATH`](#option-seed-from)\
-  the range sort's key ranges from a dataset of the bucket (its cuts.txt), not a sample
+  a previous dataset of the bucket, whose key distribution sets the range sort's key ranges
+
+  It is read from the dataset's cuts.txt, or from its key page index when that file is missing or refused. Without --seed-from, swath samples the input.
 
 - <a id="option-workers"></a>[`-j, --workers N`](#option-workers)\
   goroutines reading, sorting and encoding at once (default: one per CPU)

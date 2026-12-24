@@ -30,7 +30,7 @@ var Kind = importer.Kind{
 		About:   "Convert a Google Cloud Storage inventory report into a sorted Parquet dataset of the bucket, as a listing writes it, without listing the bucket. Experimental. MANIFEST is the report's _manifest.json, local with the report's files beside it, or gs://BUCKET/PATH; OUT a dataset directory or a bucket prefix.",
 		Detail: "The report, which Storage Insights writes as Parquet files, becomes the bucket's live objects (gcs-objects/v1), with the report's own fields (content encoding, retention) as extra columns. " +
 			"Noncurrent generations are left out. A CSV report is refused. " +
-			"A report of more than about 100 million objects is sorted with the duckdb command line. " +
+			"A report whose files each span the bucket is sorted with the duckdb command line past an estimated 100 million objects. " +
 			"The manifest records the report's snapshot, not a listing time.",
 		Prefix: "A name prefix (logs/): the dataset holds the report's names that start with it, and the manifest records it as the scope.",
 		Examples: []string{
