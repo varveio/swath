@@ -21,7 +21,7 @@ Every package here is experimental or at version 0: its API may change in any re
 
 | Package | What to use |
 | --- | --- |
-| `github.com/varveio/swath/source` | `Open` by address, then `Page`, `Lookup`, `Walk` and `Close` on the live source. |
+| `github.com/varveio/swath/source` | `Open` by address, then `Page`, `Lookup`, `Walk` and `Close` on the live source. `Protocols` and `DecodeOptions` for a program whose users choose the store. |
 | `github.com/varveio/swath/source/all` | Import for its side effect to register all address-based providers. |
 | `github.com/varveio/swath/source/s3` | `Open` an S3 or S3-compatible bucket. |
 | `github.com/varveio/swath/source/gcs` | `Open` a Google Cloud Storage bucket. |
