@@ -302,6 +302,15 @@ func TestReportProvesNoAbsence(t *testing.T) {
 			if known := inv.evidence().Unlocated != nil; known != (c.want == listing.LookupAbsent) {
 				t.Errorf("Evidence.Unlocated known: %t", known)
 			}
+			// Nor is a walk or a summary complete, even of a key it holds.
+			proves := c.want == listing.LookupAbsent
+			if w, err := inv.Walk(ctx, listing.WalkRequest{}, func(listing.WalkBatch) error { return nil }); err != nil || w.Complete != proves {
+				t.Errorf("walk %+v, %v; want Complete %t", w, err, proves)
+			}
+			out, _, err := inv.Summarize(ctx, []listing.Target{{Key: []byte(rows[0].key)}, {Subtree: true}}, listing.SummaryOptions{})
+			if err != nil || out[0].Complete != proves || out[1].Complete != proves {
+				t.Errorf("summaries %+v, %v; want Complete %t", out, err, proves)
+			}
 		})
 	}
 }
