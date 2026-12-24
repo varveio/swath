@@ -19,9 +19,9 @@ the [options](#options) below and its own; a flag of another kind is an unknown 
 imports only the keys under it, recorded as the dataset's scope.
 
 The manifest records the source as complete for its scope, with no listing time. Under `origin` it says what
-it was made from, its `kind` the KIND, and under `source_time` the time the source states for its rows
-([The dataset format](../dataset.md#the-swath-extension)). The `--report`
-file names the KIND in its `kind` member too.
+it was made from, its `kind` the KIND ([The dataset format](../dataset.md#the-swath-extension)). Only
+`s3-inventory` writes `source_time` and `consistency` `eventual` so far. The `--report` file names the KIND in
+its `kind` member too.
 
 ## Kinds
 
