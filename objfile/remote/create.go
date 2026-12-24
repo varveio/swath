@@ -302,7 +302,9 @@ func azureClient(account string, o Options, tr http.RoundTripper) (*azsdk.Client
 	if q.Has("sig") {
 		tr = scrubbed{next: tr, scrub: redact.SAS(sas)}
 	}
-	opts := &azsdk.ClientOptions{ClientOptions: azcore.ClientOptions{Transport: &http.Client{Transport: tr}}}
+	// As the S3 client: a redirect is the answer.
+	hc := &http.Client{Transport: tr, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	opts := &azsdk.ClientOptions{ClientOptions: azcore.ClientOptions{Transport: hc}}
 	if sas != "" {
 		client, err := azsdk.NewClientWithNoCredential(service+"?"+sas, opts)
 		if err != nil {
@@ -328,9 +330,10 @@ func azureService(account, endpoint string) string {
 	return strings.TrimSuffix(endpoint, "/") + "/" + account + "/"
 }
 
-// scrubbed scrubs the body of every error response, which an SDK error
-// quotes: a service that echoes a request's query back would otherwise put
-// a SAS's signature in an error's text, however it spelled it.
+// scrubbed scrubs the body of every error response, a refused redirect's
+// included, which an SDK error quotes: a service that echoes a request's
+// query back would otherwise put a SAS's signature in an error's text,
+// however it spelled it.
 type scrubbed struct {
 	next  http.RoundTripper
 	scrub func(string) string
@@ -341,7 +344,7 @@ const maxErrorBody = 64 << 10
 
 func (s scrubbed) RoundTrip(req *http.Request) (*http.Response, error) {
 	resp, err := s.next.RoundTrip(req)
-	if err != nil || resp.StatusCode < 400 {
+	if err != nil || resp.StatusCode < 300 {
 		return resp, err
 	}
 	b, err := io.ReadAll(io.LimitReader(resp.Body, maxErrorBody))
