@@ -7,6 +7,15 @@ Notable changes per release. The human summary of the current release is in the
 
 ### Added
 
+- `command.ListOptions.Connection` (experimental) takes the `source.Options` a program gives `source.Open`, so that one
+  value reaches the same store in a live read and in a listing. A listing that could not keep to it is refused
+  (`command.ErrUsage`), as for S3 without an `Endpoint` while `AWS_ENDPOINT_URL_S3`, `AWS_ENDPOINT_URL` or the profile's
+  `endpoint_url` is set, which a listing reads and `source.Open` does not.
+- `source.Options` gains what only listings had: a requester-pays, FIPS or dual-stack S3 bucket, an Azure account taken
+  for flat, and `CABundle`, each also in its provider's own `Options`.
+- `--s3-credentials-file FILE` (`swath list`, `du` and `resume`) reads another shared credentials file, as
+  `source.Open` could. It stands for the default file also where a profile's `endpoint_url` is read, and in the key
+  `b2://` sends Backblaze.
 - `t3://BUCKET[/PREFIX]` (or `tigris://`) lists a bucket on Tigris: `s3://` with Tigris's endpoint, region and addressing,
   all of them recorded for a resume. Amazon's keys are refused at a Tigris endpoint before any request.
 - `b2://BUCKET[/PREFIX]` lists a bucket on Backblaze B2, in the region `--s3-region` or a configured B2 endpoint gives.
@@ -17,6 +26,10 @@ Notable changes per release. The human summary of the current release is in the
   `services` section, is the S3 source's endpoint when no flag or endpoint variable gives one, as in the AWS CLI. **Such a
   profile listed Amazon S3 before.** `AWS_IGNORE_CONFIGURED_ENDPOINT_URLS=true` ignores the profile's endpoint and the
   endpoint variables. So does the profile's `ignore_configured_endpoint_urls` when that variable is not set.
+- `listing.ErrUnorderedLevel` and `listing.ErrNotFlat` (experimental) say why a call was refused: a level longer than one
+  answer that the store does not promise in byte order (R2, Azure, Vercel Blob), and an Azure account whose namespace is
+  hierarchical or cannot be established. Each such error of a live source still matches `listing.ErrUnsupported`, with
+  the message it had. `command.List`'s error matches `ErrNotFlat` too.
 - `refresh.ReadPatch` and `refresh.ApplyPatch` (experimental) make the snapshot `refresh.Prepare` makes in two halves, for a
   source read on another machine than the one that keeps the listing: `ReadPatch` lists the prefix against the base
   snapshot's manifest, writes the parts of its rows into a directory of its own, and returns a `Patch` that encodes as
@@ -42,6 +55,14 @@ Notable changes per release. The human summary of the current release is in the
   listing the bucket: the current objects, or with `--all-versions` every version and delete marker, sorted by key,
   and, when it can, a `cuts.txt` that `swath list --seed-from` takes. The manifest records the report under `origin` and no
   listing time (#789).
+- A dataset `swath import s3-inventory` makes says what time it describes and how far to trust it:
+  `extensions.swath.source_time` (`basis` `report` and `at`, the report's creation time) and `coverage.consistency`
+  (`eventual`: the report can lack recent writes and deletes). `reader.Metadata.SourceTime` and `reader.Coverage.Consistency` read them. A listing's dataset
+  has neither, and readers that do not know them ignore them. A report whose `creationTimestamp` is negative or past
+  year 9999 is refused, and an inventory view (`reader/view`) no longer proves a key absent from an imported dataset (#872).
+  Outside the ranges a later refresh listed, such a dataset's `WalkSummary.Complete` and `TargetSummary.Complete` are now
+  false, even for a target that holds only present objects. The `s3-metadata` and `gcs-insights` kinds record neither
+  member yet; the view proves no key absent from their datasets either.
 - `swath import s3-metadata` (experimental) converts a bucket's AWS S3 Metadata live inventory table into the Swath
   dataset a listing of the bucket would write, without listing the bucket: the current objects, or with
   `--all-versions` every version and delete marker. SOURCE is `s3://BUCKET` or a local copy of the table's directory.
@@ -54,8 +75,23 @@ Notable changes per release. The human summary of the current release is in the
   its queries scan; `--max-bytes-billed` (20 GiB) caps them. The manifest's `origin` records the snapshot
   (`reader.OriginGCSInsights`).
 
+### Changed
+
+- `source.Options` (experimental) groups what one provider alone reads: `Region`, `PathStyle`, `Profile`, S3's
+  `CredentialsFile` and `S3Compat` are now `S3.Region`, `S3.PathStyle`, `S3.Profile`, `S3.CredentialsFile` and
+  `S3.Compat`; GCS's `CredentialsFile` and `UserProject` are in `GCS`; `AzureRefuseHNS` is `Azure.RefuseHNS`.
+- `command.ListOptions` (experimental) no longer has the fields `Connection` replaces: `Anonymous`, `EndpointURL`
+  (`Endpoint`), `CABundle`, `RequestRate`, `AzureAssumeFlat`, `AzureRefuseHNS`, `GCSCredentialsFile`,
+  `GCSBillingProject` (`GCS.UserProject`), `S3Region`, `S3Profile`, `S3RequesterPays`, `S3PathStyle`, `S3FIPS`,
+  `S3DualStack` and `S3Compat`. A `Connection` with an S3 endpoint sets `S3.PathStyle` itself: it is not on by default.
+
 ### Fixed
 
+- A listing no longer fails when the store lets it list the bucket and denies one folder in it, as an S3 bucket policy
+  can. At its start a run asks for a few folders ahead of time, to share out the work; a denied one ended the run
+  with `access_denied`. It is now skipped there (`seed.refused_folders`), and its keys are listed with the rest of
+  the bucket's. On S3, a denied folder that holds the listing's last keys still ends the run with `access_denied`:
+  confirming that the listing ended there takes a request inside it.
 - The hint after a large live `swath du` repeats the source's flags (its endpoint, profile and the rest) and the filters
   in the `swath list` it suggests. Without them that command could list another store, or other keys.
 - On DigitalOcean Spaces, `--all-versions` no longer stops with an invalid page where a folder level of more than 1,000

@@ -13,6 +13,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -39,6 +40,8 @@ import (
 	"github.com/varveio/swath/objfile"
 	"github.com/varveio/swath/objfile/s3/s3fake"
 	"github.com/varveio/swath/reader"
+	"github.com/varveio/swath/reader/listing"
+	"github.com/varveio/swath/reader/view"
 )
 
 // The CSV inventories' columns: current objects, and every version with
@@ -367,11 +370,14 @@ func TestImportCurrent(t *testing.T) {
 	x := m["extensions"].(map[string]any)["swath"].(map[string]any)
 	cov := x["coverage"].(map[string]any)
 	origin := x["origin"].(map[string]any)
+	stated, _ := x["source_time"].(map[string]any)
 	switch {
 	case cov["complete"] != true, cov["stop_reason"] != "end_of_scope", cov["listing_started_at"] != nil, cov["listing_finished_at"] != nil:
 		t.Fatalf("coverage %v", cov)
 	case origin["kind"] != "s3-inventory", origin["format"] != "CSV", origin["source_files"] != float64(1), origin["creation_timestamp"] != "2025-11-30T10:00:00Z":
 		t.Fatalf("origin %v", origin)
+	case !maps.Equal(stated, map[string]any{"basis": "report", "at": "2025-11-30T10:00:00.000000Z"}), cov["consistency"] != "eventual":
+		t.Fatalf("source_time %v, consistency %v", x["source_time"], cov["consistency"])
 	case x["source"].(map[string]any)["uri"] != "s3://"+testBucket, x["committed_object_bytes"] != float64(10):
 		t.Fatalf("manifest %v", x)
 	}
@@ -379,6 +385,69 @@ func TestImportCurrent(t *testing.T) {
 		t.Fatalf("cuts.txt: %v", err)
 	}
 	noScratch(t, out)
+}
+
+// TestReportTime: the time a report states is the dataset's source_time,
+// read back through the reader; a report that states none leaves it
+// unknown, and a value no manifest can hold as a time fails the import.
+func TestReportTime(t *testing.T) {
+	for _, tc := range []struct {
+		name, stated string // the creationTimestamp member, "" for none
+		want         time.Time
+		refused      bool
+	}{
+		{"stated", `, "creationTimestamp": "1764496800123"`, time.Date(2025, 11, 30, 10, 0, 0, 123000000, time.UTC), false},
+		{"absent", ``, time.Time{}, false},
+		{"the last a manifest holds", `, "creationTimestamp": "253402300799999"`, time.Date(9999, 12, 31, 23, 59, 59, 999000000, time.UTC), false},
+		{"past year 9999", `, "creationTimestamp": "253402300800000"`, time.Time{}, true},
+		{"microseconds", `, "creationTimestamp": "1764496800000000"`, time.Time{}, true},
+		{"negative", `, "creationTimestamp": "-1"`, time.Time{}, true},
+		{"Go's zero time", `, "creationTimestamp": "-62135596800000"`, time.Time{}, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			src := t.TempDir()
+			b := `{"sourceBucket": "` + testBucket + `", "fileFormat": "CSV", "fileSchema": "` + currentCols + `", "files": []` + tc.stated + `}`
+			if err := os.WriteFile(filepath.Join(src, "manifest.json"), []byte(b), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			out, _, err := importInto(t, src, Options{})
+			if tc.refused {
+				if err == nil || !strings.Contains(err.Error(), "is not a time in milliseconds") {
+					t.Fatalf("%v, want a refused creationTimestamp", err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			ds, err := reader.OpenDir(context.Background(), out, seekparquet.OpenOptions{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer ds.Close()
+			inv, err := view.Open(ds)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if r, err := inv.Lookup(context.Background(), []byte("new")); err != nil || r.State != listing.LookupUnknown {
+				t.Fatalf("a key the report lacks: %+v, %v; want unknown", r, err)
+			}
+			m := ds.Metadata()
+			if c := m.Coverage.Consistency; c == nil || *c != "eventual" {
+				t.Fatalf("consistency %v", c)
+			}
+			st := m.SourceTime
+			if tc.want.IsZero() {
+				if st != nil {
+					t.Fatalf("source_time %+v, want none", st)
+				}
+				return
+			}
+			if st == nil || st.Basis == nil || *st.Basis != "report" || st.At == nil || !st.At.Equal(tc.want) {
+				t.Fatalf("source_time %+v, want report at %s", st, tc.want)
+			}
+		})
+	}
 }
 
 // TestImportVersions: every version and delete marker, in S3's order
@@ -1006,7 +1075,7 @@ func TestS3Endpoint(t *testing.T) {
 		})
 	}
 	t.Setenv("AWS_ENDPOINT_URL", srv.URL+"/env")
-	if e, from, err := client.ConfiguredEndpoint(t.Context(), "off"); e != "" || err != nil {
+	if e, from, err := client.ConfiguredEndpoint(t.Context(), "off", ""); e != "" || err != nil {
 		t.Fatalf("ignored: %q from %s, %v", e, from, err)
 	}
 }

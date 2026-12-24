@@ -81,9 +81,9 @@ func newTree(p *Provider, own bool) (*Tree, error) {
 	case opt.Prefix != "" && !strings.HasSuffix(opt.Prefix, "/"):
 		return nil, source.Unsupported(fmt.Errorf("Azure Blob: account %s has a hierarchical namespace, listed one directory at a time: the prefix %q must name a directory (end it with '/')", opt.Account, opt.Prefix))
 	case opt.MaxKeys != 0:
-		return nil, source.Unsupported(fmt.Errorf("Azure Blob: account %s has a hierarchical namespace: --max-keys requires a sequential flat listing", opt.Account))
+		return nil, source.Because(listing.ErrNotFlat, source.Unsupported(fmt.Errorf("Azure Blob: account %s has a hierarchical namespace: --max-keys requires a sequential flat listing", opt.Account)))
 	case opt.Sequential:
-		return nil, source.Unsupported(fmt.Errorf("Azure Blob: account %s has a hierarchical namespace: --sequential lists a flat namespace only", opt.Account))
+		return nil, source.Because(listing.ErrNotFlat, source.Unsupported(fmt.Errorf("Azure Blob: account %s has a hierarchical namespace: --sequential lists a flat namespace only", opt.Account)))
 	}
 	eo := p.engineOptions(own)
 	// The seed and the structure probes read a flat scope's folders; a

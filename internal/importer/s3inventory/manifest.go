@@ -125,6 +125,9 @@ func parseManifest(b []byte, name string) (*Inventory, error) {
 			return nil, fmt.Errorf("manifest %s: creationTimestamp %q: %w", name, m.CreationTimestamp, err)
 		}
 		inv.Created = time.UnixMilli(ms).UTC()
+		if ms < 0 || inv.Created.Year() > 9999 { // before S3, or no RFC 3339 form: the dataset would not reopen
+			return nil, fmt.Errorf("manifest %s: creationTimestamp %q is not a time in milliseconds", name, m.CreationTimestamp)
+		}
 	}
 	cols, err := schemaColumns(inv.Format, m.FileSchema)
 	if err != nil {
@@ -240,7 +243,7 @@ type remoteSource struct {
 func openRemoteSource(ctx context.Context, bucket string, o SourceOptions) (*remoteSource, error) {
 	if o.Endpoint == "" {
 		var err error
-		if o.Endpoint, _, err = client.ConfiguredEndpoint(ctx, o.Profile); err != nil {
+		if o.Endpoint, _, err = client.ConfiguredEndpoint(ctx, o.Profile, ""); err != nil {
 			return nil, fmt.Errorf("S3 configuration: %w", err)
 		}
 	}

@@ -61,7 +61,7 @@ func TestConfiguredEndpointFiles(t *testing.T) {
 				}
 				t.Setenv(variable, name)
 			}
-			got, _, err := ConfiguredEndpoint(t.Context(), c.profile)
+			got, _, err := ConfiguredEndpoint(t.Context(), c.profile, "")
 			if c.refused {
 				if ce := (*objhttp.CredentialError)(nil); !errors.As(err, &ce) || strings.Contains(err.Error(), "SECRET") {
 					t.Fatalf("%q, %v", got, err)

@@ -14,6 +14,7 @@ import (
 	"strings"
 
 	"github.com/varveio/swath/internal/live"
+	sourcetrust "github.com/varveio/swath/internal/source"
 	gcssource "github.com/varveio/swath/internal/source/gcs"
 	"github.com/varveio/swath/internal/source/gcs/client"
 	"github.com/varveio/swath/internal/source/objhttp"
@@ -49,6 +50,9 @@ type Options struct {
 	// RequestRate caps the requests the source sends per second, retries
 	// included. Zero sets no cap.
 	RequestRate float64
+	// CABundle is a PEM file of certificates trusted besides the system's. A file
+	// that cannot be read, or holds no certificate, fails Open.
+	CABundle string
 }
 
 // Open opens bucket as a live source. It builds the source's client,
@@ -75,6 +79,7 @@ func Open(ctx context.Context, bucket string, opts Options) (*source.Source, err
 		CredentialsFile: opts.CredentialsFile,
 		Anonymous:       opts.Anonymous,
 		UserProject:     opts.UserProject,
+		Trust:           sourcetrust.Trust{CABundle: opts.CABundle},
 		Workers:         opts.MaxRequests,
 		Admission:       objhttp.Admission{Limiter: opts.MaxRequests > 0, RequestRate: opts.RequestRate},
 	})
@@ -89,17 +94,23 @@ func Open(ctx context.Context, bucket string, opts Options) (*source.Source, err
 	})), nil
 }
 
+// optionsOf is o as Open takes it: the shared options and the GCS group.
+func optionsOf(o live.Options) Options {
+	return Options{
+		Endpoint:        o.Endpoint,
+		CredentialsFile: o.GCS.CredentialsFile,
+		Anonymous:       o.Anonymous,
+		UserProject:     o.GCS.UserProject,
+		MaxRequests:     o.MaxRequests,
+		RequestRate:     o.RequestRate,
+		CABundle:        o.CABundle,
+	}
+}
+
 // init links addresses gs://BUCKET to Open for source.Open.
 func init() {
 	live.Register("gs", live.Provider{Open: func(ctx context.Context, bucket string, o live.Options) (*live.Source, error) {
-		s, err := Open(ctx, bucket, Options{
-			Endpoint:        o.Endpoint,
-			CredentialsFile: o.CredentialsFile,
-			Anonymous:       o.Anonymous,
-			UserProject:     o.UserProject,
-			MaxRequests:     o.MaxRequests,
-			RequestRate:     o.RequestRate,
-		})
+		s, err := Open(ctx, bucket, optionsOf(o))
 		return (*live.Source)(s), err
 	}, RequestURL: func(_ context.Context, _ string, o live.Options) (*url.URL, error) {
 		return requestURL(o.Endpoint)

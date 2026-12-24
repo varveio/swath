@@ -26,12 +26,13 @@ go get github.com/varveio/swath@latest github.com/varveio/swath/reader@none gith
 
 Import a provider such as `github.com/varveio/swath/source/s3` for its side effect if you only use it through `source.Open`. For example, `import _ "github.com/varveio/swath/source/s3"`. Import several, or import `github.com/varveio/swath/source/all` to register them all. You can also call the provider’s own `Open` to have Go check its options. Each provider reads only its fields in `source.Options`.
 
-Here `bucket.URL` is the endpoint of a local S3-compatible server. For an AWS bucket, give only `Region` (or none): credentials come from the environment as for the command ([S3 credentials](../sources/s3.md#authentication-and-permissions)). Replace `media` with your bucket name. Opening the source builds its client and can load credentials. It sends no bucket listing. A missing or inaccessible S3 bucket fails on the first read.
+Here `bucket.URL` is the endpoint of a local S3-compatible server. Options one provider alone reads are in its group: `S3`, `GCS` or `Azure`. For an AWS bucket, give only `S3.Region` (or none): credentials come from the environment as for the command ([S3 credentials](../sources/s3.md#authentication-and-permissions)). Replace `media` with your bucket name. Opening the source builds its client and can load credentials. It sends no bucket listing. A missing or inaccessible S3 bucket fails on the first read.
 
 <!-- example: open -->
 ```go
 src, err := source.Open(ctx, "s3://media", source.Options{
-	Endpoint: bucket.URL, Region: "us-east-1", PathStyle: true, Anonymous: true,
+	Endpoint: bucket.URL, Anonymous: true,
+	S3: source.S3Options{Region: "us-east-1", PathStyle: true},
 })
 if err != nil {
 	panic(err)

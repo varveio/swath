@@ -25,6 +25,8 @@ var classes = []struct {
 	{"ErrInvalidPage", ErrInvalidPage},
 	{"ErrOutOfScope", ErrOutOfScope},
 	{"ErrUnavailable", ErrUnavailable},
+	{"ErrUnorderedLevel", ErrUnorderedLevel},
+	{"ErrNotFlat", ErrNotFlat},
 }
 
 // TestClassesAreDistinct: each class matches itself, wrapped or joined
