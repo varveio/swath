@@ -22,8 +22,10 @@ import (
 // setting that gives it: AWS_ENDPOINT_URL_S3, AWS_ENDPOINT_URL, or the
 // profile's endpoint_url. An empty endpoint is Amazon's.
 // AWS_IGNORE_CONFIGURED_ENDPOINT_URLS, or if it is not set the profile's
-// ignore_configured_endpoint_urls, turns all three off.
-func ConfiguredEndpoint(ctx context.Context, profile string) (endpoint, from string, err error) {
+// ignore_configured_endpoint_urls, turns all three off. A credentialsFile
+// replaces the shared credentials file, as Config.CredentialsFile does for
+// the credentials.
+func ConfiguredEndpoint(ctx context.Context, profile, credentialsFile string) (endpoint, from string, err error) {
 	const ignore = "AWS_IGNORE_CONFIGURED_ENDPOINT_URLS"
 	if strings.EqualFold(os.Getenv(ignore), "true") {
 		return "", "", nil
@@ -37,7 +39,7 @@ func ConfiguredEndpoint(ctx context.Context, profile string) (endpoint, from str
 	if endpoint != "" && os.Getenv(ignore) != "" {
 		return endpoint, from, nil // nothing the profile says counts
 	}
-	own, ignored, err := profileEndpoint(ctx, profile)
+	own, ignored, err := profileEndpoint(ctx, profile, credentialsFile)
 	switch {
 	case err != nil || ignored && os.Getenv(ignore) == "":
 		return "", "", err
@@ -55,10 +57,10 @@ func ConfiguredEndpoint(ctx context.Context, profile string) (endpoint, from str
 // settings of the credentials file, so that file is also read alone. If it
 // cannot be, as its profile needs a section of the config file, and it may
 // set an endpoint, that is an error: the listing would go to another store.
-func profileEndpoint(ctx context.Context, profile string) (endpoint string, ignored bool, err error) {
+func profileEndpoint(ctx context.Context, profile, credentialsFile string) (endpoint string, ignored bool, err error) {
 	profile = cmp.Or(profile, os.Getenv("AWS_PROFILE"), os.Getenv("AWS_DEFAULT_PROFILE"), config.DefaultSharedConfigProfile)
 	configFile := cmp.Or(os.Getenv("AWS_CONFIG_FILE"), config.DefaultSharedConfigFilename())
-	credentialsFile := cmp.Or(os.Getenv("AWS_SHARED_CREDENTIALS_FILE"), config.DefaultSharedCredentialsFilename())
+	credentialsFile = cmp.Or(credentialsFile, os.Getenv("AWS_SHARED_CREDENTIALS_FILE"), config.DefaultSharedCredentialsFilename())
 	load := func(configFiles, credentialsFiles []string) (service string, c config.SharedConfig, err error) {
 		c, err = config.LoadSharedConfigProfile(ctx, profile, func(o *config.LoadSharedConfigOptions) {
 			o.ConfigFiles, o.CredentialsFiles = configFiles, credentialsFiles

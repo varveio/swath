@@ -14,7 +14,8 @@ Notable changes per release. The human summary of the current release is in the
 - `source.Options` gains what only listings had: a requester-pays, FIPS or dual-stack S3 bucket, an Azure account taken
   for flat, and `CABundle`, each also in its provider's own `Options`.
 - `--s3-credentials-file FILE` (`swath list`, `du` and `resume`) reads another shared credentials file, as
-  `source.Open` could.
+  `source.Open` could. It stands for the default file also where a profile's `endpoint_url` is read, and in the key
+  `b2://` sends Backblaze.
 - `t3://BUCKET[/PREFIX]` (or `tigris://`) lists a bucket on Tigris: `s3://` with Tigris's endpoint, region and addressing,
   all of them recorded for a resume. Amazon's keys are refused at a Tigris endpoint before any request.
 - `b2://BUCKET[/PREFIX]` lists a bucket on Backblaze B2, in the region `--s3-region` or a configured B2 endpoint gives.

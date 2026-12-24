@@ -191,6 +191,60 @@ func TestStoreSchemes(t *testing.T) {
 	}
 }
 
+// TestStoreSchemesCredentialsFile: --s3-credentials-file is read as the
+// shared credentials file is: Backblaze is asked with its key, and a B2 or
+// R2 endpoint it sets is the configured one, so nothing is asked.
+func TestStoreSchemesCredentialsFile(t *testing.T) {
+	const (
+		key  = "0050123456789abcdef012345"
+		east = "https://s3.us-east-005.backblazeb2.com"
+		west = "https://s3.us-west-004.backblazeb2.com"
+		r2   = "https://0123456789abcdef0123456789abcdef.eu.r2.cloudflarestorage.com"
+	)
+	var asked []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		id, _, _ := r.BasicAuth()
+		asked = append(asked, id)
+		io.WriteString(w, `{"apiInfo":{"storageApi":{"s3ApiUrl":"`+east+`"}}}`)
+	}))
+	defer srv.Close()
+	old := client.B2AuthorizeURL
+	client.B2AuthorizeURL = srv.URL
+	defer func() { client.B2AuthorizeURL = old }()
+
+	s3test.NoCredentials(t)
+	t.Setenv("CLOUDFLARE_ACCOUNT_ID", "")
+	dir := t.TempDir()
+	file := filepath.Join(dir, "credentials")
+	if err := os.WriteFile(file, []byte("[default]\naws_access_key_id = "+key+"\naws_secret_access_key = SECRET\n"+
+		"[b2]\nendpoint_url = "+west+"\naws_access_key_id = "+key+"\naws_secret_access_key = SECRET\n"+
+		"[r2]\nendpoint_url = "+r2+"\naws_access_key_id = id\naws_secret_access_key = SECRET\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("AWS_CONFIG_FILE", filepath.Join(dir, "config"))
+	t.Setenv("AWS_SHARED_CREDENTIALS_FILE", filepath.Join(dir, "none"))
+
+	for _, c := range []struct {
+		args, want []string
+		asked      int
+	}{
+		{[]string{"b2://bkt", "--s3-credentials-file", file}, []string{"list", "--s3-credentials-file=" + file, "--endpoint-url=" + east, "--s3-region=us-east-005", "s3://bkt"}, 1},
+		{[]string{"b2://bkt", "--s3-credentials-file", file, "--s3-profile", "b2"},
+			[]string{"list", "--s3-credentials-file=" + file, "--s3-profile=b2", "--endpoint-url=" + west, "--s3-region=us-west-004", "s3://bkt"}, 0},
+		{[]string{"r2://bkt", "--s3-credentials-file", file, "--s3-profile", "r2"},
+			[]string{"list", "--s3-credentials-file=" + file, "--s3-profile=r2", "--endpoint-url=" + r2, "--s3-region=auto", "s3://bkt"}, 0},
+	} {
+		asked = nil
+		o, _, err := parseAlias(command{}, c.args...)
+		if err != nil || !slices.Equal(o.argv, c.want) {
+			t.Errorf("%q: recorded %q, %v, want %q", c.args, o.argv, err, c.want)
+		}
+		if len(asked) != c.asked || c.asked > 0 && asked[0] != key {
+			t.Errorf("%q: Backblaze was asked with %q, want %d times with the file's key", c.args, asked, c.asked)
+		}
+	}
+}
+
 // TestAliasLookupRefused: a lookup that Backblaze refuses ends the command as
 // a refused listing does, and its report keeps the alias, since s3://BUCKET
 // without an endpoint would be another store's.
