@@ -151,24 +151,29 @@ func Open(ctx context.Context, bucket string, opts Options) (*source.Source, err
 	return (*source.Source)(live.NewBucketSource(st, st.RequestURL)), nil
 }
 
+// optionsOf is o as Open takes it: the shared options and the S3 group.
+func optionsOf(o live.Options) Options {
+	return Options{
+		Region:          o.S3.Region,
+		Endpoint:        o.Endpoint,
+		PathStyle:       o.S3.PathStyle,
+		Profile:         o.S3.Profile,
+		CredentialsFile: o.S3.CredentialsFile,
+		Anonymous:       o.Anonymous,
+		MaxRequests:     o.MaxRequests,
+		RequestRate:     o.RequestRate,
+		Compat:          Compat(o.S3.Compat),
+		RequesterPays:   o.S3.RequesterPays,
+		FIPS:            o.S3.FIPS,
+		DualStack:       o.S3.DualStack,
+		CABundle:        o.CABundle,
+	}
+}
+
 // init links addresses s3://BUCKET to Open for source.Open.
 func init() {
 	live.Register("s3", live.Provider{Open: func(ctx context.Context, bucket string, o live.Options) (*live.Source, error) {
-		s, err := Open(ctx, bucket, Options{
-			Region:          o.S3.Region,
-			Endpoint:        o.Endpoint,
-			PathStyle:       o.S3.PathStyle,
-			Profile:         o.S3.Profile,
-			CredentialsFile: o.S3.CredentialsFile,
-			Anonymous:       o.Anonymous,
-			MaxRequests:     o.MaxRequests,
-			RequestRate:     o.RequestRate,
-			Compat:          Compat(o.S3.Compat),
-			RequesterPays:   o.S3.RequesterPays,
-			FIPS:            o.S3.FIPS,
-			DualStack:       o.S3.DualStack,
-			CABundle:        o.CABundle,
-		})
+		s, err := Open(ctx, bucket, optionsOf(o))
 		return (*live.Source)(s), err
 	}, RequestURL: func(ctx context.Context, bucket string, o live.Options) (*url.URL, error) {
 		return client.RequestURL(ctx, bucket, client.Config{

@@ -141,20 +141,25 @@ func Open(ctx context.Context, account, container string, opts Options) (*source
 func init() {
 	live.Register("az", live.Provider{Open: func(ctx context.Context, location string, o live.Options) (*live.Source, error) {
 		account, container, _ := strings.Cut(location, "/")
-		s, err := Open(ctx, account, container, Options{
-			Endpoint:    o.Endpoint,
-			Anonymous:   o.Anonymous,
-			MaxRequests: o.MaxRequests,
-			RequestRate: o.RequestRate,
-			RefuseHNS:   o.Azure.RefuseHNS,
-			AssumeFlat:  o.Azure.AssumeFlat,
-			CABundle:    o.CABundle,
-		})
+		s, err := Open(ctx, account, container, optionsOf(o))
 		return (*live.Source)(s), err
 	}, RequestURL: func(_ context.Context, location string, o live.Options) (*url.URL, error) {
 		account, _, _ := strings.Cut(location, "/")
 		return requestURL(o.Endpoint, account)
 	}})
+}
+
+// optionsOf is o as Open takes it: the shared options and the Azure group.
+func optionsOf(o live.Options) Options {
+	return Options{
+		Endpoint:    o.Endpoint,
+		Anonymous:   o.Anonymous,
+		MaxRequests: o.MaxRequests,
+		RequestRate: o.RequestRate,
+		RefuseHNS:   o.Azure.RefuseHNS,
+		AssumeFlat:  o.Azure.AssumeFlat,
+		CABundle:    o.CABundle,
+	}
 }
 
 func requestURL(endpoint, account string) (*url.URL, error) {

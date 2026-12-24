@@ -99,15 +99,21 @@ func open(ctx context.Context, store string, opts Options, hc *http.Client) (*so
 // init links addresses vercel://store_ID to Open for source.Open.
 func init() {
 	live.Register("vercel", live.Provider{Open: func(ctx context.Context, store string, o live.Options) (*live.Source, error) {
-		s, err := Open(ctx, store, Options{
-			MaxRequests: o.MaxRequests,
-			RequestRate: o.RequestRate,
-			CABundle:    o.CABundle,
-		})
+		s, err := Open(ctx, store, optionsOf(o))
 		return (*live.Source)(s), err
 	}, RequestURL: func(context.Context, string, live.Options) (*url.URL, error) {
 		return requestURL()
 	}})
+}
+
+// optionsOf is o as Open takes it: the shared options Vercel reads. The
+// token comes from the environment.
+func optionsOf(o live.Options) Options {
+	return Options{
+		MaxRequests: o.MaxRequests,
+		RequestRate: o.RequestRate,
+		CABundle:    o.CABundle,
+	}
 }
 
 // requestURL is the fixed endpoint every request goes to.

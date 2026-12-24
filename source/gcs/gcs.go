@@ -94,18 +94,23 @@ func Open(ctx context.Context, bucket string, opts Options) (*source.Source, err
 	})), nil
 }
 
+// optionsOf is o as Open takes it: the shared options and the GCS group.
+func optionsOf(o live.Options) Options {
+	return Options{
+		Endpoint:        o.Endpoint,
+		CredentialsFile: o.GCS.CredentialsFile,
+		Anonymous:       o.Anonymous,
+		UserProject:     o.GCS.UserProject,
+		MaxRequests:     o.MaxRequests,
+		RequestRate:     o.RequestRate,
+		CABundle:        o.CABundle,
+	}
+}
+
 // init links addresses gs://BUCKET to Open for source.Open.
 func init() {
 	live.Register("gs", live.Provider{Open: func(ctx context.Context, bucket string, o live.Options) (*live.Source, error) {
-		s, err := Open(ctx, bucket, Options{
-			Endpoint:        o.Endpoint,
-			CredentialsFile: o.GCS.CredentialsFile,
-			Anonymous:       o.Anonymous,
-			UserProject:     o.GCS.UserProject,
-			MaxRequests:     o.MaxRequests,
-			RequestRate:     o.RequestRate,
-			CABundle:        o.CABundle,
-		})
+		s, err := Open(ctx, bucket, optionsOf(o))
 		return (*live.Source)(s), err
 	}, RequestURL: func(_ context.Context, _ string, o live.Options) (*url.URL, error) {
 		return requestURL(o.Endpoint)
