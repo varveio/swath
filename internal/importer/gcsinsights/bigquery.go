@@ -33,6 +33,10 @@ const (
 	requestTimeout = 2 * time.Minute
 	// maxPage bounds an answer's body: BigQuery cuts its pages far below.
 	maxPage = 256 << 20
+	// quotaWait is the least wait after a refusal for the project's quota on
+	// reading results, which all its readers share and BigQuery counts by the
+	// minute: the attempts of a request then span two.
+	quotaWait = 15 * time.Second
 )
 
 // The reasons BigQuery gives for a query it does not run, or not to the end.
@@ -67,6 +71,10 @@ func (e *apiError) Failure() objhttp.Failure {
 		f.Throttle = true
 	case "backendError", "internalError", "jobBackendError", "jobInternalError":
 		f.Transient = true
+	case "quotaExceeded": // others of the reason are for the day
+		if strings.Contains(e.Message, "tabledata.list bytes per second per project") {
+			f.Throttle, f.Wait = true, quotaWait
+		}
 	}
 	f.Throttle = f.Throttle || e.Status == http.StatusTooManyRequests
 	f.Timeout = !f.Throttle && e.Status == http.StatusRequestTimeout

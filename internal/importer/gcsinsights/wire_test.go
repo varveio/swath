@@ -235,3 +235,16 @@ func TestAnswerNotRead(t *testing.T) {
 		t.Errorf("%v after %d requests, want 2", err, n)
 	}
 }
+
+// TestQuota: the quota on reading results is waited for, one for the day is
+// not.
+func TestQuota(t *testing.T) {
+	read := (&apiError{Status: 403, Reason: "quotaExceeded", Message: "Quota exceeded: Your project:1 exceeded quota for tabledata.list bytes per second per project."}).Failure()
+	if !read.Transient || !read.Throttle || read.Wait != 15*time.Second || read.Class != "" {
+		t.Errorf("reading results: %+v", read)
+	}
+	day := (&apiError{Status: 403, Reason: "quotaExceeded", Message: "Custom quota exceeded: Your usage exceeded the custom quota for QueryUsagePerDay."}).Failure()
+	if day.Transient || day.Wait != 0 || day.Class != objhttp.ClassAccessDenied {
+		t.Errorf("queries of the day: %+v", day)
+	}
+}

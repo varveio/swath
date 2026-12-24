@@ -128,9 +128,8 @@ func parse(tr tableRow, cols []gcsobject.Field, bucket string) (Row, error) {
 
 // pageRows is how many rows are asked for in a request, and readAhead how
 // many such pages are asked for at once, or wait for those before them.
-// BigQuery takes about 0.3 s to answer a request and 0.15 ms more a row,
-// however many it has: many small pages are as fast as fewer large ones, in
-// less memory.
+// Larger pages, or more of them, take more memory and use more of the
+// project's quota on reading results (quotaWait).
 const (
 	pageRows  = 5000
 	readAhead = 64

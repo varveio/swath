@@ -79,6 +79,9 @@ The jobs run in SOURCE's project unless `--billing-project` names another.
   million objects took
   [39 seconds with 4 CPUs](../internals/measurements.md#gcs-insights-result-pages-read-in-parallel-2026-12-24), 11 of
   them in the queries, and 717 MB of memory at its peak.
+- BigQuery limits the bytes of query results a project reads, and the requests a user makes. An import refused for
+  either tries again, nine times in all, which for the project's limit takes at least two minutes, and then fails. So
+  run one import of a very large bucket at a time in a project.
 - Both queries finish before the output is made, so an import they refuse leaves nothing at a new `-o`. One that
   fails later, reading or converting the rows, can leave a local directory without a dataset: run it again with
   `--overwrite`, or remove it.
