@@ -17,12 +17,15 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
+	"github.com/aws/aws-sdk-go-v2/config"
 
 	"github.com/varveio/swath/internal/source"
 	"github.com/varveio/swath/internal/source/objhttp"
+	"github.com/varveio/swath/internal/source/objhttp/objhttptest"
 	objs3 "github.com/varveio/swath/objfile/s3"
 )
 
@@ -76,66 +79,90 @@ func TestCredentialSources(t *testing.T) {
 // credential failure, retried by the client until STS answers again; a
 // refused identity token stays a fatal auth failure.
 func TestCredentialOutageRecovers(t *testing.T) {
-	dir := t.TempDir()
-	isolate(t, dir)
-	tokenFile := filepath.Join(dir, "token")
-	os.WriteFile(tokenFile, []byte("jwt"), 0o600)
-	os.WriteFile(filepath.Join(dir, "config"), []byte("[profile web]\nrole_arn = arn:aws:iam::111111111111:role/web\nweb_identity_token_file = "+tokenFile+"\n"), 0o600)
-	var n atomic.Int32
-	var refuse atomic.Bool
-	sts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		i := n.Add(1)
-		switch {
-		case refuse.Load():
-			w.WriteHeader(400)
-			fmt.Fprint(w, `<ErrorResponse><Error><Type>Sender</Type><Code>InvalidIdentityToken</Code><Message>no</Message></Error></ErrorResponse>`)
-		case i >= 2 && i <= 7:
-			w.WriteHeader(503)
-			fmt.Fprint(w, `<ErrorResponse><Error><Type>Receiver</Type><Code>ServiceUnavailable</Code><Message>down</Message></Error></ErrorResponse>`)
-		default:
-			exp := time.Now().Add(2 * time.Second).UTC().Format(time.RFC3339)
-			fmt.Fprintf(w, `<AssumeRoleWithWebIdentityResponse><AssumeRoleWithWebIdentityResult><Credentials>
-<AccessKeyId>AK%d</AccessKeyId><SecretAccessKey>s</SecretAccessKey><SessionToken>t</SessionToken><Expiration>%s</Expiration>
-</Credentials></AssumeRoleWithWebIdentityResult></AssumeRoleWithWebIdentityResponse>`, i, exp)
+	synctest.Test(t, func(t *testing.T) {
+		var n atomic.Int32
+		var refuse atomic.Bool
+		c := webIdentityClient(t, func(w http.ResponseWriter, r *http.Request) {
+			i := n.Add(1)
+			switch {
+			case refuse.Load():
+				w.WriteHeader(400)
+				fmt.Fprint(w, `<ErrorResponse><Error><Type>Sender</Type><Code>InvalidIdentityToken</Code><Message>no</Message></Error></ErrorResponse>`)
+			case i >= 2 && i <= 7:
+				w.WriteHeader(503)
+				fmt.Fprint(w, `<ErrorResponse><Error><Type>Receiver</Type><Code>ServiceUnavailable</Code><Message>down</Message></Error></ErrorResponse>`)
+			default:
+				answerWebIdentity(w, fmt.Sprint("AK", i), 2*time.Second)
+			}
+		}, func(w http.ResponseWriter, r *http.Request) { w.Write([]byte(okPage)) })
+		list := func() error {
+			_, err := c.ListObjectsV2(t.Context(), &ListInput{Bucket: "b"})
+			return err
 		}
-	}))
-	t.Cleanup(sts.Close)
-	t.Setenv("AWS_ENDPOINT_URL_STS", sts.URL)
-	ok := func(w http.ResponseWriter, r *http.Request) { w.Write([]byte(okPage)) }
-	c, _ := testClient(t, ok, Config{Profile: "web", Region: "us-east-1"})
-	if _, err := c.ListObjectsV2(context.Background(), &ListInput{Bucket: "b"}); err != nil {
-		t.Fatal(err)
-	}
-	time.Sleep(2500 * time.Millisecond) // the first credentials expire; the refresh meets the outage
-	if _, err := c.ListObjectsV2(context.Background(), &ListInput{Bucket: "b"}); err != nil {
-		t.Fatalf("after the outage: %v (class %s, %d STS calls)", err, objhttp.Classify(err), n.Load())
-	}
-	if c.Counters().Retries == 0 || n.Load() < 8 {
-		t.Fatalf("retries %d, STS calls %d: the outage was not met", c.Counters().Retries, n.Load())
-	}
-	refuse.Store(true)
-	time.Sleep(2500 * time.Millisecond)
-	_, err := c.ListObjectsV2(context.Background(), &ListInput{Bucket: "b"})
-	var ex *objhttp.ExhaustedError
-	if objhttp.Classify(err) != objhttp.ClassAuth || errors.As(err, &ex) {
-		t.Fatalf("refused token: %v (class %s), want auth, not retried", err, objhttp.Classify(err))
-	}
+		if err := list(); err != nil {
+			t.Fatal(err)
+		}
+		time.Sleep(2500 * time.Millisecond) // the first credentials expire; the refresh meets the outage
+		if err := list(); err != nil {
+			t.Fatalf("after the outage: %v (class %s, %d STS calls)", err, objhttp.Classify(err), n.Load())
+		}
+		if c.Counters().Retries == 0 || n.Load() != 8 {
+			t.Fatalf("retries %d, STS calls %d: the outage was not met", c.Counters().Retries, n.Load())
+		}
+		refuse.Store(true)
+		time.Sleep(2500 * time.Millisecond)
+		err := list()
+		var ex *objhttp.ExhaustedError
+		if objhttp.Classify(err) != objhttp.ClassAuth || errors.As(err, &ex) {
+			t.Fatalf("refused token: %v (class %s), want auth, not retried", err, objhttp.Classify(err))
+		}
+	})
 }
 
-// webIdentitySTS answers AssumeRoleWithWebIdentity after delay with key
-// AKWEB, or with status and code when status is set.
-func webIdentitySTS(t *testing.T, delay time.Duration, status int, code string) {
+// answerWebIdentity is STS's answer to AssumeRoleWithWebIdentity: key, valid
+// for life.
+func answerWebIdentity(w http.ResponseWriter, key string, life time.Duration) {
+	fmt.Fprintf(w, `<AssumeRoleWithWebIdentityResponse><AssumeRoleWithWebIdentityResult><Credentials>
+<AccessKeyId>%s</AccessKeyId><SecretAccessKey>s</SecretAccessKey><SessionToken>t</SessionToken><Expiration>%s</Expiration>
+</Credentials></AssumeRoleWithWebIdentityResult></AssumeRoleWithWebIdentityResponse>`, key, time.Now().Add(life).UTC().Format(time.RFC3339Nano))
+}
+
+// webIdentityClient lists from store with the web identity a profile
+// configures, looked up through the SDK's chain from sts. Both answer in
+// memory, so in a synctest bubble their time is the test's.
+func webIdentityClient(t *testing.T, sts, store http.HandlerFunc) *Client {
+	t.Helper()
+	dir := t.TempDir()
+	isolate(t, dir)
+	token := filepath.Join(dir, "token")
+	os.WriteFile(token, []byte("jwt"), 0o600)
+	os.WriteFile(filepath.Join(dir, "config"), []byte("[profile web]\nrole_arn = arn:aws:iam::111111111111:role/web\nweb_identity_token_file = "+token+"\n"), 0o600)
+	a, err := memoryAuth(t.Context(), Config{Profile: "web", Region: "us-east-1"}, sts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := testConfig("http://store.example")
+	cfg.HTTPClient = objhttptest.InMemory(store)
+	c := newTest(t, cfg)
+	c.auth = a
+	return c
+}
+
+// memoryAuth is loadAuth with sts for the credential chain's token service.
+func memoryAuth(ctx context.Context, cfg Config, sts http.HandlerFunc) (*auth, error) {
+	return loadAuth(ctx, cfg, config.WithHTTPClient(objhttptest.InMemory(sts)))
+}
+
+// webIdentitySTS answers AssumeRoleWithWebIdentity with key AKWEB, or with
+// status and code when status is set.
+func webIdentitySTS(t *testing.T, status int, code string) {
 	sts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		time.Sleep(delay)
 		if status != 0 {
 			w.WriteHeader(status)
 			fmt.Fprintf(w, `<ErrorResponse><Error><Type>Sender</Type><Code>%s</Code><Message>no</Message></Error></ErrorResponse>`, code)
 			return
 		}
-		exp := time.Now().Add(time.Hour).UTC().Format(time.RFC3339)
-		fmt.Fprintf(w, `<AssumeRoleWithWebIdentityResponse><AssumeRoleWithWebIdentityResult><Credentials>
-<AccessKeyId>AKWEB</AccessKeyId><SecretAccessKey>s</SecretAccessKey><SessionToken>t</SessionToken><Expiration>%s</Expiration>
-</Credentials></AssumeRoleWithWebIdentityResult></AssumeRoleWithWebIdentityResponse>`, exp)
+		answerWebIdentity(w, "AKWEB", time.Hour)
 	}))
 	t.Cleanup(sts.Close)
 	t.Setenv("AWS_ENDPOINT_URL_STS", sts.URL)
@@ -157,53 +184,75 @@ func TestCredentialsFailClosed(t *testing.T) {
 		t.Setenv("AWS_ROLE_ARN", "arn:aws:iam::111111111111:role/runner")
 		return dir, token
 	}
-	var auth atomic.Value
-	h := func(w http.ResponseWriter, r *http.Request) {
-		auth.Store(r.Header.Get("Authorization"))
-		w.Write([]byte(okPage))
+	// slow is an STS that answers after delay, unless its caller leaves.
+	slow := func(delay time.Duration) http.HandlerFunc {
+		return func(w http.ResponseWriter, r *http.Request) {
+			select {
+			case <-time.After(delay):
+				answerWebIdentity(w, "AKWEB", time.Hour)
+			case <-r.Context().Done():
+			}
+		}
 	}
-	signedWith := func(t *testing.T, c *Client, key string) {
+	// signs is that a's first lookup, waited for, gave STS's key.
+	signs := func(t *testing.T, a *auth, err error) {
 		t.Helper()
-		if _, err := c.ListObjectsV2(context.Background(), &ListInput{Bucket: "b"}); err != nil {
+		if err != nil {
 			t.Fatal(err)
 		}
-		if a := auth.Load().(string); !strings.Contains(a, "Credential="+key+"/") {
-			t.Fatalf("authorization %q (source %q), want key %s", a, c.auth.source, key)
+		if _, creds, _, err := a.ready(t.Context()); err != nil || a.anonymous || creds.AccessKeyID != "AKWEB" {
+			t.Fatalf("signed with %q (source %q, anonymous %v), %v; want key AKWEB", creds.AccessKeyID, a.source, a.anonymous, err)
 		}
 	}
 	t.Run("slow STS", func(t *testing.T) {
-		_, token := setup(t)
-		os.WriteFile(token, []byte("jwt"), 0o600)
-		webIdentitySTS(t, 5*time.Second, 0, "")
-		c, _ := testClient(t, h, Config{Region: "us-east-1"})
-		signedWith(t, c, "AKWEB")
+		synctest.Test(t, func(t *testing.T) {
+			_, token := setup(t)
+			os.WriteFile(token, []byte("jwt"), 0o600)
+			a, err := memoryAuth(t.Context(), Config{Region: "us-east-1"}, slow(credentialWait-time.Second))
+			signs(t, a, err)
+		})
 	})
 	t.Run("late token", func(t *testing.T) {
-		_, token := setup(t)
-		webIdentitySTS(t, 0, 0, "")
-		go func() { time.Sleep(time.Second); os.WriteFile(token, []byte("jwt"), 0o600) }()
-		c, _ := testClient(t, h, Config{Region: "us-east-1"})
-		signedWith(t, c, "AKWEB")
+		synctest.Test(t, func(t *testing.T) {
+			_, token := setup(t)
+			time.AfterFunc(credentialWait-time.Second, func() { os.WriteFile(token, []byte("jwt"), 0o600) })
+			a, err := memoryAuth(t.Context(), Config{Region: "us-east-1"}, slow(0))
+			signs(t, a, err)
+		})
 	})
-	// New's context bounds the first lookup: a caller that gives up is not
+	// The caller's context bounds the first lookup: one that gives up is not
 	// held for the configured source's 30 s wait, and its cancellation is
 	// not read as a verdict on the credentials.
 	t.Run("caller gives up", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			_, token := setup(t)
+			os.WriteFile(token, []byte("jwt"), 0o600)
+			const patience, delay = 100 * time.Millisecond, 2 * time.Second
+			ctx, cancel := context.WithTimeout(t.Context(), patience)
+			defer cancel()
+			start := time.Now()
+			_, err := memoryAuth(ctx, Config{Region: "us-east-1"}, slow(delay))
+			var ce *objhttp.CredentialError
+			if !errors.Is(err, context.DeadlineExceeded) || errors.As(err, &ce) || time.Since(start) != patience {
+				t.Errorf("after %v: %v, want the caller's deadline", time.Since(start), err)
+			}
+			time.Sleep(delay) // the SDK's fetch outlives its caller
+		})
+	})
+	t.Run("New's caller gone", func(t *testing.T) {
 		_, token := setup(t)
 		os.WriteFile(token, []byte("jwt"), 0o600)
-		webIdentitySTS(t, 2*time.Second, 0, "")
-		ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
-		defer cancel()
-		start := time.Now()
-		_, err := New(ctx, Config{Region: "us-east-1", Endpoint: "http://127.0.0.1:1", PathStyle: true})
-		if !errors.Is(err, context.DeadlineExceeded) || time.Since(start) > time.Second {
-			t.Fatalf("after %v: %v, want the caller's deadline", time.Since(start), err)
+		webIdentitySTS(t, 0, "")
+		ctx, cancel := context.WithCancel(t.Context())
+		cancel()
+		if _, err := New(ctx, Config{Region: "us-east-1", Endpoint: "http://127.0.0.1:1", PathStyle: true}); !errors.Is(err, context.Canceled) {
+			t.Fatalf("%v, want the caller's cancellation", err)
 		}
 	})
 	t.Run("refused", func(t *testing.T) {
 		_, token := setup(t)
 		os.WriteFile(token, []byte("jwt"), 0o600)
-		webIdentitySTS(t, 0, 400, "InvalidIdentityToken")
+		webIdentitySTS(t, 400, "InvalidIdentityToken")
 		_, err := New(context.Background(), Config{Region: "us-east-1", Endpoint: "http://127.0.0.1:1", PathStyle: true})
 		var ce *objhttp.CredentialError
 		if !errors.As(err, &ce) || objhttp.Classify(err) != objhttp.ClassAuth || !strings.Contains(err.Error(), "web identity") {
@@ -215,7 +264,7 @@ func TestCredentialsFailClosed(t *testing.T) {
 	refused := func(t *testing.T) {
 		t.Helper()
 		var sent atomic.Int32
-		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { sent.Add(1); h(w, r) }))
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { sent.Add(1); w.Write([]byte(okPage)) }))
 		t.Cleanup(srv.Close)
 		_, err := New(context.Background(), Config{Region: "us-east-1", Endpoint: srv.URL, PathStyle: true})
 		var ce *objhttp.CredentialError
@@ -226,7 +275,7 @@ func TestCredentialsFailClosed(t *testing.T) {
 	t.Run("STS down", func(t *testing.T) {
 		_, token := setup(t)
 		os.WriteFile(token, []byte("jwt"), 0o600)
-		webIdentitySTS(t, 0, 503, "ServiceUnavailable")
+		webIdentitySTS(t, 503, "ServiceUnavailable")
 		refused(t)
 	})
 	t.Run("empty chain", func(t *testing.T) {
@@ -398,7 +447,7 @@ func TestCredentialDiscovered(t *testing.T) {
 	token := filepath.Join(dir, "token")
 	os.WriteFile(token, []byte("jwt"), 0o600)
 	os.WriteFile(filepath.Join(dir, "credentials"), []byte("[work]\naws_access_key_id = AKWORK\naws_secret_access_key = s\n"), 0o600)
-	webIdentitySTS(t, 0, 0, "")
+	webIdentitySTS(t, 0, "")
 	t.Setenv("AWS_WEB_IDENTITY_TOKEN_FILE", token)
 	t.Setenv("AWS_ROLE_ARN", "arn:aws:iam::111111111111:role/runner")
 	for _, c := range []struct {

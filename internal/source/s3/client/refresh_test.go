@@ -15,11 +15,13 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 
 	"github.com/varveio/swath/internal/source/objhttp"
+	"github.com/varveio/swath/internal/source/objhttp/objhttptest"
 	"github.com/varveio/swath/internal/source/s3/s3test"
 	objs3 "github.com/varveio/swath/objfile/s3"
 )
@@ -55,7 +57,9 @@ const expiredAnswer = `<Error><Code>ExpiredToken</Code><Message>The provided tok
 func refreshingClient(t *testing.T, h http.HandlerFunc, p aws.CredentialsProvider) *Client {
 	t.Helper()
 	s3test.NoCredentials(t)
-	c := newTest(t, testConfig(s3test.Serve(t, h)))
+	cfg := testConfig("http://store.example")
+	cfg.HTTPClient = objhttptest.InMemory(h)
+	c := newTest(t, cfg)
 	c.auth.credentials = objs3.RefreshAhead(p)
 	c.auth.anonymous, c.auth.source = false, "test"
 	return c
@@ -65,49 +69,51 @@ func refreshingClient(t *testing.T, h http.HandlerFunc, p aws.CredentialsProvide
 // expiries of 1-second credentials against an S3 that refuses a key once it
 // has expired, a request taking transit to arrive. The credentials are
 // refreshed a quarter of their lifetime ahead, before any request could
-// arrive late, once per lifetime however many workers sign meanwhile, and no
-// answer is an expired token.
+// arrive late, once in three quarters of a lifetime however many workers sign
+// meanwhile, and no answer is an expired token.
 func TestCredentialsRefreshAcrossExpiries(t *testing.T) {
-	const life, transit, run, workers = 1 * time.Second, 50 * time.Millisecond, 3 * time.Second, 8
-	p := &expiring{life: life}
-	var expired atomic.Int64
-	c := refreshingClient(t, func(w http.ResponseWriter, r *http.Request) {
-		e, ok := p.expires.Load(signedKey(r))
-		if !ok || time.Now().Add(transit).After(e.(time.Time)) {
-			expired.Add(1)
-			w.WriteHeader(400)
-			io.WriteString(w, expiredAnswer)
-			return
-		}
-		io.WriteString(w, okPage)
-	}, p)
-	ctx, cancel := context.WithTimeout(context.Background(), run)
-	defer cancel()
-	var wg sync.WaitGroup
-	errs := make(chan error, workers)
-	for range workers {
-		wg.Go(func() {
-			for ctx.Err() == nil {
-				if _, err := c.ListObjectsV2(context.Background(), &ListInput{Bucket: "b"}); err != nil {
-					errs <- err
-					return
-				}
+	synctest.Test(t, func(t *testing.T) {
+		const life, transit, run, workers = 1 * time.Second, 50 * time.Millisecond, 2900 * time.Millisecond, 8
+		p := &expiring{life: life}
+		var expired atomic.Int64
+		c := refreshingClient(t, func(w http.ResponseWriter, r *http.Request) {
+			time.Sleep(transit)
+			e, ok := p.expires.Load(signedKey(r))
+			if !ok || !time.Now().Before(e.(time.Time)) {
+				expired.Add(1)
+				w.WriteHeader(400)
+				io.WriteString(w, expiredAnswer)
+				return
 			}
-		})
-	}
-	wg.Wait()
-	close(errs)
-	for err := range errs {
-		t.Fatalf("%v (class %s)", err, objhttp.Classify(err))
-	}
-	refreshes, forced := c.CredentialRefreshes()
-	lookups := p.n.Load()
-	// One lookup per three quarters of a lifetime the run spans (the first
-	// included), at most one more: never one per worker or per request.
-	most := int64(run/(life*3/4)) + 2
-	if lookups < 3 || lookups > most || refreshes != lookups-1 || forced != 0 || expired.Load() != 0 {
-		t.Fatalf("%d lookups (want 3 to %d), %d refreshes, %d forced, %d expired answers", lookups, most, refreshes, forced, expired.Load())
-	}
+			io.WriteString(w, okPage)
+		}, p)
+		start := time.Now()
+		var wg sync.WaitGroup
+		errs := make(chan error, workers)
+		for range workers {
+			wg.Go(func() {
+				for time.Since(start) < run {
+					if _, err := c.ListObjectsV2(context.Background(), &ListInput{Bucket: "b"}); err != nil {
+						errs <- err
+						return
+					}
+				}
+			})
+		}
+		wg.Wait()
+		close(errs)
+		for err := range errs {
+			t.Fatalf("%v (class %s)", err, objhttp.Classify(err))
+		}
+		refreshes, forced := c.CredentialRefreshes()
+		lookups := p.n.Load()
+		// One lookup at the start, and one each time three quarters of a
+		// lifetime have passed: never one per worker or per request.
+		want := 1 + int64(run/(life*3/4))
+		if lookups != want || refreshes != want-1 || forced != 0 || expired.Load() != 0 {
+			t.Fatalf("%d lookups (want %d), %d refreshes, %d forced, %d expired answers", lookups, want, refreshes, forced, expired.Load())
+		}
+	})
 }
 
 // TestExpiredAnswerRenewsOnce: S3 refuses the first credentials as expired
@@ -115,34 +121,36 @@ func TestCredentialsRefreshAcrossExpiries(t *testing.T) {
 // here. Requests answered so together force one refresh, and each is
 // retried once with the new credentials.
 func TestExpiredAnswerRenewsOnce(t *testing.T) {
-	const workers = 8
-	p := &expiring{life: time.Hour}
-	var first sync.WaitGroup
-	first.Add(workers)
-	c := refreshingClient(t, func(w http.ResponseWriter, r *http.Request) {
-		if signedKey(r) == "AK1" {
-			first.Done()
-			first.Wait() // every worker has signed with AK1
-			w.WriteHeader(400)
-			io.WriteString(w, expiredAnswer)
-			return
-		}
-		io.WriteString(w, okPage)
-	}, p)
-	var wg sync.WaitGroup
-	for range workers {
-		wg.Go(func() {
-			if _, err := c.ListObjectsV2(context.Background(), &ListInput{Bucket: "b"}); err != nil {
-				t.Error(err)
+	synctest.Test(t, func(t *testing.T) {
+		const workers = 8
+		p := &expiring{life: time.Hour}
+		var first sync.WaitGroup
+		first.Add(workers)
+		c := refreshingClient(t, func(w http.ResponseWriter, r *http.Request) {
+			if signedKey(r) == "AK1" {
+				first.Done()
+				first.Wait() // every worker has signed with AK1
+				w.WriteHeader(400)
+				io.WriteString(w, expiredAnswer)
+				return
 			}
-		})
-	}
-	wg.Wait()
-	refreshes, forced := c.CredentialRefreshes()
-	n := c.Counters()
-	if p.n.Load() != 2 || refreshes != 1 || forced != 1 || n.Attempts != 2*workers || n.Retries != workers {
-		t.Fatalf("%d lookups, %d refreshes (%d forced), %+v", p.n.Load(), refreshes, forced, requests(n))
-	}
+			io.WriteString(w, okPage)
+		}, p)
+		var wg sync.WaitGroup
+		for range workers {
+			wg.Go(func() {
+				if _, err := c.ListObjectsV2(context.Background(), &ListInput{Bucket: "b"}); err != nil {
+					t.Error(err)
+				}
+			})
+		}
+		wg.Wait()
+		refreshes, forced := c.CredentialRefreshes()
+		n := c.Counters()
+		if p.n.Load() != 2 || refreshes != 1 || forced != 1 || n.Attempts != 2*workers || n.Retries != workers {
+			t.Fatalf("%d lookups, %d refreshes (%d forced), %+v", p.n.Load(), refreshes, forced, requests(n))
+		}
+	})
 }
 
 // TestExpiredAnswerBounded: refreshable credentials still refused as
@@ -182,40 +190,35 @@ func TestExpiredAnswerBounded(t *testing.T) {
 // identity through STS) are refreshed ahead of their expiry: ones valid for
 // 4 seconds are replaced after 3.
 func TestCredentialChainRefreshesAhead(t *testing.T) {
-	dir := t.TempDir()
-	isolate(t, dir)
-	tokenFile := filepath.Join(dir, "token")
-	os.WriteFile(tokenFile, []byte("jwt"), 0o600)
-	os.WriteFile(filepath.Join(dir, "config"), []byte("[profile web]\nrole_arn = arn:aws:iam::111111111111:role/web\nweb_identity_token_file = "+tokenFile+"\n"), 0o600)
-	var n atomic.Int32
-	sts := s3test.Serve(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		i := n.Add(1)
-		exp := time.Now().Add(4 * time.Second).UTC().Format(time.RFC3339Nano)
-		fmt.Fprintf(w, `<AssumeRoleWithWebIdentityResponse><AssumeRoleWithWebIdentityResult><Credentials>
-<AccessKeyId>AK%d</AccessKeyId><SecretAccessKey>s</SecretAccessKey><SessionToken>t</SessionToken><Expiration>%s</Expiration>
-</Credentials></AssumeRoleWithWebIdentityResult></AssumeRoleWithWebIdentityResponse>`, i, exp)
-	}))
-	t.Setenv("AWS_ENDPOINT_URL_STS", sts)
-	var key atomic.Value
-	c, _ := testClient(t, func(w http.ResponseWriter, r *http.Request) {
-		key.Store(signedKey(r))
-		io.WriteString(w, okPage)
-	}, Config{Profile: "web", Region: "us-east-1"})
-	list := func() string {
-		t.Helper()
-		if _, err := c.ListObjectsV2(context.Background(), &ListInput{Bucket: "b"}); err != nil {
-			t.Fatal(err)
+	synctest.Test(t, func(t *testing.T) {
+		var n atomic.Int32
+		var key atomic.Value
+		c := webIdentityClient(t, func(w http.ResponseWriter, r *http.Request) {
+			answerWebIdentity(w, fmt.Sprint("AK", n.Add(1)), 4*time.Second)
+		}, func(w http.ResponseWriter, r *http.Request) {
+			key.Store(signedKey(r))
+			io.WriteString(w, okPage)
+		})
+		list := func() string {
+			t.Helper()
+			if _, err := c.ListObjectsV2(t.Context(), &ListInput{Bucket: "b"}); err != nil {
+				t.Fatal(err)
+			}
+			return key.Load().(string)
 		}
-		return key.Load().(string)
-	}
-	if k := list(); k != "AK1" {
-		t.Fatalf("first request signed with %s", k)
-	}
-	time.Sleep(3200 * time.Millisecond)
-	if k := list(); k != "AK2" || n.Load() != 2 {
-		t.Fatalf("after 3 seconds: signed with %s, %d STS calls", k, n.Load())
-	}
-	if refreshes, forced := c.CredentialRefreshes(); refreshes != 1 || forced != 0 {
-		t.Fatalf("%d refreshes, %d forced", refreshes, forced)
-	}
+		if k := list(); k != "AK1" {
+			t.Fatalf("first request signed with %s", k)
+		}
+		time.Sleep(3*time.Second - 1)
+		if k := list(); k != "AK1" || n.Load() != 1 {
+			t.Fatalf("before 3 seconds: signed with %s, %d STS calls", k, n.Load())
+		}
+		time.Sleep(1)
+		if k := list(); k != "AK2" || n.Load() != 2 {
+			t.Fatalf("after 3 seconds: signed with %s, %d STS calls", k, n.Load())
+		}
+		if refreshes, forced := c.CredentialRefreshes(); refreshes != 1 || forced != 0 {
+			t.Fatalf("%d refreshes, %d forced", refreshes, forced)
+		}
+	})
 }

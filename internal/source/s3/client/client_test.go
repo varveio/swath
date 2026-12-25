@@ -35,7 +35,7 @@ func testClient(t *testing.T, h http.HandlerFunc, cfg Config) (*Client, *httptes
 // isolate clears the AWS environment and points the shared files at dir.
 func isolate(t *testing.T, dir string) {
 	s3test.NoCredentials(t)
-	for _, k := range []string{"AWS_REGION", "AWS_DEFAULT_REGION", "AWS_EC2_METADATA_SERVICE_ENDPOINT"} {
+	for _, k := range []string{"AWS_REGION", "AWS_DEFAULT_REGION", "AWS_EC2_METADATA_SERVICE_ENDPOINT", "AWS_CA_BUNDLE"} {
 		t.Setenv(k, "")
 	}
 	t.Setenv("AWS_CONFIG_FILE", filepath.Join(dir, "config"))
