@@ -123,6 +123,11 @@ func TestImportKindUsage(t *testing.T) {
 		{"gcs-inventory", []string{"x_manifest.json", "--mode", "bogus"}, `--mode "bogus"`},
 		{"gcs-inventory", []string{"x_manifest.json", "--mode", "stream", "--seed-from", src}, "--seed-from"},
 		{"gcs-inventory", []string{"gs://reports/x_manifest.json", "--all-versions"}, "--all-versions"}, // gcs-insights'
+		{"hdfs-fsimage", []string{hdfsImage}, "--hdfs-nameservice NAME is required"},
+		{"hdfs-fsimage", []string{hdfsImage, "--hdfs-nameservice", "ns1/data"}, `--hdfs-nameservice "ns1/data"`},
+		{"hdfs-fsimage", []string{"hdfs://ns1/", "--hdfs-nameservice", "ns1"}, "want a local path"},
+		{"hdfs-fsimage", []string{hdfsImage, "--hdfs-nameservice", "ns1", "--prefix", "data"}, "ends in /"},
+		{"hdfs-fsimage", []string{hdfsImage, "--hdfs-nameservice", "ns1", "--scratch", "s", "--mode", "range"}, "--mode"}, // the inventories'
 	} {
 		out := filepath.Join(t.TempDir(), "ds")
 		report := filepath.Join(t.TempDir(), "r.json")

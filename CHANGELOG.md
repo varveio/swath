@@ -97,6 +97,13 @@ Notable changes per release. The human summary of the current release is in the
   (`reader.OriginGCSInventory`), and `consistency` `eventual`. Noncurrent generations are counted and left out. Unless
   `duckdb` sorts the report, a shard in a bucket is copied to disk only while it is read, as is a file of an `s3://`
   report.
+- `swath import hdfs-fsimage` (experimental) converts an HDFS NameNode image (an fsimage file, as
+  `hdfs dfsadmin -fetchImage` saves it) into a dataset of the namespace's files, directories and symlinks, without
+  contacting the cluster. The schema is new: `swath/hdfs-entries/v1` (`reader.HDFSEntriesV1`, `reader.DecodeHDFSEntry`).
+  `--hdfs-nameservice` names the source, `hdfs://NAME`; `--hdfs-version-file` checks the image against the NameNode's
+  VERSION file and records its cluster and block pool. The import indexes the whole namespace in memory, some 350 bytes
+  for each inode. The manifest's `origin` (`reader.OriginHDFSImage`) records the image's last transaction, and there is
+  no `source_time`: an image states none. `swath du --from-dataset` and `reader/view` do not read the schema yet.
 - `swath import` to a bucket uploads each part as it is encoded, as `swath list` does, and keeps none on disk.
   The `--report` file counts the uploads it could not delete (`orphans_left`) or prove its own (`orphans_unproven`).
 

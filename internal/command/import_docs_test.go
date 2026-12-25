@@ -19,6 +19,7 @@ import (
 	"github.com/varveio/swath/internal/importer/gcsinsights"
 	"github.com/varveio/swath/internal/importer/gcsinventory"
 	"github.com/varveio/swath/internal/importer/gcsinventory/inventorytest"
+	"github.com/varveio/swath/internal/importer/hdfsfsimage"
 	"github.com/varveio/swath/internal/importer/importertest"
 	"github.com/varveio/swath/internal/importer/s3metadata"
 	"github.com/varveio/swath/internal/shapes"
@@ -159,6 +160,44 @@ func TestDocsImportGCSInventory(t *testing.T) {
 		}
 		if want := []string{"a", "b"}; !slices.Equal(keys, want) {
 			t.Fatalf("%s: saved keys %q, want %q", examples[i], keys, want)
+		}
+	}
+}
+
+// The page of hdfs-fsimage shows its examples, which run on an image Hadoop
+// saved.
+func TestDocsImportHDFS(t *testing.T) {
+	const page = "commands/swath-import-hdfs-fsimage.md"
+	examples := hdfsfsimage.Kind.Help.Examples
+	docBlock(t, page, "import-image", "sh", "hdfs dfsadmin -fetchImage .\n"+examples[0]+"\n")
+	docBlock(t, page, "import-directory", "sh", examples[1]+"\n")
+	image, err := os.ReadFile(hdfsImage)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The examples' directory is the fixture's snap/.
+	version, err := os.ReadFile(filepath.Join(filepath.Dir(hdfsImage), "VERSION"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(t.TempDir())
+	const name = "fsimage_0000000000000004242"
+	if err := errors.Join(os.Mkdir("current", 0o755), os.WriteFile(name, image, 0o644), os.WriteFile(filepath.Join("current", name), image, 0o644),
+		os.WriteFile(filepath.Join("current", "VERSION"), version, 0o644)); err != nil {
+		t.Fatal(err)
+	}
+	for i, c := range []struct {
+		out    string
+		keys   int
+		prefix string
+	}{{"analytics-namespace", 813, ""}, {"logs-namespace", 13, "snap/"}} {
+		docImport(t, strings.Replace(examples[i], "warehouse/logs/", "snap/", 1))
+		keys, err := shapes.DatasetKeys(c.out)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(keys) != c.keys || slices.ContainsFunc(keys, func(k string) bool { return !strings.HasPrefix(k, c.prefix) }) {
+			t.Fatalf("%s: %d keys, want %d under %q", examples[i], len(keys), c.keys, c.prefix)
 		}
 	}
 }

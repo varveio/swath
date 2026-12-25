@@ -41,7 +41,9 @@ written with those it read or was promised.
 | `MaxRanges` | 256 | the target number of key ranges: one for each 256 MiB of input, at least 16. The splitters found can give fewer |
 
 A BigQuery result is already one sorted stream. `gcs-insights` hands it to `Encoder.Encode` alone: its pages are fetched
-in parallel and encoded in order, and a row out of order fails the import.
+in parallel and encoded in order, and a row out of order fails the import. `hdfs-fsimage` makes one: its image is in no
+key order, so it builds an index of the whole namespace in memory, sorts each directory in it, and encodes a walk of the
+index. Memory bounds the namespace it can import, and nothing falls back.
 
 ## The fallback
 
@@ -67,6 +69,7 @@ sorted range found out of order is an invariant error, never repaired.
 | `gcs-inventory` | a report's Parquet shards | `Convert`, through `gcsobject.Reader` | as above | manifest |
 | `gcs-insights` | a query's result | `Encode` | never | the BigQuery client, the queries, the reader of result pages |
 | `gcs-insights --staging` | the Parquet files BigQuery exports | `Convert`, through `gcsobject.Reader` | the pass falls back | the export and its removal |
+| `hdfs-fsimage` | a NameNode image | `Encode` | never | the image decoder (`fsimage`), the index and its walk, its schema |
 | `s3-metadata` | a snapshot of an Iceberg table | `ByRange` | always | the table's lookup and snapshot, SQL, which row of a key is current |
 
 The directory of an export is listed again after its files are deleted, for one BigQuery finishes late, at most

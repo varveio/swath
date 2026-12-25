@@ -561,6 +561,8 @@ func writeSummary(w io.Writer, name string, m *dataset.Manifest, width int, verb
 			whole = "tree"
 		case "azure":
 			whole = "container"
+		case "hdfs":
+			whole = "namespace"
 		}
 		src += " (whole " + whole + ")"
 	}
@@ -571,7 +573,7 @@ func writeSummary(w io.Writer, name string, m *dataset.Manifest, width int, verb
 		label(w, "imported", "from "+originText(m.Origin))
 	}
 	spec, _ := reader.Schema(reader.SchemaID(m.SchemaID))
-	n := rowNouns(m.Source.Kind == "local", spec.Versions.ID != "")
+	n := rowNouns(m.Source.Kind == "local" || m.Source.Kind == "hdfs", spec.Versions.ID != "")
 	t := m.Totals()
 	contents := n.of(t.Rows)
 	if b := t.CommittedObjectBytes; b != nil {

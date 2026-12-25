@@ -165,8 +165,10 @@ func TestShowImported(t *testing.T) {
 		`{"kind": "gcs-insights", "dataset": "my_insights", "snapshot_time": "2026-12-01T03:04:05Z"}`: "a GCS Storage Insights dataset, snapshot of " + localTime(at),
 		`{"kind": "gcs-insights"}`: "a GCS Storage Insights dataset",
 		`{"kind": "gcs-inventory", "snapshot_time": "2026-12-01T03:04:05Z", "source_files": 6}`: "a GCS inventory report, snapshot of " + localTime(at),
-		`{"kind": "gcs-inventory"}`: "a GCS inventory report",
-		`{"kind": "tape"}`:          `a source of kind "tape"`,
+		`{"kind": "gcs-inventory"}`:                        "a GCS inventory report",
+		`{"kind": "hdfs-fsimage", "transaction_id": 4242}`: "an HDFS image at transaction 4242",
+		`{"kind": "hdfs-fsimage"}`:                         "an HDFS image",
+		`{"kind": "tape"}`:                                 `a source of kind "tape"`,
 	} {
 		m := dataset.Manifest{Coverage: dataset.Coverage{Complete: true}, Origin: json.RawMessage(origin)}
 		var out bytes.Buffer
