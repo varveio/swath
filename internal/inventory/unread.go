@@ -23,6 +23,11 @@ var (
 	maxListingUnread      = places.MaxListed
 )
 
+// maxRecordUnreadBytes bounds the places of one journal record, by the same
+// measure: far within what the journal's reader searches to tell a record
+// whose length was damaged from one never written whole (64 KiB).
+const maxRecordUnreadBytes = 32 << 10
+
 // unreadPlaces are the places a run could not read and went on past: those
 // its journal has from earlier attempts, and those the provider hands on
 // (registry.Env.Unread), from its workers at once. It holds up to
@@ -81,21 +86,26 @@ func unreadable(u reader.Unread) int64 {
 // resume does not visit again, and with the final part every other one,
 // since nothing is visited after it. The rows after a place are handed on
 // only once it was read, so each place before last is here by now. A place
-// at last or after it is met again by a resume. Those that were counted
-// alone have no key to tell by, and go with the next record: a resume can
+// at last or after it is met again by a resume. Past maxRecordUnreadBytes
+// the record has their number alone. Those that were counted alone from the
+// start have no key to tell by, and go with the next record: a resume can
 // count one twice, and never misses one.
 func (p *unreadPlaces) record(last string, final bool) (unread []reader.Unread, more int64) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	after := p.pending[:0]
+	more = p.more
+	after, size := p.pending[:0], 0
 	for _, u := range p.pending {
-		if final || string(u.Key) < last {
-			unread = append(unread, u)
-		} else {
+		switch n := places.Bytes(u); {
+		case !final && string(u.Key) >= last:
 			after = append(after, u)
+		case size+n > maxRecordUnreadBytes:
+			more += unreadable(u)
+		default:
+			unread, size = append(unread, u), size+n
 		}
 	}
-	more, p.pending, p.more = p.more, after, 0
+	p.pending, p.more = after, 0
 	return unread, more
 }
 

@@ -50,7 +50,7 @@ The user needs read and execute permission on each directory. If the directory y
 refuses (`AccessControlException`), the run fails. One below it that refuses is left out: its
 own row is listed, nothing below it is, and the run ends `partial` with exit 3. The manifest
 counts such directories in `coverage.unreadable` and names them in `coverage.unread`. Past 1,000
-of them, or 256 KiB of their names, it has the count alone.
+of them, or fewer with paths of over some 110 bytes, it has the count alone.
 [Unreadable entries](../results.md#coverage-and-unreadable-entries)
 
 ## Options for this source
@@ -74,8 +74,8 @@ skips directories wholly before the last saved key and rereads those on the path
 the run's NameNode addresses, and reads the user or the token from the environment again.
 
 A directory that refused an earlier attempt and that resume skips stays unread, even if you may
-read it by now: the dataset is still `partial`. Past the bounds on named directories, resume can
-count one twice.
+read it by now: the dataset is still `partial`. With many such directories a
+resumed run has the count alone, and can count one twice.
 
 If the walk already reached the end and saved its last part, resume commits without
 listing again. See [Resume an interrupted run](../resume-and-refresh.md#resume-an-interrupted-run).
@@ -106,6 +106,6 @@ On 2026-12-25 a listing of a one-node Apache Hadoop 3.4.1 cluster, 1,266 entries
 of at most 3, matched an import of the same namespace's image in every column but `block_count`.
 Through the cluster's HttpFS gateway only `link_target` differed as well. A directory another user
 may not list was reported. A listing of 660 entries, stopped with 180 rows saved and then resumed,
-matched an uninterrupted one and reported the same five refused directories. Tests against a fake NameNode cover failover and delegation tokens. Kerberos clusters,
-real failover, observers, federation and large namespaces have not been tried.
+matched an uninterrupted one and reported the same five refused directories.
+Tests against a fake NameNode cover failover and delegation tokens. Kerberos clusters, real failover, observers, federation and large namespaces have not been tried.
 [How the listing works](../internals/providers/hdfs.md)

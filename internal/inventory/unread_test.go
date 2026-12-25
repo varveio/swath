@@ -4,12 +4,16 @@
 package inventory
 
 import (
+	"encoding/binary"
+	"errors"
 	"fmt"
+	"os"
 	"slices"
 	"strings"
 	"sync"
 	"testing"
 
+	"github.com/varveio/swath/internal/dataset"
 	"github.com/varveio/swath/internal/journal"
 	"github.com/varveio/swath/internal/source"
 	"github.com/varveio/swath/reader"
@@ -154,6 +158,49 @@ func TestUnreadPlacesJournaled(t *testing.T) {
 				t.Errorf("resumed: %q, %+v; want %q, %d unreadable", s, cov, tc.list, tc.before)
 			}
 		})
+	}
+}
+
+// TestUnreadRecordBound: a part's record takes the places it has room for
+// and counts the others, so that the journal still tells a record whose
+// length was damaged from an append that never completed.
+func TestUnreadRecordBound(t *testing.T) {
+	var p unreadPlaces
+	const n = 800
+	for i := range n {
+		p.add(listing.Unread{Key: fmt.Appendf(nil, "%059d/", i), Reason: listing.ErrAuth})
+	}
+	unread, more := p.record("1", false)
+	if len(unread) == 0 || int64(len(unread))+more != n {
+		t.Fatalf("%d places and %d more, want %d", len(unread), more, n)
+	}
+	if list, truncated := p.coverage(n, ""); len(list) != n || truncated {
+		t.Errorf("the run's own coverage has %d places, truncated %t", len(list), truncated)
+	}
+	out := t.TempDir()
+	j, err := journal.Create(out, journal.Identity{Tool: "swath"}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	before, err := os.Stat(journal.Path(out))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := j.Append(journal.Record{Part: dataset.PartInfo{Rows: 1, MinKey: "0", MaxKey: "1"}, RowsTotal: 1, Unread: unread, UnreadMore: more}); err != nil {
+		t.Fatal(err)
+	}
+	j.Close()
+	b, err := os.ReadFile(journal.Path(out))
+	if err != nil {
+		t.Fatal(err)
+	}
+	size := b[before.Size():][:4]
+	binary.LittleEndian.PutUint32(size, binary.LittleEndian.Uint32(size)+7)
+	if err := os.WriteFile(journal.Path(out), b, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if st, err := journal.Read(out); !errors.Is(err, journal.ErrCorrupt) {
+		t.Errorf("a record of %d bytes, its length damaged: %+v, %v", int64(len(b))-before.Size(), st, err)
 	}
 }
 

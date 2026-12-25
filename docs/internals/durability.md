@@ -511,9 +511,16 @@ They are all known by then: the rows after a place are handed on only once it wa
 is left to the resume, which visits it, unless the record is the final one, which has every place left.
 
 A resumed run starts with the recorded places: they add to its `coverage.unreadable` and `coverage.unread`, and it is
-never complete, whatever could be read by now. A run holds at most what a manifest names (1,000 places, 256 KiB).
-Those past it have no key to tell by, so the next record counts them (`unread_more`), wherever they lie: a resume can
-count one twice, and misses none. Tests: `TestUnreadPlacesJournaled` (`inventory`), `TestHDFSDatasetResumes` (`cli`).
+never complete, whatever could be read by now. A run holds at most what a manifest names (1,000 places, 256 KiB as
+listed there). Those past it have no key to tell by, so the next record counts them (`unread_more`), wherever they lie:
+a resume can count one twice, and misses none. One record lists at most 32 KiB of places and counts the rest too, to
+stay within the 64 KiB in which recovery looks for a whole frame under a damaged length ([below](#the-journal)).
+
+A run of no part has no record. Only a bucket run that saved its candidate manifest has anything to keep then: a resume
+creates that manifest, and its report states that manifest's coverage, not its own listing's.
+
+Tests: `TestUnreadPlacesJournaled`, `TestUnreadRecordBound` (`inventory`), `TestHDFSDatasetResumes`,
+`TestHDFSBucketDatasetResumes` (`cli`).
 
 ## Why splits need no transaction
 
