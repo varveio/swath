@@ -14,6 +14,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 	"unicode/utf8"
 
@@ -137,30 +138,32 @@ func TestPercentKeysListInParallel(t *testing.T) {
 // tile; without it no such split is taken. The walls are logged, not
 // gated (a shared box).
 func TestSlowRangeSplits(t *testing.T) {
-	var keys []string
-	for d := range 100 {
-		for i := range 1000 {
-			keys = append(keys, fmt.Sprintf("d/%03d/file-%05d", d, i))
+	synctest.Test(t, func(t *testing.T) {
+		var keys []string
+		for d := range 100 {
+			for i := range 1000 {
+				keys = append(keys, fmt.Sprintf("d/%03d/file-%05d", d, i))
+			}
 		}
-	}
-	for _, on := range []bool{false, true} {
-		f := newSorted(keys, false, 1)
-		f.Latency, f.SlowPrefix, f.SlowLatency = 4*time.Millisecond, "d/000/", 80*time.Millisecond
-		start := time.Now()
-		got, st, leaves := runPolicy(t, f, Options{Seed: true, SeedFirstPage: true, SlowSplit: on, PageSize: shapePage}, 16, 1<<20, nil)
-		wall := time.Since(start)
-		if !slices.Equal(got, keys) {
-			t.Fatalf("slow=%v: %d keys, want %d", on, len(got), len(keys))
+		for _, on := range []bool{false, true} {
+			f := newSorted(keys, false, 1)
+			f.Latency, f.SlowPrefix, f.SlowLatency = 4*time.Millisecond, "d/000/", 80*time.Millisecond
+			start := time.Now()
+			got, st, leaves := runPolicy(t, f, Options{Seed: true, SeedFirstPage: true, SlowSplit: on, PageSize: shapePage}, 16, 1<<20, nil)
+			wall := time.Since(start)
+			if !slices.Equal(got, keys) {
+				t.Fatalf("slow=%v: %d keys, want %d", on, len(got), len(keys))
+			}
+			checkTiling(t, fmt.Sprint("slow=", on), leaves)
+			g := st.Get
+			t.Logf("slow=%v: wall %s, slow splits %d, splits %d, max range latency %s, run latency %s, depth %d", on, wall,
+				g(cSplitReasonSlowRange), g(cSplitAcceptedBounded)+g(cSplitAcceptedFrontier), time.Duration(g(cSlowMaxRangeLatency)),
+				time.Duration(g(cSlowRunLatency)), g(cSplitMaxDepth))
+			if on != (g(cSplitReasonSlowRange) > 0) {
+				t.Errorf("slow=%v: %d slow-range splits", on, g(cSplitReasonSlowRange))
+			}
 		}
-		checkTiling(t, fmt.Sprint("slow=", on), leaves)
-		g := st.Get
-		t.Logf("slow=%v: wall %s, slow splits %d, splits %d, max range latency %s, run latency %s, depth %d", on, wall,
-			g(cSplitReasonSlowRange), g(cSplitAcceptedBounded)+g(cSplitAcceptedFrontier), time.Duration(g(cSlowMaxRangeLatency)),
-			time.Duration(g(cSlowRunLatency)), g(cSplitMaxDepth))
-		if on != (g(cSplitReasonSlowRange) > 0) {
-			t.Errorf("slow=%v: %d slow-range splits", on, g(cSplitReasonSlowRange))
-		}
-	}
+	})
 }
 
 // TestPrefixedFrontierSplits: a scope prefix bounds the frontier at
