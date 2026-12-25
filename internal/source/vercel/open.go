@@ -13,11 +13,9 @@ import (
 	"os"
 	"regexp"
 	"strings"
-	"sync/atomic"
 	"time"
 	"unicode/utf8"
 
-	"github.com/varveio/swath/internal/bind"
 	"github.com/varveio/swath/internal/counters"
 	"github.com/varveio/swath/internal/schema"
 	"github.com/varveio/swath/internal/source"
@@ -122,16 +120,13 @@ var CommandHTTPClient *http.Client
 // Opened is a folded listing bound to its object schema.
 type Opened struct {
 	objhttp.Activity
-	bound       bind.Bound[Object]
-	walk        *tree.Walker[struct{}, struct{}, Object]
-	folders     *tree.Delimited[Object]
+	*tree.DelimitedView[Object]
 	counts      *counters.Set
 	off         []string
 	root        string
 	store       string
 	prefix      string
 	noVerifySSL bool
-	ended       atomic.Bool // Ended: the walk reached its end in an earlier attempt
 }
 
 var (
@@ -168,7 +163,7 @@ func Open(_ context.Context, root string, opt Options) (*Opened, error) {
 		opt.PageSize = client.MaxPageSize
 	}
 	set := counters.New(reportCounters)
-	folders := tree.NewDelimited(folderLister{c, opt.PageSize}, tree.DelimitedOptions[Object]{
+	view, err := tree.NewDelimitedView(folderLister{c, opt.PageSize}, tree.DelimitedOptions[Object]{
 		Select: prefix, ExactPrefixes: true, Bytes: objectHeap,
 		FolderBytes: opt.FolderBytes, StagingBytes: opt.StagingBytes,
 		// HTTP retries cover cut or malformed JSON; do not replay a persistently
@@ -177,13 +172,11 @@ func Open(_ context.Context, root string, opt Options) (*Opened, error) {
 			return !opt.FailExhausted && !errors.Is(err, objhttp.ErrSyntax) && objhttp.Requeue(err)
 		},
 		Counters: set, Base: counters.ID(objhttp.NumCounters),
-	})
-	walk := tree.NewWalker(folders.Root(), folders, tree.Options[Object]{Size: func(o *Object) int64 { return o.Size }})
-	bound, err := bind.Provider[tree.FolderRange, Object](walk, &Schema)
+	}, func(o *Object) int64 { return o.Size }, &Schema)
 	if err != nil {
 		return nil, err
 	}
-	return &Opened{Activity: objhttp.Observe(c), bound: bound, walk: walk, folders: folders, counts: set,
+	return &Opened{Activity: objhttp.Observe(c), DelimitedView: view, counts: set,
 		off: opt.Admission.Off(own), root: root, store: store, prefix: prefix, noVerifySSL: own && opt.HTTPClient == nil && opt.Trust.NoVerify}, nil
 }
 
@@ -264,15 +257,6 @@ func row(b *client.Blob) schema.Row[Object] {
 	return schema.Row[Object]{Key: b.Pathname, Data: Object{Size: b.Size, UploadedAt: b.UploadedAt.UnixMicro(), ETag: b.ETag}}
 }
 
-// Bound is the provider bound to its row schema.
-func (o *Opened) Bound() bind.Bound[Object] { return o.bound }
-
-// Listed is the number of real blobs handed to the listing so far.
-func (o *Opened) Listed() int64 { return o.walk.Stats().Files }
-
-// Frontier reports progress from validated folder pages.
-func (o *Opened) Frontier() (advanced, emptyChained int64) { return o.folders.Frontier() }
-
 // Locator records the requested store and root.
 func (o *Opened) Locator() source.Locator {
 	return source.Locator{Kind: "vercel", Root: o.root, Container: o.store}
@@ -289,22 +273,10 @@ func (o *Opened) Identity() source.Identity {
 
 // Capabilities describes the opaque cursor listing. Each folder is sorted
 // before it is emitted; the walk does not depend on service order. A
-// dataset run resumes (Restart).
+// dataset run resumes (Restart); no cursor is kept between runs.
 func (o *Opened) Capabilities() source.Capabilities {
 	return source.Capabilities{Resume: true, Seek: source.SeekTokenOnly, Order: source.OrderNone}
 }
-
-// Restart continues after the last published key (source.Resumable): the
-// walk starts at its root again and reads whole the folders on the path
-// to after, dropping what sorts at or before it, and skips unread every
-// folder wholly before it: Vercel matches prefixes by their raw bytes
-// (tree.DelimitedOptions.ExactPrefixes). No cursor is kept between runs.
-func (o *Opened) Restart(after string) error { return o.folders.Restart(after) }
-
-// Ended tells the walk that an earlier attempt of the run reached the end
-// of the scope and saved its last part (registry.Env.Empty): this attempt
-// lists nothing, and its coverage is that attempt's, complete.
-func (o *Opened) Ended() { o.ended.Store(true) }
 
 // Stats describes the chosen listing and its client and folder counters.
 type Stats struct {
@@ -316,22 +288,16 @@ type Stats struct {
 }
 
 // Report records the scope, work performed and whether every scheduled
-// folder, including the root, completed. A resume with nothing left to
-// list (Ended) reads no folder and is complete.
+// folder, including the root, completed.
 func (o *Opened) Report() source.Report {
 	o.Activity.Store(o.counts, 0)
 	st := Stats{Credentials: "read-write-token", NoVerifySSL: o.noVerifySSL,
 		Listing: "tree", ListingReason: "folded_cursor", Counters: o.counts.Snapshot(o.off...)}
-	w := o.walk.Stats()
+	w := o.Walker.Stats()
 	v := st.Counters.Value
-	complete := o.ended.Load() || v("tree.folders_completed") == 1+w.Folders
-	var stop string
-	if complete {
-		stop = source.StopEndOfScope
-	}
 	return source.Report{Name: "vercel", Stats: &st,
 		Brief: fmt.Sprintf("listing=tree objects=%d bytes=%d folders=%d pages=%d requests=%d retries=%d max_folder_entries=%d peak_staged_bytes=%d",
 			w.Files, w.Bytes, v("tree.folders_completed"), v("tree.pages"), v("attempts"), v("retries"), v("tree.max_folder_entries"), v("tree.peak_staged_bytes")),
-		Coverage: source.Coverage{Target: o.root, Prefix: o.prefix, Complete: complete, StopReason: stop},
+		Coverage: o.Coverage(o.root, w, v("tree.folders_completed"), 0, 0),
 	}
 }

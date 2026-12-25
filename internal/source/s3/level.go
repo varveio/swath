@@ -75,15 +75,11 @@ func (l *Live) listSorted(ctx context.Context, prefix []byte, token string, max 
 // (listing.ErrInvalidPage). The level goes on from the answer's next token
 // once the answer is served whole, else from the same answer asked again.
 func (l *Live) serveChain(prefix []byte, in *client.ListInput, out *client.Page, entries []listing.Entry, cur levelCursor, max int) (*live.Level, error) {
-	kept := entries
+	var served []byte // the answer's keys up to it were served before
 	switch {
 	case cur.last == nil:
 	case cur.repeat:
-		at, found := slices.BinarySearchFunc(entries, cur.last, func(e listing.Entry, k []byte) int { return bytes.Compare(e.Key, k) })
-		if found {
-			at++
-		}
-		kept = entries[at:]
+		served = cur.last
 	case len(entries) > 0 && bytes.Compare(entries[0].Key, cur.last) < 0:
 		return nil, l.unordered(prefix, entries[0].Key, cur.last)
 	}
@@ -91,14 +87,14 @@ func (l *Live) serveChain(prefix []byte, in *client.ListInput, out *client.Page,
 		return nil, fmt.Errorf("%w: a truncated answer without a continuation token, or with the one sent", listing.ErrInvalidPage)
 	}
 
-	n := min(len(kept), max)
-	lvl := split(kept[:n])
+	page, more := live.After(entries, served, max)
+	lvl := split(page)
 	next := levelCursor{last: cur.last}
-	if n > 0 {
-		next.last = kept[n-1].Key
+	if len(page) > 0 {
+		next.last = page[len(page)-1].Key
 	}
 	switch {
-	case n < len(kept):
+	case more:
 		next.token, next.repeat = in.ContinuationToken, true
 	case out.IsTruncated:
 		next.token = out.NextContinuationToken
@@ -124,18 +120,10 @@ func (l *Live) unordered(prefix, key, prev []byte) error {
 // after last. A key listed twice is served twice, which the source's page
 // check refuses. A level that goes on carries a sorted cursor.
 func serveSorted(entries []listing.Entry, last []byte, max int) (*live.Level, error) {
-	if last != nil {
-		at, found := slices.BinarySearchFunc(entries, last, func(e listing.Entry, k []byte) int { return bytes.Compare(e.Key, k) })
-		if found {
-			at++
-		}
-		entries = entries[at:]
-	}
-
-	n := min(len(entries), max)
-	lvl := split(entries[:n])
-	if n < len(entries) {
-		tok, err := levelCursor{sorted: true, last: entries[n-1].Key}.encode()
+	page, more := live.After(entries, last, max)
+	lvl := split(page)
+	if more {
+		tok, err := levelCursor{sorted: true, last: page[len(page)-1].Key}.encode()
 		if err != nil {
 			return nil, err
 		}

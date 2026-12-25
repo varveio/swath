@@ -60,7 +60,9 @@ destination credentials resolve again on resume. Give the new file path if you r
 
 Grant `storage.objects.create`, `storage.objects.get` and `storage.objects.delete` on the
 destination prefix. Swath deletes its proven orphans by generation. An explicit
-`--output-endpoint-url` uses the SDK's base URL form and stays fixed for the run. Unfinished
+`--output-endpoint-url` uses the SDK's base URL form. Without one, `STORAGE_EMULATOR_HOST`
+in the environment selects that emulator, and Swath sends it no credentials, even with
+`--output-gcs-credentials-file`. Either choice stays fixed for the run. Unfinished
 resumable upload sessions expire on their own, so no lifecycle rule is needed.
 [Bucket publication and cleanup](../guide/write-to-a-bucket.md#writing-to-a-bucket).
 

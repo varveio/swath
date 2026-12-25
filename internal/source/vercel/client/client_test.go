@@ -156,7 +156,15 @@ func (b brokenBody) Read([]byte) (int, error) { return 0, b.err }
 func (b brokenBody) Close() error             { return nil }
 
 func TestSecretSafeFailures(t *testing.T) {
+	// The secrets as they are sent: whole, their distinctive part, and escaped
+	// as a URL's query writes them.
 	const cursor = "opaque+cursor/="
+	secrets := []string{
+		"vercel_blob_", // of any token, cut short or not
+		"vercel_blob_rw_Store1_fixtureSecret", "fixtureSecret",
+		"vercel_blob_rw_Store2_foreignSecret", "foreignSecret",
+		"opaque+cursor/=", "opaque%2Bcursor%2F%3D",
+	}
 	for _, test := range []struct {
 		name  string
 		reply transportFunc
@@ -172,10 +180,19 @@ func TestSecretSafeFailures(t *testing.T) {
 			return response(403, body), nil
 		}, objhttp.ClassAccessDenied},
 		{"other-store-token", func(*http.Request) (*http.Response, error) {
-			return nil, errors.New("incoming error with vercel_blob_rw_Store2_secret")
+			return nil, errors.New("incoming error with vercel_blob_rw_Store2_foreignSecret")
+		}, objhttp.ClassOther},
+		{"truncated token", func(*http.Request) (*http.Response, error) {
+			return nil, errors.New("incoming error with vercel_blob_rw_Sto")
 		}, objhttp.ClassOther},
 		{"transport", func(r *http.Request) (*http.Response, error) {
 			return nil, fmt.Errorf("transport failed on %s using %s", r.URL, r.Header.Get("Authorization"))
+		}, objhttp.ClassOther},
+		{"cursor alone", func(*http.Request) (*http.Response, error) {
+			return nil, errors.New("transport failed at opaque+cursor/=")
+		}, objhttp.ClassOther},
+		{"escaped cursor alone", func(*http.Request) (*http.Response, error) {
+			return nil, errors.New("transport failed at cursor=opaque%2Bcursor%2F%3D")
 		}, objhttp.ClassOther},
 		{"body read", func(*http.Request) (*http.Response, error) {
 			r := response(200, "")
@@ -197,8 +214,10 @@ func TestSecretSafeFailures(t *testing.T) {
 				t.Fatalf("error = %v, class = %s, calls = %d", err, objhttp.Classify(err), calls)
 			}
 			for e := err; e != nil; e = errors.Unwrap(e) {
-				if containsCredential(e.Error(), fixtureToken, cursor) {
-					t.Fatal("credential or cursor retained in error")
+				for _, secret := range secrets {
+					if strings.Contains(e.Error(), secret) {
+						t.Errorf("%T retains %q: %v", e, secret, e)
+					}
 				}
 			}
 		})

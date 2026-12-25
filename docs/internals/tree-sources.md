@@ -176,6 +176,17 @@ empty segments, non-NFC names, out-of-scope entries, the largest folder's entrie
 the bounds, budget refusals, sort time and each kind of violation), placed in the provider's table
 ([Counters](counters.md#the-s3-folder-walk---s3-listing-tree)).
 
+### The view of a delimited walk
+
+A source listed through `Delimited` embeds a `*tree.DelimitedView` in the view it opens, as a range-engine source
+embeds `keyrange.Registered`. `NewDelimitedView` builds the reader and its walker and binds them to the row schema.
+The view supplies `Bound`, `Listed` (rows, a directory's included), `Frontier`, `Restart` and `Ended`, by which the
+command says, before a resume whose last part is saved (`registry.Env.Empty`), that the scope was finished: the
+attempt lists nothing and its own coverage is complete. `Coverage` is the report's coverage block: the scope's end is
+reached when the folders completed, unreadable and vanished are the start folder and every child handed out and not
+pruned, and the listing is complete when none of them was unreadable. The provider keeps what is its own: request
+activity (`objhttp.Activity`), `Locator`, `Identity`, `Capabilities` and `Report`.
+
 ### Resume of a delimited walk
 
 `Delimited.Restart(K)` makes a walk emit only the keys that sort after `K`, a key of the scope that an earlier
@@ -214,9 +225,9 @@ resumed walk sends continuation tokens only (B2's exception above aside), and re
 validation applies to a folder read again, an entry at or before `K` included, and so do the staging bounds:
 `K`'s ancestors are held whole, as they were.
 
-Every `Delimited` walk resumes: `s3.OpenedTree`, `vercel.Opened` and `hdfs.Opened` implement `source.Resumable` by
-`Delimited.Restart` and declare `Capabilities.Resume`, and their `Ended` makes a resume whose last part is
-saved (`registry.Env.Empty`) list nothing and report its coverage complete. Vercel and HDFS match prefixes by their
+Every `Delimited` walk can restart: `s3.OpenedTree`, `vercel.Opened` and `hdfs.Opened` take `Restart` and `Ended`
+from their [view](#the-view-of-a-delimited-walk) and declare `Capabilities.Resume`, S3 only for its own client or a
+supplied one with a route. Vercel and HDFS match prefixes by their
 raw bytes (`ExactPrefixes`), so their resume reads no folder wholly before `K` to check it.
 
 A directory with a row of its own (`FolderPage.Dirs`) sorts before what is below it, so where it holds `K` an earlier

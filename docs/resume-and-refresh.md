@@ -78,7 +78,9 @@ The journal supplies the original command. Only the [options accepted by resume]
 
 Swath verifies every retained part's size and SHA-256 before listing. While the terminal says `verifying`, it can be reading many bytes without fetching a row. See the [verification timings and their limits](measurements/local-runs.md#retained-part-verification).
 
-Swath lists after the last saved key. It can reuse complete, validated ranges from durable spill that fit the new spill cap. Other unpublished rows must be listed again. Retain the whole directory on the same disk or move that disk to another machine. Removing only `.swath/spill/durable/` before resume forces a relist after the saved parts. To observe the whole source again, start a fresh listing.
+Swath lists after the last saved key. A folder walk rereads the folders on the path to it and skips those wholly before it, except on S3-compatible stores [those whose names admit another Unicode spelling](sources/s3-endpoints.md#cloudflare-r2). If the listing had already reached its end and saved its last part, resume commits the dataset without listing again.
+
+Resume can reuse complete, validated ranges from durable spill that fit the new spill cap. Other unpublished rows must be listed again. Retain the whole directory on the same disk or move that disk to another machine. Removing only `.swath/spill/durable/` before resume forces a relist after the saved parts. To observe the whole source again, start a fresh listing.
 
 Saved rows keep their earlier observations. A key deleted since the stop can remain, and a key added in a retained range can be absent. On an unchanged source the ordered rows match an uninterrupted listing. [Durable spill](internals/ordering.md#durable-spill)
 

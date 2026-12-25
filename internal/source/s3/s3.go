@@ -11,7 +11,7 @@
 // whole scope is one continuation-token chain: the reference oracle.
 //
 // A store that does not list in byte order (Cloudflare R2) is listed folder
-// by folder instead (Tree, Options.Listing): each folder read whole by
+// by folder instead (OpenedTree, Options.Listing): each folder read whole by
 // continuation tokens and sorted, on the tree core's delimited reader.
 package s3
 
@@ -77,7 +77,7 @@ type Options struct {
 	NeedSize bool
 	Workers  int // parallel: the order stage's worker count (split demand)
 	// Listing is how the bucket is listed (--s3-listing): the range engine,
-	// or a folder walk (Tree), which the default chooses for a
+	// or a folder walk (OpenedTree), which the default chooses for a
 	// Cloudflare R2 endpoint (r2Endpoint).
 	Listing Listing // "" is ListingAuto
 	// RangeOnR2 lets a Cloudflare R2 bucket be listed by key ranges, with
