@@ -74,8 +74,9 @@ func commonPrefix(targets []listing.Target) []byte {
 	return p
 }
 
-// checkSummary refuses targets of the wrong form and a split's bounds out
-// of order, and returns the kinds the options count.
+// checkSummary refuses targets of the wrong form, a split's bounds out of
+// order and a negative number of workers, and returns the kinds the
+// options count.
 func (inv *Inventory) checkSummary(targets []listing.Target, opts listing.SummaryOptions) (selection, error) {
 	for _, t := range targets {
 		check := inv.checkKey
@@ -88,6 +89,9 @@ func (inv *Inventory) checkSummary(targets []listing.Target, opts listing.Summar
 	}
 	if err := checkBounds(opts.Split.SizeBounds); err != nil {
 		return selection{}, err
+	}
+	if opts.Workers < 0 {
+		return selection{}, invalid("a negative number of workers")
 	}
 	return selectionOf(opts.Kinds)
 }

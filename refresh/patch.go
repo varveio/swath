@@ -196,7 +196,28 @@ type ApplyPatchRequest struct {
 	Patch Patch
 	// PatchDir is the directory that holds the patch's files, at the
 	// paths Patch.Parts gives: ReadPatchRequest.PatchDir, or a copy of it.
+	// Exactly one of PatchDir and PatchFiles is set.
 	PatchDir string
+	// PatchFiles, set in place of PatchDir, opens the patch's files, for a
+	// caller that holds them (in a directory handle it has verified, say)
+	// and must not have them opened again by path. ApplyPatch opens each
+	// of Patch.Parts from it once, in their order, by its Path, and closes
+	// the file. It must open regular files only, following no link, which
+	// ApplyPatch cannot check: it sees their bytes alone, whose digest it
+	// checks on its own copy, as it does for PatchDir.
+	//
+	// A part that does not open is ErrInvalidPatch, whatever the cause,
+	// which stays in the error's chain; once ctx has ended, the error is
+	// ctx's alone. A read that fails once the part is open is not
+	// ErrInvalidPatch, and its cause stays in the chain too. The copy takes
+	// the size the file reports and ignores any bytes beyond it.
+	//
+	// A file that implements seekparquet.ContextBinder is read under
+	// ApplyPatch's ctx, so that a read that waits can end with it. For any
+	// other file ctx is checked only between reads, and a read that is
+	// blocked is not interrupted. ApplyPatch sets no time limit of its own:
+	// a bound on a reader that never progresses is the caller's.
+	PatchFiles seekparquet.Source
 	// Limits bound what the snapshot built on, the patch's parts and the
 	// new snapshot's manifest may make the reader use, as
 	// seekparquet.OpenOptions.Limits bound it: zero members are
@@ -230,17 +251,26 @@ type ApplyPatchRequest struct {
 // (Result.Replaced), each dated forwards and recording places only where
 // its read walked, each place as a reader takes it in a manifest
 // (reader.RefreshedRange.Check); and each part must be a regular file at
-// patches/<sha256>.parquet under req.PatchDir whose bytes have that
-// SHA-256, named once, with rows, a part of the listing's schema whose
-// every page decodes within req.Limits, its rows in the ranges in key
-// order, each a row a reader of the listing reads. A patch that is not is
-// ErrInvalidPatch, or ErrIncompatibleDataset where Prepare refuses the
-// listing so. Each part is copied into a temporary file of the listing's
-// directory, which needs room for them all, its digest checked against
-// the bytes copied, and read there in full; only a patch that passes has
-// its parts named and installed, and a refused one leaves no file in the
-// directory. req.PatchDir is only read. Each range's window is recorded
-// within req.NotBefore and req.NotAfter.
+// patches/<sha256>.parquet, under req.PatchDir or as req.PatchFiles opens
+// it, whose bytes have that SHA-256, named once, with rows, a part of the
+// listing's schema whose every page decodes within req.Limits, its rows in
+// the ranges in key order, each a row a reader of the listing reads. A
+// patch that is not is ErrInvalidPatch, or ErrIncompatibleDataset where
+// Prepare refuses the listing so. Each part is copied into a temporary
+// file of the listing's directory, which needs room for them all, its
+// digest checked against the bytes copied, and read there in full; only a
+// patch that passes has its parts named and installed, and a refused one
+// leaves no file in the directory. The patch's files are only read. Each
+// range's window is recorded within req.NotBefore and req.NotAfter.
+//
+// Exactly one of req.PatchDir and req.PatchFiles is set: both, or neither,
+// is listing.ErrInvalidRequest. The parts are held to the same rules
+// whichever opens them. An error opening or reading a part is wrapped, so
+// that errors.Is and errors.As find what the source returned. A part that
+// does not open is ErrInvalidPatch, whatever the cause, a failure of the
+// system included; an error reading a part once open is not, and is
+// returned as a failed read. When ctx has ended by the time a part does
+// not open, the error is ctx's alone.
 func ApplyPatch(ctx context.Context, req ApplyPatchRequest) (Result, error) {
 	if err := req.check(); err != nil {
 		return Result{}, err
@@ -272,7 +302,16 @@ func ApplyPatch(ctx context.Context, req ApplyPatchRequest) (Result, error) {
 		return Result{}, err
 	}
 	res := p.result()
-	if p.reps, err = st.ingest(ctx, src, req.PatchDir, req.Patch.Parts); err != nil {
+	files := req.PatchFiles
+	if files == nil {
+		in, err := dataset.OpenDir(req.PatchDir)
+		if err != nil {
+			return res, fmt.Errorf("refresh: the patch directory: %w", err)
+		}
+		defer in.Close()
+		files = in.Source()
+	}
+	if p.reps, err = st.ingest(ctx, src, files, req.Patch.Parts); err != nil {
 		return res, err
 	}
 	p.install = func(ctx context.Context, m seekparquet.Manifest, manifest []byte) error {
@@ -298,8 +337,10 @@ func (r *ApplyPatchRequest) check() error {
 	switch {
 	case r.DatasetDir == "":
 		return fmt.Errorf("%w: no dataset directory", listing.ErrInvalidRequest)
-	case r.PatchDir == "":
-		return fmt.Errorf("%w: no patch directory", listing.ErrInvalidRequest)
+	case r.PatchDir == "" && r.PatchFiles == nil:
+		return fmt.Errorf("%w: no patch directory and no source of the patch's files", listing.ErrInvalidRequest)
+	case r.PatchDir != "" && r.PatchFiles != nil:
+		return fmt.Errorf("%w: both a patch directory and a source of the patch's files", listing.ErrInvalidRequest)
 	case !isDigest(r.BaseManifestSHA256):
 		return fmt.Errorf("%w: the base snapshot is named by 64 lowercase hex digits", listing.ErrInvalidRequest)
 	case r.NotBefore.IsZero() || r.NotAfter.IsZero() || r.NotAfter.Round(0).Before(r.NotBefore.Round(0)):
@@ -406,19 +447,13 @@ func admitBase(m reader.Metadata, prefix string) (keyRule, []keyRange, []string,
 	return rule, ranges, own, err
 }
 
-// ingest copies each of parts from the directory at from into a temporary
-// file of the staging's own (staging.copy), its digest checked, and stages
-// it in src at the name it is to be installed under: what the manifest
-// names, which src reads from the temporary file until it is installed
+// ingest copies each of parts, opened from files, into a temporary file of
+// the staging's own (staging.copy), its digest checked, and stages it in
+// src at the name it is to be installed under: what the manifest names,
+// which src reads from the temporary file until it is installed
 // (stagedSource.install). It returns them as a manifest's replacement
 // files, in their order.
-func (st *staging) ingest(ctx context.Context, src *stagedSource, from string, parts []PatchPart) ([]seekparquet.Replacement, error) {
-	in, err := dataset.OpenDir(from)
-	if err != nil {
-		return nil, fmt.Errorf("refresh: the patch directory: %w", err)
-	}
-	defer in.Close()
-
+func (st *staging) ingest(ctx context.Context, src *stagedSource, files seekparquet.Source, parts []PatchPart) ([]seekparquet.Replacement, error) {
 	reps := make([]seekparquet.Replacement, len(parts))
 	for i, part := range parts {
 		if err := ctx.Err(); err != nil {
@@ -428,7 +463,7 @@ func (st *staging) ingest(ctx context.Context, src *stagedSource, from string, p
 		if !isDigest(part.SHA256) || part.Path != path.Join(partDir, part.SHA256+".parquet") || seen {
 			return nil, fmt.Errorf("%w: its part %d is not named patches/<sha256>.parquet once", ErrInvalidPatch, i)
 		}
-		tmp, err := st.copy(ctx, in.Source(), part.Path, part.SHA256)
+		tmp, err := st.copy(ctx, files, part.Path, part.SHA256)
 		if err != nil {
 			return nil, err
 		}
@@ -440,8 +475,9 @@ func (st *staging) ingest(ctx context.Context, src *stagedSource, from string, p
 
 // copy writes the file at name in src into the staging's next temporary
 // file, synced, and returns that file's name: refused, as ErrInvalidPatch,
-// when src has no regular file there or its bytes do not have the SHA-256
-// sum, before the file is synced. It stops once ctx ends.
+// when src does not open it or its bytes do not have the SHA-256 sum,
+// before the file is synced. It stops once ctx ends: between reads, and
+// within one when the file src opens can bind its reads to ctx.
 func (st *staging) copy(ctx context.Context, src seekparquet.Source, name, sum string) (string, error) {
 	in, err := src.Open(ctx, name)
 	switch {
@@ -457,7 +493,7 @@ func (st *staging) copy(ctx context.Context, src seekparquet.Source, name, sum s
 		return "", err
 	}
 	h := sha256.New()
-	_, err = io.Copy(io.MultiWriter(out, h), ctxReader{ctx, io.NewSectionReader(in, 0, in.Size())})
+	_, err = io.Copy(io.MultiWriter(out, h), ctxReader{ctx, io.NewSectionReader(boundTo(ctx, in), 0, in.Size())})
 	got := hex.EncodeToString(h.Sum(nil))
 	if err == nil && got == sum {
 		err = faults.Sync(out)
@@ -469,6 +505,14 @@ func (st *staging) copy(ctx context.Context, src seekparquet.Source, name, sum s
 		return "", fmt.Errorf("%w: its part %s holds other bytes (sha256 %s)", ErrInvalidPatch, name, got)
 	}
 	return tmp, nil
+}
+
+// boundTo returns file bound to ctx when it is a seekparquet.ContextBinder.
+func boundTo(ctx context.Context, file io.ReaderAt) io.ReaderAt {
+	if b, ok := file.(seekparquet.ContextBinder); ok {
+		return b.WithContext(ctx)
+	}
+	return file
 }
 
 // ctxReader is r, whose reads fail once ctx ends.

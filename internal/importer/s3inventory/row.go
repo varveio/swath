@@ -5,7 +5,6 @@ package s3inventory
 
 import (
 	"cmp"
-	"io"
 	"slices"
 	"strings"
 
@@ -42,16 +41,6 @@ type Object struct {
 // Row is one imported entry.
 type Row = schema.Row[Object]
 
-// batchRows is the entries a reader reads at once, and the rows of a
-// batch the encoders are handed.
-const batchRows = sorted.BatchRows
-
-// rowReader reads one input's kept rows in input order.
-type rowReader interface {
-	sorted.Reader[Object]
-	io.Closer
-}
-
 // The inventory's fields, by the canonical (snake_case) names S3 Inventory
 // gives them in Parquet and ORC; CSV spells them in CamelCase (fieldOf).
 const (
@@ -77,42 +66,32 @@ const (
 	nFields
 )
 
-// fieldKind is how a field's value is read.
-type fieldKind uint8
-
-const (
-	kindString fieldKind = iota
-	kindInt
-	kindTime
-	kindBool
-)
-
 // fieldSpec is an inventory field: its canonical input name and its kind.
 type fieldSpec struct {
 	name string
-	kind fieldKind
+	kind sorted.ValueKind
 }
 
 var fields = [nFields]fieldSpec{
 	fBucket:            {name: "bucket"},
 	fKey:               {name: "key"},
 	fVersionID:         {name: "version_id"},
-	fIsLatest:          {name: "is_latest", kind: kindBool},
-	fIsDeleteMarker:    {name: "is_delete_marker", kind: kindBool},
-	fSize:              {name: "size", kind: kindInt},
-	fLastModified:      {name: "last_modified_date", kind: kindTime},
+	fIsLatest:          {name: "is_latest", kind: sorted.Flag},
+	fIsDeleteMarker:    {name: "is_delete_marker", kind: sorted.Flag},
+	fSize:              {name: "size", kind: sorted.Int},
+	fLastModified:      {name: "last_modified_date", kind: sorted.Time},
 	fETag:              {name: "e_tag"},
 	fStorageClass:      {name: "storage_class"},
-	fMultipart:         {name: "is_multipart_uploaded", kind: kindBool},
+	fMultipart:         {name: "is_multipart_uploaded", kind: sorted.Flag},
 	fReplication:       {name: "replication_status"},
 	fEncryption:        {name: "encryption_status"},
-	fRetainUntil:       {name: "object_lock_retain_until_date", kind: kindTime},
+	fRetainUntil:       {name: "object_lock_retain_until_date", kind: sorted.Time},
 	fLockMode:          {name: "object_lock_mode"},
 	fLegalHold:         {name: "object_lock_legal_hold_status"},
 	fTiering:           {name: "intelligent_tiering_access_tier"},
 	fBucketKey:         {name: "bucket_key_status"},
 	fChecksumAlgorithm: {name: "checksum_algorithm"},
-	fTieringRefDate:    {name: "intelligent_tiering_reference_date", kind: kindTime},
+	fTieringRefDate:    {name: "intelligent_tiering_reference_date", kind: sorted.Time},
 }
 
 // compact is a column name as fieldOf compares it: lowercase without
@@ -200,15 +179,11 @@ func payloadHeap(o *Object) int64 {
 		len(o.Encryption) + len(o.LockMode) + len(o.LegalHold) + len(o.TieringTier) + len(o.BucketKeyState))
 }
 
-// newSchema is the dataset's schema: s3-objects/v1, or s3-versions/v1 with
-// versions, then the extra columns whose fields the inventory holds
+// newSchema is the dataset's schema: s, s3-objects/v1 or s3-versions/v1,
+// then the extra columns whose fields the inventory holds
 // (present, by field), in extraColumns' order. The registered columns are
 // the spec's (schema.Bind); readers ignore the extras (reader.CheckSchema).
-func newSchema(versions bool, present [nFields]bool) *schema.Schema[Object] {
-	s := objectsSchema
-	if versions {
-		s = versionsSchema
-	}
+func newSchema(s schema.Schema[Object], present [nFields]bool) *schema.Schema[Object] {
 	s.Columns = slices.Clone(s.Columns)
 	for _, c := range extraColumns {
 		if present[fieldOf(c.Name)] {
@@ -218,18 +193,10 @@ func newSchema(versions bool, present [nFields]bool) *schema.Schema[Object] {
 	return &s
 }
 
-// compareRows orders rows: by key in unsigned byte order, then a key's
-// versions newest first, as S3 lists them: the latest first, then by
-// last modified time descending (null last), then by version ID (null
-// first). Every mode orders a key's rows by it, so their order never
-// depends on the input's.
-func compareRows(a, b *Row) int {
-	if c := strings.Compare(a.Key, b.Key); c != 0 {
-		return c
-	}
-	return compareVersions(&a.Data, &b.Data)
-}
-
+// compareVersions orders a key's versions newest first, as S3 lists them:
+// the latest first, then by last modified time descending (null last), then
+// by version ID (null first). Every mode orders a key's rows by it, so their
+// order never depends on the input's.
 func compareVersions(a, b *Object) int {
 	if a.IsLatest != b.IsLatest {
 		if a.IsLatest {

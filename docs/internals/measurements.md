@@ -3398,6 +3398,41 @@ SIGKILL at 25 s or 50 s, then `swath resume`; the resume's wall time against a f
 Before, no resume engaged the parallel tail (`drain.segments.reason` `listing_active` in 56 of 56); after, every
 resume did, and every resume was key-identical to the uninterrupted run.
 
+## `gcs-insights`: result pages read in parallel (2026-12-24)
+
+`swath import gcs-insights` at `ba7de6f8` on a real bucket of 5,842,323 live objects, in a cloud container outside
+Google Cloud with 4 CPUs, to a local directory. One run with the query not cached:
+
+| | |
+|---|---:|
+| Total | 39.2 s |
+| of it the two queries | 11.3 s |
+| Peak memory | 717 MB |
+
+Two runs with the query cached took 29.7 and 30.0 s. Pages are 5,000 rows, 64 at once, because BigQuery took about 0.3 s
+to answer a request and 0.15 ms more a row at every concurrency tried. The row count, total bytes and two hashes over
+nine columns equalled the same figures computed in BigQuery.
+
+Then on a VM in the data's region (`c4d-standard-16`, us-central1), the runs below, to a local directory. The larger
+bucket is a synthetic one, the rows of the real one 17 times under 17 prefixes: 99,319,491 rows. "Export" is not a
+way `swath` has: a script ran `EXPORT DATA` to unsorted Parquet in a temporary bucket, downloaded the files, and
+converted them with `swath import gcs-inventory`. Seconds in all, the query cached unless said:
+
+| | 5.8 million | 99 million |
+|---|---:|---:|
+| 64 requests of 5,000 rows, as built | 15.2 (26.3 not cached) | 384.9 (not cached, 13 of it the queries) |
+| the same on 4 of the CPUs (`taskset`) | 15.8 | |
+| 64 of 17,500 | 16.3 | 211.2 |
+| 128 of 5,000 | 8.9 | failed: `rateLimitExceeded`, too many requests of one user |
+| 128 of 10,000 | 9.5 | 146.6 |
+| export | 8.5 and 11.8 | 157.3 |
+
+Every run that finished gave the bucket's row count, total bytes and hashes. Peak memory at 5.8 million rows was 516 MB
+as built, 929 MB for 64 of 10,000, 1,481 MB for 64 of 17,500 and 1,903 MB for 128 of 10,000. Two imports of the larger
+bucket at once finished with 128 of 10,000 (211 and 244 s); right after them, two with 96 of 10,000 both failed half way
+with `quotaExceeded`, the project's quota on `tabledata.list` bytes, as did every read for up to two minutes. So the
+smaller setting stays, and that refusal is now waited out. A unit test checks the wait it selects; no real refusal has been waited out yet.
+
 ## CI: Go caches, race shards and cross-OS legs, 2026-11-09
 
 Before (about 200 `ci.yml` runs, 2026-11-08/09, almost all Go-only changes): a warm run took 7–8 min and

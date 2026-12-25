@@ -34,9 +34,8 @@ import (
 // the one range: no routing pass. (importer.Duck.Partition names a range's
 // files by bucket_id.)
 
-// DuckBudget is the memory the duckdb processes of an import are given in
-// all, shared by those running at once; past it they spill to the scratch
-// directory.
+// DuckBudget is the memory the range sorts running at once share; past its
+// share a duckdb process spills to the scratch directory.
 const DuckBudget = 4 << 30
 
 // MaxRanges bounds the key ranges: the routing expression's depth and the
@@ -86,6 +85,9 @@ type Source[P any] struct {
 	// named key; every phase that reads the source runs it again, so it
 	// must read the same rows each time.
 	Select string
+	// Columns are those Select reads of Parquet files, which Encoder.Convert
+	// checks are of one type in all of them (SameColumns); nil: none are.
+	Columns []string
 	// Within are the SQL ORDER BY terms a key's rows are sorted by, after
 	// its bytes; none leaves their order to duckdb.
 	Within []string
@@ -154,7 +156,7 @@ func (e *Encoder[P]) ByRange(ctx context.Context, src Source[P]) ([]*Run, *Range
 				ps = append(ps, c.Path)
 			}
 			// PARTITION_BY leaves bucket_id out of the files.
-			ranges = append(ranges, keyRange{id, fmt.Sprintf("SELECT * FROM read_parquet(%s, hive_partitioning=false)", importer.List(ps)), ps})
+			ranges = append(ranges, keyRange{id, "SELECT * FROM " + importer.ReadParquet(ps), ps})
 		}
 	}
 	defer os.RemoveAll(spool)
@@ -279,8 +281,8 @@ func (e *Encoder[P]) encodeSorted(ctx context.Context, src *Source[P], path stri
 	return r, rd.Rows(), err
 }
 
-// rangeCount is the key ranges of a source of about bytes: one per 256 MiB
-// of input, at least 16, at most MaxRanges.
+// rangeCount is the key ranges to aim for, of a source of about bytes: one per
+// 256 MiB of input, at least 16, at most MaxRanges.
 func rangeCount(bytes int64) int {
 	return min(MaxRanges, max(16, int(bytes>>28)+1))
 }

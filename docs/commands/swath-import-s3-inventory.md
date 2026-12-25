@@ -16,17 +16,17 @@ swath import s3-inventory SOURCE -o OUT [OPTIONS]
 S3 Inventory writes a bucket's objects, daily or weekly, as CSV, Parquet or ORC files under a `manifest.json`.
 `swath import s3-inventory` reads that report and writes the dataset a listing of the bucket would: the current
 objects (schema `swath/s3-objects/v1`), or with `--all-versions` every version and delete marker
-(`swath/s3-versions/v1`), sorted by key, in parts, with a `cuts.txt` that `swath list --seed-from` takes. The
-output and the options every kind shares are described with [`swath import`](swath-import.md).
+(`swath/s3-versions/v1`). The output and the options every kind shares are described with
+[`swath import`](swath-import.md).
 
 ## Source
 
 SOURCE is the report's `manifest.json`, or the directory that holds it, local or `s3://BUCKET/PATH`; a local
 path must exist, and any other URL is a usage error. A local manifest's data files are found beside it, in
-`data/`, or in the `data/` beside its date folder, as S3 lays a report out; a remote report's files are copied
-to the scratch directory first, each checked against the manifest's size and MD5. An `s3://` SOURCE is read with
-the credentials and region of `--s3-profile` (as `swath list` takes them), `--s3-region`, `--anonymous` and
-`--endpoint-url`; the output's own are the `--output-*` options.
+`data/`, or in the `data/` beside its date folder, as S3 lays a report out; a remote report's are each copied
+to the scratch directory [while they are read](swath-import.md#disk-space), and checked against the manifest's size
+and MD5. An `s3://` SOURCE is read with the credentials and region of `--s3-profile` (as `swath list` takes them),
+`--s3-region`, `--anonymous` and `--endpoint-url`; the output's own are the `--output-*` options.
 
 ## What the dataset holds
 
@@ -40,9 +40,8 @@ that check the schema ignore them. Its other columns are dropped and named in th
   either mode, an empty `IsLatest` or `IsDeleteMarker` in a report that has the field fails the import, as
   does a Parquet or ORC file without a field its manifest names, or with a field of another type (a size
   that is not an integer, a flag that is not a boolean). A column the manifest does not name is not read.
-- `--prefix PREFIX` keeps only the keys that start with PREFIX, in every mode, and the manifest records it as
-  the scope. A report configured with a prefix filter holds only its keys, but its `manifest.json` does not
-  say so: give the filter as `--prefix` for the dataset to record it.
+- A report configured with a prefix filter holds only its keys, but its `manifest.json` does not say so: give the
+  filter as `--prefix` for the dataset to record it as its scope.
 - Every entry is checked, also one a current-objects import or `--prefix` leaves out, in every mode. A size
   cannot be negative. A CSV report's values must be as S3 writes them: a size in digits within a 64-bit
   integer, a valid time in RFC 3339 with its offset (at most 23:59), a flag `true` or `false`. A CSV record
@@ -60,13 +59,9 @@ that check the schema ignore them. Its other columns are dropped and named in th
 
 ## Ordering
 
-The rows are put in key order in one of two ways (`--mode`). The stream mode reads every file at once and
-encodes it as it reads, checking the order of every row; a file out of order is sorted in memory, and files
-whose key ranges overlap are merged. Where the disorder is too widespread to repair locally, the stream mode
-fails and the default mode, `auto`, sorts by range instead: the range mode routes the rows into key ranges,
-from a sample or from a previous dataset's `cuts.txt` (`--seed-from`), and sorts each with the `duckdb`
-command line (1.5 or later). The import chooses the number of key ranges from the report's size. ORC reports
-are read through `duckdb` in every mode, with its `orc` extension (`INSTALL orc FROM community`).
+S3 promises no order for a report's files, but each is usually sorted, and
+[`swath import` puts the rest in order](swath-import.md#ordering). An ORC report is read through `duckdb` in every
+`--mode`, with its `orc` extension (`INSTALL orc FROM community`).
 
 ## Options
 
@@ -129,12 +124,14 @@ are read through `duckdb` in every mode, with its `orc` extension (`INSTALL orc 
 ### Performance
 
 - <a id="option-duckdb"></a>[`--duckdb COMMAND`](#option-duckdb)\
-  the duckdb command line (1.5 or later) the range and ORC paths run (default `duckdb`)
+  the duckdb command line (1.5 or later) that sorts by range (default `duckdb`)
+
+  It also reads ORC, with its orc extension.
 
 - <a id="option-mode"></a>[`--mode auto|stream|range`](#option-mode)\
   how rows are put in order: auto streams, and sorts by range when it must (default `auto`)
 
-  stream reads every file at once and repairs local disorder (a file out of order, files overlapping at a seam); it fails where disorder is widespread, which auto then sorts by range. range sorts with duckdb in key ranges. ORC is read through duckdb in every mode.
+  stream reads the files in parallel and repairs disorder (files that overlap are merged, files out of order sorted in memory); it fails where there is too much of either, which auto then sorts by range. range sorts with duckdb in key ranges. ORC is read through duckdb in every mode.
 
 - <a id="option-part-size"></a>[`--part-size SIZE`](#option-part-size)\
   the encoded size a part is cut at (default `64MiB`)
@@ -143,10 +140,12 @@ are read through `duckdb` in every mode, with its `orc` extension (`INSTALL orc 
   where temporary files go (default: in the output's workspace, or the system's for a bucket -o)
 
 - <a id="option-seed-from"></a>[`--seed-from PATH`](#option-seed-from)\
-  the range mode's key ranges from a dataset of the bucket (its cuts.txt), not a sample
+  a previous dataset of the bucket, whose key distribution sets the range sort's key ranges
+
+  It is read from the dataset's cuts.txt, or from its key page index when that file is missing or refused. Without --seed-from, swath samples the input.
 
 - <a id="option-workers"></a>[`-j, --workers N`](#option-workers)\
-  goroutines reading, sorting and encoding at once (default: one per CPU)
+  goroutines reading files, sorting and encoding at once (default: one per CPU)
 
 ### Reporting
 

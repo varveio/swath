@@ -17,6 +17,10 @@
     {
       "id": "open",
       "example": "source/s3/example_test.go#Example"
+    },
+    {
+      "id": "options",
+      "example": "source/example_test.go#ExampleDecodeOptions"
     }
   ]
 }

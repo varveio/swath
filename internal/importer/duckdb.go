@@ -32,9 +32,8 @@ var minDuckDB = [2]int{1, 5}
 // arguments, each run in its own process group, killed whole when the
 // import stops.
 type Duck struct {
-	Path    string // the command found
-	Version string // as --version prints it: v1.5.2
-	Temp    string // DuckDB's spill directory; "" leaves it DuckDB's default
+	DuckDBInfo
+	Temp string // DuckDB's spill directory; "" leaves it DuckDB's default
 	// Setup is the SQL a session runs before its own unless it is Local:
 	// what reading the kind's source needs (LOAD, CREATE SECRET, ATTACH).
 	// What it prints is discarded. Require adds to it.
@@ -77,7 +76,7 @@ func FindDuckDB(ctx context.Context, bin string) (*Duck, error) {
 	if major < minDuckDB[0] || major == minDuckDB[0] && minor < minDuckDB[1] {
 		return nil, fmt.Errorf("%w: %s is DuckDB %s; %d.%d or later is needed", ErrDuckDB, path, m[0], minDuckDB[0], minDuckDB[1])
 	}
-	return &Duck{Path: path, Version: m[0]}, nil
+	return &Duck{DuckDBInfo: DuckDBInfo{Path: path, Version: m[0]}}, nil
 }
 
 // MinMemory is the least memory a run is given, whatever its Session
@@ -248,6 +247,12 @@ func Blob(b string) string {
 // escapes in the key's text, and COLLATE BINARY does not parse.
 const KeyBytes = "encode(key)"
 
+// UnderPrefix is a condition on key, an expression, that the key starts
+// with prefix, by their bytes.
+func UnderPrefix(key, prefix string) string {
+	return fmt.Sprintf("encode(%s)[1:%d] = %s", key, len(prefix), Blob(prefix))
+}
+
 // routeExpr is a bucket number for each row: bucket i holds the keys in
 // (splitters[i-1], splitters[i]], the last those after the last splitter.
 // It is a binary search of CASE WHENs, evaluated row by row as the rows
@@ -272,6 +277,12 @@ func List(files []string) string {
 		q[i] = Quote(f)
 	}
 	return "[" + strings.Join(q, ", ") + "]"
+}
+
+// ReadParquet is the table of files' rows. DuckDB would read a column of
+// theirs from a NAME=VALUE directory on a path.
+func ReadParquet(files []string) string {
+	return "read_parquet(" + List(files) + ", hive_partitioning=false)"
 }
 
 // Copied is one file a COPY wrote (RETURN_STATS): its path, rows and bytes.

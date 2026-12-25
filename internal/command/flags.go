@@ -479,7 +479,11 @@ func parseFlags(f *pflag.FlagSet, cmd string, args []string, accept func(*pflag.
 	case errors.As(err, &ve):
 		return p, usage(missingValue(ve.GetFlag(), cmd))
 	case errors.As(err, &ie):
-		return p, usage(fmt.Errorf("--%s %q: %w", ie.GetFlag().Name, shownValue(ie.GetFlag(), ie.GetValue()), errors.Unwrap(ie)))
+		shown := shownValue(ie.GetFlag(), ie.GetValue())
+		if cli.Described(ie.GetFlag()).Shown == cli.ShownAccepted {
+			shown = redacted
+		}
+		return p, usage(fmt.Errorf("--%s %q: %w", ie.GetFlag().Name, shown, errors.Unwrap(ie)))
 	}
 	return p, usage(err)
 }

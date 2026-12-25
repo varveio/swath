@@ -5,21 +5,18 @@ package s3inventory
 
 import (
 	"context"
-	"crypto/md5"
-	"encoding/hex"
 	"encoding/json"
 	"fmt"
-	"io"
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	awss3 "github.com/aws/aws-sdk-go-v2/service/s3"
-	"golang.org/x/sync/errgroup"
 
 	"github.com/varveio/swath/internal/importer"
 	"github.com/varveio/swath/internal/source/s3/client"
@@ -27,16 +24,14 @@ import (
 	objs3 "github.com/varveio/swath/objfile/s3"
 )
 
+const scheme = "s3://"
+
 // The inventory formats S3 Inventory delivers (a manifest's fileFormat).
 const (
 	FormatCSV     = "CSV"
 	FormatParquet = "PARQUET"
 	FormatORC     = "ORC"
 )
-
-// maxManifestBytes bounds a manifest.json read: a report of 100,000 files
-// is about 20 MB.
-const maxManifestBytes = 64 << 20
 
 // Inventory is an S3 Inventory report as its manifest.json describes it:
 // the bucket it lists, its format, its columns, when it was taken and its
@@ -55,14 +50,7 @@ type Inventory struct {
 }
 
 // File is one inventory data file.
-type File struct {
-	Key  string // as the manifest names it: the destination bucket's key
-	Size int64  // as the manifest gives it (0 when absent)
-	MD5  string // MD5checksum, lowercase hex ("" when absent)
-	// Path is the local file read: found beside a local manifest, or
-	// staged from S3 (remoteSource.stage).
-	Path string
-}
+type File = importer.File
 
 // Dropped are the inventory's columns that the dataset does not keep.
 func (inv *Inventory) Dropped() []string {
@@ -79,15 +67,6 @@ func (inv *Inventory) Dropped() []string {
 // (version_id, is_latest and is_delete_marker columns).
 func (inv *Inventory) HasVersions() bool {
 	return inv.present[fVersionID] && inv.present[fIsLatest] && inv.present[fIsDeleteMarker]
-}
-
-// Bytes are the data files' bytes, as the manifest gives them.
-func (inv *Inventory) Bytes() int64 {
-	var n int64
-	for _, f := range inv.Files {
-		n += f.Size
-	}
-	return n
 }
 
 // manifestJSON is manifest.json as S3 Inventory writes it.
@@ -212,35 +191,11 @@ func manifestKey(key string) string {
 	return key + "manifest.json"
 }
 
-// readLocalManifest reads a local manifest, refusing one over maxManifestBytes
-// as a remote read does.
-func readLocalManifest(p string) ([]byte, error) {
-	f, err := os.Open(p)
-	if err != nil {
-		return nil, err
-	}
-	defer f.Close()
-	b, err := io.ReadAll(io.LimitReader(f, maxManifestBytes+1))
-	if err != nil {
-		return nil, err
-	}
-	if len(b) > maxManifestBytes {
-		return nil, fmt.Errorf("manifest %s: %w: over %d bytes", p, objfile.ErrTooLarge, maxManifestBytes)
-	}
-	return b, nil
-}
-
-// remoteSource reads an inventory's objects in its destination bucket.
-type remoteSource struct {
-	bucket string
-	opener objfile.Opener
-}
-
-// openRemoteSource opens bucket at the endpoint a listing with the same
+// openBucket opens bucket at the endpoint a listing with the same
 // flags and AWS settings would use, and as it does: path-style at a custom
 // one, one that may carry a credential refused, unquoted, and by its rules
 // for the credentials (client.SDKConfig).
-func openRemoteSource(ctx context.Context, bucket string, o SourceOptions) (*remoteSource, error) {
+func openBucket(ctx context.Context, bucket string, o SourceOptions) (objfile.Opener, error) {
 	if o.Endpoint == "" {
 		var err error
 		if o.Endpoint, _, err = client.ConfiguredEndpoint(ctx, o.Profile, ""); err != nil {
@@ -256,118 +211,69 @@ func openRemoteSource(ctx context.Context, bucket string, o SourceOptions) (*rem
 		return nil, fmt.Errorf("S3 configuration: %w", err)
 	}
 	c := awss3.NewFromConfig(cfg, func(so *awss3.Options) {
-		// Staging checks each file against the manifest's MD5 itself.
+		// Each file copied is checked against the manifest's MD5 itself.
 		so.ResponseChecksumValidation = aws.ResponseChecksumValidationWhenRequired
 		so.RequestChecksumCalculation = aws.RequestChecksumCalculationWhenRequired
 		so.BaseEndpoint, so.UsePathStyle = base, base != nil
 	})
-	return &remoteSource{bucket: bucket, opener: objs3.New(c, bucket)}, nil
+	return objs3.New(c, bucket), nil
 }
 
 // load reads the manifest src names: a local manifest.json, a directory
-// holding one, or an s3:// URI of a manifest.json or of the prefix holding
+// holding one, or in bucket, at root, a manifest.json or the prefix holding
 // it. A local manifest's data files are found beside it (data/NAME, NAME,
 // or ../data/NAME, as S3 Inventory lays out a report's date folder and its
-// data folder); a remote one's are staged by remoteSource.stage. NAME is the file key's
+// data folder); a remote one's are copied (job.produce). NAME is the file key's
 // last element, by the platform's separators (on Windows a \ too), so no
 // key names a file outside those directories.
-func load(ctx context.Context, src string, o SourceOptions) (*Inventory, *remoteSource, error) {
-	if importer.IsS3(src) {
-		bucket, key, err := importer.SplitS3(src)
+func load(ctx context.Context, src, root string, bucket objfile.Opener) (*Inventory, error) {
+	if bucket != nil {
+		key := manifestKey(strings.TrimPrefix(strings.TrimPrefix(src, root), "/"))
+		b, _, err := objfile.ReadObject(ctx, bucket, key, importer.MaxManifestBytes)
 		if err != nil {
-			return nil, nil, err
+			return nil, fmt.Errorf("read %s/%s: %w", root, key, err)
 		}
-		key = manifestKey(key)
-		rs, err := openRemoteSource(ctx, bucket, o)
-		if err != nil {
-			return nil, nil, err
-		}
-		b, _, err := objfile.ReadObject(ctx, rs.opener, key, maxManifestBytes)
-		if err != nil {
-			return nil, nil, fmt.Errorf("read s3://%s/%s: %w", bucket, key, err)
-		}
-		inv, err := parseManifest(b, "s3://"+bucket+"/"+key)
-		return inv, rs, err
+		return parseManifest(b, root+"/"+key)
 	}
 	p, err := filepath.Abs(src)
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 	if fi, err := os.Stat(p); err == nil && fi.IsDir() {
 		p = filepath.Join(p, "manifest.json")
 	}
-	b, err := readLocalManifest(p)
+	b, err := importer.ReadManifest(p)
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 	inv, err := parseManifest(b, p)
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
-	dir := filepath.Dir(p)
+	// The files found, compared as files: two names may be of one. Only those
+	// of one size and time can be.
+	type stat struct{ size, modified int64 }
+	dir, seen := filepath.Dir(p), map[stat][]os.FileInfo{}
 	for i := range inv.Files {
-		base := filepath.Base(inv.Files[i].Key)
+		f := &inv.Files[i]
+		base := filepath.Base(f.Key)
 		tried := []string{filepath.Join(dir, "data", base), filepath.Join(dir, base), filepath.Join(dir, "..", "data", base)}
+		var found os.FileInfo
 		for _, c := range tried {
 			if fi, err := os.Stat(c); err == nil && fi.Mode().IsRegular() {
-				inv.Files[i].Path = c
+				f.Path, found = c, fi
 				break
 			}
 		}
-		if inv.Files[i].Path == "" {
-			return nil, nil, fmt.Errorf("manifest %s: data file %s not found (looked at %s)", p, base, strings.Join(tried, ", "))
+		if found == nil {
+			return nil, fmt.Errorf("manifest %s: data file %s not found (looked at %s)", p, base, strings.Join(tried, ", "))
 		}
+		at := stat{found.Size(), found.ModTime().UnixNano()}
+		if slices.ContainsFunc(seen[at], func(fi os.FileInfo) bool { return os.SameFile(fi, found) }) {
+			// In place of another, whose rows would be missed.
+			return nil, fmt.Errorf("manifest %s: it names the data file %s twice", p, base)
+		}
+		seen[at] = append(seen[at], found)
 	}
-	return inv, nil, nil
-}
-
-// stageChunk is the bytes of one ranged read when staging a file.
-const stageChunk = 8 << 20
-
-// stage copies the inventory's data files from S3 into dir, at most
-// parallel at once, each checked against the manifest's size and MD5, and
-// sets their Path (dir/N-NAME, NAME as load takes it). The first failure
-// stops the rest.
-func (rs *remoteSource) stage(ctx context.Context, inv *Inventory, dir string, parallel int) error {
-	g, ctx := errgroup.WithContext(ctx)
-	g.SetLimit(max(1, parallel))
-	for i := range inv.Files {
-		f := &inv.Files[i]
-		f.Path = filepath.Join(dir, fmt.Sprintf("%06d-%s", i, filepath.Base(f.Key)))
-		g.Go(func() error {
-			if ctx.Err() != nil {
-				return context.Cause(ctx)
-			}
-			return rs.stageOne(ctx, f)
-		})
-	}
-	return g.Wait()
-}
-
-func (rs *remoteSource) stageOne(ctx context.Context, f *File) error {
-	obj, err := rs.opener.Open(ctx, f.Key)
-	if err != nil {
-		return fmt.Errorf("s3://%s/%s: %w", rs.bucket, f.Key, err)
-	}
-	defer obj.Close()
-	if f.Size > 0 && obj.Size() != f.Size {
-		return fmt.Errorf("s3://%s/%s: %d bytes, the manifest says %d", rs.bucket, f.Key, obj.Size(), f.Size)
-	}
-	out, err := os.Create(f.Path)
-	if err != nil {
-		return err
-	}
-	h := md5.New()
-	r := io.NewSectionReader(obj.WithContext(ctx), 0, obj.Size())
-	_, err = io.CopyBuffer(io.MultiWriter(out, h), r, make([]byte, max(1, min(stageChunk, obj.Size()))))
-	if cerr := out.Close(); err == nil {
-		err = cerr
-	}
-	if err != nil {
-		return fmt.Errorf("stage s3://%s/%s: %w", rs.bucket, f.Key, err)
-	}
-	if sum := hex.EncodeToString(h.Sum(nil)); f.MD5 != "" && sum != f.MD5 {
-		return fmt.Errorf("s3://%s/%s: MD5 %s, the manifest says %s", rs.bucket, f.Key, sum, f.MD5)
-	}
-	return nil
+	return inv, nil
 }

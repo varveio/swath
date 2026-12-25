@@ -5,10 +5,13 @@
 package vercel
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
 	"net/http"
+	"os"
+	"regexp"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -23,8 +26,25 @@ import (
 	"github.com/varveio/swath/internal/source/vercel/client"
 )
 
-// TokenEnv names the environment variable for the store read-write token.
+// TokenEnv names the environment variable for the store read-write token,
+// unless Options.TokenEnv names another.
 const TokenEnv = "BLOB_READ_WRITE_TOKEN"
+
+// TokenEnvPattern is the form of the names Options.TokenEnv takes: Vercel's
+// own for a store connected to a project, PREFIX_READ_WRITE_TOKEN. No other
+// variable is read, so that whoever gives the name cannot have another
+// secret sent.
+const TokenEnvPattern = `^[A-Z][A-Z0-9_]{0,100}_READ_WRITE_TOKEN$`
+
+var tokenEnv = regexp.MustCompile(TokenEnvPattern)
+
+// CheckTokenEnv refuses a name that is not of TokenEnvPattern's form.
+func CheckTokenEnv(name string) error {
+	if !tokenEnv.MatchString(name) {
+		return errors.New("want a name of the form PREFIX_READ_WRITE_TOKEN, in uppercase, such as MEDIA_READ_WRITE_TOKEN")
+	}
+	return nil
+}
 
 const rootScheme = "vercel://"
 
@@ -67,7 +87,10 @@ func WithPrefix(root, prefix string) string {
 // Options configures the folded listing and its HTTP client. A zero page
 // size uses the service's maximum. HTTPClient supplies the transport for tests.
 type Options struct {
-	Token string
+	// Token is the store's read-write token; "" is the value of the
+	// environment variable TokenEnv names, "" for BLOB_READ_WRITE_TOKEN.
+	Token    string
+	TokenEnv string
 	// Workers configures the client pool and optional limiter. The caller
 	// configures the ordered listing stage separately; zero uses DefaultWorkers.
 	Workers    int
@@ -170,8 +193,18 @@ func connect(store string, opt Options) (*client.Client, bool, error) {
 	if opt.Client != nil {
 		return opt.Client, false, nil
 	}
-	token := strings.TrimSpace(opt.Token)
-	if err := matchToken(token, store); err != nil {
+	from := cmp.Or(opt.TokenEnv, TokenEnv)
+	if err := CheckTokenEnv(from); err != nil {
+		return nil, false, source.Unsupported(err)
+	}
+	token := opt.Token
+	if token == "" {
+		token = os.Getenv(from)
+	} else {
+		from = "the token given"
+	}
+	token = strings.TrimSpace(token)
+	if err := matchToken(token, store, from); err != nil {
 		return nil, false, err
 	}
 	workers := opt.Workers
@@ -187,11 +220,12 @@ func connect(store string, opt Options) (*client.Client, bool, error) {
 	return c, true, nil
 }
 
-func matchToken(token, store string) error {
+// matchToken checks that token, which came from from, is store's.
+func matchToken(token, store, from string) error {
 	var err error
 	switch {
 	case token == "":
-		err = fmt.Errorf("set %s for this Vercel Blob store", TokenEnv)
+		err = fmt.Errorf("set %s for this Vercel Blob store", from)
 	default:
 		rest, ok := strings.CutPrefix(token, "vercel_blob_rw_")
 		id, secret, split := strings.Cut(rest, "_")
@@ -202,7 +236,7 @@ func matchToken(token, store string) error {
 		}
 	}
 	if err != nil {
-		return &objhttp.CredentialError{Source: TokenEnv, Err: err}
+		return &objhttp.CredentialError{Source: from, Err: err}
 	}
 	return nil
 }

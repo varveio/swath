@@ -6,112 +6,58 @@ package gcsinsights
 import (
 	"context"
 	"encoding/base64"
-	"encoding/binary"
-	"encoding/hex"
 	"fmt"
 	"io"
 	"slices"
 	"strconv"
+	"sync"
 
 	"github.com/varveio/swath/internal/importer"
+	"github.com/varveio/swath/internal/importer/gcsobject"
 	"github.com/varveio/swath/internal/importer/sorted"
-	"github.com/varveio/swath/internal/schema"
-	"github.com/varveio/swath/internal/source/gcs"
-	"github.com/varveio/swath/reader"
 )
 
-// opt is a value the dataset can lack, where zero is one it can have.
-type opt[T any] struct {
-	v   T
-	has bool
-}
+// Object and Row are an object, as every GCS import has it.
+type (
+	Object = gcsobject.Object
+	Row    = gcsobject.Row
+)
 
-func (o opt[T]) get() (T, bool) { return o.v, o.has }
-
-// Object is a row's payload: what a GCS listing gives of a generation, and
-// the dataset's own fields.
-type Object struct {
-	gcs.Generation
-
-	ContentEncoding     string
-	ComponentCount      opt[int64]
-	EncryptionType      string
-	StorageClassChanged opt[int64] // times are UTC epoch microseconds
-	CustomTime          opt[int64]
-	EventBasedHold      opt[bool]
-	TemporaryHold       opt[bool]
-	RetentionExpires    opt[int64]
-}
-
-// Row is one row of the objects view.
-type Row = schema.Row[Object]
-
-// entry is a row as read: its bucket is checked, not kept.
-type entry struct {
-	row    Row
-	bucket string
-}
-
-// column is a column of the objects view the import selects, and how its
-// value, not null, is set.
-type column struct {
-	name string
-	// need: a null is refused.
-	need bool
-	// versions: selected with --all-versions only, null otherwise.
-	versions bool
-	set      func(e *entry, v string) error
-}
-
-func text(at func(*entry) *string) func(*entry, string) error {
-	return func(e *entry, v string) error { *at(e) = v; return nil }
-}
-
-func number(at func(*entry) *int64) func(*entry, string) error {
-	return func(e *entry, v string) (err error) { *at(e), err = strconv.ParseInt(v, 10, 64); return err }
-}
-
-func optNumber(at func(*entry) *opt[int64]) func(*entry, string) error {
-	return func(e *entry, v string) error {
-		n, err := strconv.ParseInt(v, 10, 64)
-		*at(e) = opt[int64]{n, true}
-		return err
+// columns are the columns of the objects view selected: the bucket, which
+// is checked and not kept, and the dataset's fields. A query is billed by
+// the columns it reads, so each costs money: none is here that the dataset
+// does not keep or the import does not check.
+var columns = func() []gcsobject.Field {
+	out := append([]gcsobject.Field{{Name: "bucket", Need: true}}, gcsobject.Fields...)
+	for i := range out {
+		if c, ok := checksums[out[i].Name]; ok {
+			out[i].Check = c.check
+		}
 	}
+	return out
+}()
+
+// checksum is how one is asked for as the JSON API lists it, and an
+// inventory report has it: the base64 of its bytes. A null stays one.
+type checksum struct {
+	sql   string
+	bytes int
 }
 
-func optFlag(at func(*entry) *opt[bool]) func(*entry, string) error {
-	return func(e *entry, v string) error {
-		b, err := strconv.ParseBool(v)
-		*at(e) = opt[bool]{b, true}
-		return err
+// checksums are the view's: a hexadecimal MD5, and the integer of a CRC32C's
+// four bytes, most significant first. BigQuery converts one of any width.
+var checksums = map[string]checksum{
+	"md5Hash": {"TO_BASE64(FROM_HEX(md5Hash))", 16},
+	"crc32c":  {"TO_BASE64(FROM_HEX(FORMAT('%08x', crc32c)))", 4},
+}
+
+// check refuses a checksum of another width.
+func (c checksum) check(v string) error {
+	b, err := base64.StdEncoding.DecodeString(v)
+	if err == nil && len(b) != c.bytes {
+		err = fmt.Errorf("%d bytes, not %d", len(b), c.bytes)
 	}
-}
-
-// columns are the columns selected. A query is billed by the columns it
-// reads, so each costs money: none is here that the dataset does not keep
-// or the import does not check.
-var columns = []column{
-	{name: "bucket", need: true, set: text(func(e *entry) *string { return &e.bucket })},
-	{name: "name", need: true, set: text(func(e *entry) *string { return &e.row.Key })},
-	{name: "generation", need: true, set: number(func(e *entry) *int64 { return &e.row.Data.Generation.Generation })},
-	{name: "metageneration", set: number(func(e *entry) *int64 { return &e.row.Data.Metageneration })},
-	{name: "size", need: true, set: number(func(e *entry) *int64 { return &e.row.Data.Size })},
-	{name: "etag", set: text(func(e *entry) *string { return &e.row.Data.ETag })},
-	{name: "md5Hash", set: func(e *entry, v string) (err error) { e.row.Data.MD5, err = md5Listed(v); return err }},
-	{name: "crc32c", set: func(e *entry, v string) (err error) { e.row.Data.CRC32C, err = crc32cListed(v); return err }},
-	{name: "storageClass", set: text(func(e *entry) *string { return &e.row.Data.StorageClass })},
-	{name: "contentType", set: text(func(e *entry) *string { return &e.row.Data.ContentType })},
-	{name: "timeCreated", set: number(func(e *entry) *int64 { return &e.row.Data.TimeCreated })},
-	{name: "updated", set: number(func(e *entry) *int64 { return &e.row.Data.Mtime })},
-	{name: "timeDeleted", versions: true, set: number(func(e *entry) *int64 { return &e.row.Data.TimeDeleted })},
-	{name: "contentEncoding", set: text(func(e *entry) *string { return &e.row.Data.ContentEncoding })},
-	{name: "componentCount", set: optNumber(func(e *entry) *opt[int64] { return &e.row.Data.ComponentCount })},
-	{name: "encryptionType", set: text(func(e *entry) *string { return &e.row.Data.EncryptionType })},
-	{name: "timeStorageClassUpdated", set: optNumber(func(e *entry) *opt[int64] { return &e.row.Data.StorageClassChanged })},
-	{name: "customTime", set: optNumber(func(e *entry) *opt[int64] { return &e.row.Data.CustomTime })},
-	{name: "eventBasedHold", set: optFlag(func(e *entry) *opt[bool] { return &e.row.Data.EventBasedHold })},
-	{name: "temporaryHold", set: optFlag(func(e *entry) *opt[bool] { return &e.row.Data.TemporaryHold })},
-	{name: "retentionExpirationTime", set: optNumber(func(e *entry) *opt[int64] { return &e.row.Data.RetentionExpires })},
+	return err
 }
 
 // dropped are the view's columns the dataset has no column for; they are
@@ -120,181 +66,186 @@ var dropped = []string{"contentDisposition", "contentLanguage", "contexts", "har
 	"project", "ref", "retainUntilTime", "retainUntilTimeLockStatus", "retentionExpirationTimeSource", "securityInsights", "selfLink"}
 
 // selected are the columns an import selects.
-func selected(versions bool) []column {
-	return slices.DeleteFunc(slices.Clone(columns), func(c column) bool { return c.versions && !versions })
+func selected(versions bool) []gcsobject.Field {
+	return slices.DeleteFunc(slices.Clone(columns), func(f gcsobject.Field) bool { return f.Name == gcsobject.TimeDeleted && !versions })
 }
 
-func names(cols []column) []string {
+func names(cols []gcsobject.Field) []string {
 	out := make([]string, len(cols))
 	for i, c := range cols {
-		out[i] = c.name
+		out[i] = c.Name
 	}
 	return out
 }
 
-// md5Listed is an MD5 as the JSON API lists it, base64, of the view's
-// hexadecimal.
-func md5Listed(v string) (string, error) {
-	b, err := hex.DecodeString(v)
-	if err == nil && len(b) != 16 {
-		err = fmt.Errorf("%d bytes, not 16", len(b))
+// set sets f's value in r from the answer's text of it.
+func set(r *Row, f gcsobject.Field, v string) (err error) {
+	switch {
+	case f.Text != nil:
+		if f.Check != nil {
+			err = f.Check(v)
+		}
+		f.Text(r, v)
+	case f.Int != nil:
+		var n int64
+		n, err = strconv.ParseInt(v, 10, 64)
+		f.Int(r, n)
+	case f.Flag != nil:
+		var b bool
+		b, err = strconv.ParseBool(v)
+		f.Flag(r, b)
 	}
-	return base64.StdEncoding.EncodeToString(b), err
+	return err
 }
 
-// crc32cListed is a CRC32C as the JSON API lists it, the base64 of its four
-// bytes, most significant first, of the view's integer.
-func crc32cListed(v string) (string, error) {
-	n, err := strconv.ParseUint(v, 10, 32)
-	if err != nil {
-		return "", err
-	}
-	return base64.StdEncoding.EncodeToString(binary.BigEndian.AppendUint32(nil, uint32(n))), nil
-}
-
-// extraColumns are the dataset's columns after the listing schema's: the
-// view's fields a listing does not give.
-var extraColumns = []schema.Column[Object]{
-	{Spec: schema.Spec{Name: "content_encoding", Type: schema.String}, Str: schema.NonEmpty(func(o *Object) string { return o.ContentEncoding })},
-	{Spec: schema.Spec{Name: "component_count", Type: schema.Int64}, Int: func(o *Object) (int64, bool) { return o.ComponentCount.get() }},
-	{Spec: schema.Spec{Name: "encryption_type", Type: schema.String}, Str: schema.NonEmpty(func(o *Object) string { return o.EncryptionType })},
-	{Spec: schema.Spec{Name: "storage_class_changed_at", Type: schema.TimestampMicros}, Int: func(o *Object) (int64, bool) { return o.StorageClassChanged.get() }},
-	{Spec: schema.Spec{Name: "custom_time", Type: schema.TimestampMicros}, Int: func(o *Object) (int64, bool) { return o.CustomTime.get() }},
-	{Spec: schema.Spec{Name: "event_based_hold", Type: schema.Bool}, Bool: func(o *Object) (bool, bool) { return o.EventBasedHold.get() }},
-	{Spec: schema.Spec{Name: "temporary_hold", Type: schema.Bool}, Bool: func(o *Object) (bool, bool) { return o.TemporaryHold.get() }},
-	{Spec: schema.Spec{Name: "retention_expiration_time", Type: schema.TimestampMicros}, Int: func(o *Object) (int64, bool) { return o.RetentionExpires.get() }},
-}
-
-var (
-	objectsSchema = bind(reader.GCSObjectsV1, gcs.Schema.Info,
-		schema.Lift(gcs.Schema.Columns, func(o *Object) *gcs.Object { return &o.Generation.Object }))
-	generationsSchema = bind(reader.GCSGenerationsV1, gcs.GenerationSchema.Info,
-		schema.Lift(gcs.GenerationSchema.Columns, func(o *Object) *gcs.Generation { return &o.Generation }))
-)
-
-// bind is the listing's schema id over Object, its columns read as the
-// listing reads them, then the extra ones.
-func bind(id reader.SchemaID, info schema.Info, cols []schema.Column[Object]) *schema.Schema[Object] {
-	heap := func(o *Object) int64 {
-		return gcs.GenerationSchema.Heap(&o.Generation) + int64(len(o.ContentEncoding)+len(o.EncryptionType))
-	}
-	s := schema.Bind(id, schema.Schema[Object]{
-		Info:    schema.Info{Name: info.Name, StorageClass: info.StorageClass},
-		Columns: cols,
-		// The generation's, the extra strings, four integers and two booleans.
-		Bytes: func(o *Object) int64 {
-			return gcs.GenerationSchema.Bytes(&o.Generation) + int64(len(o.ContentEncoding)+len(o.EncryptionType)) + 34
-		},
-		Heap: heap,
-	})
-	s.Columns = append(s.Columns, extraColumns...)
-	return &s
-}
-
-// parse is a row of cols, of bucket, checked: one no dataset can hold is
-// refused (importer.ErrMalformed).
-func parse(r tableRow, cols []column, bucket string) (Row, error) {
-	vals, err := cells(r, len(cols))
+// parse is a row of cols, the first the bucket, checked: one no dataset can
+// hold is refused (importer.ErrMalformed).
+func parse(tr tableRow, cols []gcsobject.Field, bucket string) (Row, error) {
+	vals, err := cells(tr, len(cols))
 	if err != nil {
 		return Row{}, err
 	}
-	var e entry
+	var r Row
 	refuse := func(format string, a ...any) (Row, error) {
-		return Row{}, fmt.Errorf("%w: object %.64q: "+format, append([]any{importer.ErrMalformed, e.row.Key}, a...)...)
+		return Row{}, fmt.Errorf("%w: object %.64q: "+format, append([]any{importer.ErrMalformed, r.Key}, a...)...)
 	}
 	for i, c := range cols {
 		if vals[i] == "" {
-			if c.need {
-				return refuse("no %s", c.name)
+			if c.Need {
+				return refuse("no %s", c.Name)
 			}
 			continue
 		}
-		if err := c.set(&e, vals[i]); err != nil {
-			return refuse("%s %.64q: %w", c.name, vals[i], err)
+		if err := set(&r, c, vals[i]); err != nil {
+			return refuse("%s %.64q: %w", c.Name, vals[i], err)
 		}
 	}
-	if err := importer.CheckKey(e.row.Key); err != nil {
+	if err := importer.CheckKey(r.Key); err != nil {
 		return Row{}, err
 	}
-	switch o := &e.row.Data; {
-	case e.bucket != bucket:
-		return refuse("of bucket %q, not %q", e.bucket, bucket)
-	case o.Size < 0:
-		return refuse("size %d", o.Size)
+	switch {
+	case vals[0] != bucket:
+		return refuse("of bucket %q, not %q", vals[0], bucket)
+	case r.Data.Size < 0:
+		return refuse("size %d", r.Data.Size)
 	}
-	return e.row, nil
+	return r, nil
 }
 
-// pages reads a result's rows as an importer/sorted Reader.
+// pageRows is how many rows are asked for in a request, and readAhead how
+// many such pages are asked for at once, or wait for those before them.
+// Larger pages, or more of them, take more memory and use more of the
+// project's quota on reading results (quotaWait).
+const (
+	pageRows  = 5000
+	readAhead = 64
+)
+
+// page is a page of rows. What was read for it is counted also when one of
+// them is refused.
+type page struct {
+	rows     []Row
+	answers  int   // to its requests
+	rowsRead int64 // of those, and of the query's own answer
+	err      error
+}
+
+// pages reads a result's rows as an importer/sorted Reader: a page at a time
+// in their order, the next readAhead of them at once.
 type pages struct {
 	ctx    context.Context
+	cancel context.CancelFunc
 	res    *result
-	cols   []column
+	cols   []gcsobject.Field
 	bucket string
-	rows   []tableRow
+
+	rows  []Row       // read, and not yet handed on
+	ahead []chan page // asked for, in the rows' order
+	next  int64       // the first row not asked for
+	wg    sync.WaitGroup
+}
+
+func newPages(ctx context.Context, res *result, cols []gcsobject.Field, bucket string) *pages {
+	p := &pages{res: res, cols: cols, bucket: bucket}
+	p.ctx, p.cancel = context.WithCancel(ctx)
+	return p
+}
+
+// close stops what is still being read, waits for it, and counts what was
+// read ahead and not handed on.
+func (p *pages) close() {
+	p.cancel()
+	p.wg.Wait()
+	for _, c := range p.ahead {
+		p.count(<-c)
+	}
+	p.ahead = nil
+}
+
+func (p *pages) count(pg page) {
+	p.res.rep.PagesRead += pg.answers
+	p.res.rep.RowsRead += pg.rowsRead
 }
 
 func (p *pages) Read() ([]Row, error) {
 	if len(p.rows) == 0 {
-		rows, err := p.res.page(p.ctx)
-		if err != nil {
-			return nil, err
+		for len(p.ahead) < readAhead && p.next < p.res.total {
+			p.ask()
 		}
-		if rows == nil {
+		if len(p.ahead) == 0 {
 			return nil, io.EOF
 		}
-		p.rows = rows
+		pg := <-p.ahead[0]
+		p.ahead = p.ahead[1:]
+		p.count(pg)
+		if pg.err != nil {
+			return nil, pg.err
+		}
+		p.rows = pg.rows
 	}
 	n := min(len(p.rows), sorted.BatchRows)
-	out := make([]Row, n)
-	for i, r := range p.rows[:n] {
-		var err error
-		if out[i], err = parse(r, p.cols, p.bucket); err != nil {
-			return nil, err
-		}
-	}
+	out := p.rows[:n:n]
 	p.rows = p.rows[n:]
 	return out, nil
 }
 
-func (p *pages) Close() error { return nil }
-
-// checker hands on the batches as they come, having checked they are in the
-// dataset's order: names ascending, one row each, or with versions a
-// name's rows by generation, the live one last. It repairs nothing: rows
-// that are not in order are not what the query asked for.
-type checker struct {
-	emit func([]Row) error
-	n    *int64 // rows emitted
-
-	started bool
-	key     string
-	gen     int64
-	live    bool
+// ask starts reading the next page.
+func (p *pages) ask() {
+	var read []tableRow
+	if p.next == 0 {
+		read, p.res.first = p.res.first, nil
+	}
+	start, n, c := p.next, min(p.res.c.pageRows, p.res.total-p.next), make(chan page, 1)
+	p.next += n
+	p.ahead = append(p.ahead, c)
+	p.wg.Go(func() { c <- p.page(read, start, n) })
 }
 
-func (c *checker) add(rows []Row) error {
-	for i := range rows {
-		r := &rows[i]
-		live := r.Data.TimeDeleted == 0
-		if c.started && r.Key <= c.key {
-			gen := r.Data.Generation.Generation
-			switch {
-			case r.Key < c.key:
-				return fmt.Errorf("%w: %w", importer.ErrMalformed, &importer.OrderError{Prev: c.key, Key: r.Key})
-			case c.live && live:
-				return fmt.Errorf("%w: object %.64q has two live generations, %d and %d", importer.ErrMalformed, r.Key, c.gen, gen)
-			case gen <= c.gen:
-				return fmt.Errorf("%w: object %.64q: generation %d after %d", importer.ErrMalformed, r.Key, gen, c.gen)
-			case c.live:
-				return fmt.Errorf("%w: object %.64q: generation %d is noncurrent, and newer than the live one, %d", importer.ErrMalformed, r.Key, gen, c.gen)
-			}
+// page is the n rows from start on, of which read is what is already read;
+// BigQuery can take several requests to give the rest.
+func (p *pages) page(read []tableRow, start, n int64) (pg page) {
+	pg.rows = make([]Row, 0, n)
+	for {
+		pg.rowsRead += int64(len(read))
+		if got, left := int64(len(read)), n-int64(len(pg.rows)); got > left { // the next page's, which is asked for too
+			pg.err = fmt.Errorf("the rows from %d on of job %s: BigQuery answered %d, asked for %d", start+n-left, p.res.job.JobID, got, left)
+			return pg
 		}
-		c.started, c.key, c.gen, c.live = true, r.Key, r.Data.Generation.Generation, live
+		for _, r := range read {
+			row, err := parse(r, p.cols, p.bucket)
+			if err != nil {
+				pg.err = err
+				return pg
+			}
+			pg.rows = append(pg.rows, row)
+		}
+		got := int64(len(pg.rows))
+		if got == n {
+			return pg
+		}
+		if read, pg.err = p.res.from(p.ctx, start+got, n-got); pg.err != nil {
+			return pg
+		}
+		pg.answers++
 	}
-	if len(rows) == 0 {
-		return nil
-	}
-	*c.n += int64(len(rows))
-	return c.emit(rows)
 }

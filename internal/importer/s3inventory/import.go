@@ -8,48 +8,31 @@
 // its dataset (the same part writer, manifest, publication and cut file),
 // locally or to a bucket.
 //
-// An inventory promises no order. The stream path (Mode "stream") reads
-// each file in parallel and encodes it as it comes, checking every row's
-// order, and repairs locally what is out of order; the range path sorts
-// with the duckdb command line. Mode "auto" streams, and sorts by range
-// when streaming cannot finish (importer.FallbackError).
+// An inventory promises no order: its files are put in key order by
+// sorted.Encoder.Convert, in the way Mode says.
 package s3inventory
 
 import (
 	"cmp"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
-	"runtime"
-	"slices"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"time"
 
 	"github.com/varveio/swath/internal/dataset"
 	"github.com/varveio/swath/internal/importer"
 	"github.com/varveio/swath/internal/importer/sorted"
 	"github.com/varveio/swath/internal/jsontime"
-	"github.com/varveio/swath/internal/parquetout"
 	"github.com/varveio/swath/internal/registry"
 	"github.com/varveio/swath/internal/schema"
 	"github.com/varveio/swath/internal/source"
+	"github.com/varveio/swath/objfile"
 	"github.com/varveio/swath/reader"
 )
-
-// The modes (Options.Mode).
-const (
-	ModeAuto   = "auto"
-	ModeStream = "stream"
-	ModeRange  = "range"
-)
-
-// modes are the modes Options.Mode takes.
-var modes = []string{ModeAuto, ModeStream, ModeRange}
 
 // Options configure an import: the shared ones (importer.Common: the
 // output, the dataset's scope, workers, part size, progress) and the
@@ -61,7 +44,7 @@ type Options struct {
 	importer.Common
 	Source      string // a manifest.json, its directory, or s3://BUCKET/PATH[/manifest.json]
 	AllVersions bool
-	Mode        string // ModeAuto when ""
+	Mode        string // sorted.ModeAuto when ""
 	SeedFrom    string // a prior dataset of the bucket: the range path's splitters
 	DuckDB      string // the duckdb command (default "duckdb" on PATH)
 	Read        SourceOptions
@@ -70,30 +53,19 @@ type Options struct {
 // Report is an import's account, the --report file. Source and Output
 // are as given, any credentials in them redacted (registry.RedactPlace).
 type Report struct {
-	Source         string               `json:"source"`
-	Manifest       string               `json:"manifest"`
-	Format         string               `json:"format"`
-	Bucket         string               `json:"bucket"`
-	InventoryTaken string               `json:"inventory_created,omitempty"`
-	Files          int                  `json:"files"`
-	InputBytes     int64                `json:"input_bytes"`
-	SchemaID       string               `json:"schema_id"`
-	ExtraColumns   []string             `json:"extra_columns"`
-	Dropped        []string             `json:"dropped_columns"`
-	ModeRequested  string               `json:"mode_requested"`
-	ModeUsed       string               `json:"mode_used"`
-	Fallback       string               `json:"fallback_reason,omitempty"`
-	Stream         *StreamStats         `json:"stream,omitempty"`
-	Range          *sorted.RangeStats   `json:"range,omitempty"`
-	DuckDB         *importer.DuckDBInfo `json:"duckdb,omitempty"`
-	Output         string               `json:"output"`
-	Replaced       bool                 `json:"replaced,omitempty"`
-	Rows           int64                `json:"rows"`
-	Parts          int                  `json:"parts"`
-	ParquetBytes   int64                `json:"parquet_bytes"`
-	ObjectBytes    *int64               `json:"committed_object_bytes,omitempty"`
-	Cuts           string               `json:"cuts_file"` // written, or why not
-	Timings        importer.Timings     `json:"timings"`
+	Source         string   `json:"source"`
+	Manifest       string   `json:"manifest"`
+	Format         string   `json:"format"`
+	Bucket         string   `json:"bucket"`
+	InventoryTaken string   `json:"inventory_created,omitempty"`
+	Files          int      `json:"files"`
+	InputBytes     int64    `json:"input_bytes"`
+	SchemaID       string   `json:"schema_id"`
+	ExtraColumns   []string `json:"extra_columns"`
+	Dropped        []string `json:"dropped_columns"`
+	ModeRequested  string   `json:"mode_requested"`
+	sorted.Conversion
+	importer.Result
 }
 
 // job is one import's state.
@@ -102,24 +74,12 @@ type job struct {
 	inv     *Inventory
 	rules   rules
 	schema  *schema.Schema[Object]
-	enc     *sorted.Encoder[Object]
-	scratch string // staged, spooled and temporary files
-	workers int
+	root    string         // s3://BUCKET, an s3:// Source's
+	bucket  objfile.Opener // at root; nil: a local Source
+	scratch string         // copied, spooled and temporary files
 	duck    *importer.Duck
 	duckMu  sync.Mutex
-	memory  chan struct{} // one in-memory sort at a time
-	seq     atomic.Int64
 	rep     *Report
-	logMu   sync.Mutex
-}
-
-func (im *job) logf(format string, a ...any) {
-	if im.opt.Log == nil {
-		return
-	}
-	im.logMu.Lock()
-	defer im.logMu.Unlock()
-	im.opt.Log(fmt.Sprintf(format, a...))
 }
 
 // errNoVersions refuses --all-versions of an inventory of current
@@ -129,30 +89,30 @@ var errNoVersions = errors.New("--all-versions needs an inventory of all version
 // Run imports opt.Source into opt.Out. The report accounts as far as the
 // import got, also when it fails.
 func Run(ctx context.Context, opt Options) (*Report, error) {
-	start := time.Now()
-	if opt.Mode == "" {
-		opt.Mode = ModeAuto
-	}
-	rep := &Report{Source: registry.RedactPlace(opt.Source), ModeRequested: opt.Mode, Output: registry.RedactPlace(opt.Out),
-		Timings: importer.Timings{StartedAt: jsontime.Of(start)}}
-	defer func() { rep.Timings.WallMs = time.Since(start).Milliseconds() }()
-	if err := opt.check(); err != nil {
+	opt.Mode = cmp.Or(opt.Mode, sorted.ModeAuto)
+	rep := &Report{Source: registry.RedactPlace(opt.Source), ModeRequested: opt.Mode}
+	defer rep.Start(opt.Destination)()
+	bucket, err := opt.check()
+	if err != nil {
 		return rep, importer.UsageError{Err: err}
 	}
-	if !importer.IsS3(opt.Source) {
-		if _, err := os.Stat(opt.Source); err != nil {
-			return rep, fmt.Errorf("SOURCE: %w", err)
-		}
+	base := objectsSchema
+	if opt.AllVersions {
+		base = versionsSchema
 	}
-	dest := opt.Destination
-	if err := dest.Check(); err != nil {
+	if err := opt.Preflight(ctx, base.ID); err != nil {
 		return rep, err
 	}
-	im := &job{opt: opt, rep: rep, workers: opt.Workers, memory: make(chan struct{}, 1)}
-	if im.workers == 0 {
-		im.workers = runtime.GOMAXPROCS(0)
+	im := &job{opt: opt, rep: rep}
+	if bucket != "" {
+		im.root = scheme + bucket
+		if im.bucket, err = openBucket(ctx, bucket, opt.Read); err != nil {
+			return rep, err
+		}
+	} else if _, err := os.Stat(opt.Source); err != nil {
+		return rep, fmt.Errorf("SOURCE: %w", err)
 	}
-	inv, rs, err := load(ctx, opt.Source, opt.Read)
+	inv, err := load(ctx, opt.Source, im.root, im.bucket)
 	if err != nil {
 		return rep, err
 	}
@@ -161,7 +121,7 @@ func Run(ctx context.Context, opt Options) (*Report, error) {
 	rep.Format = inv.Format
 	rep.Bucket = inv.Bucket
 	rep.Files = len(inv.Files)
-	rep.InputBytes = inv.Bytes()
+	rep.InputBytes = importer.TotalBytes(inv.Files)
 	if !inv.Created.IsZero() {
 		rep.InventoryTaken = inv.Created.Format(time.RFC3339Nano)
 	}
@@ -170,72 +130,41 @@ func Run(ctx context.Context, opt Options) (*Report, error) {
 		return rep, errNoVersions
 	}
 	im.rules = rules{bucket: inv.Bucket, prefix: opt.Prefix, versions: opt.AllVersions}
-	im.schema = newSchema(opt.AllVersions, inv.present)
+	im.schema = newSchema(base, inv.present)
 	rep.SchemaID = im.schema.ID
 	rep.ExtraColumns = []string{}
-	base := objectsSchema
-	if opt.AllVersions {
-		base = versionsSchema
-	}
 	for _, c := range im.schema.Columns[len(base.Columns):] {
 		rep.ExtraColumns = append(rep.ExtraColumns, c.Name)
 	}
-	dest.Uploads = min(8, im.workers)
-	pub, err := importer.Publish(ctx, dest, im.schema.ID, func(ctx context.Context, work, scratch string) ([]dataset.Part, dataset.Meta, error) {
-		im.scratch = scratch
-		im.enc = &sorted.Encoder[Object]{Work: work, Schema: im.schema, PartSize: cmp.Or(opt.PartSize, parquetout.DefaultPartSize), Order: im.newOrder}
-		if err := im.stage(ctx, rs); err != nil {
-			return nil, dataset.Meta{}, err
-		}
-		runs, err := im.convert(ctx)
-		if err != nil {
-			return nil, dataset.Meta{}, err
-		}
-		parts, err := sorted.Place(runs)
-		if err != nil {
-			return nil, dataset.Meta{}, err
-		}
-		meta, err := im.meta(parts)
-		return parts, meta, err
-	})
-	if err != nil {
-		return rep, err
-	}
-	rep.Replaced = pub.Replaced
-	rep.Rows = pub.Rows
-	rep.Parts = pub.Parts
-	rep.ParquetBytes = pub.ParquetBytes
-	rep.ObjectBytes = pub.ObjectBytes
-	rep.Cuts = pub.Cuts
-	rep.Timings.PublishMs = pub.PublishMs
-	return rep, nil
+	return rep, rep.Publish(ctx, opt.Destination, im.schema.ID, im.produce)
 }
 
 // check refuses options no import can run with, and a SOURCE of a form
-// the kind does not read, before anything is read.
-func (opt *Options) check() error {
-	switch {
-	case !slices.Contains(modes, opt.Mode):
-		return fmt.Errorf("--mode %q: want one of %s", opt.Mode, strings.Join(modes, ", "))
-	case opt.Workers < 0, opt.PartSize < 0:
-		return errors.New("--workers and --part-size cannot be negative")
-	case opt.SeedFrom != "" && opt.Mode == ModeStream:
-		return fmt.Errorf("--seed-from: --mode %s does not route by range", opt.Mode)
-	case opt.Read.Anonymous && opt.Read.Profile != "":
-		return source.AnonymousConflict("--s3-profile")
-	case importer.IsS3(opt.Source):
-		_, _, err := importer.SplitS3(opt.Source)
-		return err
-	case strings.Contains(opt.Source, "://"):
-		return fmt.Errorf("SOURCE %s: want a local path or s3://BUCKET/PATH", registry.RedactPlace(opt.Source))
-	case opt.Read != SourceOptions{}:
-		return errors.New("--anonymous, --s3-region, --s3-profile and --endpoint-url are for an s3:// SOURCE")
+// the kind does not read, before anything is read; it returns an s3://
+// Source's bucket, "" for a local one.
+func (opt *Options) check() (bucket string, err error) {
+	if err := opt.Complete(); err != nil {
+		return "", err
 	}
-	return nil
+	if err := sorted.CheckMode(opt.Mode, opt.SeedFrom); err != nil {
+		return "", err
+	}
+	switch {
+	case opt.Read.Anonymous && opt.Read.Profile != "":
+		return "", source.AnonymousConflict("--s3-profile")
+	case importer.IsS3(opt.Source):
+		bucket, _, err := importer.SplitURI(opt.Source)
+		return bucket, err
+	case strings.Contains(opt.Source, "://"):
+		return "", fmt.Errorf("SOURCE %s: want a local path or s3://BUCKET/PATH", registry.RedactPlace(opt.Source))
+	case opt.Read != SourceOptions{}:
+		return "", errors.New("--anonymous, --s3-region, --s3-profile and --endpoint-url are for an s3:// SOURCE")
+	}
+	return "", nil
 }
 
-// duckdb finds the duckdb command line once, safe for concurrent callers
-// (e.g. parallel ORC workers in stream mode).
+// duckdb finds the duckdb command line that reads ORC once, safe for
+// concurrent callers (the parallel workers of the stream mode).
 func (im *job) duckdb(ctx context.Context) (*importer.Duck, error) {
 	im.duckMu.Lock()
 	defer im.duckMu.Unlock()
@@ -247,91 +176,60 @@ func (im *job) duckdb(ctx context.Context) (*importer.Duck, error) {
 		return nil, err
 	}
 	d.Temp = filepath.Join(im.scratch, "duckdb")
-	if im.inv.Format == FormatORC {
-		if err := d.CheckORC(ctx); err != nil {
-			return nil, err
-		}
+	if err := d.CheckORC(ctx); err != nil {
+		return nil, err
 	}
 	im.duck = d
-	im.rep.DuckDB = &importer.DuckDBInfo{Path: d.Path, Version: d.Version}
+	im.rep.DuckDB = &d.DuckDBInfo
 	return d, nil
-}
-
-// convert runs the mode asked for: auto streams and, when streaming cannot
-// finish, sorts by range.
-func (im *job) convert(ctx context.Context) ([]*sorted.Run, error) {
-	t := time.Now()
-	defer func() { im.rep.Timings.ConvertMs = time.Since(t).Milliseconds() }()
-	mode := im.opt.Mode
-	if len(im.inv.Files) == 0 { // an empty bucket's report: no runs, an empty dataset
-		if mode == ModeAuto {
-			im.rep.ModeUsed = ModeStream
-		} else {
-			im.rep.ModeUsed = mode
-		}
-		return nil, nil
-	}
-	if mode == ModeAuto || mode == ModeStream {
-		im.rep.ModeUsed = ModeStream
-		runs, st, err := im.stream(ctx)
-		im.rep.Stream = st
-		var fb *importer.FallbackError
-		if err == nil || !errors.As(err, &fb) || mode == ModeStream {
-			return runs, err
-		}
-		im.rep.Fallback = fb.Reason
-		im.logf("stream: %s; sorting by range", fb.Reason)
-		mode = ModeRange
-	}
-	im.rep.ModeUsed = mode
-	runs, st, err := im.sortByRange(ctx)
-	im.rep.Range = st
-	return runs, err
 }
 
 // meta is the manifest's description of the dataset: the bucket (or the
 // prefix it holds) as the source, complete for its scope, without listing
 // times (no listing made it), its origin, and the time the report states.
 func (im *job) meta(parts []dataset.Part) (dataset.Meta, error) {
-	origin, err := json.Marshal(struct {
+	m, err := importer.Meta(dataset.Source{Kind: "s3", URI: scheme + im.inv.Bucket, Container: im.inv.Bucket}, im.opt.Prefix, im.schema.Info, parts, struct {
 		Kind     string `json:"kind"`
 		Format   string `json:"format"`
 		Manifest string `json:"manifest"`
 		Created  string `json:"creation_timestamp,omitempty"`
 		Files    int    `json:"source_files"`
 	}{Name, im.inv.Format, im.inv.Manifest, im.rep.InventoryTaken, len(im.inv.Files)})
-	if err != nil {
-		return dataset.Meta{}, err
-	}
-	m := dataset.Meta{SchemaID: im.schema.ID, Groups: im.schema.Groups,
-		Source:               dataset.Source{Kind: "s3", URI: "s3://" + im.inv.Bucket, Container: im.inv.Bucket},
-		Scope:                dataset.Scope{Kind: "whole"},
-		Coverage:             dataset.Coverage{Complete: true, StopReason: source.StopEndOfScope, Consistency: reader.ConsistencyEventual},
-		Collected:            dataset.Collected{Columns: []string{}},
-		CommittedObjectBytes: dataset.ObjectBytes(parts, true),
-		Origin:               origin,
-	}
+	m.Coverage.Consistency = reader.ConsistencyEventual
 	if !im.inv.Created.IsZero() {
 		m.SourceTime = &dataset.SourceTime{Basis: reader.SourceTimeReport, At: jsontime.Of(im.inv.Created)}
 	}
-	if p := im.opt.Prefix; p != "" {
-		m.Source.URI += "/" + p
-		m.Scope = dataset.Scope{Kind: "prefix", Prefix: p}
-	}
-	return m, nil
+	return m, err
 }
 
-// stage copies a remote inventory's files into the scratch directory.
-func (im *job) stage(ctx context.Context, rs *remoteSource) error {
-	if rs == nil {
-		return nil
+// produce is the import's importer.Produce.
+func (im *job) produce(ctx context.Context, out importer.Output, scratch string) ([]dataset.Part, dataset.Meta, error) {
+	im.scratch = scratch
+	parts, err := im.convert(ctx, out)
+	if err != nil {
+		return nil, dataset.Meta{}, err
 	}
-	t := time.Now()
-	defer func() { im.rep.Timings.StageMs = time.Since(t).Milliseconds() }()
-	dir := filepath.Join(im.scratch, "staged")
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		return err
+	meta, err := im.meta(parts)
+	return parts, meta, err
+}
+
+// convert puts the inventory's rows in order as the dataset's parts.
+func (im *job) convert(ctx context.Context, out importer.Output) ([]dataset.Part, error) {
+	start := time.Now()
+	files, err := sorted.NewFiles[Object](im.root, im.bucket, im.inv.Files, im.opt.Common, im.scratch, im.opt.DuckDB)
+	if err != nil {
+		return nil, err
 	}
-	im.logf("staging %d files (%d bytes) from s3://%s", len(im.inv.Files), im.inv.Bytes(), rs.bucket)
-	return rs.stage(ctx, im.inv, dir, min(16, max(4, im.workers)))
+	defer im.rep.Timings.Convert(start, files.From)
+	files.Open = im.openInput
+	if im.inv.Format == FormatORC {
+		files.Duck = im.duckdb
+	}
+	if im.inv.Format == FormatParquet && im.opt.Mode != sorted.ModeRange {
+		if _, err := files.ReadFooters(ctx, "key"); err != nil {
+			return nil, err
+		}
+	}
+	enc := &sorted.Encoder[Object]{Out: out, Schema: im.schema, PartSize: im.opt.PartSize, Order: im.newOrder}
+	return enc.Convert(ctx, im.opt.Mode, files, im.source, &im.rep.Conversion)
 }

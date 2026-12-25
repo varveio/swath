@@ -80,7 +80,7 @@ func TestEvidenceFromTheManifest(t *testing.T) {
 }
 
 // TestOpenRefuses: a dataset of versions, whose keys repeat, and one whose
-// manifest records no scope are refused as unsupported, by Open and by
+// manifest records no scope, and one of an HDFS namespace, are refused as unsupported, by Open and by
 // OpenDir; OpenDir of a directory with no dataset is ErrInvalidPage.
 func TestOpenRefuses(t *testing.T) {
 	version := map[string]any{"is_latest": true, "is_delete_marker": false}
@@ -88,7 +88,8 @@ func TestOpenRefuses(t *testing.T) {
 	ext := extension(reader.S3ObjectsV1)
 	delete(ext, "scope")
 	noScope := write(t, fixture{id: reader.S3ObjectsV1, ext: ext, rows: objects()[:2]})
-	for name, dir := range map[string]string{"versions": versions, "no scope": noScope} {
+	hdfs := write(t, fixture{id: reader.HDFSEntriesV1, rows: []rec{{key: "d/", extra: map[string]any{"last_modified": int64(0), "kind": "dir", "mode": uint32(0o755), "inode": uint64(16386)}}}})
+	for name, dir := range map[string]string{"versions": versions, "no scope": noScope, "hdfs": hdfs} {
 		d, err := reader.OpenDir(context.Background(), dir, seekparquet.OpenOptions{})
 		if err != nil {
 			t.Fatal(err)
@@ -246,18 +247,19 @@ func TestRequestChecks(t *testing.T) {
 	files := open(t, write(t, fixture{id: reader.LocalV1, rows: tree()}))
 	emit := func(listing.WalkBatch) error { return nil }
 	for name, err := range map[string]error{
-		"empty key":               second(objects.Lookup(ctx, nil)),
-		"NUL key":                 second(objects.Lookup(ctx, []byte("a\x00"))),
-		"absolute local key":      second(files.Lookup(ctx, []byte("/a.txt"))),
-		"zero limit":              second(objects.Page(ctx, listing.PageRequest{})),
-		"local prefix no slash":   second(files.Page(ctx, listing.PageRequest{Prefix: []byte("d"), Limit: 1})),
-		"local walk no slash":     second(files.Walk(ctx, listing.WalkRequest{Prefix: []byte("d")}, emit)),
-		"negative workers":        second(objects.Walk(ctx, listing.WalkRequest{Workers: -1}, emit)),
-		"no emit":                 second(objects.Walk(ctx, listing.WalkRequest{}, nil)),
-		"no kind":                 third(objects.Summarize(ctx, nil, listing.SummaryOptions{Kinds: []listing.Kind{0}})),
-		"empty exact target":      third(objects.Summarize(ctx, []listing.Target{{}}, listing.SummaryOptions{})),
-		"local subtree no slash":  third(files.Summarize(ctx, []listing.Target{{Key: []byte("d"), Subtree: true}}, listing.SummaryOptions{})),
-		"NUL in a subtree target": third(objects.Summarize(ctx, []listing.Target{{Key: []byte{0}, Subtree: true}}, listing.SummaryOptions{})),
+		"empty key":                second(objects.Lookup(ctx, nil)),
+		"NUL key":                  second(objects.Lookup(ctx, []byte("a\x00"))),
+		"absolute local key":       second(files.Lookup(ctx, []byte("/a.txt"))),
+		"zero limit":               second(objects.Page(ctx, listing.PageRequest{})),
+		"local prefix no slash":    second(files.Page(ctx, listing.PageRequest{Prefix: []byte("d"), Limit: 1})),
+		"local walk no slash":      second(files.Walk(ctx, listing.WalkRequest{Prefix: []byte("d")}, emit)),
+		"negative workers":         second(objects.Walk(ctx, listing.WalkRequest{Workers: -1}, emit)),
+		"no emit":                  second(objects.Walk(ctx, listing.WalkRequest{}, nil)),
+		"no kind":                  third(objects.Summarize(ctx, nil, listing.SummaryOptions{Kinds: []listing.Kind{0}})),
+		"negative summary workers": third(objects.Summarize(ctx, nil, listing.SummaryOptions{Workers: -1})),
+		"empty exact target":       third(objects.Summarize(ctx, []listing.Target{{}}, listing.SummaryOptions{})),
+		"local subtree no slash":   third(files.Summarize(ctx, []listing.Target{{Key: []byte("d"), Subtree: true}}, listing.SummaryOptions{})),
+		"NUL in a subtree target":  third(objects.Summarize(ctx, []listing.Target{{Key: []byte{0}, Subtree: true}}, listing.SummaryOptions{})),
 	} {
 		if !errors.Is(err, listing.ErrInvalidRequest) {
 			t.Errorf("%s: %v, want ErrInvalidRequest", name, err)

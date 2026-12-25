@@ -18,21 +18,35 @@ import (
 )
 
 // The BigQuery REST API v2 as far as an import uses it: jobs.query,
-// jobs.getQueryResults and jobs.get, with the members it sends or reads.
+// jobs.getQueryResults, and jobs.insert, get and cancel, with the members it sends or reads.
 // Google's generated package would link gRPC and OpenTelemetry into swath.
 
-// queryRequest is jobs.query's body.
-type queryRequest struct {
-	FormatOptions      formatOptions    `json:"formatOptions"`
-	JobCreationMode    string           `json:"jobCreationMode"`
-	Location           string           `json:"location,omitempty"`
+// querySettings are what jobs.query and jobs.insert are both given.
+type querySettings struct {
 	MaximumBytesBilled int64            `json:"maximumBytesBilled,string"`
 	ParameterMode      string           `json:"parameterMode"`
 	Query              string           `json:"query"`
 	QueryParameters    []queryParameter `json:"queryParameters"`
-	RequestID          string           `json:"requestId"`
-	TimeoutMs          int64            `json:"timeoutMs"`
 	UseLegacySQL       bool             `json:"useLegacySql"` // sent when false: BigQuery's default is true
+}
+
+// queryRequest is jobs.query's body.
+type queryRequest struct {
+	querySettings
+	FormatOptions   formatOptions `json:"formatOptions"`
+	JobCreationMode string        `json:"jobCreationMode"`
+	Location        string        `json:"location,omitempty"`
+	MaxResults      int64         `json:"maxResults"` // rows in the answer
+	RequestID       string        `json:"requestId"`
+	TimeoutMs       int64         `json:"timeoutMs"`
+}
+
+// insertRequest is jobs.insert's body.
+type insertRequest struct {
+	JobReference  jobReference `json:"jobReference"`
+	Configuration struct {
+		Query querySettings `json:"query"`
+	} `json:"configuration"`
 }
 
 type formatOptions struct {
@@ -62,7 +76,7 @@ type answer struct {
 	Schema       tableSchema  `json:"schema"`
 	TotalRows    int64        `json:"totalRows,string"`
 	Rows         []tableRow   `json:"rows"`
-	PageToken    string       `json:"pageToken"`
+	PageToken    string       `json:"pageToken"` // not "": there are rows after these
 }
 
 type jobReference struct {
@@ -77,15 +91,18 @@ type tableSchema struct {
 	} `json:"fields"`
 }
 
-// tableRow is a row's cells, each a string or nil.
+// tableRow is a row's cells, nil a null.
 type tableRow struct {
 	F []struct {
-		V any `json:"v"`
+		V *string `json:"v"`
 	} `json:"f"`
 }
 
 // jobAnswer is jobs.get's.
 type jobAnswer struct {
+	Status struct {
+		State string `json:"state"` // DONE also of a job that failed, or was stopped
+	} `json:"status"`
 	Statistics struct {
 		Query queryStatistics `json:"query"`
 	} `json:"statistics"`
@@ -102,18 +119,31 @@ func (c *bq) jobsQuery(ctx context.Context, req *queryRequest) (*answer, error) 
 	return call[answer](ctx, c, http.MethodPost, []string{"projects", c.project, "queries"}, url.Values{}, req)
 }
 
-// getQueryResults is the page of job's rows that token names, "" the first.
-func (c *bq) getQueryResults(ctx context.Context, job jobReference, token string) (*answer, error) {
-	q := url.Values{"location": {job.Location}, "formatOptions.useInt64Timestamp": {"true"}, "timeoutMs": {strconv.FormatInt(pollWait.Milliseconds(), 10)}}
-	if token != "" {
-		q.Set("pageToken", token)
-	}
+// jobsInsert starts job, a query by an ID of the caller's, and does not wait
+// for it.
+func (c *bq) jobsInsert(ctx context.Context, job jobReference, q querySettings) error {
+	req := &insertRequest{JobReference: job}
+	req.Configuration.Query = q
+	_, err := call[struct{}](ctx, c, http.MethodPost, []string{"projects", job.ProjectID, "jobs"}, url.Values{}, req)
+	return err
+}
+
+// getQueryResults is job's rows from start on, at most n of them.
+func (c *bq) getQueryResults(ctx context.Context, job jobReference, start, n int64) (*answer, error) {
+	q := url.Values{"location": {job.Location}, "formatOptions.useInt64Timestamp": {"true"}, "timeoutMs": {strconv.FormatInt(pollWait.Milliseconds(), 10)},
+		"startIndex": {strconv.FormatInt(start, 10)}, "maxResults": {strconv.FormatInt(n, 10)}}
 	return call[answer](ctx, c, http.MethodGet, []string{"projects", job.ProjectID, "queries", job.JobID}, q, nil)
 }
 
 // jobsGet is job's state.
 func (c *bq) jobsGet(ctx context.Context, job jobReference) (*jobAnswer, error) {
 	return call[jobAnswer](ctx, c, http.MethodGet, []string{"projects", job.ProjectID, "jobs", job.JobID}, url.Values{"location": {job.Location}}, nil)
+}
+
+// jobsCancel asks for job to be stopped, and does not wait for it.
+func (c *bq) jobsCancel(ctx context.Context, job jobReference) error {
+	_, err := call[struct{}](ctx, c, http.MethodPost, []string{"projects", job.ProjectID, "jobs", job.JobID, "cancel"}, url.Values{"location": {job.Location}}, nil)
+	return err
 }
 
 // call is one request with its retries, each the same bytes: path's
@@ -162,7 +192,11 @@ func call[T any](ctx context.Context, c *bq, method string, path []string, q url
 		defer resp.Body.Close()
 		if resp.StatusCode/100 != 2 {
 			b, _ := io.ReadAll(resp.Body) // already bounded and buffered by the Guard
-			return nil, refusal(resp.StatusCode, b)
+			e := refusal(resp.StatusCode, b)
+			if e.readQuota() {
+				c.quotaThrottles.Add(1)
+			}
+			return nil, e
 		}
 		v := new(T)
 		return v, json.Unmarshal(got.Body, v) // the Guard's buffer, not a copy: a page can be large

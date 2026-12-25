@@ -4,12 +4,16 @@
 package importer
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"runtime"
 	"strconv"
 	"strings"
+	"time"
+	"unicode/utf8"
 
 	"github.com/spf13/pflag"
 
@@ -39,6 +43,10 @@ type Kind struct {
 	// imports source with those flags and the shared ones. A flag without
 	// a help group is shown in the kind's (Help.Group).
 	Define func(f *pflag.FlagSet) RunFunc
+	// Origin words the origin an import recorded, for swath show: what the
+	// dataset was made from, up to the time that dates it, zero if none
+	// does. What it cannot read of raw it leaves out.
+	Origin func(raw json.RawMessage) (what string, at time.Time)
 }
 
 // RunFunc imports source with a kind's own flags and the shared ones, c.
@@ -121,8 +129,8 @@ type Common struct {
 	// imported, and the manifest records it; "" is everything the source
 	// holds.
 	Prefix   string
-	Workers  int   // 0: one per CPU
-	PartSize int64 // 0 until Resolve: parquetout.DefaultPartSize
+	Workers  int   // 0 until Complete: one per CPU
+	PartSize int64 // 0 until Complete: parquetout.DefaultPartSize
 	Report   string
 	Log      func(string)           // progress lines, if set
 	output   inventory.RemoteOutput // a bucket -o's options, Location aside
@@ -152,7 +160,7 @@ func DefineCommon(f *pflag.FlagSet, c *Common, prefix string) {
 
 	g = cli.GroupPerformance
 	cli.Define(f, cli.Flag{Name: "workers", Short: "j", Value: cli.Count(&c.Workers, 1), Metavar: "N", Group: g,
-		Usage: "goroutines reading, sorting and encoding at once (default: one per CPU)"})
+		Usage: "goroutines reading files, sorting and encoding at once (default: one per CPU)"})
 	cli.Define(f, cli.Flag{Name: "part-size", Value: Size(&c.PartSize), Metavar: "SIZE", Default: strconv.Itoa(parquetout.DefaultPartSize>>20) + "MiB", Group: g,
 		Usage: "the encoded size a part is cut at"})
 	cli.Define(f, cli.Flag{Name: "scratch", Value: cli.Text(&c.Scratch), Metavar: "DIR", Group: g,
@@ -162,13 +170,10 @@ func DefineCommon(f *pflag.FlagSet, c *Common, prefix string) {
 		Usage: "write the import's JSON report to FILE (- for stdout)"})
 }
 
-// Resolve completes c from the flags given: the part size, and a bucket
-// -o's destination options, checked; the --output-* options are refused
+// Resolve completes c from the flags given: a bucket -o's destination
+// options, checked; the --output-* options are refused
 // with a local -o, --overwrite with a bucket -o (Destination.Check).
 func (c *Common) Resolve() error {
-	if c.PartSize == 0 {
-		c.PartSize = parquetout.DefaultPartSize
-	}
 	r := c.output
 	switch {
 	case strings.Contains(c.Out, "://"): // a bucket, or a scheme Check refuses
@@ -181,6 +186,20 @@ func (c *Common) Resolve() error {
 		return errors.New("the --output-* options are for a bucket -o")
 	}
 	return c.Check() // refused before any work
+}
+
+// Complete refuses what no kind can run with, and sets what c leaves to the
+// import: the workers and the part size.
+func (c *Common) Complete() error {
+	if c.Workers < 0 || c.PartSize < 0 {
+		return errors.New("--workers and --part-size cannot be negative")
+	}
+	if !utf8.ValidString(c.Prefix) {
+		return errors.New("--prefix: not UTF-8, as every key is")
+	}
+	c.Workers = cmp.Or(c.Workers, runtime.GOMAXPROCS(0))
+	c.PartSize = cmp.Or(c.PartSize, parquetout.DefaultPartSize)
+	return nil
 }
 
 // Size is a flag's value of a number of bytes above 0, such as 64MiB, kept

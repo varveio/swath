@@ -5,12 +5,15 @@ package gcsinsights
 
 import (
 	"context"
+	"encoding/json"
 	"strconv"
+	"time"
 
 	"github.com/spf13/pflag"
 
 	"github.com/varveio/swath/internal/cli"
 	"github.com/varveio/swath/internal/importer"
+	"github.com/varveio/swath/internal/importer/sorted"
 	"github.com/varveio/swath/internal/textout"
 	"github.com/varveio/swath/reader"
 )
@@ -38,6 +41,19 @@ var Kind = importer.Kind{
 		},
 	},
 	Define: define,
+	Origin: origin,
+}
+
+// origin dates a dataset by its snapshot's time.
+func origin(raw json.RawMessage) (string, time.Time) {
+	var o struct {
+		At time.Time `json:"snapshot_time"`
+	}
+	_ = json.Unmarshal(raw, &o)
+	if o.At.IsZero() {
+		return "a GCS Storage Insights dataset", o.At
+	}
+	return "a GCS Storage Insights dataset, snapshot of", o.At
 }
 
 func define(f *pflag.FlagSet) importer.RunFunc {
@@ -55,10 +71,14 @@ func define(f *pflag.FlagSet) importer.RunFunc {
 		Long:  "It caps the import's queries together, by BigQuery's estimate of each, which can be many times the bill."})
 	cli.Define(f, cli.Flag{Name: "location", Value: cli.Text(&o.Location), Metavar: "NAME",
 		Usage: "the dataset's BigQuery location (default: BigQuery finds it)"})
+	cli.Define(f, cli.Flag{Name: "staging", Value: cli.Text(&o.Staging), Metavar: "gs://BUCKET/PREFIX",
+		Usage: "have BigQuery export the rows as Parquet files under this prefix, and import those: for large buckets",
+		Long:  "The files go to a directory of their own, and swath deletes what it finds there afterward. The bucket must be in the dataset's location."})
 	cli.Define(f, cli.Flag{Name: "gcs-credentials-file", Familiar: []string{"gcs-credentials"}, Value: cli.Text(&o.CredentialsFile), Metavar: "FILE",
 		Usage: "a service-account or authorized-user JSON file (default: ADC)", Long: "Without it, Application Default Credentials."})
 	cli.Define(f, cli.Flag{Name: "endpoint-url", Familiar: []string{"endpoint"}, Shown: cli.ShownURL, Value: cli.Text(&o.Endpoint), Metavar: "URL",
 		Usage: "the BigQuery API's base URL, in place of Google's", Long: "Such as a private endpoint's: https://HOST/bigquery/v2/. It is sent the credentials' token."})
+	sorted.DefineDuckDB(f, &o.DuckDB, "With --staging, for exported files that cannot be merged.")
 	return func(ctx context.Context, source string, c importer.Common) (importer.Report, error) {
 		o.Source, o.Common = source, c
 		return Run(ctx, o)
@@ -67,6 +87,9 @@ func define(f *pflag.FlagSet) importer.RunFunc {
 
 // Summary is the closing line's account, with the snapshot imported.
 func (r *Report) Summary() importer.Summary {
-	return importer.Summary{Rows: r.Rows, Parts: r.Parts, ParquetBytes: r.ParquetBytes, WallMs: r.Timings.WallMs,
-		Note: "snapshot of " + r.SnapshotTime + ", " + textout.Size(r.BytesBilled) + " billed"}
+	note := "snapshot of " + r.SnapshotTime + ", " + textout.Size(r.BytesBilled) + " billed"
+	if r.StagingLeft {
+		note += "; delete what is under " + r.Staging + ", which swath could not"
+	}
+	return r.Published.Summary(r.Timings.WallMs, note)
 }

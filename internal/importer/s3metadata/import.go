@@ -15,14 +15,11 @@
 package s3metadata
 
 import (
-	"cmp"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strconv"
 	"strings"
 	"time"
@@ -30,8 +27,6 @@ import (
 	"github.com/varveio/swath/internal/dataset"
 	"github.com/varveio/swath/internal/importer"
 	"github.com/varveio/swath/internal/importer/sorted"
-	"github.com/varveio/swath/internal/jsontime"
-	"github.com/varveio/swath/internal/parquetout"
 	"github.com/varveio/swath/internal/registry"
 	"github.com/varveio/swath/internal/schema"
 	"github.com/varveio/swath/internal/source"
@@ -63,14 +58,7 @@ type Report struct {
 	Counts       Counts               `json:"counts"`
 	Range        *sorted.RangeStats   `json:"range,omitempty"`
 	DuckDB       *importer.DuckDBInfo `json:"duckdb,omitempty"`
-	Output       string               `json:"output"`
-	Replaced     bool                 `json:"replaced,omitempty"`
-	Rows         int64                `json:"rows"`
-	Parts        int                  `json:"parts"`
-	ParquetBytes int64                `json:"parquet_bytes"`
-	ObjectBytes  *int64               `json:"committed_object_bytes,omitempty"`
-	Cuts         string               `json:"cuts_file"` // written, or why not
-	Timings      importer.Timings     `json:"timings"`
+	importer.Result
 }
 
 // TableID names the table read, in the report and the manifest's origin.
@@ -91,15 +79,14 @@ type SnapshotID struct {
 
 // job is one import's state.
 type job struct {
-	opt     Options
-	rep     *Report
-	table   *table
-	duck    *importer.Duck
-	pinned  *snapshot // nil: an empty table
-	cols    []column
-	schema  *schema.Schema[Object]
-	workers int
-	total   tally
+	opt    Options
+	rep    *Report
+	table  *table
+	duck   *importer.Duck
+	pinned *snapshot // nil: an empty table
+	cols   []column
+	schema *schema.Schema[Object]
+	total  tally
 }
 
 // Run imports opt.Source into opt.Out. The report accounts as far as the
@@ -116,7 +103,7 @@ func openSource(ctx context.Context, opt Options) (*table, error) {
 		}
 		return openLocal(opt.Source)
 	}
-	bucket, _, err := importer.SplitS3(opt.Source)
+	bucket, _, err := importer.SplitURI(opt.Source)
 	if err != nil {
 		return nil, err
 	}
@@ -125,22 +112,16 @@ func openSource(ctx context.Context, opt Options) (*table, error) {
 
 // run is Run with the table open finds.
 func run(ctx context.Context, opt Options, open func(context.Context, Options) (*table, error)) (*Report, error) {
-	start := time.Now()
-	rep := &Report{Source: registry.RedactPlace(opt.Source), Output: registry.RedactPlace(opt.Out), ExtraColumns: []string{}, Dropped: []string{},
-		Timings: importer.Timings{StartedAt: jsontime.Of(start)}}
-	defer func() { rep.Timings.WallMs = time.Since(start).Milliseconds() }()
+	rep := &Report{Source: registry.RedactPlace(opt.Source), ExtraColumns: []string{}, Dropped: []string{}}
+	defer rep.Start(opt.Destination)()
 	want, err := opt.check()
 	if err != nil {
 		return rep, importer.UsageError{Err: err}
 	}
-	dest := opt.Destination
-	if err := dest.Preflight(ctx, baseSchema(opt.AllVersions).ID); err != nil {
+	if err := opt.Preflight(ctx, baseSchema(opt.AllVersions).ID); err != nil {
 		return rep, err
 	}
-	im := &job{opt: opt, rep: rep, workers: opt.Workers}
-	if im.workers == 0 {
-		im.workers = runtime.GOMAXPROCS(0)
-	}
+	im := &job{opt: opt, rep: rep}
 	if im.table, err = open(ctx, opt); err != nil {
 		return rep, err
 	}
@@ -149,19 +130,7 @@ func run(ctx context.Context, opt Options, open func(context.Context, Options) (
 	if err := im.pin(ctx, want); err != nil {
 		return rep, err
 	}
-	dest.Uploads = min(8, im.workers)
-	pub, err := importer.Publish(ctx, dest, im.schema.ID, im.produce)
-	if err != nil {
-		return rep, err
-	}
-	rep.Replaced = pub.Replaced
-	rep.Rows = pub.Rows
-	rep.Parts = pub.Parts
-	rep.ParquetBytes = pub.ParquetBytes
-	rep.ObjectBytes = pub.ObjectBytes
-	rep.Cuts = pub.Cuts
-	rep.Timings.PublishMs = pub.PublishMs
-	return rep, nil
+	return rep, rep.Publish(ctx, opt.Destination, im.schema.ID, im.produce)
 }
 
 // check refuses options no import can run with, and a SOURCE of a form
@@ -175,11 +144,12 @@ func (opt *Options) check() (int64, error) {
 			return 0, fmt.Errorf("--snapshot %q: want a snapshot's ID, a decimal number", opt.Snapshot)
 		}
 	}
+	if err := opt.Complete(); err != nil {
+		return 0, err
+	}
 	switch {
-	case opt.Workers < 0, opt.PartSize < 0:
-		return 0, errors.New("--workers and --part-size cannot be negative")
 	case importer.IsS3(opt.Source):
-		bucket, key, err := importer.SplitS3(opt.Source)
+		bucket, key, err := importer.SplitURI(opt.Source)
 		if err != nil {
 			return 0, err
 		}
@@ -207,7 +177,7 @@ func (im *job) pin(ctx context.Context, want int64) error {
 		return err
 	}
 	im.duck = d
-	im.rep.DuckDB = &importer.DuckDBInfo{Path: d.Path, Version: d.Version}
+	im.rep.DuckDB = &d.DuckDBInfo
 	d.Setup = importer.NoInstall
 	if err := d.Require(ctx, "an S3 Metadata table", t.extensions...); err != nil {
 		return err
@@ -244,14 +214,11 @@ func (im *job) from() string {
 }
 
 // produce is the import's importer.Produce.
-func (im *job) produce(ctx context.Context, work, scratch string) ([]dataset.Part, dataset.Meta, error) {
+func (im *job) produce(ctx context.Context, out importer.Output, scratch string) ([]dataset.Part, dataset.Meta, error) {
 	var parts []dataset.Part
 	if im.pinned != nil { // else an empty table, an empty dataset
-		runs, err := im.convert(ctx, work, scratch)
-		if err != nil {
-			return nil, dataset.Meta{}, err
-		}
-		if parts, err = sorted.Place(runs); err != nil {
+		var err error
+		if parts, err = im.convert(ctx, out, scratch); err != nil {
 			return nil, dataset.Meta{}, err
 		}
 	}
@@ -260,12 +227,12 @@ func (im *job) produce(ctx context.Context, work, scratch string) ([]dataset.Par
 }
 
 // convert sorts the snapshot's rows by range and reduces them to the
-// dataset's.
-func (im *job) convert(ctx context.Context, work, scratch string) ([]*sorted.Run, error) {
+// dataset's, as its parts.
+func (im *job) convert(ctx context.Context, out importer.Output, scratch string) ([]dataset.Part, error) {
 	t := time.Now()
 	defer func() { im.rep.Timings.ConvertMs = time.Since(t).Milliseconds() }()
 	im.duck.Temp = filepath.Join(scratch, "duckdb")
-	enc := &sorted.Encoder[Object]{Work: work, Schema: im.schema, PartSize: cmp.Or(im.opt.PartSize, parquetout.DefaultPartSize),
+	enc := &sorted.Encoder[Object]{Out: out, Schema: im.schema, PartSize: im.opt.PartSize,
 		Order: func(emit func([]Row) error) sorted.Order[Object] {
 			r := &reducer{versions: im.opt.AllVersions, emit: emit, total: &im.total}
 			return sorted.Order[Object]{Add: r.add, Flush: r.flush}
@@ -275,59 +242,35 @@ func (im *job) convert(ctx context.Context, work, scratch string) ([]*sorted.Run
 		unique = versionID
 	}
 	runs, st, err := enc.ByRange(ctx, sorted.Source[Object]{
-		Duck:   im.duck,
-		Select: selectSQL(im.from(), im.cols, im.opt.Prefix),
-		Within: []string{within},
-		Unique: unique,
-		Bytes:  im.pinned.bytes,
-		Open: func(path string) (sorted.File[Object], error) {
-			r, err := openStaged(path, im.table.bucket)
-			if err != nil {
-				return nil, err
-			}
-			return r, nil
-		},
+		Duck:     im.duck,
+		Select:   selectSQL(im.from(), im.cols, im.opt.Prefix),
+		Within:   []string{within},
+		Unique:   unique,
+		Bytes:    im.pinned.bytes,
+		Open:     func(path string) (sorted.File[Object], error) { return openStaged(path, im.table.bucket) },
 		SeedFrom: im.opt.SeedFrom,
 		Seed:     source.Locator{Kind: "s3", Root: "s3://" + im.table.bucket, Container: im.table.bucket},
-		Workers:  im.workers,
+		Workers:  im.opt.Workers,
 		Scratch:  scratch,
 	})
 	im.rep.Range, im.rep.Counts = st, im.total.n
 	if err != nil {
 		return nil, err
 	}
-	var written int64
-	for _, r := range runs {
-		for _, p := range r.Parts {
-			written += p.Rows
-		}
+	parts, err := sorted.Place(runs)
+	if err != nil {
+		return nil, err
 	}
-	return runs, im.rep.Counts.check(im.opt.AllVersions, st.RowsRead, written)
+	return parts, im.rep.Counts.check(im.opt.AllVersions, st.RowsRead, sorted.Rows(parts))
 }
 
 // meta is the manifest's description of the dataset: the bucket (or the
 // prefix it holds) as the source, complete for its scope, without listing
 // times (no listing made it), and its origin, the table and the snapshot.
 func (im *job) meta(parts []dataset.Part) (dataset.Meta, error) {
-	origin, err := json.Marshal(struct {
+	return importer.Meta(dataset.Source{Kind: "s3", URI: "s3://" + im.table.bucket, Container: im.table.bucket}, im.opt.Prefix, im.schema.Info, parts, struct {
 		Kind string `json:"kind"`
 		TableID
 		*SnapshotID
 	}{Name, im.rep.Table, im.rep.Snapshot})
-	if err != nil {
-		return dataset.Meta{}, err
-	}
-	m := dataset.Meta{SchemaID: im.schema.ID, Groups: im.schema.Groups,
-		Source:               dataset.Source{Kind: "s3", URI: "s3://" + im.table.bucket, Container: im.table.bucket},
-		Scope:                dataset.Scope{Kind: "whole"},
-		Coverage:             dataset.Coverage{Complete: true, StopReason: source.StopEndOfScope},
-		Collected:            dataset.Collected{Columns: []string{}},
-		CommittedObjectBytes: dataset.ObjectBytes(parts, true),
-		Origin:               origin,
-	}
-	if p := im.opt.Prefix; p != "" {
-		m.Source.URI += "/" + p
-		m.Scope = dataset.Scope{Kind: "prefix", Prefix: p}
-	}
-	return m, nil
 }

@@ -111,11 +111,22 @@ func TestOpenUnlinked(t *testing.T) {
 			t.Fatalf("%s: err %v, want ErrUnsupported", tc.address, err)
 		}
 		scheme, _, _ := strings.Cut(tc.address, "//")
+		if _, err := source.DecodeOptions(strings.TrimSuffix(scheme, ":"), nil); !errors.Is(err, listing.ErrUnsupported) {
+			t.Errorf("%s: DecodeOptions %v, want ErrUnsupported", tc.address, err)
+		}
 		for _, want := range []string{scheme + "//", "compiled in: s3", `import _ "github.com/varveio/swath/source/` + tc.pkg + `"`} {
 			if !strings.Contains(err.Error(), want) {
 				t.Errorf("err %q does not say %q", err, want)
 			}
 		}
+	}
+}
+
+// TestProtocolsLinked: only a protocol whose provider the program imports
+// is described.
+func TestProtocolsLinked(t *testing.T) {
+	if got := source.Protocols(); len(got) != 1 || got[0].Name != "s3" {
+		t.Errorf("Protocols %+v, want s3 alone", got)
 	}
 }
 

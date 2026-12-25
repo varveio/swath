@@ -44,6 +44,11 @@ func TestOpenStoreBinding(t *testing.T) {
 		{"vercel://store_test123", testToken},
 	} {
 		t.Run(tc.root+"/"+strconv.Itoa(len(tc.token)), func(t *testing.T) {
+			t.Setenv(TokenEnv, "")
+			from := "the token given"
+			if tc.token == "" {
+				from = TokenEnv
+			}
 			requests := 0
 			hc := &http.Client{Transport: listTransport(func(*http.Request) (*http.Response, error) {
 				requests++
@@ -51,7 +56,7 @@ func TestOpenStoreBinding(t *testing.T) {
 			})}
 			_, err := Open(t.Context(), tc.root, Options{Token: tc.token, HTTPClient: hc})
 			var cred *objhttp.CredentialError
-			if !errors.As(err, &cred) || cred.Source != TokenEnv || objhttp.Classify(err) != objhttp.ClassAuth ||
+			if !errors.As(err, &cred) || cred.Source != from || objhttp.Classify(err) != objhttp.ClassAuth ||
 				strings.Contains(err.Error(), "fixture-secret") || requests != 0 {
 				t.Fatalf("Open = %v, requests = %d, want safe credential failure before HTTP", err, requests)
 			}

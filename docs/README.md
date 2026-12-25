@@ -9,6 +9,7 @@ Start with a directory you can read. [Install Swath](install.md), then [save you
 - [Choose a source](sources/README.md) for Amazon S3 and S3-compatible stores, Google Cloud Storage, Azure Blob Storage, Vercel Blob, and local or mounted filesystems.
 - [Filter a listing](filters.md) and [export rows](output.md) for a script.
 - [Query a listing](query.md) with DuckDB or [load its rows into pandas or Spark](guide/read-in-python-or-spark.md).
+- [Convert an S3 or Google Cloud Storage inventory](commands/swath-import.md) into a listing (experimental).
 
 ## Long runs and recovery
 

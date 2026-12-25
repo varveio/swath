@@ -3,10 +3,10 @@
 
 // Package importer holds what swath import needs whatever the kind of
 // SOURCE it converts into a Swath dataset: the Kind every kind of SOURCE
-// is described by, the flags all kinds share (Common), publication, the
-// duckdb command line runner the range path sorts with, the stream path's
-// overlap rules, the splitters a prior dataset's cuts give, and the errors
-// and report fields every kind shares.
+// is described by, the flags all kinds share (Common), staging, publication,
+// the duckdb command line runner, the splitters a prior dataset's cuts give,
+// and the errors and report fields every kind shares. Package sorted puts a
+// kind's rows in key order.
 //
 // Each kind is a package below, named as its command word without the
 // hyphen (internal/importer/s3inventory: swath import s3-inventory), that
@@ -16,11 +16,14 @@
 package importer
 
 import (
+	"context"
 	"errors"
 	"fmt"
+	"time"
 	"unicode/utf8"
 
 	"github.com/varveio/swath/internal/jsontime"
+	"github.com/varveio/swath/internal/registry"
 	"github.com/varveio/swath/internal/source"
 )
 
@@ -65,49 +68,12 @@ func (e *OrderError) Error() string {
 	return fmt.Sprintf("key %.64q sorts before the previous key %.64q", e.Key, e.Prev)
 }
 
-// FallbackError ends the stream path: the files are not sorted and
-// disjoint enough to repair locally. With --mode auto the import sorts by
+// FallbackError ends the stream path: more of the files overlap, or are not
+// sorted, than it repairs. With --mode auto the import sorts by
 // range instead; --mode stream fails with it.
 type FallbackError struct{ Reason string }
 
 func (e *FallbackError) Error() string { return "stream mode: " + e.Reason }
-
-// MaxClusterRuns is the most runs the stream path merges into one.
-const MaxClusterRuns = 8
-
-// Widespread reports whether n of total files or runs overlapping is past
-// local repair: more than MaxClusterRuns, and more than a tenth.
-func Widespread(n, total int) bool { return n > MaxClusterRuns && n*10 > total }
-
-// Overlapping are the groups of runs (sorted by first key; span gives a
-// run's first and last keys) whose key ranges overlap or touch, by their
-// indexes: a run that starts at or before the furthest last key of the
-// runs before it joins their group. A group of one is not returned.
-// Touching runs share a key, which no two parts may.
-func Overlapping[R any](runs []R, span func(R) (lo, hi string)) [][]int {
-	var out [][]int
-	var cur []int
-	var hi string
-	for i, r := range runs {
-		lo, rhi := span(r)
-		if i > 0 && lo <= hi {
-			if len(cur) == 0 {
-				cur = []int{i - 1}
-			}
-			cur = append(cur, i)
-			hi = max(hi, rhi)
-			continue
-		}
-		if len(cur) > 1 {
-			out = append(out, cur)
-		}
-		cur, hi = nil, rhi
-	}
-	if len(cur) > 1 {
-		out = append(out, cur)
-	}
-	return out
-}
 
 // SeedSplitters are n-1 splitters of about equal rows from a prior
 // dataset's counted cuts: the first cut at or past each n-th of its rows.
@@ -142,8 +108,44 @@ func SeedSplitters(cuts []source.Cut, n int) []string {
 
 // DuckDBInfo is the duckdb command line an import ran.
 type DuckDBInfo struct {
-	Path    string `json:"path"`
-	Version string `json:"version"`
+	Path    string `json:"path"`    // the command found
+	Version string `json:"version"` // as --version prints it: v1.5.2
+}
+
+// Convert sets the time since start as converting, but for what from took to
+// copy files before.
+func (t *Timings) Convert(start time.Time, from *Fetcher) {
+	if from != nil {
+		t.StageMs = from.StageMs
+	}
+	t.ConvertMs = time.Since(start).Milliseconds() - t.StageMs
+}
+
+// Result is how every kind's report ends: the dataset made, and the time it
+// took.
+type Result struct {
+	Output string `json:"output"` // redacted (registry.RedactPlace)
+	Published
+	Timings Timings `json:"timings"`
+
+	start time.Time
+}
+
+// Start begins the account of an import into d; end is for its return.
+func (r *Result) Start(d Destination) (end func()) {
+	r.start = time.Now()
+	r.Output, r.Timings.StartedAt = registry.RedactPlace(d.Out), jsontime.Of(r.start)
+	return func() { r.Timings.WallMs = time.Since(r.start).Milliseconds() }
+}
+
+// Staged ends staging, which began with the import.
+func (r *Result) Staged() { r.Timings.StageMs = time.Since(r.start).Milliseconds() }
+
+// Publish is the package's, accounted for also when it fails.
+func (r *Result) Publish(ctx context.Context, d Destination, schemaID string, produce Produce) (err error) {
+	r.Published, err = Publish(ctx, d, schemaID, produce)
+	r.Timings.PublishMs = r.PublishMs
+	return err
 }
 
 // Timings are an import's phases, in milliseconds.

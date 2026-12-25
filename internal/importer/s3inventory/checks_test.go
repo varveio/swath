@@ -12,7 +12,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"math"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -22,7 +21,6 @@ import (
 	"time"
 
 	"github.com/parquet-go/parquet-go"
-	"github.com/parquet-go/parquet-go/deprecated"
 	"github.com/parquet-go/parquet-go/encoding/thrift"
 	"github.com/parquet-go/parquet-go/format"
 	seekparquet "github.com/varveio/seekparquet/go"
@@ -30,6 +28,7 @@ import (
 	"github.com/varveio/swath/internal/dataset"
 	"github.com/varveio/swath/internal/importer"
 	"github.com/varveio/swath/internal/importer/importertest"
+	"github.com/varveio/swath/internal/importer/sorted"
 )
 
 // The fields of a versionsCols line, by index.
@@ -56,14 +55,14 @@ func verFields(key string) []string {
 
 // sortModes are the modes the entry checks must agree in: the Go reader's
 // and the duckdb SELECTs (range: a sample, routing and the sorts).
-var sortModes = []string{ModeStream, ModeRange}
+var sortModes = []string{sorted.ModeStream, sorted.ModeRange}
 
 // duckdbFor is the duckdb command line a mode's subtest runs: none for
 // the stream mode, which reads CSV and Parquet natively; any other skips
 // without one (importertest.DuckDB).
 func duckdbFor(t *testing.T, mode string) string {
 	t.Helper()
-	if mode == ModeStream {
+	if mode == sorted.ModeStream {
 		return ""
 	}
 	return importertest.DuckDB(t)
@@ -205,7 +204,7 @@ func TestRepeatedKey(t *testing.T) {
 	csvSrc := writeInventory(t, t.TempDir(), currentCols, []string{cur("a", 1), cur("b", 1), cur("b", 2), cur("c", 1)})
 	pqSrc := writeParquetInventory(t, t.TempDir(), []string{"a", "b", "b", "c"})
 	for name, src := range map[string]string{"CSV": csvSrc, "Parquet": pqSrc} {
-		for _, mode := range modes {
+		for _, mode := range sorted.Modes {
 			t.Run(name+"/"+mode, func(t *testing.T) {
 				out, _, err := importInto(t, src, Options{Mode: mode, DuckDB: duckdbFor(t, mode)})
 				var oe *importer.OrderError
@@ -270,6 +269,77 @@ func writeParquetVersions[T any](t *testing.T, rows ...T) string {
 	return dir
 }
 
+// TestParquetColumnsChecked: a file's own columns are read: one of another
+// type than the first file's as it is, or, in the range mode, which reads the
+// files together, refused, never cast; one that is no integer refused. A
+// column the manifest does not have, or a NAME=VALUE directory on the path,
+// is not read.
+func TestParquetColumnsChecked(t *testing.T) {
+	for _, mode := range sorted.Modes {
+		dir := filepath.Join(t.TempDir(), "bucket=other")
+		src := writeParquetInventory(t, dir, []string{"a"}, []string{"b"})
+		o := Options{Mode: mode, DuckDB: duckdbFor(t, mode)}
+		out, _, err := importInto(t, src, o)
+		if err != nil {
+			t.Fatalf("%s: %v", mode, err)
+		}
+		if got := keysOf(scan(t, out)); !slices.Equal(got, []string{"a", "b"}) {
+			t.Errorf("%s: keys %q", mode, got)
+		}
+		write := func(name string, size parquet.Node, row map[string]any) {
+			t.Helper()
+			g := parquet.Group{"replication_status": parquet.Optional(parquet.Int(32))}
+			for _, f := range parquet.SchemaOf(pqEntry{}).Fields() {
+				g[f.Name()] = f
+			}
+			g["size"] = parquet.Optional(size)
+			var b bytes.Buffer
+			w := parquet.NewWriter(&b, parquet.NewSchema("inventory", g))
+			if err := errors.Join(w.Write(row), w.Close()); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(dir, "data", name), b.Bytes(), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+		write("f001.parquet", parquet.Int(64), map[string]any{"bucket": testBucket, "key": "b", "size": int64(3_000_000_000), "replication_status": int32(5)})
+		if out, _, err = importInto(t, src, o); err != nil { // f001 alone has the column
+			t.Fatalf("%s: %v", mode, err)
+		}
+		if got := keysOf(scan(t, out)); !slices.Equal(got, []string{"a", "b"}) {
+			t.Errorf("%s: keys %q", mode, got)
+		}
+		write("f000.parquet", parquet.Int(32), map[string]any{"bucket": testBucket, "key": "a", "size": int32(1), "replication_status": int32(5)})
+		want := "column size: type DECIMAL(10,2) is not an integer"
+		if out, _, err = importInto(t, src, o); mode == sorted.ModeRange {
+			if want = "f001.parquet: column size is "; err == nil || !strings.Contains(err.Error(), want) {
+				t.Errorf("%v, want %q", err, want)
+			}
+		} else if err != nil {
+			t.Fatalf("%s: %v", mode, err)
+		} else if rows := scan(t, out, "size"); len(rows) != 2 || rows[0].values["size"].Int64() != 1 || rows[1].values["size"].Int64() != 3_000_000_000 {
+			t.Errorf("%s: %v", mode, rows)
+		}
+		write("f001.parquet", parquet.Decimal(2, 10, parquet.Int64Type), map[string]any{"bucket": testBucket, "key": "b", "size": int64(150)})
+		if out, _, err = importInto(t, src, o); err == nil || !strings.Contains(err.Error(), want) || dataset.Committed(out) {
+			t.Errorf("%s: %v, want the second file's size refused", mode, err)
+		}
+	}
+}
+
+// TestPreflightFirst: an OUT that cannot be written is refused before the
+// source is read.
+func TestPreflightFirst(t *testing.T) {
+	out := t.TempDir()
+	if err := os.WriteFile(filepath.Join(out, "mine"), nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	_, err := Run(t.Context(), Options{Source: filepath.Join(out, "no-report"), Common: importer.Common{Destination: importer.Destination{Out: out}}})
+	if err == nil || errors.Is(err, os.ErrNotExist) || !strings.Contains(err.Error(), "-o: ") {
+		t.Fatalf("%v, want OUT refused", err)
+	}
+}
+
 // TestParquetEntriesChecked: a Parquet inventory's null flags, and an
 // entry left out that is another bucket's or has an empty key, fail a
 // current-objects import in every mode.
@@ -307,7 +377,7 @@ func TestParquetEntriesChecked(t *testing.T) {
 // a row.
 func TestNoEntryKept(t *testing.T) {
 	seedSrc, _ := interleaved(t, 1, 3000)
-	seed, rep, err := importInto(t, seedSrc, Options{Mode: ModeStream, Common: importer.Common{PartSize: 4 << 10}})
+	seed, rep, err := importInto(t, seedSrc, Options{Mode: sorted.ModeStream, Common: importer.Common{PartSize: 4 << 10}})
 	if err != nil || rep.Cuts != "written" {
 		t.Fatalf("seed: %v, cuts %s", err, rep.Cuts)
 	}
@@ -322,9 +392,9 @@ func TestNoEntryKept(t *testing.T) {
 		name string
 		opt  Options
 	}{
-		{"stream", Options{Mode: ModeStream}},
-		{"range", Options{Mode: ModeRange}},
-		{"range seeded", Options{Mode: ModeRange, SeedFrom: seed}},
+		{"stream", Options{Mode: sorted.ModeStream}},
+		{"range", Options{Mode: sorted.ModeRange}},
+		{"range seeded", Options{Mode: sorted.ModeRange, SeedFrom: seed}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			c.opt.DuckDB = duckdbFor(t, c.opt.Mode)
@@ -338,7 +408,7 @@ func TestNoEntryKept(t *testing.T) {
 			if c.opt.SeedFrom != "" && (rep.Range.Splitters == 0 || rep.Range.RowsRouted != 0) {
 				t.Fatalf("range %+v: the seed did not route", rep.Range)
 			}
-			if c.opt.Mode == ModeRange && c.opt.SeedFrom == "" && (rep.Range.Splitters != 0 || rep.Range.Ranges != 1) {
+			if c.opt.Mode == sorted.ModeRange && c.opt.SeedFrom == "" && (rep.Range.Splitters != 0 || rep.Range.Ranges != 1) {
 				t.Fatalf("range %+v: want the inventory sorted whole", rep.Range)
 			}
 			vr, err := seekparquet.ValidateDir(context.Background(), out, seekparquet.ValidateOptions{Level: seekparquet.LevelFull})
@@ -370,7 +440,7 @@ func TestTieringReferenceDate(t *testing.T) {
 	pb.IsLatest = ptr(true)
 	pqSrc := writeParquetVersions(t, pa, pb)
 	for name, src := range map[string]string{"CSV": csvSrc, "Parquet": pqSrc} {
-		for _, mode := range []string{ModeStream, ModeRange} {
+		for _, mode := range []string{sorted.ModeStream, sorted.ModeRange} {
 			t.Run(name+"/"+mode, func(t *testing.T) {
 				out, rep, err := importInto(t, src, Options{Mode: mode, DuckDB: duckdbFor(t, mode)})
 				if err != nil {
@@ -451,7 +521,7 @@ func TestLongRecord(t *testing.T) {
 		for _, mode := range sortModes {
 			t.Run(name+"/"+mode, func(t *testing.T) {
 				out, _, err := importInto(t, src, Options{Mode: mode, DuckDB: duckdbFor(t, mode)})
-				if err == nil || dataset.Committed(out) || mode == ModeStream && !errors.Is(err, importer.ErrMalformed) {
+				if err == nil || dataset.Committed(out) || mode == sorted.ModeStream && !errors.Is(err, importer.ErrMalformed) {
 					t.Errorf("%v (committed %v); want the record refused (importer.ErrMalformed, when read natively)", err, dataset.Committed(out))
 				}
 			})
@@ -492,69 +562,24 @@ func TestDuplicateVersionApart(t *testing.T) {
 		lines = append(lines, ver(r.Key, r.Data.VersionID, false, false, 1, int(r.Data.Mtime)))
 	}
 	src := writeInventory(t, t.TempDir(), versionsCols, lines)
-	if _, _, err := importInto(t, src, Options{Mode: ModeStream, AllVersions: true}); !errors.Is(err, importer.ErrDuplicateVersion) {
+	if _, _, err := importInto(t, src, Options{Mode: sorted.ModeStream, AllVersions: true}); !errors.Is(err, importer.ErrDuplicateVersion) {
 		t.Fatalf("import: %v; want importer.ErrDuplicateVersion", err)
 	}
 }
 
-// TestParquetTimeRange: a millisecond time, or an INT96 one, past int64
-// microseconds is refused, not wrapped; a time before or after 1970 is
-// read exactly, a nanosecond one to the microsecond at or before it.
+// TestParquetTimeRange: a Parquet inventory's time past int64 microseconds
+// fails the import (sorted.Int64s), and one before 1970 is read as it is.
 func TestParquetTimeRange(t *testing.T) {
-	conv, err := timeUnitOf(parquet.Timestamp(parquet.Millisecond).Type(), false)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for ms, want := range map[int64]int64{-1500: -1_500_000, 1764496800123: 1764496800123000, math.MaxInt64 / 1000: math.MaxInt64 / 1000 * 1000} {
-		if got, err := conv.micros(parquet.Int64Value(ms)); err != nil || got != want {
-			t.Errorf("%d ms: %d, %v; want %d", ms, got, err, want)
-		}
-	}
-	for _, ms := range []int64{math.MaxInt64/1000 + 1, math.MinInt64/1000 - 1, math.MaxInt64, math.MinInt64} {
-		if got, err := conv.micros(parquet.Int64Value(ms)); !errors.Is(err, importer.ErrMalformed) {
-			t.Errorf("%d ms: %d, %v; want importer.ErrMalformed", ms, got, err)
-		}
-	}
-	ns, err := timeUnitOf(parquet.Timestamp(parquet.Nanosecond).Type(), false)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for n, want := range map[int64]int64{-1500: -2, -1: -1, -1000: -1, 1999: 1, math.MaxInt64: math.MaxInt64 / 1000, math.MinInt64: math.MinInt64/1000 - 1} {
-		if got, err := ns.micros(parquet.Int64Value(n)); err != nil || got != want {
-			t.Errorf("%d ns: %d, %v; want %d", n, got, err, want)
-		}
-	}
-	int96 := func(julianDay uint32, nanos uint64) deprecated.Int96 {
-		return deprecated.Int96{uint32(nanos), uint32(nanos >> 32), julianDay}
-	}
-	if got, err := int96Micros(int96(2440588+1, 1500)); err != nil || got != 86_400_000_000+1 {
-		t.Errorf("INT96 a day and 1.5us after 1970: %d, %v", got, err)
-	}
-	if got, err := int96Micros(int96(2440588-1, 0)); err != nil || got != -86_400_000_000 {
-		t.Errorf("INT96 a day before 1970: %d, %v", got, err)
-	}
-	if got, err := int96Micros(int96(0, 0)); err != nil || got != -2440588*86_400_000_000 {
-		t.Errorf("INT96 Julian day 0: %d, %v", got, err)
-	}
-	for name, v := range map[string]deprecated.Int96{
-		"day past int64":         int96(math.MaxUint32, 0),
-		"nanoseconds past a day": int96(2440588, 86_400_000_000_000),
-	} {
-		if got, err := int96Micros(v); !errors.Is(err, importer.ErrMalformed) {
-			t.Errorf("INT96 %s: %d, %v; want importer.ErrMalformed", name, got, err)
-		}
-	}
-	// End to end: a Parquet inventory's time past the range fails it.
 	for _, ms := range []int64{9223372036854776, -9223372036854776} {
 		e := pqVer("a")
 		e.IsLatest, e.LastModified = ptr(true), ptr(ms)
-		if _, _, err := importInto(t, writeParquetVersions(t, e), Options{Mode: ModeStream}); !errors.Is(err, importer.ErrMalformed) {
+		if _, _, err := importInto(t, writeParquetVersions(t, e), Options{Mode: sorted.ModeStream}); !errors.Is(err, importer.ErrMalformed) {
 			t.Errorf("%d ms: %v; want importer.ErrMalformed", ms, err)
 		}
 	}
 	e := pqVer("a")
 	e.IsLatest, e.LastModified = ptr(true), ptr(int64(-1500))
-	out, _, err := importInto(t, writeParquetVersions(t, e), Options{Mode: ModeStream})
+	out, _, err := importInto(t, writeParquetVersions(t, e), Options{Mode: sorted.ModeStream})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -564,26 +589,26 @@ func TestParquetTimeRange(t *testing.T) {
 }
 
 // TestORCSession: an ORC file's transcode takes its share of the workers
-// and of duckBudget, by the files read at once, and never less than
+// and of sorted.DuckBudget, by the files read at once, and never less than
 // importer.MinMemory.
 func TestORCSession(t *testing.T) {
 	for _, c := range []struct {
 		workers, files, threads int
 		memory                  int64
 	}{
-		{18, 1, 18, duckBudget},
-		{18, 100, 1, duckBudget / 18},
-		{4, 2, 2, duckBudget / 2},
-		{8, 3, 2, duckBudget / 3},
+		{18, 1, 18, sorted.DuckBudget},
+		{18, 100, 1, sorted.DuckBudget / 18},
+		{4, 2, 2, sorted.DuckBudget / 2},
+		{8, 3, 2, sorted.DuckBudget / 3},
 		{128, 1000, 1, importer.MinMemory},
 	} {
-		im := &job{workers: c.workers, inv: &Inventory{Files: make([]File, c.files)}}
+		im := &job{opt: Options{Common: importer.Common{Workers: c.workers}}, inv: &Inventory{Files: make([]File, c.files)}}
 		s := im.orcSession()
 		if s.Threads != c.threads || s.Memory != c.memory {
 			t.Errorf("%d workers, %d files: %d threads, %d bytes; want %d, %d", c.workers, c.files, s.Threads, s.Memory, c.threads, c.memory)
 		}
 		par := int64(min(c.workers, c.files))
-		if s.Memory > importer.MinMemory && s.Memory*par > duckBudget || int64(s.Threads)*par > int64(c.workers) {
+		if s.Memory > importer.MinMemory && s.Memory*par > sorted.DuckBudget || int64(s.Threads)*par > int64(c.workers) {
 			t.Errorf("%d workers, %d files: %d at once over the budget: %+v", c.workers, c.files, par, s)
 		}
 	}
@@ -612,7 +637,7 @@ func TestORCTranscodeKeepsEveryEntry(t *testing.T) {
 		t.Fatal(err)
 	}
 	inv.Files[0].Path, inv.Files[1].Path = filepath.Join(dir, "a.orc"), filepath.Join(dir, "b.orc")
-	im := &job{opt: Options{DuckDB: bin}, inv: inv, rules: rules{bucket: testBucket}, scratch: scratch, rep: &Report{}, workers: 6}
+	im := &job{opt: Options{DuckDB: bin, Common: importer.Common{Workers: 6}}, inv: inv, rules: rules{bucket: testBucket}, scratch: scratch, rep: &Report{}}
 	for i := range inv.Files {
 		if _, err := im.openInput(context.Background(), i); err == nil {
 			t.Fatal("the fake duckdb wrote no file, yet it was opened")
@@ -706,11 +731,11 @@ func TestPrefixFilters(t *testing.T) {
 	}
 }
 
-// TestReadBounded: a Read takes at most batchRows entries, kept or not,
+// TestReadBounded: a Read takes at most sorted.BatchRows entries, kept or not,
 // so the cancellation check between Reads (drain) runs also while
 // --prefix leaves every entry out: CSV and Parquet alike.
 func TestReadBounded(t *testing.T) {
-	keys := make([]string, 2*batchRows+1)
+	keys := make([]string, 2*sorted.BatchRows+1)
 	lines := make([]string, len(keys))
 	for i := range keys {
 		keys[i] = fmt.Sprintf("z/%06d", i)
@@ -718,7 +743,7 @@ func TestReadBounded(t *testing.T) {
 	}
 	r := &rules{bucket: testBucket, prefix: "p/"}
 	for _, src := range []string{writeInventory(t, t.TempDir(), currentCols, lines), writeParquetInventory(t, t.TempDir(), keys)} {
-		inv, _, err := load(context.Background(), src, SourceOptions{})
+		inv, err := load(context.Background(), src, "", nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -739,8 +764,8 @@ func TestReadBounded(t *testing.T) {
 			reads++
 		}
 		_ = rd.Close()
-		if reads != 2 { // two of batchRows entries; the third finds the last and the end
-			t.Errorf("%s: %d entries in %d Reads before the end, want 2 (at most %d entries each)", inv.Format, len(keys), reads, batchRows)
+		if reads != 2 { // two of sorted.BatchRows entries; the third finds the last and the end
+			t.Errorf("%s: %d entries in %d Reads before the end, want 2 (at most %d entries each)", inv.Format, len(keys), reads, sorted.BatchRows)
 		}
 	}
 }
@@ -883,7 +908,7 @@ func TestParquetShortFile(t *testing.T) {
 	for _, mode := range sortModes {
 		t.Run(mode, func(t *testing.T) {
 			out, rep, err := importInto(t, src, Options{Mode: mode, DuckDB: duckdbFor(t, mode)})
-			if err == nil || dataset.Committed(out) || mode == ModeStream && !strings.Contains(err.Error(), "f000.parquet") {
+			if err == nil || dataset.Committed(out) || mode == sorted.ModeStream && !strings.Contains(err.Error(), "f000.parquet") {
 				t.Errorf("%v (committed %v, %d rows); want the short file refused (named, when read natively)", err, dataset.Committed(out), rep.Rows)
 			}
 		})

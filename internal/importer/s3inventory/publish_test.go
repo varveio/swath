@@ -43,17 +43,17 @@ func TestManifestKey(t *testing.T) {
 	}
 }
 
-// TestLocalManifestLimit: a local manifest over maxManifestBytes is
+// TestLocalManifestLimit: a local manifest over importer.MaxManifestBytes is
 // refused as a remote one is, before it is parsed.
 func TestLocalManifestLimit(t *testing.T) {
 	p := filepath.Join(t.TempDir(), "manifest.json")
 	if err := os.WriteFile(p, nil, 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Truncate(p, maxManifestBytes+1); err != nil { // sparse
+	if err := os.Truncate(p, importer.MaxManifestBytes+1); err != nil { // sparse
 		t.Fatal(err)
 	}
-	if _, _, err := load(context.Background(), p, SourceOptions{}); !errors.Is(err, objfile.ErrTooLarge) {
+	if _, err := load(context.Background(), p, "", nil); !errors.Is(err, objfile.ErrTooLarge) {
 		t.Fatalf("%v; want objfile.ErrTooLarge", err)
 	}
 }
@@ -202,9 +202,10 @@ func TestCleanupBounded(t *testing.T) {
 		}
 		dst.ServeHTTP(w, r)
 	})
+	var rep *Report
 	var err error
 	within(t, func() {
-		_, err = remoteRun(ctx, t, h, func(o *Options) { o.Workers, o.Remote.FinalizeTimeout = 1, 100*time.Millisecond })
+		rep, err = remoteRun(ctx, t, h, func(o *Options) { o.Workers, o.Remote.FinalizeTimeout = 1, 100*time.Millisecond })
 	})
 	if !errors.Is(err, context.Canceled) || held.Load() < 2 {
 		t.Fatalf("%v, %d requests held; want context.Canceled, the upload and the cleanup held", err, held.Load())
@@ -217,6 +218,97 @@ func TestCleanupBounded(t *testing.T) {
 	}
 	if left != 1 {
 		t.Fatalf("%d parts left (%q); want the first, its delete held", left, dst.Names())
+	}
+	if rep.OrphansLeft != 1 || rep.OrphansUnproven != 1 {
+		t.Errorf("%d uploads left, %d unproven; want the first and the second", rep.OrphansLeft, rep.OrphansUnproven)
+	}
+}
+
+// TestUploadedAsEncoded: parts go to the bucket as they are encoded, none
+// through the scratch directory; those of files found to overlap once they
+// are uploaded, which are then merged, are deleted; and the cut file is a
+// local import's.
+func TestUploadedAsEncoded(t *testing.T) {
+	src := writeInventory(t, t.TempDir(), currentCols, []string{cur("a", 1), cur("c", 2)}, []string{cur("b", 3)}, []string{cur("z", 4)})
+	dst, s3, scratch := s3fake.New("out"), s3fake.New("out"), t.TempDir()
+	var uploads atomic.Int32
+	h := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if isPart(r) {
+			uploads.Add(1)
+			_ = filepath.WalkDir(scratch, func(path string, _ os.DirEntry, err error) error {
+				if filepath.Ext(path) == ".parquet" {
+					t.Errorf("%s: a part on disk", path)
+				}
+				return err
+			})
+		}
+		dst.ServeHTTP(w, r)
+	})
+	rep, err := remoteRun(t.Context(), t, h, func(o *Options) { o.Source, o.Scratch = src, scratch })
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rep.Stream == nil || rep.Stream.Clusters != 1 || rep.Cuts != "written" {
+		t.Errorf("%+v, cuts %s; want one group merged", rep.Stream, rep.Cuts)
+	}
+	manifest, _ := dst.Get("ds/" + dataset.ManifestName)
+	want := dataset.ManifestParts(manifest.Data)
+	var got int
+	for _, n := range dst.Names() {
+		if name := strings.TrimPrefix(n, "ds/"); strings.HasPrefix(name, dataset.DataDir+"/") {
+			got++
+			if !want[name] {
+				t.Errorf("%s is left, not the dataset's", name)
+			}
+		}
+	}
+	if got != rep.Parts || int(uploads.Load()) <= got {
+		t.Errorf("%d parts of %d in the bucket, %d uploaded; want more uploaded", got, rep.Parts, uploads.Load())
+	}
+	if rep, err = remoteRun(t.Context(), t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodDelete {
+			w.WriteHeader(http.StatusForbidden)
+			return
+		}
+		s3.ServeHTTP(w, r)
+	}), func(o *Options) { o.Source = src }); err != nil || rep.OrphansLeft != 3 {
+		t.Errorf("%v, %d uploads left, their deletion refused; want 3", err, rep.OrphansLeft)
+	}
+	local := filepath.Join(t.TempDir(), "out")
+	if _, err := Run(t.Context(), Options{Source: src, Common: importer.Common{Workers: 2, PartSize: 1, Destination: importer.Destination{Out: local}}}); err != nil {
+		t.Fatal(err)
+	}
+	cuts, err := os.ReadFile(filepath.Join(local, dataset.CutsName))
+	if b, ok := dst.Get("ds/" + dataset.CutsName); err != nil || !ok || string(b.Data) != string(cuts) {
+		t.Errorf("cuts %q, a local import's %q, %v", b.Data, cuts, err)
+	}
+}
+
+// TestUploadsRecordUnreadable: an import that cannot read its record of the
+// uploads says that it does not know what it left. The record is damaged as
+// the manifest is created.
+func TestUploadsRecordUnreadable(t *testing.T) {
+	dst, scratch := s3fake.New("out"), t.TempDir()
+	h := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPut && r.URL.Path == "/out/ds/"+dataset.ManifestName {
+			records, _ := filepath.Glob(filepath.Join(scratch, "*", "remote", dataset.AllocatedRel))
+			if len(records) != 1 {
+				t.Errorf("records of the uploads: %q; want one", records)
+			}
+			for _, p := range records {
+				if err := os.WriteFile(p, []byte("damaged\n"), 0o644); err != nil {
+					t.Error(err)
+				}
+			}
+		}
+		dst.ServeHTTP(w, r)
+	})
+	rep, err := remoteRun(t.Context(), t, h, func(o *Options) { o.Scratch = scratch })
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rep.OrphansLeft != -1 || rep.OrphansUnproven != -1 {
+		t.Errorf("%d uploads left, %d unproven; want -1, not known", rep.OrphansLeft, rep.OrphansUnproven)
 	}
 }
 
@@ -360,6 +452,40 @@ func TestCancelledNotCommitted(t *testing.T) {
 	}
 	if dataset.Committed(fresh) {
 		t.Fatal("the cancelled import committed a dataset")
+	}
+}
+
+// TestCancelledInPublish: an import cancelled once its parts are in place
+// commits nothing either: a dataset it was to replace stays, without what
+// was to replace it, and a fresh output gets no manifest.
+func TestCancelledInPublish(t *testing.T) {
+	out := filepath.Join(t.TempDir(), "out")
+	if _, _, err := importInto(t, writeInventory(t, t.TempDir(), currentCols, []string{cur("old", 1)}), Options{Common: importer.Common{Destination: importer.Destination{Out: out}}}); err != nil {
+		t.Fatal(err)
+	}
+	next := writeInventory(t, t.TempDir(), currentCols, []string{cur("new", 1)})
+	fresh := filepath.Join(t.TempDir(), "fresh")
+	for _, d := range []importer.Destination{{Out: out, Overwrite: true}, {Out: fresh}} {
+		ctx, cancel := context.WithCancel(context.Background())
+		reached := false
+		restore := faults.Set(func(p string) error {
+			if p == "published" {
+				reached = true
+				cancel()
+			}
+			return nil
+		})
+		_, err := Run(ctx, Options{Source: next, Common: importer.Common{Destination: d}})
+		restore()
+		if !errors.Is(err, context.Canceled) || !reached {
+			t.Errorf("-o %s: %v (parts in place: %t); want context.Canceled", d.Out, err, reached)
+		}
+	}
+	if got := keysOf(scan(t, out)); !slices.Equal(got, []string{"old"}) || dataset.NextFound(out) {
+		t.Errorf("the cancelled import left %q, a replacement %t", got, dataset.NextFound(out))
+	}
+	if dataset.Committed(fresh) {
+		t.Error("the cancelled import committed a dataset")
 	}
 }
 

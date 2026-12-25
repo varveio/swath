@@ -286,7 +286,7 @@ type RootDirectory struct {
 
 // SourceInfo is what was listed.
 type SourceInfo struct {
-	Kind      *string `json:"kind"`      // "s3", "gcs", "azure", "vercel", "local"
+	Kind      *string `json:"kind"`      // "s3", "gcs", "azure", "vercel", "local", "hdfs"
 	URI       *string `json:"uri"`       // s3://bucket/prefix, gs://…, az://account/container/…, or the absolute root path
 	Container *string `json:"container"` // the bucket or container name; absent for a filesystem
 }
@@ -499,8 +499,8 @@ func ParseMetadata(m seekparquet.Metadata) (Metadata, error) {
 }
 
 // OriginKind is the kind of what the dataset was imported from:
-// OriginS3Inventory, OriginS3Metadata, OriginGCSInsights or a kind this
-// reader does not know.
+// OriginS3Inventory, OriginS3Metadata, OriginGCSInsights, OriginGCSInventory,
+// OriginHDFSImage or a kind this reader does not know.
 // Empty for a dataset a listing made, and for an origin without a kind.
 func (m Metadata) OriginKind() string {
 	var o struct {
@@ -515,9 +515,11 @@ func (m Metadata) OriginKind() string {
 // Origin kinds swath import writes: each is the command word of the kind
 // (swath import s3-inventory), which the importer takes from here.
 const (
-	OriginS3Inventory = "s3-inventory"
-	OriginS3Metadata  = "s3-metadata"
-	OriginGCSInsights = "gcs-insights"
+	OriginS3Inventory  = "s3-inventory"
+	OriginS3Metadata   = "s3-metadata"
+	OriginGCSInsights  = "gcs-insights"
+	OriginGCSInventory = "gcs-inventory"
+	OriginHDFSImage    = "hdfs-fsimage"
 )
 
 // checkRefreshed refuses refreshed ranges a reader cannot date answers
