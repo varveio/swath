@@ -291,9 +291,10 @@ func TestVersionFile(t *testing.T) {
 		}
 		return loadFile(Options{Image: hadoopImage, VersionFile: p}, frameBytes)
 	}
-	// As Hadoop 3.4.3's Storage.writeProperties writes these values.
-	im, err := load(strings.NewReplacer("CID-1", `CID-a\=b\#c\!d \u00E9`, "BP-1", `BP-7-2001\:db8\:0\:0\:0\:0\:0\:1%eth0-17`).Replace(goodVersion))
-	if err != nil || im.origin.ClusterID != "CID-a=b#c!d é" || im.origin.BlockPoolID != "BP-7-2001:db8:0:0:0:0:0:1%eth0-17" {
+	// As Hadoop 3.4.3's Storage.writeProperties writes these values: a
+	// character outside the BMP as two escapes, a final space as it is.
+	im, err := load(strings.NewReplacer("CID-1", `CID-a\=b\#c\!d \u00E9\uD83D\uDE00 `, "BP-1", `BP-7-2001\:db8\:0\:0\:0\:0\:0\:1%eth0-17`).Replace(goodVersion))
+	if err != nil || im.origin.ClusterID != "CID-a=b#c!d é😀 " || im.origin.BlockPoolID != "BP-7-2001:db8:0:0:0:0:0:1%eth0-17" {
 		t.Fatalf("%v, origin %+v", err, im.origin)
 	}
 	for _, c := range []struct{ old, new, want string }{

@@ -10,6 +10,7 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"unicode/utf16"
 )
 
 // versionFile is what an import reads of a NameNode storage directory's
@@ -73,7 +74,9 @@ func parseVersionFile(b []byte) (versionFile, error) {
 	}
 	seen := map[string]bool{}
 	for line := range strings.Lines(string(b)) {
-		line = strings.TrimSpace(line)
+		// As Properties reads a line: the space before the key and around
+		// the separator is not the value's, the space that ends it is.
+		line = strings.TrimLeft(strings.TrimRight(line, "\r\n"), " \t\f")
 		if line == "" || line[0] == '#' || line[0] == '!' {
 			continue
 		}
@@ -81,6 +84,7 @@ func parseVersionFile(b []byte) (versionFile, error) {
 		if !ok {
 			return v, errors.New("a line is not key=value")
 		}
+		k, val = strings.TrimRight(k, " \t\f"), strings.TrimLeft(val, " \t\f")
 		val, err := unescapeProperty(val)
 		if err != nil {
 			return v, fmt.Errorf("%s: %w", k, err)
@@ -153,11 +157,27 @@ func unescapeProperty(s string) (string, error) {
 			if err != nil {
 				return "", errors.New(`a malformed \u escape`)
 			}
-			b.WriteRune(rune(r))
 			i += 4
+			// Java writes a character outside the BMP as two escapes.
+			if lo, ok := lowSurrogate(s[i+1:]); ok && r >= 0xD800 && r < 0xDC00 {
+				b.WriteRune(utf16.DecodeRune(rune(r), lo))
+				i += 6
+				break
+			}
+			b.WriteRune(rune(r))
 		default:
 			b.WriteByte(c)
 		}
 	}
 	return b.String(), nil
+}
+
+// lowSurrogate is the \uXXXX escape s starts with, if it is the second
+// half of a surrogate pair.
+func lowSurrogate(s string) (rune, bool) {
+	if len(s) < 6 || s[0] != '\\' || s[1] != 'u' {
+		return 0, false
+	}
+	r, err := strconv.ParseUint(s[2:6], 16, 16)
+	return rune(r), err == nil && r >= 0xDC00 && r <= 0xDFFF
 }
