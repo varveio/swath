@@ -6,11 +6,15 @@ package command
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/parquet-go/parquet-go"
+
+	"github.com/varveio/swath/internal/inventory"
 )
 
 // listingFile writes another tool's listing at path, in no order: a
@@ -37,9 +41,11 @@ func listingFile(t *testing.T, path string) string {
 
 // TestListingReadBack: swath show and swath du read an imported listing: a
 // directory adds no bytes, a hard link its name alone, and a size not known
-// is counted as missing.
+// is counted as missing. Both the import and show say when it was made;
+// one imported with --partial is partial, and no failure.
 func TestListingReadBack(t *testing.T) {
-	captureStderr(t)
+	stderr := captureStderr(t)
+	from := "from a listing another tool made, as of " + localTime(time.Date(2026, 11, 30, 10, 0, 0, 0, time.UTC))
 	out := filepath.Join(t.TempDir(), "ds")
 	var stdout bytes.Buffer
 	do := func(args ...string) string {
@@ -50,9 +56,13 @@ func TestListingReadBack(t *testing.T) {
 		}
 		return stdout.String()
 	}
-	do("import", "listing", listingFile(t, filepath.Join(t.TempDir(), "l.parquet")), "--source-uri", "https://example.org/pub/", "-o", out)
+	do("import", "listing", listingFile(t, filepath.Join(t.TempDir(), "l.parquet")), "--source-uri", "https://example.org/pub/", "--listed-at", "2026-11-30T10:00:00Z", "-o", out)
+	if !strings.HasPrefix(stderr.String(), "  complete: 4 entries in ") ||
+		!strings.HasSuffix(stderr.String(), "\n  "+from+"\n") {
+		t.Errorf("stderr: %s", stderr)
+	}
 	show := do("show", out)
-	for _, want := range []string{"https://example.org/pub/ (whole source)", "from a listing another tool made", "4 entries", "swath/external-entries/v1"} {
+	for _, want := range []string{"https://example.org/pub/ (whole source)", from, "4 entries", "swath/external-entries/v1"} {
 		if !strings.Contains(show, want) {
 			t.Errorf("swath show: no %q in\n%s", want, show)
 		}
@@ -65,5 +75,14 @@ func TestListingReadBack(t *testing.T) {
 	}
 	if got["objects"] != "3" || got["dirs"] != "1" || got["size"] != "5" || got["size_missing"] != "1" {
 		t.Errorf("totals %v", got)
+	}
+	stderr.Reset()
+	do("import", "listing", listingFile(t, filepath.Join(t.TempDir(), "l.parquet")), "--source-uri", "https://example.org/pub/", "--partial", "-o", out, "--overwrite", "--report", "-")
+	if !strings.HasPrefix(stderr.String(), "  partial: imported as lacking entries of the source; 4 entries in ") {
+		t.Errorf("--partial: %s", stderr)
+	}
+	var rep struct{ Outcome inventory.Outcome }
+	if err := json.Unmarshal(stdout.Bytes(), &rep); err != nil || rep.Outcome.Complete || rep.Outcome.StopReason != "source_partial" || rep.Outcome.Status != inventory.StatusCommitted || rep.Outcome.ExitCode != exitOK {
+		t.Errorf("--partial: outcome %+v (%v)", rep.Outcome, err)
 	}
 }

@@ -140,8 +140,8 @@ var extraColumns = []schema.Column[Object]{
 }
 
 // objectColumns are the s3-objects/v1 columns' accessors, in the spec's
-// order; versionColumns the s3-versions/v1 ones (a delete marker's size is
-// null).
+// order; versionColumns the s3-versions/v1 ones (a delete marker's
+// size, ETag, storage class and checksum are null: rules.apply).
 var (
 	objectColumns = []schema.Column[Object]{
 		{Int: func(o *Object) (int64, bool) { return o.Size, o.HasSize }},

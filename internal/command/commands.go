@@ -574,10 +574,9 @@ func writeSummary(w io.Writer, name string, m *dataset.Manifest, width int, verb
 	if from, to := c.ListingStartedAt.Time, c.ListingFinishedAt.Time; !from.IsZero() && !to.IsZero() {
 		label(w, "listed", localSpan(from, to)+" ("+elapsed(to.Sub(from))+")")
 	} else if len(m.Origin) > 0 {
-		label(w, "imported", "from "+originText(m.Origin))
+		label(w, "imported", "from "+originText(m.Origin, m.SourceTime))
 	}
-	spec, _ := reader.Schema(reader.SchemaID(m.SchemaID))
-	n := rowNouns(treeSchema(m.SchemaID), spec.Versions.ID != "")
+	n := datasetNouns(m.SchemaID)
 	t := m.Totals()
 	contents := n.of(t.Rows)
 	if b := t.CommittedObjectBytes; b != nil {
@@ -635,9 +634,16 @@ func writeSummary(w io.Writer, name string, m *dataset.Manifest, width int, verb
 	label(w, "storage", fmt.Sprintf("%s %s, %s of Parquet (%sschema %s%s)", count(parts), plural(parts, "part", "parts"), textout.Size(t.Bytes), format, m.SchemaID, escapeControl(written)))
 }
 
+// datasetNouns are the nouns of a dataset's rows, by its schema.
+func datasetNouns(schemaID string) nouns {
+	spec, _ := reader.Schema(reader.SchemaID(schemaID))
+	return rowNouns(treeSchema(schemaID), spec.Versions.ID != "")
+}
+
 // originText is what an imported dataset was made from, as the kind that
-// imported it words it.
-func originText(raw json.RawMessage) string {
+// imported it words it, and the time that dates it: the origin's, else the
+// manifest's source_time (at, nil when it has none).
+func originText(raw json.RawMessage, at *dataset.SourceTime) string {
 	var o struct {
 		Kind string `json:"kind"`
 	}
@@ -646,11 +652,14 @@ func originText(raw json.RawMessage) string {
 	if err != nil {
 		return "a source of kind " + strconv.Quote(o.Kind)
 	}
-	what, at := k.Origin(raw)
-	if what = escapeControl(what); at.IsZero() {
+	what, when := k.Origin(raw)
+	if when.IsZero() && at != nil {
+		what, when = what+", as of", at.At.Time
+	}
+	if what = escapeControl(what); when.IsZero() {
 		return what
 	}
-	return what + " " + localTime(at)
+	return what + " " + localTime(when)
 }
 
 // labelWidth is the room a summary's labels take: the longest, contents,

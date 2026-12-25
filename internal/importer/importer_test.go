@@ -9,6 +9,7 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/varveio/swath/internal/inventory"
 	"github.com/varveio/swath/internal/parquetout"
 	"github.com/varveio/swath/internal/source"
 )
@@ -64,21 +65,25 @@ func TestComplete(t *testing.T) {
 	}
 }
 
-// TestEnvelope: the kind first, then the report's members; a report of
-// none, and a run's missing report (nil, or a nil pointer), are the kind
-// alone; a report that is not an object is refused.
+// TestEnvelope: the shared members first, then the report's; a report of
+// none, and a run's missing report (nil, or a nil pointer), are the shared
+// ones alone; a report that is not an object is refused.
 func TestEnvelope(t *testing.T) {
+	const shared = `{"report_version":1,"kind":"k","build":{"tool":"swath","version":"v1"},"outcome":{"status":"failed","error":"no","complete":false,"exit_code":1,"resumable":false}`
+	e := Envelope{ReportVersion: 1, Kind: "k", Build: inventory.Build{Tool: "swath", Version: "v1"},
+		Outcome: inventory.Outcome{Status: inventory.StatusFailed, ExitCode: 1, Error: "no"}}
 	for _, c := range []struct {
 		name string
 		rep  Report
 		want string
 	}{
-		{"members", &memberReport{B: 2, A: 1}, `{"kind":"k","b":2,"a":1}`},
-		{"no members", &emptyReport{}, `{"kind":"k"}`},
-		{"nil", nil, `{"kind":"k"}`},
-		{"nil pointer", (*emptyReport)(nil), `{"kind":"k"}`},
+		{"members", &memberReport{B: 2, A: 1}, shared + `,"b":2,"a":1}`},
+		{"no members", &emptyReport{}, shared + "}"},
+		{"nil", nil, shared + "}"},
+		{"nil pointer", (*emptyReport)(nil), shared + "}"},
 	} {
-		b, err := json.Marshal(Envelope{Kind: "k", Report: c.rep})
+		e.Report = c.rep
+		b, err := json.Marshal(e)
 		if err != nil || string(b) != c.want {
 			t.Errorf("%s: %s (%v), want %s", c.name, b, err, c.want)
 		}

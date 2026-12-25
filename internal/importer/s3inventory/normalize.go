@@ -6,6 +6,7 @@ package s3inventory
 import (
 	"fmt"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/varveio/swath/internal/importer"
@@ -165,18 +166,35 @@ type entry struct {
 // dataset: its bucket the inventory's, its flags not null where the
 // inventory has them, a current-objects import keeping only latest
 // non-delete-marker entries, a versions import requiring both flags and
-// nulling a delete marker's size, and only keys under the prefix (--prefix)
-// kept. Every entry is checked, also one outside the prefix.
+// nulling a delete marker's size, ETag, storage class and checksum, and only
+// keys under the prefix (--prefix) kept. Every entry is checked, also one
+// outside the prefix.
 type rules struct {
 	bucket   string
 	prefix   string
 	versions bool
+	read     *atomic.Int64 // counts the entries applied to; nil: none
+}
+
+// counted is r, its entries counted in read.
+func (r *rules) counted(read *atomic.Int64) *rules {
+	c := *r
+	c.read = read
+	return &c
+}
+
+// drops reports whether sourceSQL leaves some of inv's entries out.
+func (r *rules) drops(inv *Inventory) bool {
+	return r.prefix != "" || !r.versions && inv.present[fIsLatest]
 }
 
 // apply checks e, normalizes it in place and reports whether it is kept:
 // checked as every entry is, then left out when its key is not under the
 // prefix.
 func (r *rules) apply(e *entry) (bool, error) {
+	if r.read != nil {
+		r.read.Add(1)
+	}
 	if err := importer.CheckKey(e.row.Key); err != nil {
 		return false, err
 	}
@@ -206,7 +224,8 @@ func (r *rules) apply(e *entry) (bool, error) {
 		return false, fmt.Errorf("%w: key %.64q: is_delete_marker is null", importer.ErrMalformed, e.row.Key)
 	}
 	if o.DeleteMarker {
-		o.Size, o.HasSize = 0, false // a delete marker has no size, whatever the inventory says
+		o.Size, o.HasSize = 0, false
+		o.ETag, o.StorageClass, o.ChecksumAlgorithm = "", "", ""
 	}
 	return strings.HasPrefix(e.row.Key, r.prefix), nil
 }

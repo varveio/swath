@@ -134,33 +134,9 @@ func samePath(a, b string) bool {
 // key. The dataset's last key always closes the last cut.
 func datasetPrior(dir string, loc source.Locator, stream, cuts bool) (*source.Prior, cutsFile, error) {
 	var side cutsFile
-	if !dataset.Committed(dir) {
-		return nil, side, errors.New("not a committed dataset (no manifest.json)")
-	}
-	b, err := os.ReadFile(filepath.Join(dir, dataset.ManifestName))
+	m, err := priorManifest(dir, &loc)
 	if err != nil {
 		return nil, side, err
-	}
-	var m dataset.Manifest
-	if err := json.Unmarshal(b, &m); err != nil {
-		return nil, side, fmt.Errorf("manifest: %w", err)
-	}
-	switch {
-	case m.PartialRefresh:
-		return nil, side, errors.New("manifest.json is a refreshed snapshot that did not read some places, not a listing")
-	case !m.Current():
-		return nil, side, fmt.Errorf("manifest format %s %d draft %d, want %s %d draft %d", m.Format, m.FormatVersion, m.DraftRevision,
-			seekparquet.Format, seekparquet.FormatVersion, seekparquet.DraftRevision)
-	case m.Source.Kind != loc.Kind || m.Source.Container != loc.Container:
-		// An older manifest may hold a credential in its root's authority,
-		// which is also its container.
-		shown := func(container string) string {
-			if strings.ContainsAny(container, "@?#") {
-				return "[redacted]"
-			}
-			return container
-		}
-		return nil, side, fmt.Errorf("the dataset lists %s (%s %q), the run %s (%s %q)", registry.Redact(m.Source.URI), m.Source.Kind, shown(m.Source.Container), registry.Redact(loc.Root), loc.Kind, shown(loc.Container))
 	}
 	pr := &source.Prior{Source: "dataset", Scope: m.Scope.Prefix, Counted: true, Parts: len(m.Parts)}
 	var total int64
@@ -173,7 +149,7 @@ func datasetPrior(dir string, loc source.Locator, stream, cuts bool) (*source.Pr
 	pr.Rows = total
 	pr.Bytes = m.Totals().Bytes
 	if cuts {
-		switch got, err := datasetCuts(dir, &m, total); {
+		switch got, err := datasetCuts(dir, m, total); {
 		case err != nil:
 			side = cutsFile{state: "refused", refused: err.Error()}
 		case got == nil:
@@ -239,6 +215,47 @@ func datasetPrior(dir string, loc source.Locator, stream, cuts bool) (*source.Pr
 		cut(string(m.Parts[n-1].MaxKey))
 	}
 	return pr, side, nil
+}
+
+// priorManifest is the manifest of the committed dataset in dir, which must
+// have listed loc's source (nil: any).
+func priorManifest(dir string, loc *source.Locator) (*dataset.Manifest, error) {
+	if !dataset.Committed(dir) {
+		return nil, errors.New("not a committed dataset (no manifest.json)")
+	}
+	b, err := os.ReadFile(filepath.Join(dir, dataset.ManifestName))
+	if err != nil {
+		return nil, err
+	}
+	var m dataset.Manifest
+	if err := json.Unmarshal(b, &m); err != nil {
+		return nil, fmt.Errorf("manifest: %w", err)
+	}
+	switch {
+	case m.PartialRefresh:
+		return nil, errors.New("manifest.json is a refreshed snapshot that did not read some places, not a listing")
+	case !m.Current():
+		return nil, fmt.Errorf("manifest format %s %d draft %d, want %s %d draft %d", m.Format, m.FormatVersion, m.DraftRevision,
+			seekparquet.Format, seekparquet.FormatVersion, seekparquet.DraftRevision)
+	case loc != nil && (m.Source.Kind != loc.Kind || m.Source.Container != loc.Container):
+		// An older manifest may hold a credential in its root's authority,
+		// which is also its container.
+		shown := func(container string) string {
+			if strings.ContainsAny(container, "@?#") {
+				return "[redacted]"
+			}
+			return container
+		}
+		return nil, fmt.Errorf("the dataset lists %s (%s %q), the run %s (%s %q)", registry.Redact(m.Source.URI), m.Source.Kind, shown(m.Source.Container), registry.Redact(loc.Root), loc.Kind, shown(loc.Container))
+	}
+	return &m, nil
+}
+
+// CheckDataset refuses, by its manifest, a dir whose cuts DatasetCuts could
+// not read for loc's source (nil: any).
+func CheckDataset(dir string, loc *source.Locator) error {
+	_, err := priorManifest(dir, loc)
+	return err
 }
 
 // DatasetCuts reads a committed dataset's key distribution as --seed-from

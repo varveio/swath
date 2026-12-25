@@ -38,21 +38,21 @@ type tally struct{ kept, noncurrent atomic.Int64 }
 // parts (sorted.Encoder.Convert), and returns how many it kept, and passed
 // over as noncurrent, as far as it read them when it fails. files are Encoder.Convert's, but for their Open.
 func (r *Reader) Convert(ctx context.Context, enc *sorted.Encoder[Object], mode string, files sorted.Files[Object], c *sorted.Conversion) (parts []dataset.Part, kept, noncurrent int64, err error) {
-	counts := make([]tally, len(files.Files)) // of each file's last reading
+	files.SeedFrom, files.Seed = r.SeedFrom, source.Locator{Kind: "gcs", Root: "gs://" + r.Bucket, Container: r.Bucket}
+	counts := sorted.NewTallies[tally](len(files.Files))
 	files.Open = func(_ context.Context, i int) (sorted.Input[Object], error) {
-		counts[i] = tally{}
-		return r.open(files.Files[i].Path, "name", &counts[i])
+		return r.open(files.Files[i].Path, "name", counts.File(i))
 	}
 	parts, err = enc.Convert(ctx, mode, files, func(paths []string) (sorted.Source[Object], error) {
-		counts = make([]tally, 1) // of the rows sorted, in place of the files'
+		n := counts.Sorted()
 		src := r.source(paths)
-		src.Open = func(path string) (sorted.File[Object], error) { return r.open(path, "key", &counts[0]) }
+		src.Open = func(path string) (sorted.File[Object], error) { return r.open(path, "key", n) }
 		return src, nil
 	}, c)
-	for i := range counts {
-		kept += counts[i].kept.Load()
-		noncurrent += counts[i].noncurrent.Load()
-	}
+	counts.Each(func(n *tally) {
+		kept += n.kept.Load()
+		noncurrent += n.noncurrent.Load()
+	})
 	if err != nil {
 		return nil, kept, noncurrent, err
 	}
@@ -74,10 +74,8 @@ func (r *Reader) source(paths []string) sorted.Source[Object] {
 		}
 	}
 	src := sorted.Source[Object]{
-		Select:   "SELECT " + strings.Join(exprs, ", ") + " FROM " + importer.ReadParquet(paths),
-		Columns:  columns,
-		SeedFrom: r.SeedFrom,
-		Seed:     source.Locator{Kind: "gcs", Root: "gs://" + r.Bucket, Container: r.Bucket},
+		Select:  "SELECT " + strings.Join(exprs, ", ") + " FROM " + importer.ReadParquet(paths),
+		Columns: columns,
 	}
 	if r.Prefix != "" {
 		src.Select += " WHERE coalesce(name, '') = '' OR " + importer.UnderPrefix("name", r.Prefix)

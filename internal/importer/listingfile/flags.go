@@ -28,7 +28,7 @@ var Kind = importer.Kind{
 		Group:   "Listing",
 		About:   "Convert a listing made by another tool, of a source swath does not list, into a sorted Parquet dataset. Experimental. FILE is a Parquet file, or a directory of them, with a row per entry; OUT a dataset directory or a bucket prefix.",
 		Detail: "The key column, a path in UTF-8, is the one a listing must have. size, last_modified, kind and link_target are read when it has them (external-entries/v1), and any other column of strings, bytes, integers, times, dates or booleans is kept as an extra column. " +
-			"Rows need not be in order: up to 5 million are sorted in memory, more with the duckdb command line. " +
+			"Rows need not be in order: files that overlap are merged and those out of order sorted in memory. More than 102 files that overlap, or 5 million rows in a group with one out of order, need the duckdb command line. " +
 			"The manifest records the listing as made elsewhere, not a listing time.",
 		Prefix: "A path prefix (docs/): the dataset holds the paths that start with it, and the manifest records it as the scope.",
 		Examples: []string{
@@ -57,11 +57,9 @@ func define(f *pflag.FlagSet) importer.RunFunc {
 	}
 }
 
-// Summary is the closing line's account, with the time --listed-at gave.
+// Summary adds why duckdb had to sort the rows.
 func (r *Report) Summary() importer.Summary {
-	note := ""
-	if r.ListedAt != nil {
-		note = "listed at " + r.ListedAt.Format(time.RFC3339)
-	}
-	return r.Published.Summary(r.Timings.WallMs, note)
+	s := r.Result.Summary()
+	s.Note = r.Conversion.Note()
+	return s
 }

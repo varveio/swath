@@ -947,7 +947,7 @@ func startTerminal(t termOptions, att *inventory.Attempt, start startFields, dat
 		tty, width = false, 0
 	}
 	tt := &termUI{opt: t, pal: palette(!json && colorEnabled(t.color, os.LookupEnv, tty)), prev: errOut, noun: noun, dataset: dataset, began: att.StartedAt.Time, tty: tty, failing: failing}
-	elog().start(start)
+	elog().start("listing", start)
 	show, redraw := progressPrefs(t, tty, rows, width, os.Getenv("TERM"))
 	if !show {
 		return tt

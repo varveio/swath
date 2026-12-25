@@ -47,6 +47,9 @@ of another type (a float, a decimal, a list, a UUID or other fixed-length binary
 names it in `dropped_columns`: cast it to a string or an integer to keep it. So is one whose name a dataset does not
 hold: empty, `-`, `bucket_id` in any case, or with a comma or a control character.
 
+The table's names are matched as they are spelled. Two columns that differ only in case, or one that differs so from a
+name in the table (`Size`), fail the import.
+
 A timestamp column without a time zone, as pandas writes one by default, is read as UTC: convert local times first.
 
 A path to FILE, or to a file in the directory, cannot contain `*`, `?` or `[`, which `duckdb` reads as a pattern.
@@ -73,10 +76,8 @@ that is missing may exist. `--partial` records a listing known to lack entries, 
 
 ## Ordering
 
-Rows need not be in order. Files in key order are encoded as they are read. A file out of order is sorted in memory when
-it, with any files whose keys overlap its own, has at most 5 million rows; more are sorted by the `duckdb` command line,
-which spills to `--scratch`. [`swath import`](swath-import.md#ordering) has the limits, `--mode` and what the `--report`
-file says of the way taken.
+Rows need not be in order: [`swath import`](swath-import.md#ordering) sorts what is not, and has the limits past which
+that takes the `duckdb` command line, `--mode` and what the `--report` file says of the way taken.
 
 ## What the dataset does not do
 
@@ -84,7 +85,8 @@ file says of the way taken.
 again, which Swath cannot, and the second does not yet know this schema. `swath du --from-dataset` totals the whole of
 it, by directory with `-d`, and takes no SOURCE below `--source-uri`'s address.
 
-A key that repeats, or a row that breaks a rule above, fails the import, which then leaves no dataset.
+A key that repeats, or a row that breaks a rule above, fails the import, which then leaves no dataset. Rows outside
+`--prefix` are not checked, but for an empty key.
 
 ## Options
 

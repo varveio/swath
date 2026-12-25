@@ -19,6 +19,7 @@ import (
 	"github.com/varveio/swath/internal/filter"
 	"github.com/varveio/swath/internal/importer"
 	"github.com/varveio/swath/internal/importer/hdfsfsimage"
+	"github.com/varveio/swath/internal/importer/importertest"
 	"github.com/varveio/swath/internal/inventory"
 	"github.com/varveio/swath/internal/source/hdfs"
 	"github.com/varveio/swath/internal/source/hdfs/hdfstest"
@@ -99,7 +100,7 @@ func TestHDFSDatasetIsTheImports(t *testing.T) {
 		t.Fatal(err)
 	}
 	if _, err := hdfsfsimage.Run(t.Context(), hdfsfsimage.Options{Image: filepath.Join("..", "importer", "hdfsfsimage", "testdata", "fsimage"), Nameservice: "ns1",
-		Common: importer.Common{Destination: importer.Destination{Out: imported}}}); err != nil {
+		Common: importertest.Completed(t, importer.Common{Destination: importer.Destination{Out: imported}})}); err != nil {
 		t.Fatal(err)
 	}
 	ld, got := hdfsRows(t, live)

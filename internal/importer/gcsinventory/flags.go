@@ -67,7 +67,9 @@ func define(f *pflag.FlagSet) importer.RunFunc {
 	}
 }
 
-// Summary is the closing line's account, with the snapshot imported.
+// Summary adds why duckdb had to sort the rows.
 func (r *Report) Summary() importer.Summary {
-	return r.Published.Summary(r.Timings.WallMs, "snapshot of "+r.SnapshotTime)
+	s := r.Result.Summary()
+	s.Note = r.Conversion.Note()
+	return s
 }

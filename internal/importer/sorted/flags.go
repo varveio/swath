@@ -4,6 +4,7 @@
 package sorted
 
 import (
+	"context"
 	"fmt"
 	"slices"
 	"strings"
@@ -11,6 +12,9 @@ import (
 	"github.com/spf13/pflag"
 
 	"github.com/varveio/swath/internal/cli"
+	"github.com/varveio/swath/internal/importer"
+	"github.com/varveio/swath/internal/inventory"
+	"github.com/varveio/swath/internal/registry"
 )
 
 // The flags of how rows are put in key order. A kind defines those it takes,
@@ -27,7 +31,7 @@ func DefineMode(f *pflag.FlagSet, mode *string, also string) {
 // DefineSeedFrom adds --seed-from, Source.SeedFrom.
 func DefineSeedFrom(f *pflag.FlagSet, path *string) {
 	cli.Define(f, cli.Flag{Name: "seed-from", Value: cli.Text(path), Metavar: "PATH", Group: cli.GroupPerformance,
-		Usage: "a previous dataset of the bucket, whose key distribution sets the range sort's key ranges",
+		Usage: "a previous dataset of the bucket, a local directory, whose key distribution sets the range sort's key ranges",
 		Long:  "It is read from the dataset's cuts.txt, or from its key page index when that file is missing or refused. Without --seed-from, swath samples the input."})
 }
 
@@ -35,6 +39,25 @@ func DefineSeedFrom(f *pflag.FlagSet, path *string) {
 func DefineDuckDB(f *pflag.FlagSet, command *string, also string) {
 	cli.Define(f, cli.Flag{Name: "duckdb", Value: cli.Text(command), Metavar: "COMMAND", Default: "duckdb", Group: cli.GroupPerformance,
 		Usage: "the duckdb command line (1.5 or later) that sorts by range", Long: also})
+}
+
+// CheckFlags refuses a --seed-from or --duckdb given in f that a range sort
+// could not use, before the import reads anything: whether it must sort can
+// show only once every row is read. A command not given is looked for when it
+// is needed.
+func CheckFlags(ctx context.Context, f *pflag.FlagSet) error {
+	if f.Changed("seed-from") {
+		dir := f.Lookup("seed-from").Value.String()
+		if err := inventory.CheckDataset(dir, nil); err != nil {
+			return fmt.Errorf("--seed-from %s: %w", registry.RedactPlace(dir), err)
+		}
+	}
+	if f.Changed("duckdb") {
+		if _, err := importer.FindDuckDB(ctx, f.Lookup("duckdb").Value.String()); err != nil {
+			return err // which names --duckdb
+		}
+	}
+	return nil
 }
 
 // CheckMode refuses a --mode there is not, and a --seed-from it does not use.

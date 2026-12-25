@@ -98,14 +98,14 @@ func Run(ctx context.Context, opt Options) (*Report, error) {
 		return rep, err
 	}
 	for _, path := range paths {
-		if strings.ContainsAny(path, "*?[") {
-			return rep, importer.UsageError{Err: fmt.Errorf("FILE %s: duckdb reads *, ? and [ in a path as a pattern; rename it", path)}
-		}
 		fi, err := os.Stat(path)
 		if err != nil {
 			return rep, err
 		}
 		im.files = append(im.files, importer.File{Key: path, Size: fi.Size(), Path: path})
+	}
+	if err := importer.CheckPaths(im.files); err != nil { // in every mode, for the range path may follow
+		return rep, importer.UsageError{Err: fmt.Errorf("FILE %w", err)}
 	}
 	rep.Files, rep.InputBytes = len(im.files), importer.TotalBytes(im.files)
 	if im.cols, err = readColumns(paths); err != nil {
@@ -130,9 +130,6 @@ func Run(ctx context.Context, opt Options) (*Report, error) {
 // check refuses options no import can run with, before anything is read; it
 // returns the time of ListedAt, nil without one.
 func (opt *Options) check() (*time.Time, error) {
-	if err := opt.Complete(); err != nil {
-		return nil, err
-	}
 	if err := sorted.CheckMode(opt.Mode, ""); err != nil {
 		return nil, err
 	}
@@ -166,7 +163,7 @@ func (opt *Options) check() (*time.Time, error) {
 // find is the Parquet file at path, or those in the directory there, by
 // name.
 func find(path string) ([]string, error) {
-	fi, err := os.Stat(path)
+	fi, err := importer.Stat("FILE", path)
 	if err != nil {
 		return nil, err
 	}
@@ -212,25 +209,24 @@ func (im *job) convert(ctx context.Context, enc *sorted.Encoder[external.Entry],
 	if n.RowsRead, err = files.ReadFooters(ctx, "key"); err != nil {
 		return nil, err
 	}
-	counts := make([]tally, len(im.files)) // of each file's last reading
+	counts := sorted.NewTallies[tally](len(im.files))
 	files.Open = func(_ context.Context, i int) (sorted.Input[external.Entry], error) {
-		counts[i] = tally{}
-		return im.open(im.files[i].Path, &counts[i])
+		return im.open(im.files[i].Path, counts.File(i))
 	}
 	parts, err := enc.Convert(ctx, im.opt.Mode, files, func(paths []string) (sorted.Source[external.Entry], error) {
-		counts = make([]tally, 1) // of the rows sorted, in place of the files'
+		n := counts.Sorted()
 		return sorted.Source[external.Entry]{Select: im.query(paths),
-			Open: func(path string) (sorted.File[external.Entry], error) { return im.open(path, &counts[0]) }}, nil
+			Open: func(path string) (sorted.File[external.Entry], error) { return im.open(path, n) }}, nil
 	}, &rep.Conversion)
 	if err != nil {
 		return nil, err
 	}
 	var kept int64
-	for i := range counts {
-		kept += counts[i].kept.Load()
-		n.Symlinks += counts[i].symlinks.Load()
-		n.Hardlinks += counts[i].hardlinks.Load()
-	}
+	counts.Each(func(c *tally) {
+		kept += c.kept.Load()
+		n.Symlinks += c.symlinks.Load()
+		n.Hardlinks += c.hardlinks.Load()
+	})
 	n.RowsEmitted = sorted.Rows(parts)
 	if n.RowsEmitted != kept || im.opt.Prefix == "" && kept != n.RowsRead {
 		return nil, &dataset.InvariantError{Reason: fmt.Sprintf("%d rows in the listing, %d to import, %d written", n.RowsRead, kept, n.RowsEmitted)}

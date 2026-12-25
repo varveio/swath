@@ -18,9 +18,11 @@ import (
 	"github.com/spf13/pflag"
 
 	"github.com/varveio/swath/internal/cli"
+	"github.com/varveio/swath/internal/dataset"
 	"github.com/varveio/swath/internal/filter"
 	"github.com/varveio/swath/internal/inventory"
 	"github.com/varveio/swath/internal/parquetout"
+	"github.com/varveio/swath/internal/registry"
 )
 
 // A Kind is one kind of SOURCE swath import converts, named by its
@@ -78,16 +80,20 @@ func (e UsageError) Unwrap() error { return e.Err }
 // one also when it fails.
 type Report interface{ Summary() Summary }
 
-// Envelope is the JSON --report writes: the kind's Name as "kind", then
-// the members of the kind's own report, which must encode as an object
-// without a "kind" of its own. A run that returned no report (nil, or a
-// nil pointer) is the kind alone.
+// Envelope is the JSON --report writes: what every kind's report has, by the
+// names and meanings of a listing's (inventory.Report), then the members of
+// the kind's own, which must encode as an object without any of these. A run
+// that returned no report (nil, or a nil pointer) is these alone.
 type Envelope struct {
-	Kind   string
-	Report Report
+	ReportVersion int                `json:"report_version"`
+	Kind          string             `json:"kind"` // the kind's Name
+	Build         inventory.Build    `json:"build"`
+	Attempt       *inventory.Attempt `json:"attempt,omitempty"`
+	Outcome       inventory.Outcome  `json:"outcome"`
+	Report        Report             `json:"-"`
 }
 
-// MarshalJSON writes the kind first, then the report's members.
+// MarshalJSON writes the envelope's members first, then the report's.
 func (e Envelope) MarshalJSON() ([]byte, error) {
 	r, err := json.Marshal(e.Report)
 	if err != nil {
@@ -101,15 +107,12 @@ func (e Envelope) MarshalJSON() ([]byte, error) {
 	if len(r) < 2 || r[0] != '{' {
 		return nil, fmt.Errorf("a %s report is not a JSON object", e.Kind)
 	}
-	kind, err := json.Marshal(e.Kind)
-	if err != nil {
-		return nil, err
+	type members Envelope // without this method
+	b, err := json.Marshal(members(e))
+	if err != nil || len(r) == 2 {
+		return b, err
 	}
-	b := append([]byte(`{"kind":`), kind...)
-	if len(r) > 2 {
-		b = append(b, ',')
-	}
-	return append(b, r[1:]...), nil
+	return append(append(b[:len(b)-1], ','), r[1:]...), nil
 }
 
 // Summary is what the command's closing line says of an import.
@@ -118,7 +121,8 @@ type Summary struct {
 	Parts        int
 	ParquetBytes int64
 	WallMs       int64
-	Note         string // how the import went, if anything is worth saying ("stream mode")
+	Meta         dataset.Meta // as the manifest has it
+	Note         string       // what the kind adds, if anything is worth saying ("sorted by duckdb: ...")
 }
 
 // Common is the command line every kind shares: DefineCommon fills
@@ -179,13 +183,16 @@ func (c *Common) Resolve() error {
 	case strings.Contains(c.Out, "://"): // a bucket, or a scheme Check refuses
 		r.Location = c.Out
 		if err := r.Check(); err != nil {
-			return err
+			return fmt.Errorf("-o %s: %w", registry.Redact(c.Out), err)
 		}
 		c.Remote = &r
 	case r.CredentialsFile != "" || r.Region != "" || r.Profile != "" || r.SAS != "" || r.Endpoint != "":
 		return errors.New("the --output-* options are for a bucket -o")
 	}
-	return c.Check() // refused before any work
+	if err := c.Check(); err != nil { // refused before any work
+		return fmt.Errorf("-o %s: %w", registry.Redact(c.Out), err)
+	}
+	return c.Complete()
 }
 
 // Complete refuses what no kind can run with, and sets what c leaves to the

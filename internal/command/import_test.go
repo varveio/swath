@@ -20,6 +20,7 @@ import (
 
 	"github.com/varveio/swath/internal/dataset"
 	"github.com/varveio/swath/internal/importer"
+	"github.com/varveio/swath/internal/importer/gcsinsights/bigquerytest"
 	"github.com/varveio/swath/internal/importer/gcsinventory/inventorytest"
 	"github.com/varveio/swath/internal/importer/importertest"
 	"github.com/varveio/swath/reader"
@@ -72,7 +73,8 @@ func TestImportCommand(t *testing.T) {
 	if rep.Kind != "s3-inventory" || rep.Rows != 2 || rep.ModeUsed != "stream" || rep.SchemaID != "swath/s3-objects/v1" || !dataset.Committed(out) {
 		t.Fatalf("report %+v", rep)
 	}
-	if !strings.Contains(stderr.String(), "swath: imported 2 rows into "+out) {
+	if lines := strings.Split(stderr.String(), "\n"); len(lines) != 3 || !strings.HasPrefix(lines[0], "  complete: 2 objects, 3 B in ") ||
+		!strings.Contains(lines[0], "s → "+out+" (1 part, ") || lines[1] != "  from an S3 Inventory report" {
 		t.Fatalf("stderr: %s", stderr)
 	}
 	for _, args := range [][]string{
@@ -93,6 +95,39 @@ func TestImportCommand(t *testing.T) {
 	}
 	if err := dispatch(context.Background(), []string{"import", "s3-inventory", src, "-o", out, "--overwrite", "-q"}, &bytes.Buffer{}); err != nil {
 		t.Fatalf("--overwrite: %v", err)
+	}
+}
+
+// TestOverwriteOtherSchema: neither an import nor a listing replaces the
+// other's dataset with --overwrite: they are of different schemas.
+func TestOverwriteOtherSchema(t *testing.T) {
+	captureStderr(t)
+	inventory, tree := csvInventory(t, `"bkt","a","1","2026-11-30T10:00:00.000Z"`), t.TempDir()
+	if err := os.WriteFile(filepath.Join(tree, "f"), nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	imported := []string{"import", "s3-inventory", inventory, "-q"}
+	listed := []string{"list", tree, "--no-stats"}
+	for _, c := range []struct{ first, then []string }{{listed, imported}, {imported, listed}} {
+		out := filepath.Join(t.TempDir(), "ds")
+		if err := dispatch(t.Context(), append(slices.Clone(c.first), "-o", out), &bytes.Buffer{}); err != nil {
+			t.Fatal(err)
+		}
+		before, err := os.ReadFile(filepath.Join(out, dataset.ManifestName))
+		if err != nil {
+			t.Fatal(err)
+		}
+		err = dispatch(t.Context(), append(slices.Clone(c.then), "-o", out, "--overwrite"), &bytes.Buffer{})
+		if !errors.Is(err, dataset.ErrNotDataset) || !strings.Contains(err.Error(), string(reader.LocalV1)) || !strings.Contains(err.Error(), string(reader.S3ObjectsV1)) {
+			t.Errorf("swath %s over a dataset of swath %s: %v, want it refused, naming both schemas", c.then[0], c.first[0], err)
+		}
+		// --overwrite was given: it is not the way out.
+		if code, msg := exitCode(t, err), err.Error(); code != exitUsage || !strings.HasPrefix(msg, "-o: "+out+": ") || !strings.HasSuffix(msg, "; write to a new directory") {
+			t.Errorf("swath %s over a dataset of swath %s: exit %d, %s", c.then[0], c.first[0], code, msg)
+		}
+		if after, err := os.ReadFile(filepath.Join(out, dataset.ManifestName)); err != nil || !bytes.Equal(before, after) {
+			t.Errorf("swath %s changed the dataset of swath %s (%v)", c.then[0], c.first[0], err)
+		}
 	}
 }
 
@@ -355,14 +390,11 @@ func TestImportHelp(t *testing.T) {
 	}
 }
 
-// TestImportKinds pins reader's origin kinds, and that each kind's Name is
-// the origin kind its import records, in the manifest and the report: one
-// spelling for the command word and the dataset.
+// TestImportKinds pins the kinds' names, which are reader's origin kinds, and
+// that each is the origin kind its import records, in the manifest and the
+// report: one spelling for the command word and the dataset. Each kind also asks whether
+// OUT can be written before it reads SOURCE.
 func TestImportKinds(t *testing.T) {
-	if reader.OriginS3Inventory != "s3-inventory" || reader.OriginS3Metadata != "s3-metadata" || reader.OriginGCSInsights != "gcs-insights" || reader.OriginGCSInventory != "gcs-inventory" ||
-		reader.OriginHDFSImage != "hdfs-fsimage" || reader.OriginListing != "listing" {
-		t.Fatalf("reader's origin kinds %q, %q, %q, %q, %q, %q", reader.OriginS3Inventory, reader.OriginS3Metadata, reader.OriginGCSInsights, reader.OriginGCSInventory, reader.OriginHDFSImage, reader.OriginListing)
-	}
 	captureStderr(t)
 	sources := map[string][]string{
 		"s3-inventory": {csvInventory(t, `"bkt","a","1","2026-11-30T10:00:00.000Z"`)},
@@ -376,7 +408,7 @@ func TestImportKinds(t *testing.T) {
 		case "gcs-insights":
 			sources[k.Name] = insightsArgs(insightsServer(t, "a", "b"))
 		case "gcs-inventory":
-			sources[k.Name] = []string{inventorytest.Local(t, gcsInventory(t, "a", "b")), "--duckdb", importertest.DuckDB(t)}
+			sources[k.Name] = []string{inventorytest.Local(t, gcsInventory(t, "a", "b"))}
 		case "listing":
 			sources[k.Name] = []string{listingFile(t, filepath.Join(t.TempDir(), "l.parquet")), "--source-uri", "https://example.org/pub/"}
 		}
@@ -409,8 +441,33 @@ func TestImportKinds(t *testing.T) {
 			t.Errorf("%s: the manifest's origin kind %q (%v), want %q", k.Name, m.Extensions.Swath.Origin.Kind, err, k.Name)
 		}
 	}
+	// An OUT that cannot be written is refused before SOURCE, which is not
+	// there (for gcs-insights, a BigQuery that answers no query), is read.
+	missing := filepath.Join(t.TempDir(), "missing")
+	unread := map[string][]string{
+		"s3-inventory":  {missing},
+		"s3-metadata":   {missing},
+		"gcs-inventory": {filepath.Join(missing, "manifest.json")},
+		"gcs-insights":  insightsArgs(bigquerytest.New(t, &bigquerytest.Server{})),
+		"hdfs-fsimage":  {missing, "--hdfs-nameservice", "ns"},
+		"listing":       {missing, "--source-uri", "https://example.org/pub/"},
+	}
+	refused := func(t *testing.T, k importer.Kind) {
+		if unread[k.Name] == nil {
+			t.Fatal("no SOURCE for the kind")
+		}
+		out := t.TempDir()
+		if err := os.WriteFile(filepath.Join(out, "mine"), nil, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		err := dispatch(t.Context(), append([]string{"import", k.Name, "-o", out, "-q"}, unread[k.Name]...), &bytes.Buffer{})
+		if !errors.Is(err, dataset.ErrNotEmpty) || exitCode(t, err) != exitUsage || !strings.HasPrefix(err.Error(), out+": ") || !strings.Contains(err.Error(), "(use --overwrite ") {
+			t.Errorf("%v, want OUT refused", err)
+		}
+	}
 	for _, k := range importKinds {
 		t.Run(k.Name, func(t *testing.T) { check(t, k) })
+		t.Run(k.Name+"/destination first", func(t *testing.T) { refused(t, k) })
 	}
 }
 

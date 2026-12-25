@@ -22,12 +22,12 @@ const Name = reader.OriginS3Inventory
 // Kind is swath import s3-inventory.
 var Kind = importer.Kind{
 	Name:    Name,
-	Summary: "an AWS S3 Inventory report (CSV, Parquet or ORC)",
+	Summary: "an AWS S3 Inventory report (CSV, Parquet or ORC; experimental)",
 	Schemes: []string{"s3"},
 	Help: importer.Help{
 		Operand: "SOURCE",
 		Group:   "S3 Inventory",
-		About:   "Convert an AWS S3 Inventory report into a sorted Parquet dataset of the bucket, as a listing writes it, without listing the bucket. SOURCE is the report's manifest.json (or its directory), local or s3://BUCKET/PATH; OUT a dataset directory or a bucket prefix.",
+		About:   "Convert an AWS S3 Inventory report into a sorted Parquet dataset of the bucket, as a listing writes it, without listing the bucket. Experimental. SOURCE is the report's manifest.json (or its directory), local or s3://BUCKET/PATH; OUT a dataset directory or a bucket prefix.",
 		Detail: "The report (CSV, Parquet or ORC) becomes the bucket's current objects (s3-objects/v1), or every version with --all-versions (s3-versions/v1), " +
 			"with the inventory's own fields (replication, encryption, object lock, tiering) as extra columns. " +
 			"ORC is read with the duckdb command line and its orc extension. " +
@@ -80,12 +80,9 @@ func define(f *pflag.FlagSet) importer.RunFunc {
 	}
 }
 
-// Summary is the closing line's account, with the mode that put the rows
-// in order.
+// Summary adds why duckdb had to sort the rows.
 func (r *Report) Summary() importer.Summary {
-	note := r.ModeUsed + " mode"
-	if r.Fallback != "" {
-		note += ", after the stream mode: " + r.Fallback
-	}
-	return r.Published.Summary(r.Timings.WallMs, note)
+	s := r.Result.Summary()
+	s.Note = r.Conversion.Note()
+	return s
 }

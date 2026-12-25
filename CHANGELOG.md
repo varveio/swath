@@ -120,6 +120,17 @@ Notable changes per release. The human summary of the current release is in the
   known, and the listing's other columns kept as typed extra columns that the manifest names. `swath show` and
   `swath du --from-dataset` read them; `reader/view` and refresh refuse them. In Go, `reader.ExternalV1` and
   `reader.DecodeExternalEntry`.
+- Every `swath import` kind ends and reports as `swath list` does:
+  - the closing lines are a listing's result line and what the dataset was made from, in place of
+    `imported N rows into OUT`, and `-v` prints a start line; the `start` and `outcome` events of `--log-format json` have
+    a listing's members;
+  - the `--report` file has `report_version`, `build`, `attempt` and `outcome` (status, error, exit code), so a failed
+    import no longer reads as an empty one, and `s3-inventory`'s has `counts`;
+  - exit codes are a listing's: an `-o` that may not be written exits 2 with the `--overwrite` hint, a full disk 74, an
+    unresolved bucket manifest 75, and a signal 130 or 143, where each exited 1;
+  - a `--seed-from` or `--duckdb` that cannot be used, and `s3-inventory`'s malformed `--endpoint-url`, are refused before
+    any row is read, and a local source that is not there is named alike by every kind.
+- `swath show` gives the time of an imported listing (`--listed-at`).
 - A third image, `ghcr.io/varveio/swath-import`: `swath` with the DuckDB command line and the extensions `swath import`
   loads, so every kind works in it. It is about 300 MB larger uncompressed than `ghcr.io/varveio/swath`, which is
   unchanged and has no DuckDB. Its licenses are in `/licenses/DUCKDB_NOTICES`.
@@ -138,6 +149,13 @@ Notable changes per release. The human summary of the current release is in the
 
 ### Fixed
 
+- `--overwrite` (`swath list` and `swath import`) refuses a dataset of another schema (exit 2) and names both schemas. It
+  replaced one: a listing of a local tree gave way to an import of a bucket's inventory, or to a listing of a bucket.
+- `swath import s3-inventory --all-versions` leaves a delete marker's `etag`, `storage_class` and `checksum_algorithm` null,
+  as its `size` was and as the schema says. They had what the report gives.
+- `swath import s3-inventory` and `gcs-inventory` refuse a local report at a path with `*`, `?` or `[` where `duckdb` is to
+  read it (to sort, or an ORC report). `duckdb` takes such a path as a pattern: beside `report1/`, the files of `report[1]/`
+  were not the ones imported.
 - An endpoint URL with a port and no host name (`https://:9000`) is refused as a bad `--endpoint-url`, before any request.
 - A listing no longer fails when the store lets it list the bucket and denies one folder in it, as an S3 bucket policy
   can. At its start a run asks for a few folders ahead of time, to share out the work; a denied one ended the run

@@ -89,6 +89,7 @@ func run(t *testing.T, source string, o Options) (string, *Report, error) {
 		o.DuckDB = importertest.DuckDB(t)
 	}
 	o.Out = filepath.Join(t.TempDir(), "out")
+	o.Common = importertest.Completed(t, o.Common)
 	rep, err := Run(context.Background(), o)
 	return o.Out, rep, err
 }
@@ -219,8 +220,8 @@ func TestToBucket(t *testing.T) {
 	dst := s3fake.New("out")
 	srv := httptest.NewServer(dst)
 	defer srv.Close()
-	rep, err := Run(t.Context(), Options{Source: write(t, filepath.Join(t.TempDir(), "l.parquet"), entries()...), URI: uri, Common: importer.Common{
-		Destination: importer.Destination{Out: "s3://out/ds", Remote: &inventory.RemoteOutput{Location: "s3://out/ds", Endpoint: srv.URL, Region: "us-east-1"}}}})
+	rep, err := Run(t.Context(), Options{Source: write(t, filepath.Join(t.TempDir(), "l.parquet"), entries()...), URI: uri, Common: importertest.Completed(t, importer.Common{
+		Destination: importer.Destination{Out: "s3://out/ds", Remote: &inventory.RemoteOutput{Location: "s3://out/ds", Endpoint: srv.URL, Region: "us-east-1"}}})})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -284,6 +285,24 @@ func TestRowsRefused(t *testing.T) {
 			})
 		})
 	}
+}
+
+// TestRefusedOutsidePrefix: a value too long fails a row --prefix takes, and
+// no other, in either mode.
+func TestRefusedOutsidePrefix(t *testing.T) {
+	long := new(strings.Repeat("a", maxValue+1))
+	source := write(t, filepath.Join(t.TempDir(), "l.parquet"), entry{Key: "a/x", Owner: long}, entry{Key: "b/y"},
+		entry{Key: "c/" + strings.Repeat("a", 64<<10)})
+	eachMode(t, func(t *testing.T, mode string) {
+		if _, rep, err := run(t, source, Options{Mode: mode, Common: importer.Common{Prefix: "b/"}}); err != nil || rep.Rows != 1 {
+			t.Errorf("rows outside --prefix: %v, %d rows", err, rep.Rows)
+		}
+		for prefix, want := range map[string]string{"a/": "column owner: 1048577 bytes", "c/": "column key: 65538 bytes"} {
+			if _, _, err := run(t, source, Options{Mode: mode, Common: importer.Common{Prefix: prefix}}); !errors.Is(err, importer.ErrMalformed) || !strings.Contains(err.Error(), want) {
+				t.Errorf("--prefix %s: %v, want %q", prefix, err, want)
+			}
+		}
+	})
 }
 
 // TestNullKey: a row without a key is refused in either mode: SQL does not

@@ -98,6 +98,7 @@ func importInto(t *testing.T, o Options, open func(context.Context, Options) (*t
 	if o.Workers == 0 {
 		o.Workers = 4
 	}
+	o.Common = importertest.Completed(t, o.Common)
 	rep, err := run(context.Background(), o, open)
 	return o.Out, rep, err
 }

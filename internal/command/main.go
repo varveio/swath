@@ -264,9 +264,7 @@ var reported sync.Map
 func writeReport(path string, r inventory.Report, stdout io.Writer) error {
 	switch {
 	case path == "-" && stdout != nil:
-		enc := json.NewEncoder(stdout)
-		enc.SetIndent("", "  ")
-		return enc.Encode(r)
+		return printReport(stdout, r)
 	case path == "" || path == "-":
 		return nil
 	}
@@ -275,11 +273,7 @@ func writeReport(path string, r inventory.Report, stdout io.Writer) error {
 			return nil
 		}
 	}
-	write := func() error { return dataset.ReplaceJSON(path, r, dataset.Durable) }
-	if streamed(path) {
-		write = func() error { return writeStream(path, r) }
-	}
-	if err := write(); err != nil {
+	if err := writeReportFile(path, r); err != nil {
 		// The attempt is named, so a supervisor never takes an older
 		// report (another attempt's) for this one's outcome.
 		id := ""
@@ -289,6 +283,22 @@ func writeReport(path string, r inventory.Report, stdout io.Writer) error {
 		return fmt.Errorf("the report of attempt %s is not written to %s: %w", id, path, err)
 	}
 	return nil
+}
+
+// printReport prints a report on stdout (--report -).
+func printReport(stdout io.Writer, r any) error {
+	enc := json.NewEncoder(stdout)
+	enc.SetIndent("", "  ")
+	return enc.Encode(r)
+}
+
+// writeReportFile writes a report to path: a file replaced atomically and
+// durably, a stream (streamed) written in place.
+func writeReportFile(path string, r any) error {
+	if streamed(path) {
+		return writeStream(path, r)
+	}
+	return dataset.ReplaceJSON(path, r, dataset.Durable)
 }
 
 // streamed says the report goes to path by writing it, never by renaming a
