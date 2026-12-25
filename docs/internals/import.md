@@ -65,7 +65,7 @@ sorted range found out of order is an invariant error, never repaired.
 `importer.CheckPaths` refuses such a local path before `duckdb` reads it: in `Convert`, for an ORC report in every mode,
 and for a `listing` before anything is read. A file in a bucket is not refused: its copy is
 named by its number, in a directory no pattern of it matches but itself. Only `read_orc` does not find it there when
-`--scratch` or OUT has such a character, and an ORC import is refused then.
+`--scratch` or OUT has such a character, and an ORC import is refused then (`importer.CheckScratch`).
 
 ## The kinds
 

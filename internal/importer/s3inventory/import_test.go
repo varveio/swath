@@ -1117,8 +1117,8 @@ func testS3(t *testing.T, local string, o Options) {
 	o.Common = importer.Common{Workers: 2, Destination: importer.Destination{Out: "s3://out/ds", Scratch: filepath.Join(t.TempDir(), "scratch[1]"),
 		Remote: &inventory.RemoteOutput{Location: "s3://out/ds", Endpoint: dsrv.URL, Region: "us-east-1"}}}
 	if strings.HasSuffix(m.Files[0].Key, ".orc") { // read_orc finds no file there
-		if _, err := Run(context.Background(), o); err == nil || !strings.Contains(err.Error(), "as a pattern") {
-			t.Fatalf("copies in %s: %v, want it refused", o.Scratch, err)
+		if _, err := Run(context.Background(), o); err == nil || !strings.Contains(err.Error(), "as a pattern") || !strings.Contains(err.Error(), "--scratch DIR") {
+			t.Fatalf("copies in %s: %v, want it refused, for another --scratch", o.Scratch, err)
 		}
 		o.Scratch = t.TempDir()
 	}
@@ -1144,6 +1144,24 @@ func testS3(t *testing.T, local string, o Options) {
 	o.Remote.Location, o.Out = "s3://out/ds2", "s3://out/ds2"
 	if _, err := Run(context.Background(), o); err == nil {
 		t.Fatal("a corrupt staged file was imported")
+	}
+}
+
+// TestS3EmptyORC: an ORC report without files has nothing for duckdb to read,
+// so where the copies would go does not matter.
+func TestS3EmptyORC(t *testing.T) {
+	inv := s3fake.New("inv")
+	srv := httptest.NewServer(inv)
+	defer srv.Close()
+	b, err := os.ReadFile(filepath.Join(orcInventory(t), "manifest.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	inv.Put("m/manifest.json", bytes.Replace(b, []byte(`"files":null`), []byte(`"files":[]`), 1))
+	o := Options{Read: SourceOptions{Endpoint: srv.URL, Region: "us-east-1", Anonymous: true}}
+	o.Scratch = filepath.Join(t.TempDir(), "scratch[1]")
+	if out, rep, err := importInto(t, "s3://inv/m/", o); err != nil || rep.Rows != 0 || !dataset.Committed(out) {
+		t.Errorf("%v, report %+v; want an empty dataset", err, rep)
 	}
 }
 

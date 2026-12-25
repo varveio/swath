@@ -276,9 +276,22 @@ func routeExpr(splitters []string) string {
 // and the scratch directory has a name no other has.
 func CheckPaths(files []File) error {
 	for i := range files {
-		if p := files[i].Path; strings.ContainsAny(p, "*?[") {
-			return fmt.Errorf("%s: duckdb reads *, ? and [ in a path as a pattern; rename the file or directory", p)
+		if err := checkPath(files[i].Path, "rename the file or directory"); err != nil {
+			return err
 		}
+	}
+	return nil
+}
+
+// CheckScratch is CheckPaths for copies in the scratch directory dir, for a
+// reader that needs it.
+func CheckScratch(dir string) error {
+	return checkPath(dir, "give a directory without them with --scratch DIR")
+}
+
+func checkPath(p, remedy string) error {
+	if strings.ContainsAny(p, "*?[") {
+		return fmt.Errorf("%s: duckdb reads *, ? and [ in a path as a pattern; %s", p, remedy)
 	}
 	return nil
 }
