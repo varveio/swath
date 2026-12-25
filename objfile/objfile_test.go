@@ -11,6 +11,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	seekparquet "github.com/varveio/seekparquet/go"
@@ -118,31 +119,34 @@ func TestRoot(t *testing.T) {
 }
 
 func TestLimit(t *testing.T) {
-	o := &fakeOpener{release: make(chan struct{})}
-	l := objfile.Limit(o, 3)
-	f, err := l.Open(context.Background(), "obj")
-	if err != nil {
-		t.Fatal(err)
-	}
-	var wg sync.WaitGroup
-	for range 10 {
-		wg.Go(func() { _, _ = f.ReadAt(make([]byte, 1), 0) })
-	}
-	for o.inFlight.Load() < 3 {
-		time.Sleep(time.Millisecond)
-	}
-	// With every slot held, a read waits only as long as its context.
-	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
-	defer cancel()
-	if _, err := f.WithContext(ctx).ReadAt(make([]byte, 1), 0); !errors.Is(err, context.DeadlineExceeded) {
-		t.Errorf("read waiting for a slot: %v, want context.DeadlineExceeded", err)
-	}
-	close(o.release)
-	wg.Wait()
-	if peak := o.peak.Load(); peak != 3 {
-		t.Errorf("peak reads in flight = %d, want 3", peak)
-	}
-	if f.Identity() != "v" || f.Size() != 1 {
-		t.Errorf("Limit hides the file's Identity or Size")
-	}
+	synctest.Test(t, func(t *testing.T) {
+		o := &fakeOpener{release: make(chan struct{})}
+		l := objfile.Limit(o, 3)
+		f, err := l.Open(context.Background(), "obj")
+		if err != nil {
+			t.Fatal(err)
+		}
+		var wg sync.WaitGroup
+		for range 10 {
+			wg.Go(func() { _, _ = f.ReadAt(make([]byte, 1), 0) })
+		}
+		synctest.Wait()
+		if n := o.inFlight.Load(); n != 3 {
+			t.Errorf("%d of 10 reads in flight, want 3", n)
+		}
+		// With every slot held, a read waits only as long as its context.
+		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
+		defer cancel()
+		if _, err := f.WithContext(ctx).ReadAt(make([]byte, 1), 0); !errors.Is(err, context.DeadlineExceeded) {
+			t.Errorf("read waiting for a slot: %v, want context.DeadlineExceeded", err)
+		}
+		close(o.release)
+		wg.Wait()
+		if peak := o.peak.Load(); peak != 3 {
+			t.Errorf("peak reads in flight = %d, want 3", peak)
+		}
+		if f.Identity() != "v" || f.Size() != 1 {
+			t.Errorf("Limit hides the file's Identity or Size")
+		}
+	})
 }

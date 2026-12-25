@@ -18,8 +18,10 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
+	"github.com/varveio/swath/internal/source/objhttp/objhttptest"
 	"github.com/varveio/swath/objfile"
 	"github.com/varveio/swath/objfile/gcs"
 	"github.com/varveio/swath/objfile/gcs/gcsfake"
@@ -631,43 +633,43 @@ func TestChunkRetryDeadlineNotExceeded(t *testing.T) {
 		{"resumable", 2*chunk + 5},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			f := gcsfake.New(bucket)
-			var failAttempts atomic.Int64
-			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				isTarget := (tc.name == "multipart" && r.URL.Query().Get("uploadType") == "multipart") ||
-					(tc.name == "resumable" && r.URL.Query().Get("upload_id") != "" && strings.HasSuffix(r.Header.Get("Content-Range"), "/*"))
-				if isTarget {
-					failAttempts.Add(1)
-					time.Sleep(40 * time.Millisecond) // past the 20ms ChunkRetryDeadline
-					http.Error(w, `{"error":{"code":503,"message":"busy"}}`, http.StatusServiceUnavailable)
-					return
+			synctest.Test(t, func(t *testing.T) {
+				f := gcsfake.New(bucket)
+				var failAttempts atomic.Int64
+				hc := objhttptest.InMemory(func(w http.ResponseWriter, r *http.Request) {
+					isTarget := (tc.name == "multipart" && r.URL.Query().Get("uploadType") == "multipart") ||
+						(tc.name == "resumable" && r.URL.Query().Get("upload_id") != "" && strings.HasSuffix(r.Header.Get("Content-Range"), "/*"))
+					if isTarget {
+						failAttempts.Add(1)
+						time.Sleep(40 * time.Millisecond) // past the 20ms ChunkRetryDeadline
+						http.Error(w, `{"error":{"code":503,"message":"busy"}}`, http.StatusServiceUnavailable)
+						return
+					}
+					f.ServeHTTP(w, r)
+				})
+				cl, err := gcs.NewClient(gcs.ClientOptions{Endpoint: "http://store.example/storage/v1/", HTTPClient: hc})
+				if err != nil {
+					t.Fatal(err)
 				}
-				f.ServeHTTP(w, r)
-			}))
-			t.Cleanup(srv.Close)
+				t.Cleanup(func() { _ = cl.Close() })
 
-			cl, err := gcs.NewClient(gcs.ClientOptions{Endpoint: srv.URL + "/storage/v1/"})
-			if err != nil {
-				t.Fatal(err)
-			}
-			t.Cleanup(func() { _ = cl.Close() })
-
-			var retried atomic.Int64
-			w := gcs.NewWriter(cl, bucket, gcs.WriteOptions{
-				ChunkSize:          chunk,
-				MaxAttempts:        5,
-				ChunkRetryDeadline: 20 * time.Millisecond,
-				Retried:            func(string, error) { retried.Add(1) },
+				var retried atomic.Int64
+				w := gcs.NewWriter(cl, bucket, gcs.WriteOptions{
+					ChunkSize:          chunk,
+					MaxAttempts:        5,
+					ChunkRetryDeadline: 20 * time.Millisecond,
+					Retried:            func(string, error) { retried.Add(1) },
+				})
+				if _, err := upload(t, w, "deadline", objfiletest.Data(tc.size, 7)); err == nil {
+					t.Fatal("expected failure")
+				}
+				if got := failAttempts.Load(); got != 1 {
+					t.Fatalf("got %d attempts past deadline, want exactly 1", got)
+				}
+				if got := retried.Load(); got != 0 {
+					t.Fatalf("Retried called %d times for undispatched retry, want 0", got)
+				}
 			})
-			if _, err := upload(t, w, "deadline", objfiletest.Data(tc.size, 7)); err == nil {
-				t.Fatal("expected failure")
-			}
-			if got := failAttempts.Load(); got != 1 {
-				t.Fatalf("got %d attempts past deadline, want exactly 1", got)
-			}
-			if got := retried.Load(); got != 0 {
-				t.Fatalf("Retried called %d times for undispatched retry, want 0", got)
-			}
 		})
 	}
 }
