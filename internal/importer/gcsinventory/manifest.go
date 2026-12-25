@@ -101,8 +101,13 @@ func load(ctx context.Context, src, root string, bucket objfile.Opener) (*invent
 	if bucket != nil {
 		key := strings.TrimPrefix(src, root+"/")
 		b, _, err = objfile.ReadObject(ctx, bucket, key, importer.MaxManifestBytes)
-	} else if src, err = filepath.Abs(src); err == nil {
-		b, err = importer.ReadManifest(src)
+	} else {
+		if _, err := importer.Stat("MANIFEST", src); err != nil {
+			return nil, err
+		}
+		if src, err = filepath.Abs(src); err == nil {
+			b, err = importer.ReadManifest(src)
+		}
 	}
 	if err != nil {
 		return nil, fmt.Errorf("manifest %s: %w", src, err)

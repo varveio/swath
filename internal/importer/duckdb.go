@@ -144,7 +144,7 @@ func (d *Duck) Run(ctx context.Context, s Session, sql string) ([]byte, error) {
 	}
 	rc, err := os.CreateTemp(initDir, "duckdb-init-*.sql")
 	if err != nil {
-		return nil, fmt.Errorf("%w: its init file: %v", ErrDuckDB, err)
+		return nil, fmt.Errorf("%w: its init file: %w", ErrDuckDB, err)
 	}
 	_ = rc.Close()
 	defer os.Remove(rc.Name())

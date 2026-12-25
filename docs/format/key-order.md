@@ -49,7 +49,7 @@ keys. One worker reads a long history page by page, and resume starts beyond a w
 
 | Schema | Order before filtering | Predicate for current objects |
 |---|---|---|
-| `swath/s3-versions/v1` | Service order, newest first, with delete markers interleaved. If a latest row is reported, it must be first. A latest delete marker means the key is deleted. | `is_latest AND NOT is_delete_marker` |
+| `swath/s3-versions/v1` | Service order, newest first, with delete markers interleaved. An S3 Inventory import [makes its own order](#imported-versions) of versions of the same time. If a latest row is reported, it must be first. A latest delete marker means the key is deleted. | `is_latest AND NOT is_delete_marker` |
 | `swath/gcs-generations/v1` | Strictly ascending numeric `generation` within the key. Swath refuses out-of-order generations. The last is the newest, and it is live only if `deleted_at` is null. A key can have no live generation. | `is_latest` |
 | `swath/azure-versions/v1` | Service order by time within the name. Snapshots and versions are oldest first, the base blob or current version last when present. A deleted versioned blob can have only previous versions, and a soft-deleted blob only deleted rows. | `is_latest` |
 
@@ -62,6 +62,12 @@ An unfiltered S3 group can have no reported latest row. A filter can also remove
 on any provider. In particular, size filters never match an S3 delete marker. Apply the row predicate
 even if you read the first or last row of every group. A version ID of `"null"` is a literal string
 on S3, including for an object written while versioning was off. See [Row schemas](schemas.md).
+
+### Imported versions
+
+An S3 Inventory report does not record the service's order. `swath import s3-inventory` puts a
+key's latest version first, then the others by modification time, newest first, and by version ID when the times are
+equal. The order of two versions of one second then says nothing of which came first.
 
 ## Recover physical order in SQL
 

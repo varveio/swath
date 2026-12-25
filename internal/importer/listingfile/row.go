@@ -4,6 +4,7 @@
 package listingfile
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"slices"
@@ -180,6 +181,7 @@ func extraType(t parquet.Type) (schema.Type, bool) {
 type record struct {
 	external.Row
 	key, kind external.Value
+	err       error // the first value refused, which fails only a row --prefix takes
 }
 
 // tally counts the rows kept.
@@ -205,14 +207,16 @@ func (im *job) bind(leaf parquet.LeafColumn) (sorted.Setter[record], error) {
 		limit = external.Schema.MaxKeyBytes
 	}
 	num, err := sorted.Int64s(leaf.Node.Type(), kind, false)
-	return func(e *record, v parquet.Value, ar *sorted.Arena) (err error) {
+	return func(e *record, v parquet.Value, ar *sorted.Arena) error {
 		to := at(e)
 		to.Set = true
+		var err error
 		switch kind {
 		case sorted.Text:
 			b := v.ByteArray()
 			if len(b) > limit {
-				return fmt.Errorf("%w: column %s: %d bytes (the limit is %d): %.64q", importer.ErrMalformed, name, len(b), limit, b)
+				err = fmt.Errorf("%w: column %s: %d bytes (the limit is %d): %.64q", importer.ErrMalformed, name, len(b), limit, b)
+				b = b[:limit] // all a prefix is compared with
 			}
 			to.Str = ar.Str(b)
 		case sorted.Flag:
@@ -224,7 +228,8 @@ func (im *job) bind(leaf parquet.LeafColumn) (sorted.Setter[record], error) {
 				err = fmt.Errorf("column %s: %w", name, err)
 			}
 		}
-		return err
+		e.err = cmp.Or(e.err, err)
+		return nil
 	}, err
 }
 
@@ -260,6 +265,9 @@ func (im *job) check(e *record, n *tally) (*external.Row, error) {
 	r, d := &e.Row, &e.Row.Data
 	if r.Key = e.key.Str; r.Key != "" && !strings.HasPrefix(r.Key, im.opt.Prefix) { // as source selects
 		return nil, nil
+	}
+	if e.err != nil {
+		return nil, e.err
 	}
 	refuse := func(format string, a ...any) error {
 		return fmt.Errorf("%w: key %.64q: "+format, append([]any{importer.ErrMalformed, r.Key}, a...)...)

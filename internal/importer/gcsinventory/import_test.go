@@ -64,6 +64,7 @@ func run(t *testing.T, source string, o Options) (string, *Report, error) {
 		o.DuckDB = importertest.DuckDB(t)
 	}
 	o.Out = cmp.Or(o.Out, filepath.Join(t.TempDir(), "out"))
+	o.Common = importertest.Completed(t, o.Common)
 	rep, err := Run(context.Background(), o)
 	return o.Out, rep, err
 }
@@ -263,7 +264,10 @@ func testImportRefused(t *testing.T, mode string) {
 			want: "recordsProcessed is 2, the report's files have 1 rows"},
 	} {
 		t.Run(name, func(t *testing.T) {
-			dir, _, err := run(t, inventorytest.Local(t, inventorytest.Report(t, c.edit, c.rows[:1], c.rows[1:])), Options{Mode: mode})
+			dir, rep, err := run(t, inventorytest.Local(t, inventorytest.Report(t, c.edit, c.rows[:1], c.rows[1:])), Options{Mode: mode})
+			if name == "two live rows" && rep.Counts.RowsEmitted != 2 {
+				t.Errorf("counts %+v, want the rows read until it failed", rep.Counts)
+			}
 			if err == nil || !strings.Contains(err.Error(), c.want) {
 				t.Errorf("%v, want %q", err, c.want)
 			}
@@ -446,7 +450,7 @@ func TestSeedFrom(t *testing.T) {
 		t.Errorf("%+v, %+v; the first: %+v", rep.Conversion, rep.Range, first)
 	}
 	files := inventorytest.Report(t, func(_, config map[string]any) { config["storageFilters"] = map[string]any{"bucket": "media"} }, nil)
-	if _, _, err := run(t, inventorytest.Local(t, files), Options{Mode: sorted.ModeRange, SeedFrom: prior}); err == nil || !strings.Contains(err.Error(), "--seed-from") {
+	if _, _, err := run(t, inventorytest.Local(t, files), Options{SeedFrom: prior}); err == nil || !strings.Contains(err.Error(), "--seed-from "+prior+": the dataset lists") {
 		t.Errorf("another bucket's: %v", err)
 	}
 }

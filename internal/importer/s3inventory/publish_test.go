@@ -21,6 +21,7 @@ import (
 	"github.com/varveio/swath/internal/dataset"
 	"github.com/varveio/swath/internal/faults"
 	"github.com/varveio/swath/internal/importer"
+	"github.com/varveio/swath/internal/importer/importertest"
 	"github.com/varveio/swath/internal/inventory"
 	"github.com/varveio/swath/objfile"
 	"github.com/varveio/swath/objfile/s3/s3fake"
@@ -68,6 +69,7 @@ func TestRedacted(t *testing.T) {
 		{Source: local, Common: importer.Common{Destination: importer.Destination{Out: "az://acct/c/out?sv=1&sig=secret", Remote: &inventory.RemoteOutput{Location: "az://acct/c/out?sv=1&sig=secret"}}}},
 		{Source: local, Common: importer.Common{Destination: importer.Destination{Out: "s3://user:secret@out/ds", Remote: &inventory.RemoteOutput{Location: "s3://user:secret@out/ds"}}}},
 	} {
+		o.Common = importertest.Completed(t, o.Common)
 		rep, err := Run(context.Background(), o)
 		if err == nil {
 			t.Fatalf("%+v: no error", o)
@@ -106,6 +108,7 @@ func remoteRun(ctx context.Context, t *testing.T, h http.Handler, edit func(*Opt
 	o := Options{Source: src, Common: importer.Common{Workers: 2, PartSize: 1,
 		Destination: importer.Destination{Out: "s3://out/ds", Remote: &inventory.RemoteOutput{Location: "s3://out/ds", Endpoint: srv.URL, Region: "us-east-1"}}}}
 	edit(&o)
+	o.Common = importertest.Completed(t, o.Common)
 	return Run(ctx, o)
 }
 
@@ -275,7 +278,7 @@ func TestUploadedAsEncoded(t *testing.T) {
 		t.Errorf("%v, %d uploads left, their deletion refused; want 3", err, rep.OrphansLeft)
 	}
 	local := filepath.Join(t.TempDir(), "out")
-	if _, err := Run(t.Context(), Options{Source: src, Common: importer.Common{Workers: 2, PartSize: 1, Destination: importer.Destination{Out: local}}}); err != nil {
+	if _, err := Run(t.Context(), Options{Source: src, Common: importertest.Completed(t, importer.Common{Workers: 2, PartSize: 1, Destination: importer.Destination{Out: local}})}); err != nil {
 		t.Fatal(err)
 	}
 	cuts, err := os.ReadFile(filepath.Join(local, dataset.CutsName))
@@ -443,7 +446,7 @@ func TestCancelledNotCommitted(t *testing.T) {
 	empty := writeInventory(t, t.TempDir(), currentCols)
 	fresh := filepath.Join(t.TempDir(), "fresh")
 	for _, d := range []importer.Destination{{Out: out, Overwrite: true}, {Out: fresh}} {
-		if _, err := Run(ctx, Options{Source: empty, Common: importer.Common{Destination: d}}); !errors.Is(err, context.Canceled) {
+		if _, err := Run(ctx, Options{Source: empty, Common: importertest.Completed(t, importer.Common{Destination: d})}); !errors.Is(err, context.Canceled) {
 			t.Errorf("-o %s: %v; want context.Canceled", d.Out, err)
 		}
 	}
@@ -475,7 +478,7 @@ func TestCancelledInPublish(t *testing.T) {
 			}
 			return nil
 		})
-		_, err := Run(ctx, Options{Source: next, Common: importer.Common{Destination: d}})
+		_, err := Run(ctx, Options{Source: next, Common: importertest.Completed(t, importer.Common{Destination: d})})
 		restore()
 		if !errors.Is(err, context.Canceled) || !reached {
 			t.Errorf("-o %s: %v (parts in place: %t); want context.Canceled", d.Out, err, reached)

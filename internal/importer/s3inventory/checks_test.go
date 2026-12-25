@@ -534,7 +534,7 @@ func TestDuplicateVersionApart(t *testing.T) {
 	}
 	many = append(many, v("v1", 1))
 	for name, rows := range map[string][]Row{"few": few, "many": many} {
-		o := orderer{versions: true, emit: func([]Row) error { return nil }}
+		o := orderer{emit: func([]Row) error { return nil }}
 		err := o.add(rows)
 		if err == nil {
 			err = o.flush()
@@ -626,7 +626,7 @@ func TestORCTranscodeKeepsEveryEntry(t *testing.T) {
 	inv.Files[0].Path, inv.Files[1].Path = filepath.Join(dir, "a.orc"), filepath.Join(dir, "b.orc")
 	im := &job{opt: Options{DuckDB: bin, Common: importer.Common{Workers: 6}}, inv: inv, rules: rules{bucket: testBucket}, scratch: scratch, rep: &Report{}}
 	for i := range inv.Files {
-		if _, err := im.openInput(context.Background(), i); err == nil {
+		if _, err := im.openInput(context.Background(), i, &im.rules); err == nil {
 			t.Fatal("the fake duckdb wrote no file, yet it was opened")
 		}
 	}
@@ -735,7 +735,7 @@ func TestReadBounded(t *testing.T) {
 			t.Fatal(err)
 		}
 		im := &job{inv: inv, rules: *r}
-		rd, err := im.openInput(context.Background(), 0)
+		rd, err := im.openInput(context.Background(), 0, &im.rules)
 		if err != nil {
 			t.Fatal(err)
 		}

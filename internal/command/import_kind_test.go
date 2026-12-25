@@ -8,7 +8,9 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -22,6 +24,7 @@ import (
 
 	"github.com/varveio/swath/internal/importer"
 	"github.com/varveio/swath/internal/importer/importertest"
+	"github.com/varveio/swath/internal/inventory"
 	"github.com/varveio/swath/objfile/s3/s3fake"
 )
 
@@ -67,8 +70,8 @@ func TestImportSourceNotAFile(t *testing.T) {
 }
 
 // TestImportNilReport: a run that fails with no report writes the
-// envelope's kind alone, and its error is the run's, with no complaint
-// about the report.
+// envelope alone, with how the import ended, and its error is the run's,
+// with no complaint about the report.
 func TestImportNilReport(t *testing.T) {
 	captureStderr(t)
 	boom := errors.New("boom")
@@ -81,8 +84,12 @@ func TestImportNilReport(t *testing.T) {
 				t.Fatalf("%v, want the run's error alone", err)
 			}
 			var m map[string]any
-			if b, rerr := os.ReadFile(report); rerr != nil || json.Unmarshal(b, &m) != nil || len(m) != 1 || m["kind"] != "fake" {
-				t.Fatalf("report %v (%v), want the kind alone", m, rerr)
+			if b, rerr := os.ReadFile(report); rerr != nil || json.Unmarshal(b, &m) != nil || m["kind"] != "fake" || m["report_version"] != float64(inventory.ReportVersion) ||
+				!slices.Equal(slices.Sorted(maps.Keys(m)), []string{"attempt", "build", "kind", "outcome", "report_version"}) {
+				t.Fatalf("report %v (%v), want the envelope alone", m, rerr)
+			}
+			if o := m["outcome"].(map[string]any); o["status"] != "failed" || o["error"] != "boom" || o["class"] != "fatal" || o["exit_code"] != float64(exitFatal) {
+				t.Errorf("outcome %v", o)
 			}
 		})
 	}
@@ -94,6 +101,11 @@ func TestImportNilReport(t *testing.T) {
 func TestImportKindUsage(t *testing.T) {
 	captureStderr(t)
 	src := csvInventory(t, `"bkt","a","1","2026-11-30T10:00:00.000Z"`)
+	seed := filepath.Join(t.TempDir(), "seed")
+	if err := dispatch(context.Background(), []string{"import", "s3-inventory", src, "-o", seed, "-q"}, &bytes.Buffer{}); err != nil {
+		t.Fatal(err)
+	}
+	const conflict = "--seed-from: --mode stream does not route by range"
 	for _, c := range []struct {
 		kind string
 		args []string
@@ -102,12 +114,17 @@ func TestImportKindUsage(t *testing.T) {
 		{"s3-inventory", []string{src, "--mode", "bogus"}, `--mode "bogus"`},
 		{"s3-inventory", []string{src, "--mode", "direct"}, `--mode "direct"`},
 		{"s3-inventory", []string{src, "--ranges", "4"}, "--ranges"},
-		{"s3-inventory", []string{src, "--mode", "stream", "--seed-from", src}, "--seed-from"},
+		{"s3-inventory", []string{src, "--mode", "stream", "--seed-from", seed}, conflict},
 		{"s3-inventory", []string{"s3://inv/manifest.json", "--anonymous", "--s3-profile", "p"}, "--anonymous excludes --s3-profile"},
 		{"s3-inventory", []string{src, "--s3-region", "eu-west-1"}, "--s3-region"}, // an s3:// SOURCE's option with a local one
 		{"s3-inventory", []string{"gs://inv/manifest.json"}, "gs://inv/manifest.json"},
 		// An endpoint that refuses: were it read, the import would fail at once, not as a usage error.
 		{"s3-inventory", []string{"s3://bad bucket/manifest.json", "--anonymous", "--endpoint-url", "http://127.0.0.1:1"}, "not a bucket name"},
+		{"s3-inventory", []string{"s3://inv/manifest.json", "--anonymous", "--endpoint-url", "http://h/?q"}, "--endpoint-url: "},
+		{"s3-inventory", []string{src, "--prefix", "a\xff"}, "--prefix: not UTF-8"},
+		// Neither is needed to import src, which is in order.
+		{"s3-inventory", []string{src, "--duckdb", filepath.Join(src, "none")}, "none not found"},
+		{"s3-inventory", []string{src, "--seed-from", filepath.Join(src, "none")}, "none: not a committed dataset"},
 		{"s3-metadata", []string{"s3://logs/2026/"}, "want s3://logs alone"},
 		{"s3-metadata", []string{"gs://logs"}, "gs://logs"},
 		{"s3-metadata", []string{src, "--s3-profile", "p"}, "--s3-profile"},
@@ -121,7 +138,7 @@ func TestImportKindUsage(t *testing.T) {
 		{"gcs-inventory", []string{"gs://reports"}, "want gs://BUCKET/PATH"},
 		{"gcs-inventory", []string{"x_manifest.json", "--gcs-credentials-file", "f"}, "--gcs-credentials-file is for a gs:// MANIFEST"},
 		{"gcs-inventory", []string{"x_manifest.json", "--mode", "bogus"}, `--mode "bogus"`},
-		{"gcs-inventory", []string{"x_manifest.json", "--mode", "stream", "--seed-from", src}, "--seed-from"},
+		{"gcs-inventory", []string{"x_manifest.json", "--mode", "stream", "--seed-from", seed}, conflict},
 		{"gcs-inventory", []string{"gs://reports/x_manifest.json", "--all-versions"}, "--all-versions"}, // gcs-insights'
 		{"hdfs-fsimage", []string{hdfsImage}, "--hdfs-nameservice NAME is required"},
 		{"hdfs-fsimage", []string{hdfsImage, "--hdfs-nameservice", "ns1/data"}, `--hdfs-nameservice "ns1/data"`},
@@ -149,6 +166,92 @@ func TestImportKindUsage(t *testing.T) {
 		}
 		if _, err := os.Stat(out); !os.IsNotExist(err) {
 			t.Errorf("%s %q: left %s", c.kind, c.args, out)
+		}
+	}
+}
+
+// TestImportOutputRefused: an -o an import may not write is refused as a
+// listing's is: the same words, exit code and outcome.
+func TestImportOutputRefused(t *testing.T) {
+	captureStderr(t)
+	src, out := csvInventory(t, `"bkt","a","1","2026-11-30T10:00:00.000Z"`), t.TempDir()
+	if err := os.WriteFile(filepath.Join(out, "mine"), nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for _, more := range [][]string{nil, {"--overwrite"}} {
+		var ends []string
+		for _, args := range [][]string{{"list", src}, {"import", "s3-inventory", src}} {
+			report := filepath.Join(t.TempDir(), "r.json")
+			err := dispatch(context.Background(), append(append(args, "-o", out, "--report", report), more...), &bytes.Buffer{})
+			var rep struct{ Outcome inventory.Outcome }
+			if b, rerr := os.ReadFile(report); rerr != nil || json.Unmarshal(b, &rep) != nil {
+				t.Fatalf("%q: the report: %v", args, rerr)
+			}
+			o := &rep.Outcome
+			ends = append(ends, fmt.Sprint(exitCode(t, err), err, o.Status, o.Class, o.ExitCode, o.Error))
+		}
+		if ends[0] != ends[1] || !strings.HasPrefix(ends[0], "2 ") {
+			t.Errorf("%q: a listing ends %s, an import %s", more, ends[0], ends[1])
+		}
+	}
+}
+
+// TestImportNoSource: every kind words a local operand that is not there
+// alike.
+func TestImportNoSource(t *testing.T) {
+	captureStderr(t)
+	missing := filepath.Join(t.TempDir(), "none")
+	for kind, more := range map[string][]string{"s3-inventory": nil, "s3-metadata": nil, "gcs-inventory": nil,
+		"hdfs-fsimage": {"--hdfs-nameservice", "ns"}, "listing": {"--source-uri", "https://example.org/"}} {
+		i := slices.IndexFunc(importKinds, func(k importer.Kind) bool { return k.Name == kind })
+		err := dispatch(context.Background(), append([]string{"import", kind, missing, "-o", filepath.Join(t.TempDir(), "ds")}, more...), &bytes.Buffer{})
+		// The rest is the system's words, without the call that failed.
+		if want := importKinds[i].Help.Operand + " " + missing + ": "; !errors.Is(err, os.ErrNotExist) || !strings.HasPrefix(err.Error(), want) || strings.Count(err.Error(), missing) != 1 {
+			t.Errorf("%s: %v, want %q and why", kind, err, want)
+		}
+	}
+}
+
+// TestImportNoteEvent: what a kind adds to the closing lines is an event
+// when there are none.
+func TestImportNoteEvent(t *testing.T) {
+	stderr := captureStderr(t)
+	args := append([]string{"import", "gcs-insights", "-o", filepath.Join(t.TempDir(), "ds"), "--log-format", "json"}, insightsArgs(insightsServer(t, "a"))...)
+	if err := dispatch(context.Background(), args, &bytes.Buffer{}); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(stderr.String(), `"event":"progress"`) || !strings.Contains(stderr.String(), ` billed"}`) {
+		t.Errorf("stderr %s", stderr)
+	}
+}
+
+// TestImportEvents: an import's start and outcome events are a listing's.
+func TestImportEvents(t *testing.T) {
+	stderr := captureStderr(t)
+	src, out := csvInventory(t, `"bkt","a","1","2026-11-30T10:00:00.000Z"`), filepath.Join(t.TempDir(), "ds")
+	conclude(dispatch(context.Background(), []string{"import", "s3-inventory", src, "-o", out, "-v", "--log-format", "json"}, &bytes.Buffer{}))
+	var events []map[string]any
+	for l := range strings.Lines(stderr.String()) {
+		var e map[string]any
+		if err := json.Unmarshal([]byte(l), &e); err != nil {
+			t.Fatalf("%q: %v", l, err)
+		}
+		events = append(events, e)
+	}
+	if len(events) != 2 {
+		t.Fatalf("events %v", events)
+	}
+	for i, want := range []map[string]any{
+		{"event": "start", "msg": "importing " + src + " to " + out, "source": src, "mode": "dataset", "destination": out},
+		{"event": "outcome", "msg": "ok", "class": "ok", "exit_code": 0.0, "status": "committed", "complete": true, "stop_reason": "end_of_scope"},
+	} {
+		for k, v := range want {
+			if events[i][k] != v {
+				t.Errorf("%s: %s is %v, want %v", want["event"], k, events[i][k], v)
+			}
+		}
+		if id := events[i]["attempt_id"]; id == nil || id != events[0]["attempt_id"] {
+			t.Errorf("%s: attempt %v", want["event"], id)
 		}
 	}
 }

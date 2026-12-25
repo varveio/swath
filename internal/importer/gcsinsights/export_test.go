@@ -372,6 +372,7 @@ func TestExportCancelled(t *testing.T) {
 		Source: bigquerytest.Source, Bucket: "logs", Endpoint: s.Endpoint(), CredentialsFile: s.CredentialsFile()})
 	var log []string
 	opt.Log = func(m string) { log = append(log, m) }
+	opt.Common = importertest.Completed(t, opt.Common)
 	_, err := Run(ctx, opt)
 	if !errors.Is(err, context.Canceled) || s.Stopped() != 1 || !strings.HasPrefix(log[len(log)-1], "stopping job swath-import-") {
 		t.Fatalf("%v, %d jobs stopped, said %q", err, s.Stopped(), log)

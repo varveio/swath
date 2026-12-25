@@ -11,6 +11,8 @@ import (
 	"strconv"
 	"strings"
 	"unicode/utf16"
+
+	"github.com/varveio/swath/internal/importer"
 )
 
 // versionFile is what an import reads of a NameNode storage directory's
@@ -49,9 +51,9 @@ func readVersionFile(path string) (versionFile, error) {
 // as what. Nothing else is opened: an open of a named pipe would wait for a
 // writer.
 func openRegular(what, path string) (*os.File, error) {
-	fi, err := os.Stat(path)
+	fi, err := importer.Stat(what, path)
 	if err != nil {
-		return nil, fmt.Errorf("%s: %w", what, err)
+		return nil, err
 	}
 	if !fi.Mode().IsRegular() {
 		return nil, fmt.Errorf("%s %s is not a regular file", what, path)

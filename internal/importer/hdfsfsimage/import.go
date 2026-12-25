@@ -124,9 +124,6 @@ func (opt *Options) check() error {
 	case !nameservice.MatchString(opt.Nameservice):
 		return fmt.Errorf("--hdfs-nameservice %q: want letters, digits, '.', '-', '_' and ':'", opt.Nameservice)
 	}
-	if err := opt.Complete(); err != nil {
-		return err
-	}
 	if opt.Prefix == "" {
 		return nil
 	}
@@ -248,14 +245,10 @@ func (im *job) produce(ctx context.Context, out importer.Output, _ string) ([]da
 	if err != nil {
 		return nil, dataset.Meta{}, err
 	}
-	parts, err := sorted.Place([]*sorted.Run{run})
-	if err != nil {
-		return nil, dataset.Meta{}, err
-	}
-	if n.RowsEmitted = sorted.Rows(parts); n.RowsEmitted != n.total() {
+	if n.RowsEmitted = sorted.Rows(run.Parts); n.RowsEmitted != n.total() {
 		return nil, dataset.Meta{}, &dataset.InvariantError{Reason: fmt.Sprintf("%d inodes to import, %d rows emitted", n.total(), n.RowsEmitted)}
 	}
 	src := dataset.Source{Kind: sourceKind, URI: scheme + im.opt.Nameservice, Container: im.opt.Nameservice}
-	meta, err := importer.Meta(src, im.opt.Prefix, entrySchema.Info, parts, im.origin)
-	return parts, meta, err
+	meta, err := importer.Meta(src, im.opt.Prefix, entrySchema.Info, run.Parts, im.origin)
+	return run.Parts, meta, err
 }

@@ -85,11 +85,16 @@ func define(f *pflag.FlagSet) importer.RunFunc {
 	}
 }
 
-// Summary is the closing line's account, with the snapshot imported.
+// Summary adds what the import cost, why duckdb had to sort an export and
+// what of it is left.
 func (r *Report) Summary() importer.Summary {
-	note := "snapshot of " + r.SnapshotTime + ", " + textout.Size(r.BytesBilled) + " billed"
-	if r.StagingLeft {
-		note += "; delete what is under " + r.Staging + ", which swath could not"
+	s := r.Result.Summary()
+	s.Note = textout.Size(r.BytesBilled) + " billed"
+	if c := r.Conversion; c != nil && c.Note() != "" {
+		s.Note += "; " + c.Note()
 	}
-	return r.Published.Summary(r.Timings.WallMs, note)
+	if r.StagingLeft {
+		s.Note += "; delete what is under " + r.Staging + ", which swath could not"
+	}
+	return s
 }

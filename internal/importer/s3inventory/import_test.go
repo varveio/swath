@@ -36,6 +36,7 @@ import (
 	"github.com/varveio/swath/internal/importer/importertest"
 	"github.com/varveio/swath/internal/importer/sorted"
 	"github.com/varveio/swath/internal/inventory"
+	"github.com/varveio/swath/internal/schema"
 	"github.com/varveio/swath/internal/source/s3/client"
 	"github.com/varveio/swath/internal/source/s3/s3test"
 	"github.com/varveio/swath/objfile/s3/s3fake"
@@ -124,6 +125,7 @@ func importInto(t *testing.T, src string, o Options) (string, *Report, error) {
 	if o.Workers == 0 {
 		o.Workers = 4
 	}
+	o.Common = importertest.Completed(t, o.Common)
 	rep, err := Run(context.Background(), o)
 	return o.Out, rep, err
 }
@@ -278,20 +280,21 @@ func TestCSVKeys(t *testing.T) {
 func TestOrderer(t *testing.T) {
 	collect := func(versions bool, rows ...Row) ([]Row, error) {
 		var got []Row
-		o := orderer{versions: versions, emit: func(r []Row) error { got = append(got, r...); return nil }}
+		im := &job{schema: &schema.Schema[Object]{Info: schema.Info{Groups: versions}}}
+		o := im.newOrder(func(r []Row) error { got = append(got, r...); return nil })
 		for _, r := range rows {
-			if err := o.add([]Row{r}); err != nil {
+			if err := o.Add([]Row{r}); err != nil {
 				return got, err
 			}
 		}
-		return got, o.flush()
+		return got, o.Flush()
 	}
 	k := func(key string) Row { return Row{Key: key} }
 	v := func(key, id string, latest bool, mtime int64) Row {
 		return Row{Key: key, Data: Object{VersionID: id, IsLatest: latest, Mtime: mtime, HasMtime: true}}
 	}
 	var oe *importer.OrderError
-	if _, err := collect(false, k("a"), k("b"), k("b")); !errors.As(err, &oe) || !oe.Repeat {
+	if _, err := collect(false, k("a"), k("b"), k("b")); !errors.As(err, &oe) || !oe.Repeat || !errors.Is(err, importer.ErrMalformed) {
 		t.Fatalf("current, a repeated key: %v", err)
 	}
 	if _, err := collect(false, k("b"), k("a")); !errors.As(err, &oe) || oe.Repeat {
@@ -622,6 +625,14 @@ func TestStreamWidespread(t *testing.T) {
 	if dataset.Committed(out) {
 		t.Fatal("the failed stream committed")
 	}
+	// The range sort fails: what the stream read is still counted.
+	broken := filepath.Join(t.TempDir(), "duckdb")
+	if err := os.WriteFile(broken, []byte("#!/bin/sh\nif [ \"$1\" = --version ]; then echo v1.5.0; exit 0; fi\nexit 1\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if _, rep, err = importInto(t, src, Options{DuckDB: broken}); !errors.Is(err, importer.ErrDuckDB) || rep.Counts.RowsRead == nil || *rep.Counts.RowsRead == 0 {
+		t.Errorf("a failed range sort: %v, counts %+v", err, rep.Counts)
+	}
 	bin := importertest.DuckDB(t)
 	out, rep, err = importInto(t, src, Options{DuckDB: bin})
 	if err != nil {
@@ -629,6 +640,10 @@ func TestStreamWidespread(t *testing.T) {
 	}
 	if rep.ModeUsed != sorted.ModeRange || rep.Fallback == "" || rep.Range == nil || rep.Range.Splitters == 0 || rep.Range.Ranges != rep.Range.Splitters+1 {
 		t.Fatalf("report %+v", rep)
+	}
+	// The rows the stream read before it gave up are not counted again.
+	if n := rep.Counts.RowsRead; n == nil || *n != int64(len(keys)) || rep.Summary().Note != "sorted by duckdb: "+rep.Fallback {
+		t.Errorf("%v rows read of %d, note %q", n, len(keys), rep.Summary().Note)
 	}
 	if got := keysOf(scan(t, out)); !slices.Equal(got, keys) {
 		t.Fatalf("%d keys, want %d in order", len(got), len(keys))
@@ -668,6 +683,10 @@ func TestModes(t *testing.T) {
 			out, rep, err := importInto(t, src, Options{Mode: mode, DuckDB: bin, AllVersions: versions})
 			if err != nil {
 				t.Fatalf("%s (versions %v): %v", mode, versions, err)
+			}
+			// duckdb leaves the entries out uncounted, for current objects.
+			if n := rep.Counts; n.RowsEmitted != rep.Rows || (n.RowsRead == nil) != (mode == sorted.ModeRange && !versions) || n.RowsRead != nil && *n.RowsRead != 200 {
+				t.Errorf("%s (versions %v): counts %+v of %d rows", mode, versions, n, rep.Rows)
 			}
 			got := read(out)
 			if want == nil {
@@ -1114,8 +1133,8 @@ func testS3(t *testing.T, local string, o Options) {
 	defer dsrv.Close()
 	o.Source = "s3://inv/inv/" + testBucket + "/cfg/2026-12-01T01-00Z/"
 	o.Read = SourceOptions{Endpoint: isrv.URL, Region: "us-east-1", Anonymous: true}
-	o.Common = importer.Common{Workers: 2, Destination: importer.Destination{Out: "s3://out/ds", Scratch: filepath.Join(t.TempDir(), "scratch[1]"),
-		Remote: &inventory.RemoteOutput{Location: "s3://out/ds", Endpoint: dsrv.URL, Region: "us-east-1"}}}
+	o.Common = importertest.Completed(t, importer.Common{Workers: 2, Destination: importer.Destination{Out: "s3://out/ds", Scratch: filepath.Join(t.TempDir(), "scratch[1]"),
+		Remote: &inventory.RemoteOutput{Location: "s3://out/ds", Endpoint: dsrv.URL, Region: "us-east-1"}}})
 	if strings.HasSuffix(m.Files[0].Key, ".orc") { // read_orc finds no file there
 		if _, err := Run(context.Background(), o); err == nil || !strings.Contains(err.Error(), "as a pattern") || !strings.Contains(err.Error(), "--scratch DIR") {
 			t.Fatalf("copies in %s: %v, want it refused, for another --scratch", o.Scratch, err)

@@ -22,12 +22,12 @@ const Name = reader.OriginS3Metadata
 // Kind is swath import s3-metadata.
 var Kind = importer.Kind{
 	Name:    Name,
-	Summary: "an AWS S3 Metadata live inventory table",
+	Summary: "an AWS S3 Metadata live inventory table (experimental)",
 	Schemes: []string{"s3"},
 	Help: importer.Help{
 		Operand: "SOURCE",
 		Group:   "S3 Metadata",
-		About:   "Convert a bucket's AWS S3 Metadata live inventory table into a sorted Parquet dataset of the bucket, as a listing writes it, without listing the bucket. SOURCE is s3://BUCKET, or a local copy of the table's directory; OUT a dataset directory or a bucket prefix.",
+		About:   "Convert a bucket's AWS S3 Metadata live inventory table into a sorted Parquet dataset of the bucket, as a listing writes it, without listing the bucket. Experimental. SOURCE is s3://BUCKET, or a local copy of the table's directory; OUT a dataset directory or a bucket prefix.",
 		Detail: "One snapshot of the table becomes the bucket's current objects (s3-objects/v1), or every version with --all-versions (s3-versions/v1), " +
 			"with the table's own fields (encryption, multipart, sequence number) as extra columns. " +
 			"The table is in no order: the duckdb command line reads and sorts it. " +
@@ -74,13 +74,4 @@ func define(f *pflag.FlagSet) importer.RunFunc {
 		o.Source, o.Common = source, c
 		return Run(ctx, o)
 	}
-}
-
-// Summary is the closing line's account, with the snapshot imported.
-func (r *Report) Summary() importer.Summary {
-	note := "an empty table"
-	if s := r.Snapshot; s != nil {
-		note = "snapshot " + s.ID + ", committed " + s.CommittedAt
-	}
-	return r.Published.Summary(r.Timings.WallMs, note)
 }

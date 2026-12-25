@@ -58,6 +58,8 @@ type Published struct {
 	// OrphansUnproven is the uploads started with no creation recorded, left alone.
 	OrphansUnproven int64 `json:"orphans_unproven,omitempty"`
 	PublishMs       int64 `json:"-"` // the kind's Timings have it
+
+	meta dataset.Meta // as committed
 }
 
 // Meta is the manifest's description of a dataset made from a store's own
@@ -133,10 +135,8 @@ func (d Destination) Preflight(ctx context.Context, schemaID string) error {
 
 // usable refuses a local Out that holds anything but what d may replace.
 func usable(d Destination, schemaID string) error {
-	if _, err := dataset.Usable(d.Out, "", schemaID, d.Overwrite); err != nil {
-		return fmt.Errorf("-o: %w", err)
-	}
-	return nil
+	_, err := dataset.Usable(d.Out, "", schemaID, d.Overwrite)
+	return err
 }
 
 // openEmpty opens d.Remote, refused when it already holds a dataset.
@@ -149,7 +149,7 @@ func openEmpty(ctx context.Context, d Destination) (*dataset.Remote, *dataset.Up
 	case rerr != nil:
 		err = fmt.Errorf("destination: %w", rerr)
 	case state != dataset.ManifestAbsent:
-		err = fmt.Errorf("-o %s: the destination already holds a dataset (manifest.json); write to another prefix", rem.URI())
+		err = fmt.Errorf("%s: %w", rem.URI(), inventory.ErrDestinationExists)
 	default:
 		return rem, stats, closeFn, nil
 	}
@@ -218,7 +218,7 @@ func toDir(ctx context.Context, d Destination, schemaID string, produce Produce)
 	// Not replacing a dataset, --overwrite still replaces what an
 	// interrupted run left in out.
 	if err := dataset.Prepare(target, "", schemaID, d.Overwrite && !replacing); err != nil {
-		return pub, fmt.Errorf("-o: %w", err)
+		return pub, err
 	}
 	defer func() {
 		if lock.Verify() != nil {
@@ -265,7 +265,7 @@ func toDir(ctx context.Context, d Destination, schemaID string, produce Produce)
 		return pub, fmt.Errorf("publish: %w", err)
 	}
 	pub.Replaced = replacing
-	pub.account(parts, meta.CommittedObjectBytes)
+	pub.account(parts, meta)
 	pub.Cuts = writeCuts(cuts, cutsErr, func(b []byte) error {
 		return dataset.Replace(filepath.Join(out, dataset.CutsName), b, dataset.Durable)
 	})
@@ -358,7 +358,7 @@ func toBucket(ctx context.Context, d Destination, produce Produce) (pub Publishe
 	for _, p := range parts {
 		keep[p.Path] = true
 	}
-	pub.account(parts, meta.CommittedObjectBytes)
+	pub.account(parts, meta)
 	cctx, cancel = context.WithTimeout(ctx, finalize)
 	defer cancel()
 	cuts, err := inventory.CutsFile(cctx, rem, parts)
@@ -371,18 +371,13 @@ func toBucket(ctx context.Context, d Destination, produce Produce) (pub Publishe
 }
 
 // account fills p from the parts committed.
-func (p *Published) account(parts []dataset.Part, objects *int64) {
+func (p *Published) account(parts []dataset.Part, meta dataset.Meta) {
 	p.Parts = len(parts)
 	for _, part := range parts {
 		p.Rows += part.Rows
 		p.ParquetBytes += part.Bytes
 	}
-	p.ObjectBytes = objects
-}
-
-// Summary is the closing line's account of p.
-func (p Published) Summary(wallMs int64, note string) Summary {
-	return Summary{Rows: p.Rows, Parts: p.Parts, ParquetBytes: p.ParquetBytes, WallMs: wallMs, Note: note}
+	p.ObjectBytes, p.meta = meta.CommittedObjectBytes, meta
 }
 
 // writeCuts writes the cut file with put: advisory, its failure is the
