@@ -25,6 +25,7 @@ import (
 	"sync/atomic"
 
 	"github.com/varveio/swath/internal/dataset"
+	"github.com/varveio/swath/internal/importer"
 	"github.com/varveio/swath/internal/parquetout"
 	"github.com/varveio/swath/internal/schema"
 )
@@ -76,7 +77,8 @@ func (b *Batch[P]) Flush(emit func([]schema.Row[P]) error) error {
 }
 
 // Run is a sorted run of the dataset: its parts, in key order, encoded
-// into Dir (each at Dir/part-%05d.parquet), and its key range.
+// into Dir (each at Dir/part-%05d.parquet) or, Dir "", uploaded, and its key
+// range.
 type Run struct {
 	Parts    []dataset.Part
 	Dir      string
@@ -119,14 +121,17 @@ func Place(runs []*Run) ([]dataset.Part, error) {
 	return parts, nil
 }
 
-// Encoder encodes sorted inputs into runs, each in a directory of its own
-// under Work. Its methods may be called at once.
+// Encoder encodes sorted inputs into runs. Its methods may be called at
+// once.
 type Encoder[P any] struct {
-	Work     string
+	Out      importer.Output
 	Schema   *schema.Schema[P]
 	PartSize int64
 	// Order makes a run's Order, which hands its rows to emit.
 	Order func(emit func([]schema.Row[P]) error) Order[P]
+	// Fail, if set, is told of a part's failure, an upload's say, when it
+	// happens: it can stop a Reader that is waiting for rows.
+	Fail func(error)
 
 	seq atomic.Int64
 }
@@ -152,37 +157,56 @@ func (e *Encoder[P]) Encode(ctx context.Context, rd Reader[P], encoders int) (*R
 			err = k.order.Add(rows)
 		}
 		if err != nil {
+			if cause := context.Cause(k.ctx); cause != nil {
+				err = cause // a part failed first, or the import was cancelled
+			}
 			k.abort()
 			return nil, err
 		}
 	}
 }
 
-// sink encodes one sorted run into parts through its own router: the
-// parts go to dir, named as the router numbers them, and are renamed into
-// the dataset once every run is placed.
+// sink encodes one sorted run into parts through its own router, named as
+// it numbers them: they go to dir, and are renamed into the dataset once
+// every run is placed, or, dir "", are uploaded as they are encoded.
 type sink[P any] struct {
 	router *parquetout.Router[P]
+	ctx    context.Context         // the uploads'; its cause is a part's failure
+	cancel context.CancelCauseFunc // ends the uploads
 	dir    string
 	order  Order[P]
 	rows   int64 // handed to router
 }
 
 func (e *Encoder[P]) newSink(ctx context.Context, encoders int) (*sink[P], error) {
-	dir := filepath.Join(e.Work, fmt.Sprintf("r%06d", e.seq.Add(1)))
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		return nil, err
+	name := fmt.Sprintf("r%06d", e.seq.Add(1))
+	k := &sink[P]{}
+	ctx, k.cancel = context.WithCancelCause(ctx)
+	k.ctx = ctx
+	opt := parquetout.Options{PartSize: e.PartSize, Encoders: max(1, encoders), Fail: func(err error) {
+		k.cancel(err)
+		if e.Fail != nil {
+			e.Fail(err)
+		}
+	}}
+	if e.Out.Create != nil {
+		opt.Create = func(ordinal int) (dataset.Artifact, error) { return e.Out.Create(ctx, name, ordinal) }
+	} else {
+		k.dir = filepath.Join(e.Out.Dir, name)
+		if err := os.MkdirAll(k.dir, 0o755); err != nil {
+			k.cancel(nil)
+			return nil, err
+		}
+		opt.Open = func(p string) (*os.File, error) {
+			return os.OpenFile(filepath.Join(k.dir, filepath.Base(p)), os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o644)
+		}
 	}
-	r, err := parquetout.NewRouter(parquetout.Options{
-		PartSize: e.PartSize, Encoders: max(1, encoders),
-		Open: func(p string) (*os.File, error) {
-			return os.OpenFile(filepath.Join(dir, filepath.Base(p)), os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o644)
-		},
-	}, e.Schema)
+	r, err := parquetout.NewRouter(opt, e.Schema)
 	if err != nil {
+		k.cancel(nil)
 		return nil, err
 	}
-	k := &sink[P]{router: r, dir: dir}
+	k.router = r
 	k.order = e.Order(func(rows []schema.Row[P]) error {
 		k.rows += int64(len(rows))
 		return r.Write(ctx, [][]schema.Row[P]{rows})
@@ -202,6 +226,7 @@ func (k *sink[P]) close() (*Run, error) {
 		k.abort()
 		return nil, err
 	}
+	k.cancel(nil)
 	var written int64
 	for _, p := range parts {
 		written += p.Rows
@@ -217,8 +242,10 @@ func (k *sink[P]) close() (*Run, error) {
 	return r, nil
 }
 
-// abort stops the encoding and removes what it wrote.
+// abort stops the encoding and removes what it wrote (importer.Publish, what
+// it uploaded).
 func (k *sink[P]) abort() {
+	k.cancel(nil)
 	k.router.Abort()
 	_ = os.RemoveAll(k.dir)
 }

@@ -33,13 +33,6 @@ import (
 	"github.com/varveio/swath/reader"
 )
 
-// The modes (Options.Mode).
-const (
-	ModeAuto   = sorted.ModeAuto
-	ModeStream = sorted.ModeStream
-	ModeRange  = sorted.ModeRange
-)
-
 // Options configure an import: the shared ones (importer.Common: the
 // output, the dataset's scope, workers, part size, progress) and the
 // kind's own.
@@ -50,7 +43,7 @@ type Options struct {
 	importer.Common
 	Source      string // a manifest.json, its directory, or s3://BUCKET/PATH[/manifest.json]
 	AllVersions bool
-	Mode        string // ModeAuto when ""
+	Mode        string // sorted.ModeAuto when ""
 	SeedFrom    string // a prior dataset of the bucket: the range path's splitters
 	DuckDB      string // the duckdb command (default "duckdb" on PATH)
 	Read        SourceOptions
@@ -99,7 +92,7 @@ var errNoVersions = errors.New("--all-versions needs an inventory of all version
 func Run(ctx context.Context, opt Options) (*Report, error) {
 	start := time.Now()
 	if opt.Mode == "" {
-		opt.Mode = ModeAuto
+		opt.Mode = sorted.ModeAuto
 	}
 	rep := &Report{Source: registry.RedactPlace(opt.Source), ModeRequested: opt.Mode, Output: registry.RedactPlace(opt.Out),
 		Timings: importer.Timings{StartedAt: jsontime.Of(start)}}
@@ -144,9 +137,9 @@ func Run(ctx context.Context, opt Options) (*Report, error) {
 	for _, c := range im.schema.Columns[len(base.Columns):] {
 		rep.ExtraColumns = append(rep.ExtraColumns, c.Name)
 	}
-	pub, err := importer.Publish(ctx, opt.Destination, im.schema.ID, func(ctx context.Context, work, scratch string) ([]dataset.Part, dataset.Meta, error) {
+	pub, err := importer.Publish(ctx, opt.Destination, im.schema.ID, func(ctx context.Context, out importer.Output, scratch string) ([]dataset.Part, dataset.Meta, error) {
 		im.scratch = scratch
-		im.enc = &sorted.Encoder[Object]{Work: work, Schema: im.schema, PartSize: opt.PartSize, Order: im.newOrder}
+		im.enc = &sorted.Encoder[Object]{Out: out, Schema: im.schema, PartSize: opt.PartSize, Order: im.newOrder}
 		parts, err := im.convert(ctx, rs)
 		if err != nil {
 			return nil, dataset.Meta{}, err
@@ -154,11 +147,8 @@ func Run(ctx context.Context, opt Options) (*Report, error) {
 		meta, err := im.meta(parts)
 		return parts, meta, err
 	})
-	if err != nil {
-		return rep, err
-	}
 	rep.Published, rep.Timings.PublishMs = pub, pub.PublishMs
-	return rep, nil
+	return rep, err
 }
 
 // check refuses options no import can run with, and a SOURCE of a form
@@ -170,7 +160,7 @@ func (opt *Options) check() error {
 	switch {
 	case !slices.Contains(sorted.Modes, opt.Mode):
 		return fmt.Errorf("--mode %q: want one of %s", opt.Mode, strings.Join(sorted.Modes, ", "))
-	case opt.SeedFrom != "" && opt.Mode == ModeStream:
+	case opt.SeedFrom != "" && opt.Mode == sorted.ModeStream:
 		return fmt.Errorf("--seed-from: --mode %s does not route by range", opt.Mode)
 	case opt.Read.Anonymous && opt.Read.Profile != "":
 		return source.AnonymousConflict("--s3-profile")

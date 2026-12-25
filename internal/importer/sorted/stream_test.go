@@ -37,7 +37,7 @@ var fromSchema = schema.Schema[from]{
 
 // newEncoder is an encoder of rows in key order, a key's as they come.
 func newEncoder(t *testing.T) *Encoder[from] {
-	return &Encoder[from]{Work: t.TempDir(), Schema: &fromSchema, PartSize: 1 << 20, Order: func(emit func([]row) error) Order[from] {
+	return &Encoder[from]{Out: importer.Output{Dir: t.TempDir()}, Schema: &fromSchema, PartSize: 1 << 20, Order: func(emit func([]row) error) Order[from] {
 		last := ""
 		return Order[from]{Flush: func() error { return nil }, Add: func(rows []row) error {
 			for _, r := range rows {
@@ -118,7 +118,7 @@ func TestStream(t *testing.T) {
 			var open atomic.Int64
 			times := make([]atomic.Int64, len(c.files))
 			fetch, copies := remote(t, c.files)
-			files := Files[from]{Workers: 2, From: fetch, Open: func(_ context.Context, i int) (Input[from], error) {
+			files := Files[from]{Files: copies, Workers: 2, From: fetch, Open: func(_ context.Context, i int) (Input[from], error) {
 				if open.Add(1) > maxMerge {
 					t.Error("too many files open")
 				}
@@ -128,11 +128,8 @@ func TestStream(t *testing.T) {
 				b, err := os.ReadFile(copies[i].Path)
 				return &input{file: i, keys: strings.Split(string(b), " "), open: &open}, err
 			}}
-			for i := range c.files {
-				files.Names = append(files.Names, fmt.Sprintf("f%d", i))
-			}
-			if c.spans != nil {
-				files.Span = func(i int) (lo, hi string, ok bool) { return c.spans[i][:1], c.spans[i][1:], true }
+			for _, s := range c.spans {
+				files.Footers = append(files.Footers, Footer{Min: s[:1], Max: s[1:], Known: true})
 			}
 			e := newEncoder(t)
 			runs, st, err := e.byStream(context.Background(), files)
@@ -152,7 +149,7 @@ func TestStream(t *testing.T) {
 				if err == nil || !strings.Contains(err.Error(), c.err) || errors.As(err, &fb) != strings.HasPrefix(name, "too many") {
 					t.Errorf("%v, want %q", err, c.err)
 				}
-				if left, err := os.ReadDir(e.Work); err != nil || len(left) != 0 {
+				if left, err := os.ReadDir(e.Out.Dir); err != nil || len(left) != 0 {
 					t.Errorf("left behind: %v, %v", left, err)
 				}
 				return
@@ -163,7 +160,7 @@ func TestStream(t *testing.T) {
 			if *st != c.stats {
 				t.Errorf("%+v, want %+v", *st, c.stats)
 			}
-			if left, err := os.ReadDir(e.Work); err != nil || len(left) != len(runs) {
+			if left, err := os.ReadDir(e.Out.Dir); err != nil || len(left) != len(runs) {
 				t.Errorf("%d runs, in %v (%v)", len(runs), left, err)
 			}
 			if got := readRuns(t, runs); got != c.want {
@@ -211,11 +208,11 @@ func TestCopiesMerged(t *testing.T) {
 			t.Fatal(err)
 		}
 		var open atomic.Int64
-		files := Files[from]{Names: []string{"f0", "f1"}, Workers: 1, From: fetch, Open: func(_ context.Context, i int) (Input[from], error) {
+		files := Files[from]{Files: copies, Workers: 1, From: fetch, Open: func(_ context.Context, i int) (Input[from], error) {
 			b, err := os.ReadFile(copies[i].Path)
 			open.Add(1)
 			return &input{file: i, keys: strings.Split(string(b), " "), open: &open}, err
-		}, Span: func(i int) (lo, hi string, ok bool) { return "a", "d", true }}
+		}, Footers: []Footer{{Min: "a", Max: "c", Known: true}, {Min: "b", Max: "d", Known: true}}}
 		go func() {
 			synctest.Wait()
 			if n := g.opens.Load(); n != 2 {
@@ -241,7 +238,7 @@ func TestCopies(t *testing.T) {
 	}
 	fetch, copies := remote(t, contents)
 	var open atomic.Int64
-	files := Files[from]{Names: contents, Workers: 2, From: fetch, Open: func(_ context.Context, i int) (Input[from], error) {
+	files := Files[from]{Files: copies, Workers: 2, From: fetch, Open: func(_ context.Context, i int) (Input[from], error) {
 		left, err := os.ReadDir(filepath.Dir(copies[i].Path))
 		if len(left) > 2 {
 			t.Errorf("%d copies, two files read at once", len(left))
@@ -327,13 +324,14 @@ func TestReadsBounded(t *testing.T) {
 				var open, opens, reads atomic.Int64
 				letGo := make(chan struct{})
 				hold := func(n *atomic.Int64) { n.Add(1); <-letGo }
-				files := Files[from]{Names: make([]string, len(tc.keys)), Workers: 2, Open: func(_ context.Context, i int) (Input[from], error) {
+				files := Files[from]{Files: make([]importer.File, len(tc.keys)), Workers: 2, Open: func(_ context.Context, i int) (Input[from], error) {
 					hold(&opens)
 					open.Add(1)
 					return &held{input{file: i, keys: strings.Fields(tc.keys[i]), open: &open}, func() { hold(&reads) }}, nil
-				}, Span: func(i int) (lo, hi string, ok bool) {
-					return []string{"a", "a", "a", "d", "e"}[i], []string{"c", "c", "c", "d", "i"}[i], true
-				}}
+				}, Footers: []Footer{
+					{Min: "a", Max: "c", Known: true}, {Min: "a", Max: "c", Known: true}, {Min: "a", Max: "c", Known: true},
+					{Min: "d", Max: "d", Known: true}, {Min: "e", Max: "i", Known: true},
+				}[:len(tc.keys)]}
 				var st *StreamStats
 				var err error
 				e := newEncoder(t)
@@ -367,10 +365,10 @@ func TestStreamCanceled(t *testing.T) {
 				ctx, cancel := context.WithCancelCause(t.Context())
 				var open, reads atomic.Int64
 				letGo := make(chan struct{})
-				files := Files[from]{Names: []string{"f0", "f1"}[:n], Workers: 2, Open: func(_ context.Context, i int) (Input[from], error) {
+				files := Files[from]{Files: []importer.File{{Key: "f0"}, {Key: "f1"}}[:n], Workers: 2, Open: func(_ context.Context, i int) (Input[from], error) {
 					open.Add(1)
 					return &held{input{file: i, keys: []string{"", "!"}, open: &open}, func() { reads.Add(1); <-letGo }}, nil
-				}, Span: func(int) (lo, hi string, ok bool) { return "a", "b", true }}
+				}, Footers: []Footer{{Min: "a", Max: "b", Known: true}, {Min: "a", Max: "b", Known: true}}[:n]}
 				var err error
 				e := newEncoder(t)
 				go func() { _, _, err = e.byStream(ctx, files) }()
@@ -393,7 +391,7 @@ func TestStreamCanceled(t *testing.T) {
 // TestSortBounded: rows out of order past what is sorted in memory end the
 // stream path.
 func TestSortBounded(t *testing.T) {
-	files := Files[from]{Names: []string{"f0"}, Workers: 1, Open: func(context.Context, int) (Input[from], error) {
+	files := Files[from]{Files: []importer.File{{Key: "f0"}}, Workers: 1, Open: func(context.Context, int) (Input[from], error) {
 		return &descending{rows: make([]row, 1<<20)}, nil
 	}}
 	_, _, err := newEncoder(t).byStream(t.Context(), files)

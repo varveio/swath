@@ -93,6 +93,8 @@ Notable changes per release. The human summary of the current release is in the
   report's snapshot as `source_time` and under `origin` (`reader.OriginGCSInventory`), and `consistency` `eventual`.
   Noncurrent generations are counted and left out. Unless `duckdb` sorts the report, a shard in a bucket is
   copied to disk only while it is read, as is a file of an `s3://` report.
+- `swath import` to a bucket uploads each part as it is encoded, as `swath list` does, and keeps none on disk.
+  The `--report` file counts the uploads it could not delete (`orphans_left`) or prove its own (`orphans_unproven`).
 
 ### Changed
 

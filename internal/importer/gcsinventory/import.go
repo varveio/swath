@@ -114,11 +114,8 @@ func Run(ctx context.Context, opt Options) (*Report, error) {
 	rep.Bucket, rep.SnapshotTime = im.inv.bucket, im.inv.taken.Format(time.RFC3339Nano)
 	rep.Files, rep.Dropped = len(im.inv.shards), im.inv.dropped
 	pub, err := importer.Publish(ctx, opt.Destination, rep.SchemaID, im.produce)
-	if err != nil {
-		return rep, err
-	}
 	rep.Published, rep.Timings.PublishMs = pub, pub.PublishMs
-	return rep, nil
+	return rep, err
 }
 
 // check refuses options no import can run with, before anything is read; it
@@ -143,7 +140,7 @@ func (opt *Options) check() (bucket string, err error) {
 }
 
 // produce is the import's importer.Produce.
-func (im *job) produce(ctx context.Context, work, scratch string) ([]dataset.Part, dataset.Meta, error) {
+func (im *job) produce(ctx context.Context, out importer.Output, scratch string) ([]dataset.Part, dataset.Meta, error) {
 	inv, rep := im.inv, im.rep
 	t := time.Now()
 	var from *importer.Fetcher
@@ -160,20 +157,18 @@ func (im *job) produce(ctx context.Context, work, scratch string) ([]dataset.Par
 	}
 	sch, extra := gcsobject.NewSchema(false, inv.fields)
 	rep.ExtraColumns = extra
-	enc := &sorted.Encoder[Object]{Work: work, Schema: sch, PartSize: im.opt.PartSize, Order: gcsobject.Checked}
+	enc := &sorted.Encoder[Object]{Out: out, Schema: sch, PartSize: im.opt.PartSize, Order: gcsobject.Checked}
 	counts := make([]tally, len(inv.shards)) // of each shard's last reading
 	files := sorted.Files[Object]{
-		From: from,
+		Files: inv.shards,
+		From:  from,
 		Open: func(_ context.Context, i int) (sorted.Input[Object], error) {
 			counts[i] = tally{}
 			return im.open(inv.shards[i].Path, "name", &counts[i])
 		},
-		Span:    func(i int) (lo, hi string, ok bool) { return footers[i].Min, footers[i].Max, footers[i].Known },
+		Footers: footers,
 		Workers: im.opt.Workers,
 		Log:     im.opt.Log,
-	}
-	for _, f := range inv.shards {
-		files.Names = append(files.Names, f.Key)
 	}
 	parts, err := enc.Convert(ctx, cmp.Or(im.opt.mode, sorted.ModeAuto), files, func(ctx context.Context) (sorted.Source[Object], error) {
 		counts = make([]tally, 1) // of the rows sorted, in place of the shards'

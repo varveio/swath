@@ -147,11 +147,8 @@ func Run(ctx context.Context, opt Options) (*Report, error) {
 		return rep, err
 	}
 	pub, err := importer.Publish(ctx, opt.Destination, sch.ID, im.produce)
-	if err != nil {
-		return rep, err
-	}
 	rep.Published, rep.Timings.PublishMs = pub, pub.PublishMs
-	return rep, nil
+	return rep, err
 }
 
 const scheme = "bq://"
@@ -246,11 +243,11 @@ func (im *job) ask(ctx context.Context) error {
 }
 
 // produce is the import's importer.Produce, of the rows asked for.
-func (im *job) produce(ctx context.Context, work, _ string) ([]dataset.Part, dataset.Meta, error) {
+func (im *job) produce(ctx context.Context, out importer.Output, _ string) ([]dataset.Part, dataset.Meta, error) {
 	var parts []dataset.Part
 	if im.rows != nil {
 		var err error
-		if parts, err = im.convert(ctx, work); err != nil {
+		if parts, err = im.convert(ctx, out); err != nil {
 			return nil, dataset.Meta{}, err
 		}
 	}
@@ -259,7 +256,7 @@ func (im *job) produce(ctx context.Context, work, _ string) ([]dataset.Part, dat
 }
 
 // convert streams the query's rows into parts.
-func (im *job) convert(ctx context.Context, work string) ([]dataset.Part, error) {
+func (im *job) convert(ctx context.Context, out importer.Output) ([]dataset.Part, error) {
 	res := im.rows
 	t := time.Now()
 	n := &im.rep.Counts
@@ -267,7 +264,10 @@ func (im *job) convert(ctx context.Context, work string) ([]dataset.Part, error)
 		im.rep.Timings.ConvertMs = time.Since(t).Milliseconds()
 		n.RowsRead = res.rep.RowsRead
 	}()
-	enc := &sorted.Encoder[Object]{Work: work, Schema: im.schema, PartSize: im.opt.PartSize,
+	ctx, cancel := context.WithCancelCause(ctx)
+	defer cancel(nil)
+	// A part that fails ends the requests for the rows after it.
+	enc := &sorted.Encoder[Object]{Out: out, Schema: im.schema, PartSize: im.opt.PartSize, Fail: cancel,
 		Order: func(emit func([]Row) error) sorted.Order[Object] {
 			return gcsobject.Checked(func(rows []Row) error {
 				n.RowsEmitted += int64(len(rows))

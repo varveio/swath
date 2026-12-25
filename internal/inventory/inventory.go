@@ -1895,6 +1895,20 @@ func (a *attempt) writeCuts(ctx context.Context, parts []dataset.Part, ends func
 // reads at once: each is a footer and two index sections, a few reads.
 const cutsReaders = 8
 
+// CutsFile is the cut file (dataset.CutsName) of the parts, local or, when
+// rem is not nil, in it; nil when they hold no rows.
+func CutsFile(ctx context.Context, rem *dataset.Remote, parts []dataset.Part) ([]byte, error) {
+	ends := localPageEnds
+	if rem != nil {
+		ends = remotePageEnds(rem)
+	}
+	c := dataset.NewCuts(0)
+	if err := retainedCuts(ctx, c, parts, ends); err != nil {
+		return nil, err
+	}
+	return c.File()
+}
+
 // retainedCuts adds the page ends of a resume's retained parts to c, in
 // order, read by ends with at most cutsReaders parts in flight or read
 // ahead of the one c takes next; it stops when ctx is done.

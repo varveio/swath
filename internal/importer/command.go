@@ -184,7 +184,7 @@ func (c *Common) Resolve() error {
 }
 
 // Complete refuses what no kind can run with, and sets what c leaves to the
-// import: the workers, the part size, and the uploads at once.
+// import: the workers and the part size.
 func (c *Common) Complete() error {
 	if c.Workers < 0 || c.PartSize < 0 {
 		return errors.New("--workers and --part-size cannot be negative")
@@ -194,7 +194,6 @@ func (c *Common) Complete() error {
 	}
 	c.Workers = cmp.Or(c.Workers, runtime.GOMAXPROCS(0))
 	c.PartSize = cmp.Or(c.PartSize, parquetout.DefaultPartSize)
-	c.Uploads = min(8, c.Workers)
 	return nil
 }
 

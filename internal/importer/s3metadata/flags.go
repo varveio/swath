@@ -69,5 +69,5 @@ func (r *Report) Summary() importer.Summary {
 	if s := r.Snapshot; s != nil {
 		note = "snapshot " + s.ID + ", committed " + s.CommittedAt
 	}
-	return importer.Summary{Rows: r.Rows, Parts: r.Parts, ParquetBytes: r.ParquetBytes, WallMs: r.Timings.WallMs, Note: note}
+	return r.Published.Summary(r.Timings.WallMs, note)
 }

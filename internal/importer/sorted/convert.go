@@ -38,7 +38,7 @@ func (e *Encoder[P]) Convert(ctx context.Context, mode string, files Files[P], s
 	if c.ModeUsed = mode; mode == ModeAuto {
 		c.ModeUsed = ModeStream
 	}
-	if len(files.Names) == 0 { // an empty bucket's report: an empty dataset
+	if len(files.Files) == 0 { // an empty bucket's report: an empty dataset
 		return nil, nil
 	}
 	if c.ModeUsed == ModeStream {

@@ -44,12 +44,14 @@ dataset it replaces must have the same schema: write to a new directory to go fr
 
 ## Disk space
 
-No kind needs a bucket for temporary files. `--scratch` holds:
+No kind needs a bucket for temporary files. `--scratch` holds the files of a report in a bucket that are
+being read, each removed once it is: as many as `--workers`, or up to 102 that overlap in the object names they hold and
+are merged. A report `duckdb` has to sort is there whole, with the rows it sorts.
 
-- of a report in a bucket, the files being read, each removed once it is: as many as `--workers`, or up to 102 that
-  overlap in the object names they hold and are merged. A report `duckdb` has to sort is there whole, with the rows it
-  sorts;
-- of an output in a bucket, all its parts before they are uploaded.
+The parts of an output in a bucket are uploaded as they are encoded, and take no disk. Some are uploaded again when files
+turn out to overlap; the first ones are deleted. In the `--report` file, `orphans_left` counts any that could not be, and
+`orphans_unproven` uploads that were started but not seen to finish, which are left alone.
+Both are -1 when the import could not read its record of the uploads: it deleted none, and cannot say how many are left.
 
 ## Options
 
@@ -130,6 +132,8 @@ into a new local dataset's `data/` can leave them there: the output is then an i
 only `--overwrite` replaces. The `--report` file is written last, after the commit, and also when the import
 fails (a usage error aside). So a failed import can still write its report, and a report that cannot be
 written exits 1 though the dataset is committed.
+
+An import killed before it can clean up leaves the parts it uploaded under `data/`, in a directory no other import uses.
 
 An import cannot be resumed (`swath resume` continues listings only): run it again, and it starts over.
 

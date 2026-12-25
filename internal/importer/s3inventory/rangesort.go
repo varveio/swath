@@ -10,12 +10,6 @@ import (
 	"github.com/varveio/swath/internal/source"
 )
 
-// The range path's bounds (sorted), which the ORC transcodes share.
-const (
-	duckBudget = sorted.DuckBudget
-	maxRanges  = sorted.MaxRanges
-)
-
 // source is the inventory as the range path sorts it: every file at once,
 // its rows checked and filtered by sourceSQL and again by the rules as the
 // sorted files are read back.
