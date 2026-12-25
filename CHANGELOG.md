@@ -151,8 +151,8 @@ Notable changes per release. The human summary of the current release is in the
 
 - On Linux, a listing of a file system that gives no entry types stops soon after it is cancelled in a large directory.
   It went on to stat every entry of the directory first.
-- A GCS or Azure Blob 400 no longer shows the page token or marker in its error, which shows the request's query as the
-  request log does. That log now shows Azure's `startFrom`.
+- A GCS or Azure Blob error no longer shows the page token or marker: a 400's, also where the service repeats the request
+  in its message, and that of a request that got no answer. The request's query is shown as the request log shows it. That log now shows Azure's `startFrom`.
 - A library walk or page of an Azure Blob source fails as unavailable when the listing probe that establishes the namespace
   spends its retries. It asked again until its context ended.
 - When `--s3-bearer-token-command` fails, the error and the run report give its exit status only. They quoted its stderr,

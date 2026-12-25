@@ -11,6 +11,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -292,16 +293,39 @@ func TestRetryAfterCapped(t *testing.T) {
 }
 
 // TestBadRequestHidesMarker: the text of a 400 shows what the listing asked
-// for and not the marker it continues from, as the request log does.
+// for and not the marker it continues from, as the request log
+// does, also where the service's message repeats the request.
 func TestBadRequestHidesMarker(t *testing.T) {
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		echoError(w, nil, http.StatusBadRequest, "InvalidQueryParameterValue")
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		echoError(w, r, http.StatusBadRequest, "InvalidQueryParameterValue")
 	}))
 	defer srv.Close()
 	c := newTestClient(t, Config{Endpoint: srv.URL, SAS: testSAS, Retry: objhttp.Retry{MaxAttempts: 1}})
-	_, err := c.List(t.Context(), &ListInput{Container: "c", Prefix: "p/", StartFrom: "p/s", Marker: "CURSOR", MaxResults: 7})
+	_, err := c.List(t.Context(), &ListInput{Container: "c", Prefix: "p/", StartFrom: "p/s", Marker: "2!92!CURSOR+/==", MaxResults: 7})
 	const want = "(request ?comp=list&[redacted]&maxresults=7&prefix=p%2F&restype=container&startFrom=p%2Fs)"
-	if err == nil || strings.Contains(err.Error(), "CURSOR") || !strings.Contains(err.Error(), want) {
+	if err == nil || strings.Contains(err.Error(), "CURSOR") || !strings.Contains(err.Error(), want) ||
+		strings.Count(err.Error(), "marker=[redacted]") != 2 { // the message echoes the query as sent and decoded
 		t.Fatalf("%v, want %s", err, want)
+	}
+}
+
+// TestTransportErrorHidesMarker: a request that got no answer names its URL
+// without the marker, with a SAS and without credentials, and is still
+// the transport's failure, asked again.
+func TestTransportErrorHidesMarker(t *testing.T) {
+	srv := httptest.NewServer(http.NotFoundHandler())
+	srv.Close()
+	for name, cfg := range map[string]Config{"sas": {SAS: testSAS}, "anonymous": {Anonymous: true}} {
+		t.Run(name, func(t *testing.T) {
+			cfg.Endpoint, cfg.Retry = srv.URL, objhttp.Retry{MaxAttempts: 1}
+			_, err := newTestClient(t, cfg).List(t.Context(), &ListInput{Container: "c", Prefix: "p/", Marker: "2!92!CURSOR+/=="})
+			e, ok := errors.AsType[*url.Error](err)
+			if !ok || e.Op != "Get" || !errors.As(err, new(*net.OpError)) || !objhttp.Requeue(err) {
+				t.Fatalf("not a transport failure to ask again: %v", err)
+			}
+			if strings.Contains(err.Error(), "CURSOR") || !strings.HasSuffix(e.URL, "/acct/c?comp=list&[redacted]&prefix=p%2F&restype=container") {
+				t.Fatalf("the URL without the marker: %v", err)
+			}
+		})
 	}
 }

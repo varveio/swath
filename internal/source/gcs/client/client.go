@@ -51,6 +51,8 @@ const readScope = "https://www.googleapis.com/auth/devstorage.read_only"
 // which a client can require of every 200;
 // versionFields adds what a generations listing reads (timeDeleted).
 const (
+	pageTokenParam = "pageToken" // the query parameter that continues a listing
+
 	fields        = "kind,nextPageToken,prefixes,items(name,size,updated,timeCreated,etag,generation,metageneration,storageClass,md5Hash,crc32c,contentType)"
 	versionFields = "kind,nextPageToken,prefixes,items(name,size,updated,timeCreated,timeDeleted,etag,generation,metageneration,storageClass,md5Hash,crc32c,contentType)"
 )
