@@ -69,11 +69,14 @@ Each kind takes those of these flags it has a use for:
 
 - `--mode` is `auto` unless you set it, and does the above. `stream` never sorts with `duckdb`: past the limits it fails.
   `range` sorts with `duckdb` at once.
-- `--seed-from` names a previous dataset of the bucket, whose key distribution sets the key ranges to sort by. It is read
-  from the dataset's `cuts.txt`, or from its key page index when that file is missing or refused. Without `--seed-from`,
-  Swath samples the input. An import that does not sort by range ignores it, and `--mode stream` refuses it.
+- `--seed-from` names a previous dataset of the bucket, a local directory, whose key distribution sets the key ranges to
+  sort by. It is read from the dataset's `cuts.txt`, or from its key page index when that file is missing or refused.
+  Without `--seed-from`, Swath samples the input. An import that does not sort by range has no use for it, and
+  `--mode stream` refuses it.
 - `--duckdb` names the command, version 1.5 or later. The [container image](../guide/run-the-container.md) does not
   include it.
+
+A `--seed-from` or `--duckdb` that cannot be used is refused before any row is read, needed or not.
 
 For a kind that has both ways, the `--report` file says which was taken (`mode_used`, `stream` or `range`) and, when
 `auto` had to sort, why (`fallback_reason`).
@@ -84,7 +87,8 @@ No kind needs a bucket for temporary files, though `gcs-insights` can
 [take one](swath-import-gcs-insights.md#large-buckets) for a large bucket. `--scratch` holds a copy of each file of a
 report in a bucket while it is read: about as many as `--workers`, and all of those merged together. When `duckdb`
 [sorts the rows](#ordering), `--scratch` holds the whole of such a report, the rows on their way to the parts and what
-`duckdb` spills. An S3 Metadata table is read where it is: only its rows are copied.
+`duckdb` spills. An S3 Inventory report in ORC, local or not, also takes a Parquet copy of each file while it is read.
+An S3 Metadata table is read where it is: only its rows are copied.
 
 The parts of an output in a bucket are uploaded as they are encoded, and take no disk. Some are uploaded again when files
 turn out to overlap; the first ones are deleted. In the `--report` file, `orphans_left` counts any that could not be, and
@@ -144,6 +148,14 @@ Every kind takes these; each kind's page lists them with its own.
 
 `swath import` also takes `-v`, `-q`, `--color` and `--log-format` ([swath(1)](swath.md#options)).
 
+## What it reports
+
+An import ends with a listing's result line (`complete: ...`), then a line that says what the dataset was made from, with
+its date when the source has one, and why `duckdb` sorted the rows if it had to.
+
+The `--report` file has a [run report](../reference/run-report.md)'s `report_version`, `build`, `attempt` and `outcome`,
+with the same meaning, then `kind` and the kind's own members, which can change while imports are experimental.
+
 ## Examples
 
 An S3 Inventory report on local disk, a bucket's S3 Metadata inventory table, a bucket in a GCS Storage Insights
@@ -162,9 +174,10 @@ swath import listing mirror.parquet --source-uri https://example.org/pub/ -o mir
 
 ## Exit status
 
-0 when the dataset is committed; 1 when the import failed; 2 for a usage error: a missing or unknown KIND, a
-malformed command line, or one the kind refuses (its own flags missing, conflicting or malformed, or a SOURCE of
-a form it does not read). A usage error writes no report.
+The [exit codes](../reference/exit-codes.md) are a listing's, 3 aside: an import marked `--partial` exits 0. 2 is a
+usage error, which writes no report, or an output that may not be written, which does. The usage errors are a missing or
+unknown KIND, a malformed command line, and one the kind refuses: its own flags missing, conflicting or malformed, or a
+SOURCE of a form it does not read.
 
 An import that fails before it commits leaves no dataset at the destination: what it copied, spooled or
 encoded is removed, and a dataset it was to replace is left as it was. One that fails while it moves its parts
@@ -172,6 +185,10 @@ into a new local dataset's `data/` can leave them there: the output is then an i
 only `--overwrite` replaces. The `--report` file is written last, after the commit, and also when the import
 fails (a usage error aside). So a failed import can still write its report, and a report that cannot be
 written exits 1 though the dataset is committed.
+
+Exit 75 with class `unresolved` is a bucket's manifest that may or may not have been written. Every part uploaded is kept.
+Look for `manifest.json` under the destination before importing again: if it is there the dataset is complete, and if
+not the parts can be deleted.
 
 An import killed before it can clean up leaves the parts it uploaded under `data/`, in a directory no other import uses.
 

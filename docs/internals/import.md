@@ -5,18 +5,20 @@ How `swath import` turns a store's own record of its keys into a dataset. What a
 
 ## The pipeline
 
-Every kind takes the same five steps. A kind writes the first and describes its rows for the second; the rest is shared.
+A kind finds its input and describes its rows; the rest is shared. It enters at one of three points, by the order its rows
+come in ([the kinds](#the-kinds)).
 
 | Step | What happens | Owner |
 |---|---|---|
-| Discover | The kind checks its SOURCE and flags, asks whether the destination can be written, and finds its input: a report's manifest and files, a table's snapshot, a finished query. What it can refuse here leaves nothing at a new output. | `importer.Kind`, `Destination.Preflight` |
-| Read in order | Rows are read, checked one by one and encoded into parts as they come. A report in a bucket is copied to the scratch directory piece by piece, each while it is read. | `sorted.Files`, `sorted.Reader`, `Encoder.Encode`, `importer.Fetcher` |
-| Sort when needed | Rows the ordered pass cannot put in order, or that arrive in none, are sorted by key range with the `duckdb` command line. | `Encoder.Convert`, `Encoder.ByRange`, `importer.Duck` |
+| Discover | The kind checks its SOURCE and flags, asks whether the destination can be written, and finds its input: a report's manifest and files, a table's snapshot, a finished query, an image's index. What it can refuse here leaves nothing at a new output. | `importer.Kind`, `Destination.Preflight` |
+| Encode: rows in one sorted stream | They are checked one by one and encoded into parts as they come. | `Encoder.Encode` |
+| Encode: files, usually in order | The [ordered pass](#the-ordered-pass) does the same for many files at once, and sorts by range when it cannot put them in order. A report in a bucket is copied to the scratch directory piece by piece, each while it is read. | `Encoder.Convert`, `sorted.Files`, `importer.Fetcher` |
+| Encode: rows in no order | They are [sorted by key range](#the-fallback) with the `duckdb` command line. | `Encoder.ByRange`, `importer.Duck` |
 | Publish | The parts are encoded into the output's workspace, or uploaded as they are encoded; then the manifest is committed, `cuts.txt` written and what is not the dataset's removed. | `importer.Publish` |
 | Account | Rows are reconciled before the commit, and the report says what was read, made and how long it took. | `importer.Result`, `sorted.Conversion` |
 
-A run that fails before the commit leaves no dataset; a malformed row can only be found by reading it, after the output
-is made. The reconciliation is in layers. A run's parts hold the rows its `Order` handed on; the rows sorted and read
+A run that fails before the commit leaves no dataset. A malformed row is found by reading it, which for all but
+`hdfs-fsimage` is after the output is made. The reconciliation is in layers. A run's parts hold the rows its `Order` handed on; the rows sorted and read
 back by range are equal, and so are those routed when there are splitters; and each kind but `s3-inventory`, whose manifest gives no row count, compares the rows
 written with those it read or was promised.
 
@@ -76,18 +78,15 @@ sorted range found out of order is an invariant error, never repaired.
 The directory of an export is listed again after its files are deleted, for one BigQuery finishes late, at most
 `removals` deletions.
 
-`s3-metadata` has no ordered pass. The table is in no key order, so its files overlap, and its rows are only right once
-the snapshot's deletes are applied, which `duckdb`'s `iceberg` extension does. To give it one, the kind would need a
-reader of the table as sorted inputs (`Files.Open`), deletes applied, and an `Order` that arranges a key's rows itself,
-where today `duckdb` sorts them by `sequence_number`. It could then call `Convert`, with its present `Source` as the
-fallback.
+`s3-metadata` has no ordered pass: the table is in no key order, and its rows are only right once the snapshot's deletes
+are applied, which `duckdb`'s `iceberg` extension does.
 
 ## Adding a kind of file
 
 A kind is one package, `internal/importer/KIND`; `gcsinventory` is the smallest. It supplies:
 
 1. **A `Kind`**: name, help, URL schemes, `Origin` for `swath show`, and `Define`, which adds its flags to the shared
-   ones. `sorted.DefineMode`, `DefineSeedFrom` and `DefineDuckDB` are the flags of the ordering.
+   ones, which come to its run checked and with their defaults set (`Common.Resolve`). `sorted.DefineMode`, `DefineSeedFrom` and `DefineDuckDB` are the flags of the ordering.
 2. **The manifest**, read into `[]importer.File`. `sorted.NewFiles` makes the `Files`, with the `Fetcher` when they are in
    a bucket.
 3. **A row reader**, `Files.Open`. For Parquet it is `sorted.OpenParquet` with a setter for each column; call
@@ -102,14 +101,27 @@ A kind is one package, `internal/importer/KIND`; `gcsinventory` is the smallest.
 For objects of Cloud Storage, `gcsobject.Reader` supplies 3 and 5, and the kind sets `Encoder.Order` to
 `gcsobject.Checked` for 4. An input that is one sorted stream needs only a `Reader` and an `Order`, and calls `Encode`.
 
-Outside the package:
+The report embeds `importer.Result`, which writes the closing lines; a kind with something to add to them has a `Summary`
+of its own. The command adds what every report has (`importer.Envelope`).
 
-- the entry in `importKinds` (`internal/command/import.go`);
-- the `Origin` constant in `reader/metadata.go`, which is the kind's name;
-- its page, `docs/commands/swath-import-KIND.md`, with its row in `docs/manual-pages.tsv` and its fixture in
-  `docs/examples/testdata/pages/commands/`, and a test of its examples in `internal/command/import_docs_test.go`; its
-  rows and example in [swath import](../commands/swath-import.md), here, in
-  [architecture.md](architecture.md#packages) and under `origin` in
+Outside the package, for a kind whose rows have a schema there is:
+
+- the entry in `importKinds` (`internal/command/import.go`), and `internal/command/testdata/completion.*`, which
+  `UPDATE=1 go test ./internal/command -run TestCompletion` writes;
+- the `Origin` constant in `reader/metadata.go`, which is the kind's name, and what its members mean in
   [the metadata reference](../format/swath-metadata.md);
-- the generated completions and option lists (`UPDATE=1 go test ./internal/command -run 'TestDocs|TestCompletion'`);
+- its page, `docs/commands/swath-import-KIND.md` (`UPDATE=1 go test ./internal/command -run '^TestDocs'` writes its
+  options), with its row in `docs/manual-pages.tsv`, its fixture in `docs/examples/testdata/pages/commands/` and a test of
+  its examples in `internal/command/import_docs_test.go`;
+- its rows in [swath import](../commands/swath-import.md), in [the table above](#the-kinds) and in
+  [architecture.md](architecture.md#packages);
 - a SOURCE for it in `TestImportKinds` (`internal/command/import_test.go`).
+
+A new schema also touches:
+
+- `reader/schema.go` and `reader/rows.go` (its spec and its row's Go type), their tests and `reader/README.md`;
+- `reader/view/view.go` and `refresh/spans.go`, where they must refuse it;
+- `internal/registry/registry.go`, when no provider lists it, and what `swath show` calls its rows
+  (`internal/command/commands.go`);
+- [Row schemas](../format/schemas.md), and the Python readers: `dataset_schema.py`, `verify.py`,
+  `test_dataset_readers.py` and `scripts/ci/seekparquet_conformance.py`.

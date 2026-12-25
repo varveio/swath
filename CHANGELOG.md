@@ -113,6 +113,17 @@ Notable changes per release. The human summary of the current release is in the
   known, and the listing's other columns kept as typed extra columns that the manifest names. `swath show` and
   `swath du --from-dataset` read them; `reader/view` and refresh refuse them. In Go, `reader.ExternalV1` and
   `reader.DecodeExternalEntry`.
+- Every `swath import` kind ends and reports as `swath list` does:
+  - the closing lines are a listing's result line and what the dataset was made from, in place of
+    `imported N rows into OUT`, and `-v` prints a start line; the `start` and `outcome` events of `--log-format json` have
+    a listing's members;
+  - the `--report` file has `report_version`, `build`, `attempt` and `outcome` (status, error, exit code), so a failed
+    import no longer reads as an empty one, and `s3-inventory`'s has `counts`;
+  - exit codes are a listing's: an `-o` that may not be written exits 2 with the `--overwrite` hint, a full disk 74, an
+    unresolved bucket manifest 75, and a signal 130 or 143, where each exited 1;
+  - a `--seed-from` or `--duckdb` that cannot be used, and `s3-inventory`'s malformed `--endpoint-url`, are refused before
+    any row is read, and a local source that is not there is named alike by every kind.
+- `swath show` gives the time of an imported listing (`--listed-at`).
 
 ### Changed
 
