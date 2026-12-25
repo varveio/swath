@@ -108,6 +108,7 @@ func (e *Encoder[P]) byStream(ctx context.Context, files Files[P]) (runs []*Run,
 			if len(files) > maxMerge {
 				return runs, st, &importer.FallbackError{Reason: fmt.Sprintf("%d files overlap one another (at most %d are merged)", len(files), maxMerge)}
 			}
+			slices.Sort(files) // as plan's
 			groups = append(groups, files)
 			st.MergedRuns += len(files)
 		}
@@ -167,6 +168,7 @@ func (s *stream[P]) plan(st *StreamStats) ([][]int, error) {
 			files = append(files, spans[i].files...)
 			groups[spans[i].files[0]] = nil
 		}
+		slices.Sort(files) // one key's rows are read in the files' order
 		groups = append(groups, files)
 	}
 	st.Clusters, st.MergedRuns = len(clusters), st.FooterOverlaps

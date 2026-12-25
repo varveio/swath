@@ -44,7 +44,8 @@ dataset it replaces must have the same schema: write to a new directory to go fr
 
 ## Disk space
 
-No kind needs a bucket for temporary files. `--scratch` holds the files of a report in a bucket that are
+No kind needs a bucket for temporary files, though `gcs-insights` can
+[take one](swath-import-gcs-insights.md#large-buckets) for a large bucket. `--scratch` holds the files of a report in a bucket that are
 being read, each removed once it is: as many as `--workers`, or up to 102 that overlap in the object names they hold and
 are merged. A report `duckdb` has to sort is there whole, with the rows it sorts.
 

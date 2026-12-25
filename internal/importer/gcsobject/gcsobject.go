@@ -56,6 +56,8 @@ type Field struct {
 	Text func(r *Row, v string)
 	Int  func(r *Row, v int64)
 	Flag func(r *Row, v bool)
+	// Check, when set, refuses a Text, not empty, the dataset cannot hold.
+	Check func(v string) error
 	// extra is the dataset's column of it, after the listing schema's; none
 	// for a field a listing gives.
 	extra schema.Column[Object]
@@ -76,7 +78,7 @@ var Fields = []Field{
 	{Name: "storageClass", Text: func(r *Row, v string) { r.Data.StorageClass = v }},
 	{Name: "contentType", Text: func(r *Row, v string) { r.Data.ContentType = v }},
 	{Name: "timeCreated", Time: true, Int: func(r *Row, v int64) { r.Data.TimeCreated = v }},
-	{Name: "updated", Time: true, Int: func(r *Row, v int64) { r.Data.Mtime, r.Data.hasUpdated = v, true }},
+	{Name: "updated", Need: true, Time: true, Int: func(r *Row, v int64) { r.Data.Mtime, r.Data.hasUpdated = v, true }},
 	{Name: TimeDeleted, Time: true, Int: func(r *Row, v int64) { r.Data.TimeDeleted = v }},
 	{Name: "contentEncoding", Text: func(r *Row, v string) { r.Data.contentEncoding = v },
 		extra: text("content_encoding", func(o *Object) string { return o.contentEncoding })},

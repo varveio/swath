@@ -9,9 +9,11 @@
 //
 // BigQuery sorts: its order of a STRING is that of its UTF-8 bytes, a
 // dataset's key order. The rows are streamed from the query's result into
-// the dataset's parts, their order checked and never repaired. A query is
-// billed by the bytes of the columns it reads, so the import names each
-// column it needs, and caps what it may be billed.
+// the dataset's parts, their order checked and never repaired, or, with
+// Options.Staging, converted from the files BigQuery exports it to, as an
+// inventory report's are. A query is billed by the bytes of the columns it
+// reads, so the import names each column it needs, and caps what it may be
+// billed.
 package gcsinsights
 
 import (
@@ -49,7 +51,9 @@ type Options struct {
 	MaxBytesBilled  int64  // of all the import's queries; 0: DefaultMaxBytesBilled
 	CredentialsFile string // "": Application Default Credentials
 	Endpoint        string // "": DefaultEndpoint
+	Staging         string // gs://BUCKET[/PREFIX] to export the rows under; "": they are read from the query's result
 
+	storage  string        // an emulator's URL, for Staging, "": Google; tests give one
 	retry    objhttp.Retry // zero values take the defaults; tests shorten the waits
 	pageRows int64         // 0 takes the default; tests shorten the pages
 }
@@ -85,9 +89,14 @@ type Report struct {
 	Retries        int64          `json:"retries"`
 	QuotaThrottles int64          `json:"quota_throttles"` // attempts refused for the project's quota on reading results, retried (after quotaWait) or not
 	Counts         Counts         `json:"counts"`
-	Output         string         `json:"output"`
+	// Staging is where the rows were exported to, and StagingLeft that files
+	// there could not be deleted, or may yet be written.
+	Staging            string `json:"staging,omitempty"`
+	StagingLeft        bool   `json:"staging_left,omitempty"`
+	*sorted.Conversion        // of the export's files
+	Output             string `json:"output"`
 	importer.Published
-	Timings importer.Timings `json:"timings"` // stage_ms: until the first page of the rows
+	Timings importer.Timings `json:"timings"` // stage_ms: until the rows were sorted
 }
 
 // Counts account for the bucket's rows in the snapshot. The skipped rows
@@ -108,15 +117,16 @@ type job struct {
 	bq      *bq
 	schema  *schema.Schema[Object]
 	started time.Time
-	// Set before the output is made: the rows to import, and the finished
-	// query of them, nil when there are none.
+	staging *staging // nil: the rows are read from the query's result
+	// Set before the output is made: how many rows to import, and the
+	// finished query of them, nil when there are none.
 	want int64
 	rows *result
 }
 
 // Run imports opt.Bucket's rows of opt.Source into opt.Out. The report
 // accounts as far as the import got, also when it fails.
-func Run(ctx context.Context, opt Options) (*Report, error) {
+func Run(ctx context.Context, opt Options) (_ *Report, err error) {
 	start := time.Now()
 	opt.MaxBytesBilled = cmp.Or(opt.MaxBytesBilled, DefaultMaxBytesBilled)
 	sch, extra := gcsobject.NewSchema(opt.AllVersions, columns)
@@ -130,7 +140,7 @@ func Run(ctx context.Context, opt Options) (*Report, error) {
 	}
 	rep.Dataset, rep.BillingProject = id, cmp.Or(opt.BillingProject, id.Project)
 	im := &job{opt: opt, rep: rep, schema: sch, started: start}
-	if im.bq, err = openBQ(ctx, &opt, rep.BillingProject); err != nil {
+	if im.bq, err = openBQ(ctx, &opt, rep.BillingProject, im.log); err != nil {
 		return rep, err
 	}
 	defer func() {
@@ -142,6 +152,22 @@ func Run(ctx context.Context, opt Options) (*Report, error) {
 	// only the pages of a finished query are read inside.
 	if err := opt.Preflight(ctx, sch.ID); err != nil {
 		return rep, err
+	}
+	if opt.Staging != "" {
+		if im.staging, err = openStaging(ctx, &opt); err != nil {
+			return rep, err
+		}
+		rep.Staging = im.staging.at.String()
+		defer func() {
+			uerr := im.unstage(ctx)
+			if errors.Is(err, errStillRunning) {
+				rep.StagingLeft = true
+				uerr = errors.Join(uerr, fmt.Errorf("once the job has ended, delete what it wrote under %s", rep.Staging))
+			}
+			if err != nil { // a dataset made stands: Summary says what is left
+				err = errors.Join(err, uerr)
+			}
+		}()
 	}
 	if err := im.ask(ctx); err != nil {
 		return rep, err
@@ -190,6 +216,11 @@ func (opt *Options) check() (DatasetID, error) {
 	case opt.MaxBytesBilled < 0:
 		return id, errors.New("--max-bytes-billed cannot be negative")
 	}
+	if opt.Staging != "" {
+		if _, err := parseStaging(opt.Staging); err != nil {
+			return id, fmt.Errorf("--staging: %w", err)
+		}
+	}
 	if err := opt.Complete(); err != nil {
 		return id, err
 	}
@@ -228,27 +259,53 @@ func (im *job) ask(ctx context.Context) error {
 		return nil
 	}
 	cols := selected(im.opt.AllVersions)
-	res, err := im.query(ctx, "objects", objectsSQL(im.rep.Dataset, im.opt.Bucket, im.opt.Prefix, s.snapshot, im.opt.AllVersions, cols), names(cols))
+	st, answer := objectsSQL(im.rep.Dataset, im.opt.Bucket, im.opt.Prefix, s.snapshot, im.opt.AllVersions, cols), names(cols)
+	if im.staging != nil {
+		im.log("BigQuery exports them to files under %s, which swath deletes afterward", im.rep.Staging)
+		st, answer = exported(st, im.rep.Staging), nil
+	}
+	res, err := im.query(ctx, "objects", st, answer)
 	im.rep.Timings.StageMs = time.Since(im.started).Milliseconds()
 	if err != nil {
 		return err
 	}
 	im.rep.JobID = res.rep.JobID
-	if res.total != im.want {
-		return fmt.Errorf("the snapshot of %s has %d rows of bucket %s to read, and had %d a moment before: %w", im.rep.SnapshotTime, res.total, im.opt.Bucket, im.want, errChanged)
+	if im.staging == nil { // an export's files say how many they have
+		if err := im.unchanged(res.total); err != nil {
+			return err
+		}
 	}
 	im.log("job %s sorted the rows, %s billed", res.rep.JobID, textout.Size(im.rep.BytesBilled))
 	im.rows = res
 	return nil
 }
 
+// unchanged refuses a result of other than the rows the survey counted.
+func (im *job) unchanged(rows int64) error {
+	if rows != im.want {
+		return fmt.Errorf("the snapshot of %s has %d rows of bucket %s to read, and had %d a moment before: %w", im.rep.SnapshotTime, rows, im.opt.Bucket, im.want, errChanged)
+	}
+	return nil
+}
+
 // produce is the import's importer.Produce, of the rows asked for.
-func (im *job) produce(ctx context.Context, out importer.Output, _ string) ([]dataset.Part, dataset.Meta, error) {
+func (im *job) produce(ctx context.Context, out importer.Output, scratch string) ([]dataset.Part, dataset.Meta, error) {
 	var parts []dataset.Part
 	if im.rows != nil {
+		t := time.Now()
+		defer func() { im.rep.Timings.ConvertMs = time.Since(t).Milliseconds() }()
+		enc := &sorted.Encoder[Object]{Out: out, Schema: im.schema, PartSize: im.opt.PartSize, Order: gcsobject.Checked}
 		var err error
-		if parts, err = im.convert(ctx, out); err != nil {
+		if im.staging != nil {
+			parts, err = im.convertExport(ctx, enc, scratch)
+		} else {
+			parts, err = im.convert(ctx, enc)
+		}
+		if err != nil {
 			return nil, dataset.Meta{}, err
+		}
+		if n := im.rep.Counts.RowsEmitted; n != im.want {
+			return nil, dataset.Meta{}, &dataset.InvariantError{Reason: fmt.Sprintf("%d rows of the snapshot, %d emitted", im.want, n)}
 		}
 	}
 	meta, err := im.meta(parts)
@@ -256,32 +313,23 @@ func (im *job) produce(ctx context.Context, out importer.Output, _ string) ([]da
 }
 
 // convert streams the query's rows into parts.
-func (im *job) convert(ctx context.Context, out importer.Output) ([]dataset.Part, error) {
-	res := im.rows
-	t := time.Now()
+func (im *job) convert(ctx context.Context, enc *sorted.Encoder[Object]) ([]dataset.Part, error) {
 	n := &im.rep.Counts
-	defer func() {
-		im.rep.Timings.ConvertMs = time.Since(t).Milliseconds()
-		n.RowsRead = res.rep.RowsRead
-	}()
+	defer func() { n.RowsRead = im.rows.rep.RowsRead }()
+	enc.Order = func(emit func([]Row) error) sorted.Order[Object] {
+		return gcsobject.Checked(func(rows []Row) error {
+			n.RowsEmitted += int64(len(rows))
+			return emit(rows)
+		})
+	}
 	ctx, cancel := context.WithCancelCause(ctx)
 	defer cancel(nil)
-	// A part that fails ends the requests for the rows after it.
-	enc := &sorted.Encoder[Object]{Out: out, Schema: im.schema, PartSize: im.opt.PartSize, Fail: cancel,
-		Order: func(emit func([]Row) error) sorted.Order[Object] {
-			return gcsobject.Checked(func(rows []Row) error {
-				n.RowsEmitted += int64(len(rows))
-				return emit(rows)
-			})
-		}}
-	rows := newPages(ctx, res, selected(im.opt.AllVersions), im.opt.Bucket)
+	enc.Fail = cancel // a part that fails ends the requests for the rows after it
+	rows := newPages(ctx, im.rows, selected(im.opt.AllVersions), im.opt.Bucket)
 	defer rows.close()
 	run, err := enc.Encode(ctx, rows, im.opt.Workers)
 	if err != nil {
 		return nil, err
-	}
-	if n.RowsEmitted != im.want {
-		return nil, &dataset.InvariantError{Reason: fmt.Sprintf("%d rows of the snapshot, %d emitted", im.want, n.RowsEmitted)}
 	}
 	return sorted.Place([]*sorted.Run{run})
 }

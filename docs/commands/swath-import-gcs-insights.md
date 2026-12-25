@@ -51,8 +51,32 @@ in all and for each query.
 
 The credentials are those of `--gcs-credentials-file` or Application Default Credentials, as `swath list` takes
 them for `gs://`. They need the right to run BigQuery jobs in the billing project (`bigquery.jobs.create`, as in
-BigQuery Job User) and to read the linked dataset (as BigQuery Data Viewer can). They need no access to the bucket.
+BigQuery Job User) and to read the linked dataset (as BigQuery Data Viewer can). They need no access to the bucket imported.
 The jobs run in SOURCE's project unless `--billing-project` names another.
+
+## Large buckets
+
+BigQuery refuses to return a sorted result past a size it sets (`responseTooLarge`), and returns a large one slowly.
+With `--staging gs://BUCKET/PREFIX` it instead exports the sorted rows as Parquet files, which `swath` imports as it does a
+[GCS inventory report](swath-import-gcs-inventory.md)'s:
+
+<!-- import-staging:begin -->
+```sh
+swath import gcs-insights bq://my-project.my_insights --bucket logs --staging gs://my-staging/tmp -o gs://my-inventories/logs
+```
+<!-- import-staging:end -->
+
+- The files go to a directory of the import's own, `PREFIX/swath-import-ID/`. `swath` deletes them at the end, also after
+  a failure or an interruption, once the BigQuery job is stopped. If it cannot, or is killed, they stay: a lifecycle rule
+  that deletes objects under PREFIX after a day covers that. In a bucket with hierarchical namespace the empty folder
+  remains.
+- BigQuery can finish writing a file after its job has ended. `swath` lists the directory again after deleting, and
+  deletes what appeared, up to three times. If files remain, the closing line says so and the report has `staging_left`.
+  It does not see a file written later still: the lifecycle rule covers that too.
+- The bucket must be in the BigQuery dataset's location. The credentials need to create, get, list and delete its objects,
+  as Storage Object Admin can.
+- With `--all-versions`, more than 102 files in a row that split a name's generations between them fail the import: use
+  `--prefix`, or leave `--staging` out.
 
 ## What the dataset holds
 
@@ -67,15 +91,16 @@ The jobs run in SOURCE's project unless `--billing-project` names another.
 - Object metadata, contexts and the view's other columns are not read. The report names them in
   `dropped_columns`.
 - `--prefix PREFIX` keeps only the names that start with PREFIX, and the manifest records it as the scope.
-- A row without a name, a generation or a size, a checksum that does not parse, two live generations of a name,
-  two snapshot times, a row of another bucket or rows out of order fail the import.
+- A row without a name, a generation, a size or an update time, a malformed checksum, two live generations of a
+  name, two snapshot times or a row of another bucket fail the import. So do rows out of order in the query's result;
+  those of exported files are converted as an [inventory report's](swath-import-gcs-inventory.md#ordering) are, without
+  `duckdb`.
 
 ## Limits
 
-- BigQuery sorts the rows. For a very large bucket it can refuse to (`resourcesExceeded`), or to return the result
-  (`responseTooLarge`). The import then fails, saying that the bucket is too large for the ordered read. There is no
-  unsorted fallback yet: import by `--prefix`, or list the bucket.
-- The sorted rows are read up to 5,000 to a request, 64 requests at once, whatever `--workers` is. A bucket of 5.8
+- BigQuery sorts the rows, and can refuse to for a very large bucket (`resourcesExceeded`). Import by `--prefix`, or
+  list the bucket.
+- Without `--staging`, the sorted rows are read up to 5,000 to a request, 64 requests at once, whatever `--workers` is. A bucket of 5.8
   million objects took
   [39 seconds with 4 CPUs](../internals/measurements.md#gcs-insights-result-pages-read-in-parallel-2026-12-24), 11 of
   them in the queries, and 717 MB of memory at its peak.
@@ -86,7 +111,7 @@ The jobs run in SOURCE's project unless `--billing-project` names another.
 - Both queries finish before the output is made, so an import they refuse leaves nothing at a new `-o`. One that
   fails later, reading or converting the rows, can leave a local directory without a dataset: run it again with
   `--overwrite`, or remove it.
-- An interrupted import does not cancel its BigQuery job, and starts over when it is run again.
+- An interrupted import starts over when it is run again. Without `--staging` its BigQuery job is not canceled.
 - If the snapshot is replaced between the two queries, the import fails; run it again.
 
 ## Options
@@ -137,6 +162,11 @@ The jobs run in SOURCE's project unless `--billing-project` names another.
   fail rather than have BigQuery bill more bytes than this (default `20GiB`)
 
   It caps the import's queries together, by BigQuery's estimate of each, which can be many times the bill.
+
+- <a id="option-staging"></a>[`--staging gs://BUCKET/PREFIX`](#option-staging)\
+  have BigQuery export the rows as Parquet files under this prefix, and import those: for large buckets
+
+  The files go to a directory of their own, and swath deletes what it finds there afterward. The bucket must be in the dataset's location.
 
 ### Output store
 

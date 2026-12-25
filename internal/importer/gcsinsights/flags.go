@@ -55,6 +55,9 @@ func define(f *pflag.FlagSet) importer.RunFunc {
 		Long:  "It caps the import's queries together, by BigQuery's estimate of each, which can be many times the bill."})
 	cli.Define(f, cli.Flag{Name: "location", Value: cli.Text(&o.Location), Metavar: "NAME",
 		Usage: "the dataset's BigQuery location (default: BigQuery finds it)"})
+	cli.Define(f, cli.Flag{Name: "staging", Value: cli.Text(&o.Staging), Metavar: "gs://BUCKET/PREFIX",
+		Usage: "have BigQuery export the rows as Parquet files under this prefix, and import those: for large buckets",
+		Long:  "The files go to a directory of their own, and swath deletes what it finds there afterward. The bucket must be in the dataset's location."})
 	cli.Define(f, cli.Flag{Name: "gcs-credentials-file", Familiar: []string{"gcs-credentials"}, Value: cli.Text(&o.CredentialsFile), Metavar: "FILE",
 		Usage: "a service-account or authorized-user JSON file (default: ADC)", Long: "Without it, Application Default Credentials."})
 	cli.Define(f, cli.Flag{Name: "endpoint-url", Familiar: []string{"endpoint"}, Shown: cli.ShownURL, Value: cli.Text(&o.Endpoint), Metavar: "URL",
@@ -67,5 +70,9 @@ func define(f *pflag.FlagSet) importer.RunFunc {
 
 // Summary is the closing line's account, with the snapshot imported.
 func (r *Report) Summary() importer.Summary {
-	return r.Published.Summary(r.Timings.WallMs, "snapshot of "+r.SnapshotTime+", "+textout.Size(r.BytesBilled)+" billed")
+	note := "snapshot of " + r.SnapshotTime + ", " + textout.Size(r.BytesBilled) + " billed"
+	if r.StagingLeft {
+		note += "; delete what is under " + r.Staging + ", which swath could not"
+	}
+	return r.Published.Summary(r.Timings.WallMs, note)
 }

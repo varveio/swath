@@ -53,8 +53,8 @@ func TestRequests(t *testing.T) {
 	})
 	ctx := context.Background()
 
-	q, err := c.jobsQuery(ctx, &queryRequest{Query: "SELECT @a", ParameterMode: "NAMED", QueryParameters: []queryParameter{param("a", "STRING", "é<")},
-		MaximumBytesBilled: 5, Location: "EU", FormatOptions: formatOptions{UseInt64Timestamp: true}, MaxResults: 7, TimeoutMs: 10000, JobCreationMode: "JOB_CREATION_REQUIRED", RequestID: "id"})
+	q, err := c.jobsQuery(ctx, &queryRequest{querySettings: querySettings{Query: "SELECT @a", ParameterMode: "NAMED", QueryParameters: []queryParameter{param("a", "STRING", "é<")}, MaximumBytesBilled: 5},
+		Location: "EU", FormatOptions: formatOptions{UseInt64Timestamp: true}, MaxResults: 7, TimeoutMs: 10000, JobCreationMode: "JOB_CREATION_REQUIRED", RequestID: "id"})
 	if err != nil || q.JobComplete || q.JobReference != (jobReference{"example.com:p", "j", "EU"}) {
 		t.Fatalf("%+v, %v", q, err)
 	}
@@ -243,7 +243,7 @@ func TestTokenRedirectRefused(t *testing.T) {
 	if err := os.WriteFile(file, fmt.Appendf(nil, `{"type":"authorized_user","client_id":"id","client_secret":"s","refresh_token":"r","token_uri":%q}`, srv.URL+"/token"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	c, err := openBQ(t.Context(), &Options{CredentialsFile: file}, "p")
+	c, err := openBQ(t.Context(), &Options{CredentialsFile: file}, "p", func(string, ...any) {})
 	if err != nil {
 		t.Fatal(err)
 	}

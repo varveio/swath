@@ -111,6 +111,7 @@ func TestDocsImportInsights(t *testing.T) {
 		"swath list gs://logs --seed-from logs-inventory -o logs-listing\n")
 	docBlock(t, page, "import-generations", "sh", gcsinsights.Kind.Help.Examples[1]+"\n")
 	docBlock(t, page, "import-billing", "sh", "swath import gcs-insights bq://my-project.my_insights --bucket logs -o logs-inventory --billing-project analytics --max-bytes-billed 5GiB\n")
+	docBlock(t, page, "import-staging", "sh", "swath import gcs-insights bq://my-project.my_insights --bucket logs --staging gs://my-staging/tmp -o gs://my-inventories/logs\n")
 
 	s := insightsServer(t, "a", "b")
 	t.Chdir(t.TempDir())

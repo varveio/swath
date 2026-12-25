@@ -8,7 +8,6 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/binary"
-	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -29,14 +28,14 @@ import (
 
 var insightsSnapshot = time.Date(2026, 12, 1, 3, 4, 5, 0, time.UTC)
 
-// insightsObject is the i-th object of a bucket as Storage Insights has it:
-// the MD5 in hexadecimal, the CRC32C an integer.
+// insightsObject is the i-th object of a bucket, as the import's query of a
+// Storage Insights dataset gives it.
 func insightsObject(i int, name string) bigquerytest.Row {
 	r := bigquerytest.Row{"bucket": "logs", "name": name, "size": int64(i) * 1000, "etag": fmt.Sprintf("CJ%dEAE=", i),
 		"generation": int64(1700000000000000 + i), "metageneration": int64(1 + i%3), "storageClass": []string{"STANDARD", "NEARLINE"}[i%2],
-		"crc32c": int64(uint32(i) * 0x9E3779B1), "timeCreated": time.UnixMilli(1764000000000 + int64(i)*1001).UTC(), "updated": time.UnixMilli(1765000000000 + int64(i)*999).UTC()}
+		"crc32c": base64.StdEncoding.EncodeToString(binary.BigEndian.AppendUint32(nil, uint32(i)*0x9E3779B1)), "timeCreated": time.UnixMilli(1764000000000 + int64(i)*1001).UTC(), "updated": time.UnixMilli(1765000000000 + int64(i)*999).UTC()}
 	if i%4 != 0 { // a composed object has no MD5
-		r["md5Hash"] = fmt.Sprintf("%032x", 1<<40+i*7919)
+		r["md5Hash"] = base64.StdEncoding.EncodeToString(fmt.Appendf(nil, "%016x", i*7919))
 	}
 	if i%3 != 0 {
 		r["contentType"] = "text/plain"
@@ -136,20 +135,17 @@ func swathMember(t *testing.T, dir, name string) string {
 	return out.String()
 }
 
-// listedObject is r as the JSON API lists it: numbers as strings, the MD5
-// and the CRC32C's four big-endian bytes in base64.
+// listedObject is r as the JSON API lists it: numbers as strings.
 func listedObject(r bigquerytest.Row) map[string]any {
 	const ms = "2006-01-02T15:04:05.000Z"
 	num := func(c string) string { return strconv.FormatInt(r[c].(int64), 10) }
 	o := map[string]any{"kind": "storage#object", "bucket": "logs", "name": r["name"], "size": num("size"), "etag": r["etag"], "generation": num("generation"),
 		"metageneration": num("metageneration"), "storageClass": r["storageClass"], "timeCreated": r["timeCreated"].(time.Time).Format(ms), "updated": r["updated"].(time.Time).Format(ms),
-		"crc32c": base64.StdEncoding.EncodeToString(binary.BigEndian.AppendUint32(nil, uint32(r["crc32c"].(int64))))}
-	if v, ok := r["md5Hash"].(string); ok {
-		b, _ := hex.DecodeString(v)
-		o["md5Hash"] = base64.StdEncoding.EncodeToString(b)
-	}
-	if v, ok := r["contentType"]; ok {
-		o["contentType"] = v
+		"crc32c": r["crc32c"]}
+	for _, c := range []string{"md5Hash", "contentType"} {
+		if v, ok := r[c]; ok {
+			o[c] = v
+		}
 	}
 	return o
 }

@@ -98,7 +98,13 @@ func objectsSQL(d DatasetID, bucket, prefix string, at time.Time, versions bool,
 		keep += " AND " + underPrefix
 		st.params = append(st.params, param("prefix", "STRING", prefix))
 	}
-	st.sql = "SELECT " + strings.Join(names(cols), ", ") + "\nFROM " + d.view(objectsView) +
+	exprs := names(cols)
+	for i, name := range exprs {
+		if c, ok := checksums[name]; ok {
+			exprs[i] = c.sql + " AS " + name
+		}
+	}
+	st.sql = "SELECT " + strings.Join(exprs, ", ") + "\nFROM " + d.view(objectsView) +
 		"\nWHERE bucket = @bucket AND snapshotTime = @snapshot AND " + keep + "\nORDER BY name, generation"
 	return st
 }
