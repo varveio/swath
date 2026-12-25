@@ -157,6 +157,9 @@ Notable changes per release. The human summary of the current release is in the
 - A library walk or page of an Azure Blob source fails as unavailable by default when the listing probe that establishes
   the namespace spends its retries. It asked again until its context ended, as a walk with
   `listing.WalkRequest.RequeueExhausted` still does.
+- A refresh (`refresh.Prepare`) of an Azure Blob prefix that holds `?sig=`, `?sv=` or another shared access signature
+  parameter's name lists exactly that prefix. It read the text from the `?` on as a signature, and most such refreshes
+  failed.
 - When `--s3-bearer-token-command` fails, the error and the run report give its exit status only. They quoted its stderr,
   which holds the token where a shell traces its commands. Run the command yourself to see its message.
 - `--overwrite` (`swath list` and `swath import`) refuses a dataset of another schema (exit 2) and names both schemas. It

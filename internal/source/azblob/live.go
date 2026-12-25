@@ -97,7 +97,7 @@ func OpenLive(ctx context.Context, opt Options) (*Live, error) {
 }
 
 // OpenListing opens the lister's listing of the container's current blobs
-// under prefix (live.Lister): Open's, by key ranges on a flat account or
+// under prefix, a key's own bytes (live.Lister): Open's, by key ranges on a flat account or
 // directory by directory on a hierarchical one, as its admission finds,
 // over the source's client, with the columns the saved listing collected.
 // A hierarchical account's listing of a directory holds no row for the
@@ -112,12 +112,12 @@ func (l *Live) OpenListing(ctx context.Context, prefix string, workers int, as r
 	if workers == 0 {
 		workers = walkWorkers
 	}
-	opt := Options{Workers: workers, Client: l.client, RefuseHNS: l.refuseHNS, Flat: l.assumeFlat, Policy: keyrange.Policy{FailExhausted: true}}
+	opt := Options{Account: l.account, Container: l.container, Prefix: prefix, Workers: workers, Client: l.client, RefuseHNS: l.refuseHNS, Flat: l.assumeFlat, Policy: keyrange.Policy{FailExhausted: true}}
 	if err := source.Collect(columns, opt.columns()...); err != nil {
 		return nil, fmt.Errorf("%w: %w", live.ErrNotAsListed, err)
 	}
 
-	o, err := Open(ctx, "az://"+l.account+"/"+l.container+"/"+prefix, opt)
+	o, err := openScope(ctx, opt, "")
 	if err != nil {
 		return nil, failure(ctx, err)
 	}
