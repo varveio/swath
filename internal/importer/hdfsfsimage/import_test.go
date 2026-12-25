@@ -201,7 +201,11 @@ func TestRun(t *testing.T) {
 func describeRead(e *reader.HDFSEntry) string {
 	r := row{Key: string(e.Key), Data: hdfs.Entry{Mtime: e.LastModified.UnixMicro(), Mode: e.Mode, Inode: int64(e.Inode)}}
 	d := &r.Data
-	d.Kind = map[string]hdfs.Kind{"file": hdfs.KindFile, "dir": hdfs.KindDir, "symlink": hdfs.KindSymlink}[e.Kind]
+	kind, ok := map[string]hdfs.Kind{"file": hdfs.KindFile, "dir": hdfs.KindDir, "symlink": hdfs.KindSymlink}[e.Kind]
+	if !ok {
+		return fmt.Sprintf("%s: kind %q", e.Key, e.Kind)
+	}
+	d.Kind = kind
 	if e.Size != nil {
 		d.Size, d.Present = *e.Size, d.Present|hdfs.HasSize
 	}

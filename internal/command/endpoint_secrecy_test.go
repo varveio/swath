@@ -372,7 +372,7 @@ func TestSecretValuesNeverEchoed(t *testing.T) {
 			dir := filepath.Join(t.TempDir(), "ds")
 			report := filepath.Join(t.TempDir(), "report.json")
 			args := append([]string{"--log-format", format, "-vv", "diag", "list", r.root}, r.args...)
-			if r.flag != "endpoint-url" {
+			if r.flag != "endpoint-url" && r.root != roots["hdfs"] { // HDFS refuses it, before it reads a NameNode's address
 				args = append(args, "--endpoint-url", "http://127.0.0.1:1")
 			}
 			if r.flag == "" || r.flag == "endpoint-url" || r.flag == "output" {
@@ -385,6 +385,9 @@ func TestSecretValuesNeverEchoed(t *testing.T) {
 			var stdout bytes.Buffer
 			if code := conclude(dispatch(context.Background(), args, &stdout)); code == exitOK {
 				t.Errorf("%s %s %q: exit 0", format, r.root, r.args)
+			}
+			if r.root == roots["hdfs"] && !strings.Contains(stderr.String(), "a NameNode's web address") {
+				t.Errorf("%s %s %q: not refused for the NameNode's address: %s", format, r.root, r.args, stderr.String())
 			}
 			logs.Store(nil)
 			raw, _ := os.ReadFile(report)
