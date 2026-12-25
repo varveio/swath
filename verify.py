@@ -146,7 +146,8 @@ def main(out, reference=None):
     check(ext.get("source", {}).get("kind") == source_kinds.get(sid, "local"),
           "source kind agrees with schema id")
     report = "run.json"
-    if "origin" in ext:  # swath import writes no run report; its --report is the caller's
+    origin = ext.get("origin")
+    if origin is not None:  # swath import writes no run report; its --report is the caller's
         check(not ext.get("coverage", {}).get("listing_started_at"), "an imported dataset (origin) has no listing time")
     else:
         check(os.path.exists(os.path.join(out, report)), f"{report} present (operational report)")
@@ -172,8 +173,9 @@ def main(out, reference=None):
     if sid in (S3_CURRENT, S3_VERSIONS):
         # S3 gives every object a size and a time; a report that swath import
         # read can lack either.
+        imported = isinstance(origin, dict) and origin.get("kind") in ("s3-inventory", "s3-metadata")
         invalid = "etag LIKE '\"%'"
-        if "origin" not in ext:
+        if not imported:
             invalid += " OR last_modified IS NULL OR (size IS NULL" + (" AND NOT is_delete_marker)" if groups else ")")
         if groups:
             invalid += """ OR (is_delete_marker AND (size IS NOT NULL OR etag IS NOT NULL OR storage_class IS NOT NULL

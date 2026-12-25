@@ -324,11 +324,14 @@ class VerifierSchema(unittest.TestCase):
                     manifest = dataset / "manifest.json"
                     original = manifest.read_text()
                     try:
-                        imported = json.loads(original)
-                        imported["extensions"]["swath"]["origin"] = {"kind": "s3-inventory"}
-                        manifest.write_text(json.dumps(imported))
-                        status, output = self.verify(dataset)
-                        self.assertEqual(status, 0, output)
+                        for origin, want in (({"kind": "s3-inventory"}, 0), ({"kind": "s3-metadata"}, 0),
+                                             (None, 1), ("s3-inventory", 1), ({}, 1), ({"kind": "listing"}, 1)):
+                            with self.subTest(origin=origin):
+                                imported = json.loads(original)
+                                imported["extensions"]["swath"]["origin"] = origin
+                                manifest.write_text(json.dumps(imported))
+                                status, output = self.verify(dataset)
+                                self.assertEqual(status, want, output)
                     finally:
                         manifest.write_text(original)
 
