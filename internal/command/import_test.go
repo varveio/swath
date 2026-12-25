@@ -359,12 +359,14 @@ func TestImportHelp(t *testing.T) {
 // the origin kind its import records, in the manifest and the report: one
 // spelling for the command word and the dataset.
 func TestImportKinds(t *testing.T) {
-	if reader.OriginS3Inventory != "s3-inventory" || reader.OriginS3Metadata != "s3-metadata" || reader.OriginGCSInsights != "gcs-insights" || reader.OriginGCSInventory != "gcs-inventory" {
-		t.Fatalf("reader's origin kinds %q, %q, %q, %q", reader.OriginS3Inventory, reader.OriginS3Metadata, reader.OriginGCSInsights, reader.OriginGCSInventory)
+	if reader.OriginS3Inventory != "s3-inventory" || reader.OriginS3Metadata != "s3-metadata" || reader.OriginGCSInsights != "gcs-insights" || reader.OriginGCSInventory != "gcs-inventory" ||
+		reader.OriginHDFSImage != "hdfs-fsimage" {
+		t.Fatalf("reader's origin kinds %q, %q, %q, %q, %q", reader.OriginS3Inventory, reader.OriginS3Metadata, reader.OriginGCSInsights, reader.OriginGCSInventory, reader.OriginHDFSImage)
 	}
 	captureStderr(t)
 	sources := map[string][]string{
 		"s3-inventory": {csvInventory(t, `"bkt","a","1","2026-11-30T10:00:00.000Z"`)},
+		"hdfs-fsimage": {hdfsImage, "--hdfs-nameservice", "ns"},
 	}
 	check := func(t *testing.T, k importer.Kind) {
 		switch k.Name {

@@ -35,6 +35,7 @@ listing time ([#872](https://github.com/varveio/swath/issues/872)).
 | `s3-metadata` | the bucket an AWS S3 Metadata live inventory table is of (`s3://BUCKET`), or a local copy of the table's directory | [`swath import s3-metadata`](swath-import-s3-metadata.md) |
 | `gcs-insights` | the linked BigQuery dataset of a GCS Storage Insights dataset, `bq://PROJECT.DATASET`, with `--bucket` | [`swath import gcs-insights`](swath-import-gcs-insights.md) |
 | `gcs-inventory` | the `_manifest.json` of a GCS inventory report in Parquet, local or `gs://BUCKET/PATH` | [`swath import gcs-inventory`](swath-import-gcs-inventory.md) |
+| `hdfs-fsimage` | an HDFS NameNode image (fsimage) on local disk, with `--hdfs-nameservice` | [`swath import hdfs-fsimage`](swath-import-hdfs-fsimage.md) |
 
 ## Destinations
 
@@ -60,6 +61,7 @@ when that is not enough:
 | `s3-metadata` | no | always |
 | `gcs-insights` | yes, sorted by BigQuery | only with `--staging`, past the limits above |
 | `gcs-inventory` | each file does, and the files overlap | past the limits above |
+| `hdfs-fsimage` | no: its whole index is sorted [in memory](swath-import-hdfs-fsimage.md#memory) | never |
 
 Each kind takes those of these flags it has a use for:
 
@@ -143,7 +145,7 @@ Every kind takes these; each kind's page lists them with its own.
 ## Examples
 
 An S3 Inventory report on local disk, a bucket's S3 Metadata inventory table, a bucket in a GCS Storage Insights
-dataset, and a GCS inventory report in a bucket:
+dataset, a GCS inventory report in a bucket, and an HDFS NameNode image:
 
 <!-- import-kinds:begin -->
 ```sh
@@ -151,6 +153,7 @@ swath import s3-inventory ./inventory/manifest.json -o bucket-inventory
 swath import s3-metadata s3://logs -o logs-inventory
 swath import gcs-insights bq://my-project.my_insights --bucket logs -o logs-inventory
 swath import gcs-inventory gs://logs-reports/daily/report_manifest.json -o logs-inventory
+swath import hdfs-fsimage ./fsimage_0000000000000004242 --hdfs-nameservice analytics -o analytics-namespace
 ```
 <!-- import-kinds:end -->
 
@@ -177,4 +180,5 @@ An import cannot be resumed (`swath resume` continues listings only): run it aga
 [`swath import s3-metadata`](swath-import-s3-metadata.md),
 [`swath import gcs-insights`](swath-import-gcs-insights.md),
 [`swath import gcs-inventory`](swath-import-gcs-inventory.md),
+[`swath import hdfs-fsimage`](swath-import-hdfs-fsimage.md),
 [`swath list`](swath-list.md), [`swath show`](swath-show.md), [The Swath dataset format](../dataset.md)

@@ -152,6 +152,23 @@ type LocalEntry struct {
 	LinkTarget        *[]byte
 }
 
+// HDFSEntry is a swath/hdfs-entries/v1 row: one inode below the root of an
+// HDFS namespace. Key is the path's bytes, a directory's with a final "/".
+type HDFSEntry struct {
+	Position
+	Size         *int64 // a file's logical length; null for a directory
+	LastModified time.Time
+	Kind         string // file, dir, symlink
+	Mode         uint32
+	Owner        *string
+	Group        *string
+	Replication  *uint32 // null where HDFS has none, an erasure-coded file's included
+	BlockCount   *int64
+	AccessedAt   *time.Time
+	Inode        uint64 // the HDFS file ID
+	LinkTarget   *[]byte
+}
+
 // The decoders read a row of a range or listing that projected the
 // schema's columns (SchemaSpec.ColumnNames). A column the row does not
 // carry, a part lacking a column, or a value of another type is a SemanticError of KindSchema; a null in a required
@@ -232,6 +249,16 @@ func DecodeLocalEntry(row seekparquet.Row) (LocalEntry, error) {
 		Nlink: d.uint32("nlink"), Inode: d.uint64("inode"), Dev: d.uint64("dev"), AllocatedBytes: d.int64("allocated_bytes"),
 		MetadataChangedAt: d.time("metadata_changed_at"), AccessedAt: d.time("accessed_at"), CreatedAt: d.time("created_at"),
 		LinkTarget: d.bytes("link_target")}
+	return e, d.err
+}
+
+// DecodeHDFSEntry decodes a swath/hdfs-entries/v1 row.
+func DecodeHDFSEntry(row seekparquet.Row) (HDFSEntry, error) {
+	d := decoder{spec: schemas[HDFSEntriesV1], row: &row}
+	e := HDFSEntry{Position: d.position(), Size: d.int64("size"), LastModified: time.UnixMicro(d.required("last_modified").Int64()).UTC(),
+		Kind: string(d.required("kind").Bytes()), Mode: d.required("mode").Uint32(), Owner: d.string("owner"), Group: d.string("group"),
+		Replication: d.uint32("replication"), BlockCount: d.int64("block_count"), AccessedAt: d.time("accessed_at"),
+		Inode: d.required("inode").Uint64(), LinkTarget: d.bytes("link_target")}
 	return e, d.err
 }
 
