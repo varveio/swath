@@ -84,8 +84,9 @@ func newClient(cfg clientConfig) (*client, error) {
 
 func (c *client) inc(id int) { c.counts.Inc(ownBase + counters.ID(id)) }
 
-// discreet keeps the delegation token out of the errors of a transport,
-// which can quote what a server sent, before anything logs them.
+// discreet keeps the delegation token out of the errors of a transport and
+// of its responses' bodies, which can quote what a server sent. It is under
+// the Guard, which reads the bodies and tells the watch of the errors.
 type discreet struct {
 	http.RoundTripper
 	token string
@@ -93,13 +94,34 @@ type discreet struct {
 
 func (t discreet) RoundTrip(r *http.Request) (*http.Response, error) {
 	resp, err := t.RoundTripper.RoundTrip(r)
-	if err != nil && t.token != "" && strings.Contains(err.Error(), t.token) {
-		return nil, errors.New("WebHDFS transport error (it quotes the delegation token)")
+	if err != nil {
+		return nil, t.redact(err)
 	}
-	if resp != nil {
-		resp.Header.Del("Location") // no redirect is followed, and net/http quotes one it cannot parse
+	resp.Header.Del("Location") // no redirect is followed, and net/http quotes one it cannot parse
+	resp.Body = discreetBody{resp.Body, t}
+	return resp, nil
+}
+
+// redact is err, or another error in its place when it quotes the token,
+// as it is or as a request's query has it.
+func (t discreet) redact(err error) error {
+	if s := err.Error(); t.token != "" && (strings.Contains(s, t.token) || strings.Contains(s, url.QueryEscape(t.token))) {
+		return errors.New("WebHDFS transport error (it quotes the delegation token)")
 	}
-	return resp, err
+	return err
+}
+
+type discreetBody struct {
+	io.ReadCloser
+	t discreet
+}
+
+func (b discreetBody) Read(p []byte) (int, error) {
+	n, err := b.ReadCloser.Read(p)
+	if err != nil {
+		err = b.t.redact(err)
+	}
+	return n, err
 }
 
 // fileStatus is WebHDFS's FileStatus: the fields the listing reads.

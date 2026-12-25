@@ -638,9 +638,23 @@ func TestRedirect(t *testing.T) {
 }
 
 // TestSecrecy: neither the token nor the user is in an error, whatever a
-// server answers, nor in the report. (A user's name that a server sends in
-// place of its status line is quoted: it is no secret.)
+// server answers, nor in one the watch is told of, nor in the report. (A
+// user's name that a server sends in place of its status line or of a
+// trailer is quoted: it is no secret.)
 func TestSecrecy(t *testing.T) {
+	var mu sync.Mutex
+	var watched []error
+	source.SetWatch(&source.Watch{
+		Exchange: func(e source.Exchange) { mu.Lock(); watched = append(watched, e.Err); mu.Unlock() },
+		Failed:   func(f source.Failed) { mu.Lock(); watched = append(watched, f.Cause); mu.Unlock() },
+	})
+	t.Cleanup(func() { source.SetWatch(nil) })
+	raw := func(w http.ResponseWriter, answer string) {
+		if c, _, err := w.(http.Hijacker).Hijack(); err == nil {
+			fmt.Fprint(c, answer)
+			c.Close()
+		}
+	}
 	for _, env := range []string{TokenEnv, UserEnv} {
 		t.Setenv(UserEnv, "")
 		t.Setenv(TokenEnv, "")
@@ -651,23 +665,24 @@ func TestSecrecy(t *testing.T) {
 			},
 			"exception name": func(w http.ResponseWriter, _ url.Values) { hdfstest.Exception(w, 403, secret, "") },
 			"body":           func(w http.ResponseWriter, _ url.Values) { fmt.Fprint(w, "not JSON "+secret) },
-			"status line": func(w http.ResponseWriter, _ url.Values) {
-				c, _, err := w.(http.Hijacker).Hijack()
-				if err == nil {
-					fmt.Fprintf(c, "HTTP/1.1 %s\r\n\r\n", secret)
-					c.Close()
-				}
+			"status line":    func(w http.ResponseWriter, _ url.Values) { raw(w, "HTTP/1.1 "+secret+"\r\n\r\n") },
+			"trailer": func(w http.ResponseWriter, _ url.Values) {
+				raw(w, "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n0\r\n"+secret+"\r\n\r\n")
+			},
+			"trailer, escaped": func(w http.ResponseWriter, q url.Values) {
+				raw(w, "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n0\r\n"+q.Encode()+"\r\n\r\n")
 			},
 			"hang up": func(w http.ResponseWriter, _ url.Values) { panic(http.ErrAbortHandler) },
 		} {
-			if name == "status line" && env == UserEnv {
+			if env == UserEnv && (name == "status line" || strings.HasPrefix(name, "trailer")) {
 				continue
 			}
+			watched = nil
 			ns := hdfstest.New()
 			ns.Fault = func(w http.ResponseWriter, r hdfstest.Request) bool { fault(w, r.Query); return true }
 			tls := ns.TLSNameNode(t, 0)
 			_, rep, err := list(t, t.Context(), "hdfs://ns1", Options{NameNodes: []string{tls.URL}, Trust: source.Trust{NoVerify: true}})
-			said := fmt.Sprintf("%v %+v %+v", err, rep, rep.Stats)
+			said := fmt.Sprintf("%v %+v %+v; watched %v", err, rep, rep.Stats, watched)
 			if err == nil || strings.Contains(said, "TESTSECRET") {
 				t.Errorf("%s, %s: %s", env, name, said)
 			}
