@@ -34,6 +34,10 @@ var minDuckDB = [2]int{1, 5}
 type Duck struct {
 	DuckDBInfo
 	Temp string // DuckDB's spill directory; "" leaves it DuckDB's default
+	// Beside, if set, is a directory every session loads extensions from
+	// before the one in the user's home, which still serves those Beside
+	// does not hold.
+	Beside string
 	// Setup is the SQL a session runs before its own unless it is Local:
 	// what reading the kind's source needs (LOAD, CREATE SECRET, ATTACH).
 	// What it prints is discarded. Require adds to it.
@@ -76,7 +80,14 @@ func FindDuckDB(ctx context.Context, bin string) (*Duck, error) {
 	if major < minDuckDB[0] || major == minDuckDB[0] && minor < minDuckDB[1] {
 		return nil, fmt.Errorf("%w: %s is DuckDB %s; %d.%d or later is needed", ErrDuckDB, path, m[0], minDuckDB[0], minDuckDB[1])
 	}
-	return &Duck{DuckDBInfo: DuckDBInfo{Path: path, Version: m[0]}}, nil
+	d := &Duck{DuckDBInfo: DuckDBInfo{Path: path, Version: m[0]}}
+	// Extensions shipped with the command: a container's user may have no
+	// home to install them in.
+	dir := filepath.Join(filepath.Dir(path), "extensions")
+	if fi, err := os.Stat(dir); err == nil && fi.IsDir() {
+		d.Beside = dir
+	}
+	return d, nil
 }
 
 // MinMemory is the least memory a run is given, whatever its Session
@@ -119,6 +130,12 @@ func (d *Duck) Run(ctx context.Context, s Session, sql string) ([]byte, error) {
 		}
 		fmt.Fprintf(&pre, "SET temp_directory=%s;\n", Quote(t))
 		initDir = d.Temp
+	}
+	if d.Beside != "" {
+		// The setting replaces the default, the directory in the home, so
+		// that one is named too: duckdb loads an extension from the first
+		// directory that holds it.
+		fmt.Fprintf(&pre, "SET extension_directories=%s;\n", List([]string{d.Beside, "~/.duckdb/extensions"}))
 	}
 	if d.Setup != "" && !s.Local {
 		// CREATE SECRET prints a result: only sql's own output is read.

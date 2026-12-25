@@ -113,6 +113,8 @@ Notable changes per release. The human summary of the current release is in the
   known, and the listing's other columns kept as typed extra columns that the manifest names. `swath show` and
   `swath du --from-dataset` read them; `reader/view` and refresh refuse them. In Go, `reader.ExternalV1` and
   `reader.DecodeExternalEntry`.
+- `swath import` has `duckdb` load an extension from a directory named `extensions` beside the command, when it holds the
+  extension, before the one in the home directory.
 
 ### Changed
 
