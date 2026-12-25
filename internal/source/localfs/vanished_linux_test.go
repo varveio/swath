@@ -59,9 +59,22 @@ func TestNativeVanishedTypes(t *testing.T) {
 	}
 }
 
-// TestResolveUnknownStops: typing a directory whose entries all came
-// without a type ends at the next check once the listing is stopped,
-// rather than statting every entry.
+// endingContext is cancelled from its Err's call number left+1 on.
+type endingContext struct {
+	context.Context
+	left int
+}
+
+func (c *endingContext) Err() error {
+	if c.left == 0 {
+		return context.Canceled
+	}
+	c.left--
+	return nil
+}
+
+// TestResolveUnknownStops: typing the entries that came without a type stats
+// none after the listing is cancelled.
 func TestResolveUnknownStops(t *testing.T) {
 	root := t.TempDir()
 	mk(t, root, "f", false)
@@ -69,18 +82,16 @@ func TestResolveUnknownStops(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	sc := scratch{names: []byte("f"), ents: slices.Repeat([]entry{{nameLen: 1, typ: unix.DT_UNKNOWN}}, 4*cancelEvery)}
-	ctx, cancel := context.WithCancel(t.Context())
-	cancel()
-	err = p.resolveUnknown(ctx, rootFD(t, root), &sc)
+	sc := scratch{names: []byte("f"), ents: slices.Repeat([]entry{{nameLen: 1, typ: unix.DT_UNKNOWN}}, 5)}
+	err = p.resolveUnknown(&endingContext{t.Context(), 2}, rootFD(t, root), &sc)
 	statted := 0
 	for _, e := range sc.ents {
 		if e.typ != unix.DT_UNKNOWN {
 			statted++
 		}
 	}
-	if !errors.Is(err, context.Canceled) || statted >= cancelEvery {
-		t.Fatalf("%v after %d of %d entries were statted, want a stop within %d", err, statted, len(sc.ents), cancelEvery)
+	if !errors.Is(err, context.Canceled) || statted != 2 {
+		t.Fatalf("%v after %d of %d entries were statted, want a stop after the 2 before the cancellation", err, statted, len(sc.ents))
 	}
 }
 

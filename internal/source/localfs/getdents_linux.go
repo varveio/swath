@@ -371,12 +371,12 @@ func hintReaddirplus(fd int, sc *scratch, first int) {
 // resolveUnknown types entries the filesystem reported as DT_UNKNOWN.
 func (p *Provider) resolveUnknown(ctx context.Context, fd int, sc *scratch) error {
 	for i := range sc.ents {
-		if i%cancelEvery == cancelEvery-1 && ctx.Err() != nil {
-			return ctx.Err()
-		}
 		e := &sc.ents[i]
 		if e.typ != unix.DT_UNKNOWN {
 			continue
+		}
+		if ctx.Err() != nil {
+			return ctx.Err()
 		}
 		var s unix.Stat_t
 		if unix.Fstatat(fd, nameOf(sc.names, e), &s, unix.AT_SYMLINK_NOFOLLOW) == nil {

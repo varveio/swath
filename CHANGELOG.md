@@ -149,7 +149,7 @@ Notable changes per release. The human summary of the current release is in the
 
 ### Fixed
 
-- On Linux, a listing of a file system that gives no entry types stops soon after it is cancelled in a large directory.
+- On Linux, a listing of a file system that gives no entry types stops as soon as it is cancelled in a large directory.
   It went on to stat every entry of the directory first.
 - A GCS or Azure Blob error no longer shows the page token or marker: a 400's, also where the service repeats the request
   in its message, and that of a request that got no answer. The request's query is shown as the request log shows it. That log now shows Azure's `startFrom`.
