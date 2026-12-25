@@ -186,9 +186,12 @@ only `--overwrite` replaces. The `--report` file is written last, after the comm
 fails (a usage error aside). So a failed import can still write its report, and a report that cannot be
 written exits 1 though the dataset is committed.
 
-Exit 75 with class `unresolved` is a bucket's manifest that may or may not have been written. Every part uploaded is kept.
-Look for `manifest.json` under the destination before importing again: if it is there the dataset is complete, and if
-not the parts can be deleted.
+Exit 75 with class `unresolved` is a bucket's manifest that may or may not have been written, and may still appear.
+Every part uploaded is kept, and none may be deleted while there is no manifest: not finding one proves nothing. If
+`manifest.json` is under the destination, the dataset is complete. If not, import again to the same destination. A
+manifest is created only where there is none, so exactly one of the two stands, whichever comes first; if it is the
+earlier one, the new import fails and deletes its own parts. Once a manifest is there and no import to the destination
+runs, the parts under `data/` that it does not name can be deleted.
 
 An import killed before it can clean up leaves the parts it uploaded under `data/`, in a directory no other import uses.
 
