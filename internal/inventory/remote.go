@@ -696,6 +696,18 @@ func (a *attempt) commitRemote(meta dataset.Meta, parts []dataset.Part, commit f
 	}
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(a.ctx), orDefault(rs.cfg.CommitTimeout, DefaultCommitTimeout))
 	defer cancel()
+	var m dataset.Manifest
+	if json.Unmarshal(prior, &m) == nil {
+		// The manifest committed is the earlier attempt's, and so is the
+		// coverage the report states. This attempt's can differ when the run
+		// has no part, and so no record of what that attempt could not read.
+		install := commit
+		commit = func(create func() error) error {
+			c := &m.Coverage
+			a.sum.Outcome.Complete, a.sum.Outcome.StopReason, a.sum.Outcome.Unreadable = c.Complete, c.StopReason, &c.Unreadable
+			return install(create)
+		}
+	}
 	rc, err := dataset.PublishRemote(ctx, r, rs.d, meta, parts, prior, commit)
 	rs.commit = rc
 	var lost *dataset.LostRaceError

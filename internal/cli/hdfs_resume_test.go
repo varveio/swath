@@ -178,59 +178,84 @@ func TestHDFSDatasetResumes(t *testing.T) {
 	}
 }
 
-// TestHDFSBucketDatasetResumes: a run writing to a bucket journals the
-// directories that refused with its parts as a local one does, so the
-// resumed dataset's manifest names them although they are not visited.
+// TestHDFSBucketDatasetResumes: a run writing to a bucket, stopped and then
+// resumed once nothing refuses any more, commits a manifest and a report
+// that agree on what is missing. A directory before the last recorded part
+// is journaled with it, as in a local run, and still named. A listing of no
+// row has no part to journal one with: the manifest its first attempt saved
+// is the one committed.
 func TestHDFSBucketDatasetResumes(t *testing.T) {
 	t.Setenv(hdfs.TokenEnv, "")
 	t.Setenv(hdfs.UserEnv, "alice")
-	var refuse atomic.Bool
-	refuse.Store(true)
-	url, bucket := hdfsResumeNamespace(&refuse).NameNode(t, 0).URL, gcsfake.New("dst")
-	srv := httptest.NewServer(bucket)
-	defer srv.Close()
-	const loc = "gs://dst/inv"
-	work := filepath.Join(t.TempDir(), "work")
-	run := func(resume bool, stop string) error {
-		var seen atomic.Int64
-		defer faults.Set(func(p string) error {
-			if p == stop && seen.Add(1) == 8 {
-				return faults.ErrCrash
+	for _, tc := range []struct {
+		name, stop string
+		nth        int64
+		filter     *filter.Spec
+		unread     []string
+	}{
+		{"parts recorded", "recorded", 8, nil, []string{"d03/"}},
+		{"no row, the manifest saved", "candidate-saved", 1, &filter.Spec{Include: []string{"none"}}, []string{"d03/", "d07/", "d11/"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var refuse atomic.Bool
+			refuse.Store(true)
+			url, bucket := hdfsResumeNamespace(&refuse).NameNode(t, 0).URL, gcsfake.New("dst")
+			srv := httptest.NewServer(bucket)
+			defer srv.Close()
+			const loc = "gs://dst/inv"
+			work := filepath.Join(t.TempDir(), "work")
+			run := func(resume bool) (inventory.Report, error) {
+				var seen atomic.Int64
+				defer faults.Set(func(p string) error {
+					if !resume && p == tc.stop && seen.Add(1) == tc.nth {
+						return faults.ErrCrash
+					}
+					return nil
+				})()
+				cfg := treeResumeConfig("", work, resume)
+				cfg.Source = inventory.SourceConfig{URI: "hdfs://ns1", Options: &hdfs.Options{NameNodes: []string{url}}}
+				cfg.Limits.PartMaxRows, cfg.Filter = 4, tc.filter
+				cfg.Output.Remote = &inventory.RemoteOutput{Location: loc, ChunkSize: 256 << 10,
+					Open: func(ctx context.Context, stats *dataset.UploadStats) (*dataset.Remote, func() error, error) {
+						c, err := gcs.NewClient(gcs.ClientOptions{Endpoint: srv.URL + "/storage/v1/"})
+						if err != nil {
+							return nil, nil, err
+						}
+						l, err := objfile.ParseLocation(loc)
+						if err != nil {
+							return nil, nil, err
+						}
+						w := gcs.NewWriter(c, "dst", gcs.WriteOptions{ChunkSize: 256 << 10, Retried: stats.Retried})
+						return &dataset.Remote{Location: l, Opener: objfile.Root(gcs.New(c, "dst"), l.Prefix), Writer: objfile.RootWriter(w, l.Prefix)}, c.Close, nil
+					}}
+				return inventory.Run(t.Context(), cfg)
 			}
-			return nil
-		})()
-		cfg := treeResumeConfig("", work, resume)
-		cfg.Source = inventory.SourceConfig{URI: "hdfs://ns1", Options: &hdfs.Options{NameNodes: []string{url}}}
-		cfg.Limits.PartMaxRows = 4
-		cfg.Output.Remote = &inventory.RemoteOutput{Location: loc, ChunkSize: 256 << 10,
-			Open: func(ctx context.Context, stats *dataset.UploadStats) (*dataset.Remote, func() error, error) {
-				c, err := gcs.NewClient(gcs.ClientOptions{Endpoint: srv.URL + "/storage/v1/"})
-				if err != nil {
-					return nil, nil, err
+			if _, err := run(false); !errors.Is(err, faults.ErrCrash) {
+				t.Fatal(err)
+			}
+			refuse.Store(false)
+			rep, err := run(true)
+			if err != nil {
+				t.Fatal(err)
+			}
+			o, _ := bucket.Get("inv/" + dataset.ManifestName)
+			var m dataset.Manifest
+			if err := json.Unmarshal(o.Data, &m); err != nil {
+				t.Fatal(err)
+			}
+			if got := unreadKeys(m.Coverage.Unread); !slices.Equal(got, tc.unread) || m.Coverage.Unreadable != int64(len(tc.unread)) || m.Coverage.Complete {
+				t.Errorf("unread %q, coverage %+v", got, m.Coverage)
+			}
+			o, _ = bucket.Get("inv/" + dataset.ReportName)
+			var stored inventory.Report
+			if err := json.Unmarshal(o.Data, &stored); err != nil {
+				t.Fatal(err)
+			}
+			for what, out := range map[string]inventory.Outcome{"returned": rep.Outcome, "stored": stored.Outcome} {
+				if out.Complete != m.Coverage.Complete || out.Unreadables() != m.Coverage.Unreadable || out.StopReason != m.Coverage.StopReason {
+					t.Errorf("the report %s has %+v, the manifest %+v", what, out, m.Coverage)
 				}
-				l, err := objfile.ParseLocation(loc)
-				if err != nil {
-					return nil, nil, err
-				}
-				w := gcs.NewWriter(c, "dst", gcs.WriteOptions{ChunkSize: 256 << 10, Retried: stats.Retried})
-				return &dataset.Remote{Location: l, Opener: objfile.Root(gcs.New(c, "dst"), l.Prefix), Writer: objfile.RootWriter(w, l.Prefix)}, c.Close, nil
-			}}
-		_, err := inventory.Run(t.Context(), cfg)
-		return err
-	}
-	if err := run(false, "recorded"); !errors.Is(err, faults.ErrCrash) {
-		t.Fatal(err)
-	}
-	refuse.Store(false)
-	if err := run(true, ""); err != nil {
-		t.Fatal(err)
-	}
-	o, _ := bucket.Get("inv/" + dataset.ManifestName)
-	var m dataset.Manifest
-	if err := json.Unmarshal(o.Data, &m); err != nil {
-		t.Fatal(err)
-	}
-	if got := unreadKeys(m.Coverage.Unread); !slices.Equal(got, []string{"d03/"}) || m.Coverage.Unreadable != 1 || m.Coverage.Complete {
-		t.Errorf("unread %q, coverage %+v", got, m.Coverage)
+			}
+		})
 	}
 }
