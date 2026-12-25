@@ -315,7 +315,7 @@ func TestTextTokenRepaired(t *testing.T) {
 				if got := keysOf(rows); !slices.Equal(got, keys) {
 					t.Fatalf("page %d: got %d keys, want %d", page, len(got), len(keys))
 				}
-				if o.t.Stats().Counters.Value("token_check.repaired") == 0 {
+				if o.stats().Counters.Value("token_check.repaired") == 0 {
 					t.Fatalf("page %d: no token set back", page)
 				}
 			}

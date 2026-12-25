@@ -545,7 +545,7 @@ func TestLongRoot(t *testing.T) {
 			for _, name := range []string{"f", "l"} {
 				rows, st := list(t, last+"/"+name, opt, 2, 100)
 				i := slices.IndexFunc(dir, func(r Row) bool { return r.Key == name })
-				if len(rows) == 1 && i >= 0 {
+				if name == "l" && len(rows) == 1 && i >= 0 {
 					rows[0].Data.Atime = dir[i].Data.Atime // reading a link's target touches it
 				}
 				if len(rows) != 1 || i < 0 || rows[0] != dir[i] || st.Errors() != 0 || st.LongPaths.Opened == 0 {

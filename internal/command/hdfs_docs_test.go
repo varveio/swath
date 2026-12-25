@@ -28,6 +28,12 @@ func TestDocsHDFSListing(t *testing.T) {
 	t.Setenv(hdfs.UserEnv, "alice")
 	ns := hdfstest.New()
 	ns.Add("/data/", "/data/a/", "/data/a/f", "/data-old/", "/data-old/g")
+	ns.Fault = func(w http.ResponseWriter, r hdfstest.Request) bool {
+		if r.NameNode == 0 {
+			hdfstest.Exception(w, http.StatusForbidden, "StandbyException", "Operation category READ is not supported in state standby")
+		}
+		return r.NameNode == 0
+	}
 	command := strings.NewReplacer("http://nn1.example.com:9870", ns.NameNode(t, 0).URL, "http://nn2.example.com:9870", ns.NameNode(t, 1).URL).Replace(example)
 	stderr := captureSyncStderr(t)
 	if code := conclude(dispatch(t.Context(), strings.Fields(command)[1:], io.Discard)); code != 0 {
@@ -42,6 +48,17 @@ func TestDocsHDFSListing(t *testing.T) {
 	}
 	if want := []string{"data/a/", "data/a/f"}; !slices.Equal(keys, want) {
 		t.Fatalf("saved keys %q, want %q", keys, want)
+	}
+	asked, served := 0, map[string]bool{}
+	for _, r := range ns.Requests() {
+		if r.NameNode == 0 {
+			asked++
+		} else if r.Op == "LISTSTATUS_BATCH" {
+			served[r.Path] = true
+		}
+	}
+	if asked == 0 || !served["/data"] || !served["/data/a"] {
+		t.Fatalf("the standby was asked %d times and the other NameNode listed %v, want both folders", asked, served)
 	}
 	// docs/format/schemas.md: du totals the dataset.
 	var out strings.Builder

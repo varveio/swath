@@ -159,7 +159,7 @@ func TestFoldedWalk(t *testing.T) {
 						t.Fatalf("skipped aliases = %d, want %d", got, exactAliases)
 					}
 					if o.Listed() != int64(len(expected)) || !report.Coverage.Complete || report.Coverage.Prefix != scope ||
-						counts.Value("tree.pages") < 1 || counts.Value("attempts") != o.Requests().Attempts || o.folders.Staged() != 0 {
+						counts.Value("tree.pages") < 1 || counts.Value("attempts") != o.Requests().Attempts || o.Folders.Staged() != 0 {
 						t.Fatalf("listed %d, coverage %+v, counts %+v", o.Listed(), report.Coverage, counts)
 					}
 				})
@@ -247,9 +247,9 @@ func TestFoldedWalkRejectsCursorCycle(t *testing.T) {
 			report := o.Report()
 			violations := report.Stats.(*Stats).Counters.Value("tree.violations.token")
 			if !errors.Is(err, source.ErrProtocol) || len(rows) != 0 || report.Coverage.Complete ||
-				o.folders.Staged() != 0 || attempts != len(tc.next) || violations != 1 {
+				o.Folders.Staged() != 0 || attempts != len(tc.next) || violations != 1 {
 				t.Fatalf("walk = %v, %v, coverage %+v, staged %d, attempts %d, violations %d",
-					rows, err, report.Coverage, o.folders.Staged(), attempts, violations)
+					rows, err, report.Coverage, o.Folders.Staged(), attempts, violations)
 			}
 		})
 	}
@@ -261,8 +261,8 @@ func TestFoldedWalkFolderLimit(t *testing.T) {
 	})}
 	o, rows, err := run(t, "", Options{FolderBytes: 1 << 10, HTTPClient: hc})
 	var limit *tree.FolderLimitError
-	if !errors.As(err, &limit) || len(rows) != 0 || o.Report().Coverage.Complete || o.folders.Staged() != 0 {
-		t.Fatalf("walk = %v, %v, coverage %+v, staged %d", rows, err, o.Report().Coverage, o.folders.Staged())
+	if !errors.As(err, &limit) || len(rows) != 0 || o.Report().Coverage.Complete || o.Folders.Staged() != 0 {
+		t.Fatalf("walk = %v, %v, coverage %+v, staged %d", rows, err, o.Report().Coverage, o.Folders.Staged())
 	}
 }
 
@@ -299,15 +299,15 @@ func TestFoldedWalkSharedStagingLimit(t *testing.T) {
 		t.Fatal(err)
 	}
 	firstErr := make(chan error, 1)
-	go func() { firstErr <- o.walk.Expand(ctx, tree.FolderRange{Prefix: "a/"}, rejectRows{}) }()
-	err = o.walk.Expand(ctx, tree.FolderRange{Prefix: "b/"}, rejectRows{})
+	go func() { firstErr <- o.Walker.Expand(ctx, tree.FolderRange{Prefix: "a/"}, rejectRows{}) }()
+	err = o.Walker.Expand(ctx, tree.FolderRange{Prefix: "b/"}, rejectRows{})
 	cancel()
 	if first := <-firstErr; !errors.Is(first, context.Canceled) {
 		t.Errorf("held folder = %v, want canceled", first)
 	}
 	var limit *tree.FolderLimitError
-	if !errors.As(err, &limit) || o.folders.Staged() != 0 {
-		t.Fatalf("second folder = %v, staged %d", err, o.folders.Staged())
+	if !errors.As(err, &limit) || o.Folders.Staged() != 0 {
+		t.Fatalf("second folder = %v, staged %d", err, o.Folders.Staged())
 	}
 }
 

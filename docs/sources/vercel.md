@@ -77,16 +77,12 @@ credentials and require a local work directory. Vercel Blob is source-only. [Dat
 
 ## Resume
 
-An interrupted dataset run keeps its published parts. Resume starts at the listing root,
-skips folders wholly before the last saved key and rereads folders on the path to it.
-It skips an earlier folder even if its name has another Unicode spelling, unlike on
-[Cloudflare R2](s3-endpoints.md#cloudflare-r2). It needs no saved cursor.
+[Resume an interrupted run](../resume-and-refresh.md#resume-an-interrupted-run) as for any
+source. Resume needs no saved cursor. It skips a folder before the last saved key even if its
+name has another Unicode spelling, unlike on [Cloudflare R2](s3-endpoints.md#cloudflare-r2).
 
 Swath drops keys at or before the last saved key, including newly added blobs in that range.
 A changing store is observed over the listing interval. [What a listing covers](../results.md#observation-time)
-
-If the walk already reached the end and saved its last part, resume commits without
-listing again. See [Resume an interrupted run](../resume-and-refresh.md#resume-an-interrupted-run).
 
 ## Service evidence
 
