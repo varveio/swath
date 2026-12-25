@@ -21,6 +21,7 @@ import (
 	"github.com/varveio/swath/internal/source"
 	"github.com/varveio/swath/internal/textout"
 	"github.com/varveio/swath/internal/totals"
+	"github.com/varveio/swath/reader"
 )
 
 // The terminal surface on stderr, as Java swath's: a live progress record
@@ -299,14 +300,21 @@ func frame(parts []string, width int, p palette) string {
 }
 
 // nouns are what the terminal calls a source's rows and their rate: a
-// local tree's are entries (its files, directories and other kinds), an
+// local tree's are entries (its files, directories and other kinds), as are
+// an HDFS namespace's, an
 // object store's objects, listed in keys a second; with --all-versions an
 // object store's are rows (versions and delete markers).
 type nouns struct{ row, rows, rate string }
 
-func rowNouns(local, versions bool) nouns {
+// treeSchema reports whether the rows of schema id are a filesystem's
+// entries, directories among them.
+func treeSchema(id string) bool {
+	return id == string(reader.LocalV1) || id == string(reader.HDFSEntriesV1)
+}
+
+func rowNouns(tree, versions bool) nouns {
 	switch {
-	case local:
+	case tree:
 		return nouns{"entry", "entries", "entries/s"}
 	case versions:
 		return nouns{"row", "rows", "rows/s"}

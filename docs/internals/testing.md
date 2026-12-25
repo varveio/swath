@@ -929,7 +929,8 @@ holds `Keys` (the hostile corpus for UTF-16 order, with long names and a 5,000-n
 of blobs a test sets and changes, in reverse byte order unless told another (`Arrange`), with cursors bound to
 the prefix and limit they were issued for; the live store's and the library's tests run against it, and an
 in-process command test reaches it through `vercel.CommandHTTPClient`, as the command refuses `--endpoint-url`
-for Vercel Blob. A test
+for Vercel Blob. For HDFS, `internal/source/hdfs/hdfstest` serves a namespace through fake NameNodes over HTTP, or HTTPS,
+with the paging, the order and the exceptions of Hadoop 3.4. A test
 that injects faults wraps the handler; protocol oracles
 and malformed-response handlers stay in their tests. `keyrangetest` (engine laws), `scalefake` (lazy large
 keyspaces, key lists and service behaviors), `shapes` (bucket shapes, below) and `faulttest` (transport disturbance) keep their own purposes.

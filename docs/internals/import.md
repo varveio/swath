@@ -69,7 +69,7 @@ sorted range found out of order is an invariant error, never repaired.
 | `gcs-inventory` | a report's Parquet shards | `Convert`, through `gcsobject.Reader` | as above | manifest |
 | `gcs-insights` | a query's result | `Encode` | never | the BigQuery client, the queries, the reader of result pages |
 | `gcs-insights --staging` | the Parquet files BigQuery exports | `Convert`, through `gcsobject.Reader` | the pass falls back | the export and its removal |
-| `hdfs-fsimage` | a NameNode image | `Encode` | never | the image decoder (`fsimage`), the index and its walk, its schema |
+| `hdfs-fsimage` | a NameNode image | `Encode` | never | the image decoder (`fsimage`), the index and its walk; its schema is `internal/source/hdfs`'s |
 | `s3-metadata` | a snapshot of an Iceberg table | `ByRange` | always | the table's lookup and snapshot, SQL, which row of a key is current |
 
 The directory of an export is listed again after its files are deleted, for one BigQuery finishes late, at most

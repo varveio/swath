@@ -21,7 +21,7 @@ key's encoding and uniqueness, and the meaning of a row.
 | `swath/azure-versions/v1` | an Azure Blob version, snapshot, soft-deleted blob or current blob (`--all-versions`) | UTF-8 | no: one row per entry | 3,072 bytes |
 | `swath/vercel-objects/v1` | a current Vercel Blob object | UTF-8 | yes | no schema bound |
 | `swath/local-entries/v1` | a filesystem entry below the root, directories included | arbitrary bytes (unannotated `BYTE_ARRAY`) | yes | none |
-| `swath/hdfs-entries/v1` | an HDFS file, directory or symlink below the namespace root ([`swath import hdfs-fsimage`](../commands/swath-import-hdfs-fsimage.md)) | arbitrary bytes | yes | 65,536 bytes |
+| `swath/hdfs-entries/v1` | an HDFS file, directory or symlink below the namespace root ([a live listing](../sources/hdfs.md) or [`swath import hdfs-fsimage`](../commands/swath-import-hdfs-fsimage.md)) | arbitrary bytes | yes | 65,536 bytes |
 
 Each `key` is required. Other columns are nullable unless marked required. Every part must contain
 every declared column as a top-level, non-repeated field. Look up columns by name and ignore unknown
@@ -162,8 +162,9 @@ Swath does with `size_missing`. A maximum skips missing dates too.
 
 ## HDFS entries
 
-**`swath/hdfs-entries/v1`** stores one row per file, directory and symlink that an HDFS NameNode image holds below
-the namespace root. An entry that only a snapshot keeps has no row.
+**`swath/hdfs-entries/v1`** stores one row per file, directory and symlink of an HDFS namespace, below its root.
+[A live listing](../sources/hdfs.md) writes it, and so does an
+[import of a NameNode image](../commands/swath-import-hdfs-fsimage.md). An entry that only a snapshot keeps has no row.
 
 | Column | Type | Source |
 |---|---|---|
@@ -172,14 +173,14 @@ the namespace root. An entry that only a snapshot keeps has no row.
 | `last_modified` | timestamp, required | the modification time, which HDFS keeps in milliseconds |
 | `kind` | STRING, required | `file`, `dir` or `symlink` |
 | `mode` | uint32, required | the permission bits and the sticky bit |
-| `owner`, `group` | STRING | the names the image has for them; null where it has none |
+| `owner`, `group` | STRING | their names; null where the NameNode has none |
 | `replication` | uint32 | a file's replication factor; null for a directory, a symlink and an erasure-coded file |
-| `block_count` | int64 | a file's blocks, or an erasure-coded file's block groups; null for a directory and a symlink |
+| `block_count` | int64 | a file's blocks, or an erasure-coded file's block groups; null for a directory and a symlink, and for every row of a live listing, as WebHDFS does not say |
 | `accessed_at` | timestamp | the access time, which HDFS updates at most once per `dfs.namenode.accesstime.precision` (an hour by default); null for a directory and where none is recorded |
 | `inode` | uint64, required | the HDFS file ID |
 | `link_target` | binary | a symlink's target, exact bytes; null otherwise |
 
 The rows do not say how much space the files take on DataNodes.
 
-Swath's Go inventory view (`reader/view`) and `swath du --from-dataset` do not read this schema yet. Read the parts with
-the [reader package](../../reader/README.md) or with SQL.
+`swath du --from-dataset` totals either's dataset. Swath's Go inventory view (`reader/view`) does not read this schema yet.
+Read the parts with the [reader package](../../reader/README.md) or with SQL.

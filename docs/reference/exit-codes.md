@@ -26,7 +26,7 @@ dataset it describes is partial or the job it describes stopped.
 
 S3 (including compatible stores and folder walks), GCS, flat Azure Blob and Vercel Blob can resume dataset
 runs with an intact journal. Give `swath resume` the local output directory or the bucket destination’s
-local work directory. Repeat filesystem listings, Azure hierarchical listings, text exports and live
+local work directory. Repeat filesystem and HDFS listings, Azure hierarchical listings, text exports and live
 totals from the beginning. A plain resume keeps a recorded spill budget. The default cap follows available
 disk space, including disk added while the run is waiting.
 [Recover a running or stopped job](../guide/troubleshoot-a-run.md).

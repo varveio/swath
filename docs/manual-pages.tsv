@@ -21,6 +21,7 @@ Sources	P	published	leaf	sources/s3-endpoints.md
 Sources	P	published	leaf	sources/gcs.md
 Sources	P	published	leaf	sources/azure.md
 Sources	P	published	model	sources/vercel.md
+Sources	P	published	leaf	sources/hdfs.md
 Long runs	H	published	leaf	running.md
 Long runs	H	published	leaf	size-a-run.md
 Long runs	H	published	leaf	watch-a-run.md

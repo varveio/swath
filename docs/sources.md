@@ -9,3 +9,4 @@ The sources have a page each:
 - [Google Cloud Storage](sources/gcs.md)
 - [Azure Blob Storage](sources/azure.md)
 - [Vercel Blob](sources/vercel.md)
+- [HDFS](sources/hdfs.md)

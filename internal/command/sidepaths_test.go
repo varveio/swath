@@ -245,7 +245,7 @@ func TestSidePathsOutsideLocalSource(t *testing.T) {
 			}
 		})
 	}
-	for _, src := range []string{"s3://bucket/prefix", "gs://bucket/prefix", "az://account/container/prefix", "vercel://store_test/prefix"} {
+	for _, src := range []string{"s3://bucket/prefix", "gs://bucket/prefix", "az://account/container/prefix", "vercel://store_test/prefix", "hdfs://ns/prefix"} {
 		t.Run(src, func(t *testing.T) {
 			report := filepath.Join(t.TempDir(), "report.json")
 			o, _, err := parseList([]string{src, "--report", report}, io.Discard, command{})

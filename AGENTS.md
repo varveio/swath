@@ -8,7 +8,7 @@ Read this before changing swath. General contribution rules are in
 swath is a command-line tool for parallel listing and inventory of large object stores
 and filesystems. The Go implementation on `main` supports local and mounted
 filesystems, S3 and S3-compatible stores (Cloudflare R2, Backblaze B2, MinIO), GCS, Azure Blob flat and
-hierarchical namespaces and Vercel Blob, with size summaries and sorted
+hierarchical namespaces, Vercel Blob and HDFS, with size summaries and sorted
 Parquet output. 0.4.0 was the first release from the Go implementation; the Java
 implementation is preserved at the tag `java-final`.
 

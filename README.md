@@ -96,7 +96,7 @@ On 2026-12-18, Swath 0.6.0 listed 1,099,953,764 objects from `sentinel-cogs` and
 - [Choose a job](docs/start-here.md) and see where Swath fits.
 - [Run a large listing](docs/running.md), including stopping and resuming.
 - [Read the field guide](https://varve.io/swath/field-guide/), which follows a [2026-11-15 NOAA run](docs/internals/measurements.md#a-public-bucket-for-the-home-page-noaa-gestofs-pds-2026-11-15).
-- [Choose a source](docs/sources/README.md): Amazon S3 and S3-compatible stores, Google Cloud Storage, Azure Blob Storage, Vercel Blob, and local or mounted filesystems.
+- [Choose a source](docs/sources/README.md): Amazon S3 and S3-compatible stores, Google Cloud Storage, Azure Blob Storage, Vercel Blob, HDFS, and local or mounted filesystems.
 - [Use Swath from Go](docs/library.md). The experimental `github.com/varveio/swath/source` package opens a directory or an address with the providers you import. Page, look up and walk entries within your process.
 - [Check an S3 implementation’s listing](docs/sources/s3check.md) with `swath-s3check` in the `swath-tools` release archives.
 
