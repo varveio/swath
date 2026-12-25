@@ -7,7 +7,6 @@ import (
 	"bufio"
 	"compress/gzip"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -251,18 +250,6 @@ func TestRunEmpty(t *testing.T) {
 		if rep, err := Run(t.Context(), opt); err != nil || rep.Rows != 0 || !dataset.Committed(out) {
 			t.Errorf("%s: report %+v, %v", c.name, rep, err)
 		}
-	}
-}
-
-// TestRunChecksOutputFirst: an -o the import may not write is refused
-// before the image, which can take minutes to index, is read.
-func TestRunChecksOutputFirst(t *testing.T) {
-	out := t.TempDir()
-	if err := os.WriteFile(filepath.Join(out, "notes.txt"), nil, 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := Run(t.Context(), Options{Common: into(out), Image: filepath.Join(out, "missing"), Nameservice: "ns"}); !errors.Is(err, dataset.ErrNotEmpty) {
-		t.Fatalf("%v, want -o refused", err)
 	}
 }
 

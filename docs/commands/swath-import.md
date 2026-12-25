@@ -43,6 +43,7 @@ listing time ([#872](https://github.com/varveio/swath/issues/872)).
 The output is a local directory, owned as `swath list -o` owns it, or a bucket prefix with no manifest. Only
 `--overwrite` replaces a local dataset (readable until the new one commits) or an interrupted import's remains. The
 dataset it replaces must have the same schema: write to a new directory to go from current objects to `--all-versions`.
+A local report that `duckdb` is to read cannot have `*`, `?` or `[` in its path, which `duckdb` reads as a pattern.
 
 ## Ordering
 

@@ -289,8 +289,35 @@ func routeExpr(splitters []string) string {
 	return rec(0, len(splitters))
 }
 
+// CheckPaths refuses local files, before duckdb is to read them, at a path it
+// would read as a pattern: it takes the files that match, if there are any,
+// not the one named. A file in a bucket has no path yet: its copy is read
+// where it is, as a pattern no file matches is read as a path (but by read_orc)
+// and the scratch directory has a name no other has.
+func CheckPaths(files []File) error {
+	for i := range files {
+		if err := checkPath(files[i].Path, "rename the file or directory"); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// CheckScratch is CheckPaths for copies in the scratch directory dir, for a
+// reader that needs it.
+func CheckScratch(dir string) error {
+	return checkPath(dir, "give a directory without them with --scratch DIR")
+}
+
+func checkPath(p, remedy string) error {
+	if strings.ContainsAny(p, "*?[") {
+		return fmt.Errorf("%s: duckdb reads *, ? and [ in a path as a pattern; %s", p, remedy)
+	}
+	return nil
+}
+
 // List is a SQL list of string literals: the files a read_csv or
-// read_parquet reads.
+// read_parquet reads (CheckPaths first).
 func List(files []string) string {
 	q := make([]string, len(files))
 	for i, f := range files {

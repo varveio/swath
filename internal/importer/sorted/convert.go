@@ -59,7 +59,11 @@ func (e *Encoder[P]) Convert(ctx context.Context, mode string, files Files[P], s
 			files.Log("stream: " + fb.Reason + "; sorting by range")
 		}
 	}
-	duck, err := files.Duck(ctx) // before the files are copied for it
+	// Both before the files are copied for duckdb.
+	if err := importer.CheckPaths(files.Files); err != nil {
+		return nil, err
+	}
+	duck, err := files.Duck(ctx)
 	if err != nil {
 		return nil, err
 	}
