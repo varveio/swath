@@ -51,7 +51,7 @@ func TestB2TreeRestartsOnce(t *testing.T) {
 	if err != nil || len(rows) != len(keys) {
 		t.Fatalf("%d of %d keys, %v", len(rows), len(keys), err)
 	}
-	if n := o.t.Stats().Counters.Value("b2.long_key_restarts"); n != 1 {
+	if n := o.stats().Counters.Value("b2.long_key_restarts"); n != 1 {
 		t.Errorf("%d restarts, want 1", n)
 	}
 }
