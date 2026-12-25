@@ -103,7 +103,8 @@ func sameParts(t *testing.T, ref, got string) {
 
 // TestTreeDatasetResumes: a stopped dataset run of the folder walk resumes
 // (checkResumes), its schema the flat listing's, and no request of any run
-// has a start-after: R2 does not list in the keys' byte order.
+// has a start-after (R2 does not list in the keys' byte order) or repeats a
+// folder: each is read by one request.
 func TestTreeDatasetResumes(t *testing.T) {
 	s3test.NoCredentials(t)
 	keys := resumeKeys()
@@ -122,8 +123,8 @@ func TestTreeDatasetResumes(t *testing.T) {
 		t.Fatalf("schema %s", id)
 	}
 	for _, q := range f.Log() {
-		if q.Has("start-after") {
-			t.Fatalf("request %v: a folder walk sends no start-after", q)
+		if q.Has("start-after") || q.Has("continuation-token") {
+			t.Fatalf("request %v: a folder walk sends no start-after, and each folder here is one page", q)
 		}
 	}
 }
