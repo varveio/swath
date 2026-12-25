@@ -788,9 +788,11 @@ func insideRoot(root, out string) (bool, error) {
 // _SUCCESS beside data/), or an interrupted run's data/ and marks. A current
 // dataset of another schema, or a manifest of any other format, the format 2
 // of builds from 2026-11-05 to 2026-11-08 included, is refused whatever else
-// the directory holds.
+// the directory holds; so is a manifest that cannot be read, with its error.
 func replaceable(out, schemaID string) error {
-	if b, err := os.ReadFile(filepath.Join(out, ManifestName)); err == nil {
+	b, err := os.ReadFile(filepath.Join(out, ManifestName))
+	switch {
+	case err == nil:
 		var m struct {
 			Format        *string `json:"format"`
 			FormatVersion int64   `json:"format_version"`
@@ -811,6 +813,8 @@ func replaceable(out, schemaID string) error {
 				return nil
 			}
 		}
+	case !errors.Is(err, os.ErrNotExist):
+		return err // of what dataset is not known
 	}
 	if InterruptedV03(out) {
 		return nil

@@ -258,6 +258,45 @@ func TestOverwriteRefusesOtherSchema(t *testing.T) {
 	}
 }
 
+// TestOverwriteRefusesUnreadManifest: --overwrite refuses, with the error, an
+// output whose manifest cannot be read, though an interrupted run's marks are
+// beside it: what dataset it holds is not known.
+func TestOverwriteRefusesUnreadManifest(t *testing.T) {
+	for name, unread := range map[string]func(t *testing.T, manifest string){
+		"a directory": func(t *testing.T, manifest string) {
+			if err := os.Mkdir(manifest, 0o755); err != nil {
+				t.Fatal(err)
+			}
+		},
+		"no permission": func(t *testing.T, manifest string) {
+			if err := os.WriteFile(manifest, []byte("{}"), 0); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := os.ReadFile(manifest); err == nil {
+				t.Skip("the file's mode does not keep this user from reading it")
+			}
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			out := t.TempDir()
+			part, manifest := filepath.Join(out, DataDir, PartName(0)), filepath.Join(out, ManifestName)
+			touch(t, part)
+			touch(t, filepath.Join(out, Workspace, LockName))
+			unread(t, manifest)
+			err := Prepare(out, "", "swath/s3-objects/v1", true)
+			var pe *os.PathError
+			if !errors.As(err, &pe) || pe.Path != manifest {
+				t.Errorf("%v, want the error of reading %s", err, manifest)
+			}
+			for _, kept := range []string{part, manifest} {
+				if _, err := os.Stat(kept); err != nil {
+					t.Error(err)
+				}
+			}
+		})
+	}
+}
+
 // TestManaged: a directory is this tool's by its lock, its journal or a
 // manifest that parses as this tool's (format and the swath extension's
 // coverage); an unrelated data/ beside a _SUCCESS, another tool's manifest
