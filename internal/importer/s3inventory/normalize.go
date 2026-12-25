@@ -166,8 +166,9 @@ type entry struct {
 // dataset: its bucket the inventory's, its flags not null where the
 // inventory has them, a current-objects import keeping only latest
 // non-delete-marker entries, a versions import requiring both flags and
-// nulling a delete marker's size, and only keys under the prefix (--prefix)
-// kept. Every entry is checked, also one outside the prefix.
+// nulling a delete marker's size, ETag, storage class and checksum, and only
+// keys under the prefix (--prefix) kept. Every entry is checked, also one
+// outside the prefix.
 type rules struct {
 	bucket   string
 	prefix   string
@@ -223,7 +224,8 @@ func (r *rules) apply(e *entry) (bool, error) {
 		return false, fmt.Errorf("%w: key %.64q: is_delete_marker is null", importer.ErrMalformed, e.row.Key)
 	}
 	if o.DeleteMarker {
-		o.Size, o.HasSize = 0, false // a delete marker has no size, whatever the inventory says
+		o.Size, o.HasSize = 0, false
+		o.ETag, o.StorageClass, o.ChecksumAlgorithm = "", "", ""
 	}
 	return strings.HasPrefix(e.row.Key, r.prefix), nil
 }

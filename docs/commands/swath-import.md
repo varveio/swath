@@ -43,6 +43,7 @@ listing time ([#872](https://github.com/varveio/swath/issues/872)).
 The output is a local directory, owned as `swath list -o` owns it, or a bucket prefix with no manifest. Only
 `--overwrite` replaces a local dataset (readable until the new one commits) or an interrupted import's remains. The
 dataset it replaces must have the same schema: write to a new directory to go from current objects to `--all-versions`.
+A local report that `duckdb` is to read cannot have `*`, `?` or `[` in its path, which `duckdb` reads as a pattern.
 
 ## Ordering
 
@@ -73,8 +74,11 @@ Each kind takes those of these flags it has a use for:
   sort by. It is read from the dataset's `cuts.txt`, or from its key page index when that file is missing or refused.
   Without `--seed-from`, Swath samples the input. An import that does not sort by range has no use for it, and
   `--mode stream` refuses it.
-- `--duckdb` names the command, version 1.5 or later. The [container image](../guide/run-the-container.md) does not
-  include it.
+- `--duckdb` names the command, version 1.5 or later. Releases after 0.6.0 have an
+  [image for imports](../guide/run-the-container.md#1-choose-the-image) with DuckDB and every extension the kinds need;
+  the `swath` image has neither. DuckDB's extensions are loaded from your home directory, where `INSTALL` puts them, or
+  from the directory the environment variable `SWATH_DUCKDB_EXTENSION_DIR` names, laid out alike
+  (`v2.0.0/linux_amd64/`).
 
 A `--seed-from` or `--duckdb` that cannot be used is refused before any row is read, needed or not.
 

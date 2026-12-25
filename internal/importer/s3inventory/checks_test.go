@@ -327,19 +327,6 @@ func TestParquetColumnsChecked(t *testing.T) {
 	}
 }
 
-// TestPreflightFirst: an OUT that cannot be written is refused before the
-// source is read.
-func TestPreflightFirst(t *testing.T) {
-	out := t.TempDir()
-	if err := os.WriteFile(filepath.Join(out, "mine"), nil, 0o644); err != nil {
-		t.Fatal(err)
-	}
-	_, err := Run(t.Context(), Options{Source: filepath.Join(out, "no-report"), Common: importertest.Completed(t, importer.Common{Destination: importer.Destination{Out: out}})})
-	if err == nil || !errors.Is(err, dataset.ErrNotEmpty) {
-		t.Fatalf("%v, want OUT refused", err)
-	}
-}
-
 // TestParquetEntriesChecked: a Parquet inventory's null flags, and an
 // entry left out that is another bucket's or has an empty key, fail a
 // current-objects import in every mode.

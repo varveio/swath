@@ -49,7 +49,8 @@ that check the schema ignore them. Its other columns are dropped and named in th
 - Keys in a CSV report are percent-decoded once (a literal `+` stays `+`); a malformed escape, a key that is
   not UTF-8, an empty key or one over 1,024 bytes fails the import, as does an entry of another bucket. A key
   listed twice (or a version twice) fails it too: the import never chooses between two entries.
-- ETags lose their quotes; an empty one is null. A delete marker's size is null. Times are microseconds, UTC.
+- ETags lose their quotes; an empty one is null. A delete marker has
+  [no size, ETag, storage class or checksum](../format/schemas.md#amazon-s3). Times are microseconds, UTC.
   The owner and checksum-type columns are null: a report has no such fields.
 - The manifest records the bucket as the source (the whole bucket, or `--prefix`), and the report it came
   from under `origin`. Its `source_time` is the report's creation time (`creationTimestamp`), left out when

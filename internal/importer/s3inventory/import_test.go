@@ -455,7 +455,8 @@ func TestReportTime(t *testing.T) {
 
 // TestImportVersions: every version and delete marker, in S3's order
 // within a key whatever the inventory's; the version ID "null" kept; a
-// delete marker's size null though the inventory says 0; and a key's
+// delete marker's size, ETag, storage class and checksum algorithm null
+// whatever the inventory says; and a key's
 // versions never split across parts, however small they are.
 func TestImportVersions(t *testing.T) {
 	var lines []string
@@ -464,12 +465,16 @@ func TestImportVersions(t *testing.T) {
 		lines = append(lines, ver("m", fmt.Sprintf("v%02d", i), i == 39, false, i+1, i))
 	}
 	lines = append(lines, ver("z", "dz", true, true, 0, 1))
-	src := writeInventory(t, t.TempDir(), versionsCols, lines)
+	for i := range lines {
+		lines[i] += `,"CRC64NVME"`
+	}
+	src := writeInventory(t, t.TempDir(), versionsCols+", ChecksumAlgorithm", lines)
 	out, rep, err := importInto(t, src, Options{AllVersions: true, Common: importer.Common{PartSize: 1}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	rows := scan(t, out, "version_id", "is_latest", "is_delete_marker", "size")
+	content := []string{"size", "etag", "storage_class", "checksum_algorithm", "checksum_type"}
+	rows := scan(t, out, append(content, "version_id", "is_latest", "is_delete_marker")...)
 	if len(rows) != 44 {
 		t.Fatalf("%d rows", len(rows))
 	}
@@ -480,8 +485,17 @@ func TestImportVersions(t *testing.T) {
 	if want := []string{"va2", "dm", "null"}; !slices.Equal(a, want) {
 		t.Fatalf("a's versions %q, want %q (latest, then newest first)", a, want)
 	}
-	if dm := rows[1].values; !dm["is_delete_marker"].Boolean() || !dm["size"].IsNull() {
-		t.Fatalf("delete marker %v", dm)
+	for _, r := range rows {
+		marker := r.values["is_delete_marker"].Boolean()
+		if want := r.values["version_id"].String()[0] == 'd'; marker != want {
+			t.Errorf("%s: a delete marker %v", r.values["version_id"], marker)
+		}
+		for _, col := range content {
+			// checksum_type is in no inventory.
+			if null := r.values[col].IsNull(); null != (marker || col == "checksum_type") {
+				t.Errorf("%s of %s %s (a delete marker: %v): %v", col, r.key, r.values["version_id"], marker, r.values[col])
+			}
+		}
 	}
 	if rows[3].values["version_id"].String() != "v39" || !rows[3].values["is_latest"].Boolean() {
 		t.Fatalf("m's first row %v", rows[3].values)
@@ -930,6 +944,59 @@ func TestImportORC(t *testing.T) {
 	}
 }
 
+// TestPatternRefused: files at a path duckdb would read as a pattern are
+// refused where duckdb is to read them, never read from the path the pattern
+// matches; where Go reads them, they are imported.
+func TestPatternRefused(t *testing.T) {
+	csv := func(dir, key string) { writeInventory(t, dir, currentCols, []string{cur(key, 1)}) }
+	pq := func(dir, key string) { writeParquetInventory(t, dir, []string{key}) }
+	orc := func(dir, key string) {
+		file := map[string]string{"a": "f000.orc", "other": "f001.orc"}[key]
+		if err := os.CopyFS(dir, os.DirFS(orcInventory(t, file))); err != nil {
+			t.Fatal(err)
+		}
+		// The two have one name, as a pattern of their directories needs.
+		m, err := os.ReadFile(filepath.Join(dir, "manifest.json"))
+		if err == nil {
+			err = os.WriteFile(filepath.Join(dir, "manifest.json"), bytes.ReplaceAll(m, []byte(file), []byte("f.orc")), 0o644)
+		}
+		if err := errors.Join(err, os.Rename(filepath.Join(dir, "data", file), filepath.Join(dir, "data", "f.orc"))); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, c := range []struct {
+		name, mode string
+		write      func(dir, key string)
+		duckdb     bool
+	}{
+		{"csv", sorted.ModeStream, csv, false}, {"csv", sorted.ModeRange, csv, true},
+		{"parquet", sorted.ModeStream, pq, false}, {"parquet", sorted.ModeRange, pq, true},
+		{"orc", sorted.ModeStream, orc, true}, {"orc", sorted.ModeRange, orc, true},
+	} {
+		t.Run(c.name+"/"+c.mode, func(t *testing.T) {
+			bin := ""
+			if c.name == "orc" {
+				bin = needORC(t)
+			} else if c.duckdb {
+				bin = importertest.DuckDB(t)
+			}
+			base := t.TempDir()
+			src := filepath.Join(base, "report[1]")
+			c.write(src, "a")
+			c.write(filepath.Join(base, "report1"), "other")
+			out, _, err := importInto(t, src, Options{Mode: c.mode, DuckDB: bin})
+			switch {
+			case !c.duckdb && err != nil:
+				t.Error(err)
+			case c.duckdb && err == nil:
+				t.Errorf("imported %q, want report[1] refused", keysOf(scan(t, out)))
+			case c.duckdb && (!strings.Contains(err.Error(), src) || !strings.Contains(err.Error(), "as a pattern") || dataset.Committed(out)):
+				t.Errorf("%v, want the pattern refused", err)
+			}
+		})
+	}
+}
+
 // TestORCColumnsDeclared: an ORC file without a column its manifest
 // names fails the import in every mode, also when another file has it.
 func TestORCColumnsDeclared(t *testing.T) {
@@ -998,24 +1065,63 @@ func TestOverwriteInterrupted(t *testing.T) {
 	noScratch(t, out)
 }
 
-// TestS3 reads an inventory from S3 (staged, its MD5s checked) and writes
-// the dataset to a bucket, created only if absent.
+// TestS3 reads an inventory of each format from S3 (its files copied, and
+// checked against the manifest) and writes the dataset to a bucket, created
+// only if absent. A key that duckdb would read as a pattern is no reason to
+// refuse it, nor is the copies' directory, but for ORC.
 func TestS3(t *testing.T) {
 	t.Setenv("AWS_ACCESS_KEY_ID", "test")
 	t.Setenv("AWS_SECRET_ACCESS_KEY", "test")
 	t.Setenv("AWS_CONFIG_FILE", filepath.Join(t.TempDir(), "none"))
 	t.Setenv("AWS_SHARED_CREDENTIALS_FILE", filepath.Join(t.TempDir(), "none"))
+	csv := func(t *testing.T) string {
+		return writeInventory(t, t.TempDir(), currentCols, []string{cur("a", 1), cur("b", 2)}, []string{cur("c", 3)})
+	}
+	pq := func(t *testing.T) string {
+		return writeParquetInventory(t, t.TempDir(), []string{"a", "b"}, []string{"c"})
+	}
+	orc := func(t *testing.T) string { return orcInventory(t, "f000.orc", "f001.orc") }
+	for _, c := range []struct {
+		name, mode string
+		local      func(*testing.T) string
+		duckdb     func(*testing.T) string
+	}{
+		{"csv", sorted.ModeStream, csv, nil}, {"csv", sorted.ModeRange, csv, func(t *testing.T) string { return importertest.DuckDB(t) }},
+		{"parquet", sorted.ModeStream, pq, nil}, {"parquet", sorted.ModeRange, pq, func(t *testing.T) string { return importertest.DuckDB(t) }},
+		{"orc", sorted.ModeStream, orc, needORC}, {"orc", sorted.ModeRange, orc, needORC},
+	} {
+		t.Run(c.name+"/"+c.mode, func(t *testing.T) {
+			bin := ""
+			if c.duckdb != nil {
+				bin = c.duckdb(t)
+			}
+			testS3(t, c.local(t), Options{Mode: c.mode, DuckDB: bin})
+		})
+	}
+}
+
+// testS3 imports the inventory at local, of the keys a, b and c, from one
+// bucket to another.
+func testS3(t *testing.T, local string, o Options) {
 	inv := s3fake.New("inv")
 	isrv := httptest.NewServer(inv)
 	defer isrv.Close()
-	local := writeInventory(t, t.TempDir(), currentCols, []string{cur("a", 1), cur("b", 2)}, []string{cur("c", 3)})
 	var m struct {
 		Files []struct{ Key string } `json:"files"`
 	}
-	mb, _ := os.ReadFile(filepath.Join(local, "manifest.json"))
-	_ = json.Unmarshal(mb, &m)
+	mb, err := os.ReadFile(filepath.Join(local, "manifest.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	mb = bytes.ReplaceAll(mb, []byte("/data/"), []byte("/data[1]/"))
+	if err := json.Unmarshal(mb, &m); err != nil {
+		t.Fatal(err)
+	}
 	inv.Put("inv/"+testBucket+"/cfg/2026-12-01T01-00Z/manifest.json", mb)
 	for _, f := range m.Files {
+		if !strings.Contains(f.Key, "[1]") {
+			t.Fatalf("file %s", f.Key)
+		}
 		b, err := os.ReadFile(filepath.Join(local, "data", path.Base(f.Key)))
 		if err != nil {
 			t.Fatal(err)
@@ -1025,14 +1131,21 @@ func TestS3(t *testing.T) {
 	dst := s3fake.New("out")
 	dsrv := httptest.NewServer(dst)
 	defer dsrv.Close()
-	read := SourceOptions{Endpoint: isrv.URL, Region: "us-east-1", Anonymous: true}
-	o := Options{Source: "s3://inv/inv/" + testBucket + "/cfg/2026-12-01T01-00Z/", Read: read, Common: importertest.Completed(t, importer.Common{Workers: 2,
-		Destination: importer.Destination{Out: "s3://out/ds", Remote: &inventory.RemoteOutput{Location: "s3://out/ds", Endpoint: dsrv.URL, Region: "us-east-1"}}})}
+	o.Source = "s3://inv/inv/" + testBucket + "/cfg/2026-12-01T01-00Z/"
+	o.Read = SourceOptions{Endpoint: isrv.URL, Region: "us-east-1", Anonymous: true}
+	o.Common = importertest.Completed(t, importer.Common{Workers: 2, Destination: importer.Destination{Out: "s3://out/ds", Scratch: filepath.Join(t.TempDir(), "scratch[1]"),
+		Remote: &inventory.RemoteOutput{Location: "s3://out/ds", Endpoint: dsrv.URL, Region: "us-east-1"}}})
+	if strings.HasSuffix(m.Files[0].Key, ".orc") { // read_orc finds no file there
+		if _, err := Run(context.Background(), o); err == nil || !strings.Contains(err.Error(), "as a pattern") || !strings.Contains(err.Error(), "--scratch DIR") {
+			t.Fatalf("copies in %s: %v, want it refused, for another --scratch", o.Scratch, err)
+		}
+		o.Scratch = t.TempDir()
+	}
 	rep, err := Run(context.Background(), o)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if rep.Rows != 3 || rep.Cuts != "written" || rep.Timings.StageMs < 0 {
+	if rep.Rows != 3 || rep.Cuts != "written" || rep.ModeUsed != o.Mode {
 		t.Fatalf("report %+v", rep)
 	}
 	if _, ok := dst.Get("ds/" + dataset.ManifestName); !ok {
@@ -1050,6 +1163,24 @@ func TestS3(t *testing.T) {
 	o.Remote.Location, o.Out = "s3://out/ds2", "s3://out/ds2"
 	if _, err := Run(context.Background(), o); err == nil {
 		t.Fatal("a corrupt staged file was imported")
+	}
+}
+
+// TestS3EmptyORC: an ORC report without files has nothing for duckdb to read,
+// so where the copies would go does not matter.
+func TestS3EmptyORC(t *testing.T) {
+	inv := s3fake.New("inv")
+	srv := httptest.NewServer(inv)
+	defer srv.Close()
+	b, err := os.ReadFile(filepath.Join(orcInventory(t), "manifest.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	inv.Put("m/manifest.json", bytes.Replace(b, []byte(`"files":null`), []byte(`"files":[]`), 1))
+	o := Options{Read: SourceOptions{Endpoint: srv.URL, Region: "us-east-1", Anonymous: true}}
+	o.Scratch = filepath.Join(t.TempDir(), "scratch[1]")
+	if out, rep, err := importInto(t, "s3://inv/m/", o); err != nil || rep.Rows != 0 || !dataset.Committed(out) {
+		t.Errorf("%v, report %+v; want an empty dataset", err, rep)
 	}
 }
 

@@ -279,26 +279,18 @@ func TestOverwriteKeepsThePreviousDataset(t *testing.T) {
 	captureSyncStderr(t)
 	s3test.NoCredentials(t)
 	shortGrace(t, 500*time.Millisecond)
-	tree := t.TempDir()
-	mk := func(name string) {
-		if err := os.WriteFile(filepath.Join(tree, name), []byte("12"), 0o644); err != nil {
-			t.Fatal(err)
-		}
-	}
-	mk("a")
-	mk("b")
 	dir := filepath.Join(t.TempDir(), "ds")
-	if err := run(context.Background(), []string{tree, "-o", dir}, io.Discard, false); err != nil {
+	s3args := func(ep string, extra ...string) []string {
+		return append([]string{"s3://bkt/", "--endpoint-url", ep, "--s3-path-style", "--s3-region", "us-east-1", "--anonymous", "-o", dir}, extra...)
+	}
+	if err := run(context.Background(), s3args(s3test.Bucket(t, []string{"a", "b"})), io.Discard, false); err != nil {
 		t.Fatal(err)
 	}
 	var was strings.Builder
 	if err := show([]string{dir}, &was); err != nil {
 		t.Fatal(err)
 	}
-	s3args := func(ep string, extra ...string) []string {
-		return append([]string{"s3://bkt/", "--endpoint-url", ep, "--s3-path-style", "--s3-region", "us-east-1", "--anonymous", "-o", dir, "--overwrite"}, extra...)
-	}
-	err := run(context.Background(), s3args("http://"+closedPort(t)), io.Discard, false)
+	err := run(context.Background(), s3args("http://"+closedPort(t), "--overwrite"), io.Discard, false)
 	if code := exitCode(t, err); code != exitStuck {
 		t.Fatalf("exit %d (%v)", code, err)
 	}
@@ -324,7 +316,7 @@ func TestOverwriteKeepsThePreviousDataset(t *testing.T) {
 		h.ServeHTTP(w, r)
 	}))
 	t.Cleanup(srv.Close)
-	err = run(context.Background(), s3args(srv.URL, "--workers", "1", "--part-size", "4KiB", "--part-interval", "0", "--max-duration", "1s"), io.Discard, false)
+	err = run(context.Background(), s3args(srv.URL, "--overwrite", "--workers", "1", "--part-size", "4KiB", "--part-interval", "0", "--max-duration", "1s"), io.Discard, false)
 	if code := exitCode(t, err); code != exitDeadline {
 		t.Fatalf("exit %d (%v)", code, err)
 	}

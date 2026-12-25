@@ -63,6 +63,12 @@ are splitters, one pass routes every row to its range's files; with none, the so
 `duckdb` processes sort the ranges, each encoded as it lands. All order is on the key's bytes (`importer.KeyBytes`). A
 sorted range found out of order is an invariant error, never repaired.
 
+`duckdb` reads `*`, `?` and `[` in a file's path as a pattern, and takes the files that match in place of the one named.
+`importer.CheckPaths` refuses such a local path before `duckdb` reads it: in `Convert`, for an ORC report in every mode,
+and for a `listing` before anything is read. A file in a bucket is not refused: its copy is
+named by its number, in a directory no pattern of it matches but itself. Only `read_orc` does not find it there when
+`--scratch` or OUT has such a character, and an ORC import is refused then (`importer.CheckScratch`).
+
 ## The kinds
 
 | Kind | Input | Entry point | Sorts by range when | Its own code |

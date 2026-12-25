@@ -237,7 +237,15 @@ func (im *job) convert(ctx context.Context, out importer.Output) ([]dataset.Part
 	files.Open = func(ctx context.Context, i int) (sorted.Input[Object], error) {
 		return im.openInput(ctx, i, im.rules.counted(read.File(i)))
 	}
-	if im.inv.Format == FormatORC {
+	if im.inv.Format == FormatORC { // duckdb reads it in every mode
+		if err := importer.CheckPaths(im.inv.Files); err != nil {
+			return nil, err
+		}
+		if im.bucket != nil && len(im.inv.Files) > 0 {
+			if err := importer.CheckScratch(im.scratch); err != nil { // read_orc reads the copies
+				return nil, err
+			}
+		}
 		files.Duck = im.duckdb
 	}
 	if im.inv.Format == FormatParquet && im.opt.Mode != sorted.ModeRange {

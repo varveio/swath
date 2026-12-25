@@ -39,11 +39,19 @@ func TestVerifierFixtures(t *testing.T) {
 		azblob.Version{Object: azblob.Object{Size: 7, Mtime: 10, CreationTime: 5}, VersionID: "2026-01-01T00:00:00.0000000Z", IsLatest: true})
 	writeVerifierFixtures(t, filepath.Join(base, "vercel"), "vercel", vercel.Schema,
 		vercel.Object{Size: 7, UploadedAt: 1767314045123456, ETag: "opaque"})
+	writeVerifierFixtures(t, filepath.Join(base, "s3"), "s3", s3.Schema, s3.Object{Size: 7, Mtime: 10})
+	writeVerifierFixtures(t, filepath.Join(base, "s3versions"), "s3", s3.VersionsSchema, s3.Version{Object: s3.Object{Size: 7, Mtime: 10}, VersionID: "v", IsLatest: true})
 }
 
 func writeVerifierFixtures[P any](t *testing.T, base, kind string, original schema.Schema[P], value P) {
 	t.Helper()
-	variants := map[string]func(*schema.Schema[P]){"valid": func(*schema.Schema[P]) {}}
+	variants := map[string]func(*schema.Schema[P]){
+		"valid": func(*schema.Schema[P]) {},
+		// A column after the schema's, which a reader ignores.
+		"extra": func(s *schema.Schema[P]) {
+			s.Columns = append(s.Columns, schema.Column[P]{Spec: schema.Spec{Name: "extra", Type: schema.String}, Str: func(*P) (string, bool) { return "x", true }})
+		},
+	}
 	for _, col := range original.Columns {
 		name := col.Name
 		variants["missing_"+name] = func(s *schema.Schema[P]) {
@@ -51,6 +59,16 @@ func writeVerifierFixtures[P any](t *testing.T, base, kind string, original sche
 		}
 		if col.Required {
 			continue // nothing to mutate: the contract requires it already
+		}
+		if kind == "s3" && col.Int != nil {
+			// A value the schema lets an import lack, and a listing never does.
+			variants["null_"+name] = func(s *schema.Schema[P]) {
+				for i := range s.Columns {
+					if s.Columns[i].Name == name {
+						s.Columns[i].Int = func(*P) (int64, bool) { return 0, false }
+					}
+				}
+			}
 		}
 		variants["required_"+name] = func(s *schema.Schema[P]) {
 			for i := range s.Columns {

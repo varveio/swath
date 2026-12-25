@@ -6,12 +6,15 @@ package importer
 import (
 	"context"
 	"errors"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"runtime"
 	"testing"
 
 	"github.com/varveio/swath/internal/dataset"
+	"github.com/varveio/swath/internal/inventory"
+	"github.com/varveio/swath/objfile/s3/s3fake"
 )
 
 // TestCheckParts: parts in strict key order pass; touching or overlapping
@@ -89,5 +92,40 @@ func TestCancelledBeforePublish(t *testing.T) {
 	}
 	if moved, _ := filepath.Glob(filepath.Join(out, dataset.DataDir, "*")); len(moved) != 0 {
 		t.Errorf("the cancelled import left %q", moved)
+	}
+}
+
+// TestCancelledBeforeBucketCommit: an import into a bucket cancelled once its
+// parts are uploaded creates no manifest, and deletes them.
+func TestCancelledBeforeBucketCommit(t *testing.T) {
+	t.Setenv("AWS_ACCESS_KEY_ID", "test")
+	t.Setenv("AWS_SECRET_ACCESS_KEY", "test")
+	t.Setenv("AWS_CONFIG_FILE", filepath.Join(t.TempDir(), "none"))
+	t.Setenv("AWS_SHARED_CREDENTIALS_FILE", filepath.Join(t.TempDir(), "none"))
+	bucket := s3fake.New("out")
+	srv := httptest.NewServer(bucket)
+	defer srv.Close()
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	d := Destination{Out: "s3://out/ds", Remote: &inventory.RemoteOutput{Location: "s3://out/ds", Endpoint: srv.URL, Region: "us-east-1"}}
+	_, err := Publish(ctx, d, "swath/s3-objects/v1", func(ctx context.Context, o Output, _ string) ([]dataset.Part, dataset.Meta, error) {
+		defer cancel()
+		a, err := o.Create(ctx, "r000001", 0)
+		if err != nil {
+			return nil, dataset.Meta{}, err
+		}
+		_, err = a.Write([]byte("x"))
+		err = errors.Join(err, a.Sync(), a.Close())
+		if len(bucket.Names()) != 1 {
+			t.Errorf("%q in the bucket, want the part", bucket.Names())
+		}
+		p := dataset.Part{Path: a.Name(), Identity: a.Identity(), PartInfo: dataset.PartInfo{Rows: 1, Bytes: 1, MinKey: "a", MaxKey: "a"}}
+		return []dataset.Part{p}, dataset.Meta{SchemaID: "swath/s3-objects/v1"}, err
+	})
+	if !errors.Is(err, context.Canceled) {
+		t.Errorf("%v; want context.Canceled", err)
+	}
+	if left := bucket.Names(); len(left) != 0 {
+		t.Errorf("the cancelled import left %q", left)
 	}
 }

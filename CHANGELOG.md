@@ -124,6 +124,11 @@ Notable changes per release. The human summary of the current release is in the
   - a `--seed-from` or `--duckdb` that cannot be used, and `s3-inventory`'s malformed `--endpoint-url`, are refused before
     any row is read, and a local source that is not there is named alike by every kind.
 - `swath show` gives the time of an imported listing (`--listed-at`).
+- A third image, `ghcr.io/varveio/swath-import`: `swath` with the DuckDB command line and the extensions `swath import`
+  loads, so every kind works in it. It is about 300 MB larger uncompressed than `ghcr.io/varveio/swath`, which is
+  unchanged and has no DuckDB. Its licenses are in `/licenses/DUCKDB_NOTICES`.
+- `SWATH_DUCKDB_EXTENSION_DIR` names the directory `swath import` has `duckdb` load its extensions from, in place of the
+  one in the home directory.
 
 ### Changed
 
@@ -137,6 +142,13 @@ Notable changes per release. The human summary of the current release is in the
 
 ### Fixed
 
+- `--overwrite` (`swath list` and `swath import`) refuses a dataset of another schema (exit 2) and names both schemas. It
+  replaced one: a listing of a local tree gave way to an import of a bucket's inventory, or to a listing of a bucket.
+- `swath import s3-inventory --all-versions` leaves a delete marker's `etag`, `storage_class` and `checksum_algorithm` null,
+  as its `size` was and as the schema says. They had what the report gives.
+- `swath import s3-inventory` and `gcs-inventory` refuse a local report at a path with `*`, `?` or `[` where `duckdb` is to
+  read it (to sort, or an ORC report). `duckdb` takes such a path as a pattern: beside `report1/`, the files of `report[1]/`
+  were not the ones imported.
 - An endpoint URL with a port and no host name (`https://:9000`) is refused as a bad `--endpoint-url`, before any request.
 - A listing no longer fails when the store lets it list the bucket and denies one folder in it, as an S3 bucket policy
   can. At its start a run asks for a few folders ahead of time, to share out the work; a denied one ended the run

@@ -98,14 +98,14 @@ func Run(ctx context.Context, opt Options) (*Report, error) {
 		return rep, err
 	}
 	for _, path := range paths {
-		if strings.ContainsAny(path, "*?[") {
-			return rep, importer.UsageError{Err: fmt.Errorf("FILE %s: duckdb reads *, ? and [ in a path as a pattern; rename it", path)}
-		}
 		fi, err := os.Stat(path)
 		if err != nil {
 			return rep, err
 		}
 		im.files = append(im.files, importer.File{Key: path, Size: fi.Size(), Path: path})
+	}
+	if err := importer.CheckPaths(im.files); err != nil { // in every mode, for the range path may follow
+		return rep, importer.UsageError{Err: fmt.Errorf("FILE %w", err)}
 	}
 	rep.Files, rep.InputBytes = len(im.files), importer.TotalBytes(im.files)
 	if im.cols, err = readColumns(paths); err != nil {

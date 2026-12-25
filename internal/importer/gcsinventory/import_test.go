@@ -530,16 +530,3 @@ func TestOptionalFields(t *testing.T) {
 		t.Errorf("row %q, want %q; extra columns %q", rows[0], want, rep.ExtraColumns)
 	}
 }
-
-// TestPreflightFirst: an OUT that cannot be written is refused before the
-// source is read.
-func TestPreflightFirst(t *testing.T) {
-	out := t.TempDir()
-	if err := os.WriteFile(filepath.Join(out, "mine"), nil, 0o644); err != nil {
-		t.Fatal(err)
-	}
-	_, _, err := run(t, filepath.Join(out, "no_manifest.json"), Options{Common: importer.Common{Destination: importer.Destination{Out: out}}})
-	if err == nil || errors.Is(err, os.ErrNotExist) || !strings.Contains(err.Error(), out) {
-		t.Fatalf("%v, want OUT refused", err)
-	}
-}
