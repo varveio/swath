@@ -19,6 +19,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/varveio/swath/internal/source"
 	"github.com/varveio/swath/internal/source/objhttp"
 )
 
@@ -217,18 +218,15 @@ func Contract(t *testing.T, w Wire, build func(Settings) Client) {
 				<-r.Context().Done()
 			}))
 			defer srv.Close()
-			ctx, cancel := context.WithCancel(t.Context())
+			ctx, end := context.WithCancel(t.Context())
 			want := context.Canceled
 			if deadline {
-				cancel()
-				ctx, cancel = context.WithTimeout(t.Context(), 100*time.Millisecond)
+				end()
+				ctx, end = expirable()
 				want = context.DeadlineExceeded
 			}
-			defer cancel()
-			bodies := &BodyCloses{Next: http.DefaultTransport}
-			if !deadline {
-				bodies.afterHeaders = cancel
-			}
+			defer end()
+			bodies := &BodyCloses{Next: http.DefaultTransport, afterHeaders: end}
 			cl := build(Settings{Endpoint: srv.URL, Timeout: 5 * time.Second, HTTPClient: &http.Client{Transport: bodies}, Retry: objhttp.Retry{MaxAttempts: 3}})
 			err := cl.List(ctx)
 			got := cl.Counters()
@@ -271,17 +269,47 @@ func Contract(t *testing.T, w Wire, build func(Settings) Client) {
 		}
 	})
 	t.Run("canceled in a backoff", func(t *testing.T) {
-		srv := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) { w.Server(rw) }))
+		var sent atomic.Int64
+		srv := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) { sent.Add(1); w.Server(rw) }))
 		defer srv.Close()
-		cl := build(Settings{Endpoint: srv.URL, Timeout: time.Second, Retry: objhttp.Retry{MaxAttempts: 9, BaseBackoff: time.Hour, MaxBackoff: time.Hour}})
-		ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+		cl := build(Settings{Endpoint: srv.URL, Timeout: 5 * time.Second, Retry: objhttp.Retry{MaxAttempts: 9, BaseBackoff: time.Hour, MaxBackoff: time.Hour}})
+		ctx, cancel := context.WithCancel(t.Context())
 		defer cancel()
-		start := time.Now()
+		var scheduled atomic.Int64
+		source.SetWatch(&source.Watch{Failed: func(f source.Failed) {
+			if f.Retry {
+				scheduled.Add(1)
+				cancel()
+			}
+		}})
+		defer source.SetWatch(nil)
 		err := cl.List(ctx)
-		if time.Since(start) > 2*time.Second || !errors.Is(err, context.DeadlineExceeded) || objhttp.Requeue(err) {
-			t.Fatalf("err %v class %q after %s", err, objhttp.Classify(err), time.Since(start))
+		if !errors.Is(err, context.Canceled) || objhttp.Requeue(err) || sent.Load() != 1 || scheduled.Load() != 1 {
+			t.Fatalf("err %v class %q: %d requests, %d retries scheduled, want 1 and 1", err, objhttp.Classify(err), sent.Load(), scheduled.Load())
 		}
 	})
+}
+
+// expirable is a context whose deadline passes when expire is called.
+func expirable() (ctx context.Context, expire func()) {
+	c := &expiring{context.Background(), make(chan struct{})}
+	return c, sync.OnceFunc(func() { close(c.passed) })
+}
+
+type expiring struct {
+	context.Context
+	passed chan struct{}
+}
+
+func (c *expiring) Done() <-chan struct{} { return c.passed }
+
+func (c *expiring) Err() error {
+	select {
+	case <-c.passed:
+		return context.DeadlineExceeded
+	default:
+		return nil
+	}
 }
 
 // coarseClock: the monotonic clock advances in ticks of about half a
