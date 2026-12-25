@@ -611,6 +611,14 @@ func TestStreamWidespread(t *testing.T) {
 	if dataset.Committed(out) {
 		t.Fatal("the failed stream committed")
 	}
+	// The range sort fails: what the stream read is still counted.
+	broken := filepath.Join(t.TempDir(), "duckdb")
+	if err := os.WriteFile(broken, []byte("#!/bin/sh\nif [ \"$1\" = --version ]; then echo v1.5.0; exit 0; fi\nexit 1\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if _, rep, err = importInto(t, src, Options{DuckDB: broken}); !errors.Is(err, importer.ErrDuckDB) || rep.Counts.RowsRead == nil || *rep.Counts.RowsRead == 0 {
+		t.Errorf("a failed range sort: %v, counts %+v", err, rep.Counts)
+	}
 	bin := importertest.DuckDB(t)
 	out, rep, err = importInto(t, src, Options{DuckDB: bin})
 	if err != nil {

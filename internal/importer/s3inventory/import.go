@@ -74,7 +74,7 @@ type Report struct {
 type Counts struct {
 	// RowsRead is every entry, those a current-objects import and --prefix
 	// leave out included; absent when duckdb sorted the rows and left some
-	// out itself, uncounted.
+	// out itself, uncounted, or failed before they were read back.
 	RowsRead    *int64 `json:"rows_read,omitempty"`
 	RowsEmitted int64  `json:"rows_emitted"`
 }
@@ -246,14 +246,19 @@ func (im *job) convert(ctx context.Context, out importer.Output) ([]dataset.Part
 		}
 	}
 	enc := &sorted.Encoder[Object]{Out: out, Schema: im.schema, PartSize: im.opt.PartSize, Order: im.newOrder}
+	var ranged atomic.Int64
 	parts, err := enc.Convert(ctx, im.opt.Mode, files, func(paths []string) (sorted.Source[Object], error) {
-		return im.source(paths, im.rules.counted(read.Sorted()))
+		return im.source(paths, im.rules.counted(&ranged))
 	}, &im.rep.Conversion)
 	n := &im.rep.Counts
 	n.RowsEmitted = sorted.Rows(parts)
-	if im.rep.ModeUsed == sorted.ModeStream || !im.rules.drops(im.inv) {
-		n.RowsRead = new(int64)
-		read.Each(func(c *atomic.Int64) { *n.RowsRead += c.Load() })
+	var streamed int64
+	read.Each(func(c *atomic.Int64) { streamed += c.Load() })
+	switch {
+	case im.rep.ModeUsed == sorted.ModeStream || err != nil && streamed > 0: // a range sort failed: what the stream read first
+		n.RowsRead = &streamed
+	case err == nil && !im.rules.drops(im.inv):
+		n.RowsRead = new(ranged.Load())
 	}
 	return parts, err
 }
