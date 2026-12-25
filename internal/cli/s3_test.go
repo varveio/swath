@@ -300,11 +300,10 @@ func TestS3EngineFlagsShared(t *testing.T) {
 		t.Fatalf("shared flags not applied: %+v", opt)
 	}
 
-	// Defaults (no flags parsed) hold the engine's defaults. Anonymous is set
-	// so the client builds without credentials (none are configured here).
-	o := s3Defaults().(*s3Flagged)
-	o.store = &source.Store{Anonymous: true}
-	src, err = f.Open(context.Background(), registry.Request{Root: "s3://bkt", Options: o, Workers: 2})
+	// Defaults (no flags parsed) hold the engine's defaults.
+	t.Setenv("AWS_ACCESS_KEY_ID", "AKTEST")
+	t.Setenv("AWS_SECRET_ACCESS_KEY", "s")
+	src, err = f.Open(context.Background(), registry.Request{Root: "s3://bkt", Options: s3Defaults(), Workers: 2})
 	if err != nil || src.(*s3Source[s3.Object]).Options().Seed {
 		t.Fatalf("defaults: %v", err)
 	}

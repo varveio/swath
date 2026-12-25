@@ -5,6 +5,7 @@ package cli
 
 import (
 	"context"
+	"slices"
 	"testing"
 
 	"github.com/spf13/pflag"
@@ -27,6 +28,20 @@ func factory(t *testing.T, root string) registry.Factory {
 // does: the factory's flags and its shared groups' on a flag set of their
 // own (diag adds the diagnostic ones), one worker, the warnings told to
 // warn (nil: dropped).
+// wantFlags fails unless root's provider takes exactly the flags want, its
+// own and its groups' (swath diag list's), in order of name. The command
+// refuses it any other.
+func wantFlags(t *testing.T, root string, want ...string) {
+	t.Helper()
+	fs := pflag.NewFlagSet("t", pflag.ContinueOnError)
+	factory(t, root).RegisterFlags(fs, true)
+	var got []string
+	fs.VisitAll(func(fl *pflag.Flag) { got = append(got, fl.Name) })
+	if !slices.Equal(got, want) {
+		t.Errorf("%s takes the flags %q, want %q", root, got, want)
+	}
+}
+
 func openArgs(t *testing.T, root string, diag bool, warn func(code, msg string), args ...string) (registry.Source, error) {
 	t.Helper()
 	f := factory(t, root)

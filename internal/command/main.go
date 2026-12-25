@@ -683,7 +683,7 @@ func figuresLine(total *totals.Prefix, primary string) string {
 
 // runtimeFlags may change on swath resume: they do not change the output
 // (resources, reporting, time limits) ...
-var runtimeFlags = append([]string{"workers", "encoders", "sort-buffer", "spill-budget", "spill-reserve", "no-spill-compress", "spill-plain", "part-interval", "report", cli.TraceFlag, "max-duration", "stall-timeout", "spill-wait-timeout", "seed-from",
+var runtimeFlags = append([]string{"workers", "encoders", "sort-buffer", "spill-budget", "spill-reserve", "no-spill-compress", "spill-plain", "part-interval", "report", cli.TraceFlag, "max-duration", "stall-timeout", "spill-wait-timeout", seedFlag,
 	"output-gcs-credentials-file", "output-s3-profile", "output-azure-sas-token"}, termFlags...)
 
 // ... nor do operationalFlags, how requests are authenticated, timed and
@@ -987,9 +987,6 @@ func parseList(args []string, stdout io.Writer, cmd command) (o options, root st
 	if _, err := registry.Lookup(root); err != nil {
 		return o, "", usageError{err}
 	}
-	if err := foreignFlags(f, o.owners, root); err != nil {
-		return o, "", usageError{err}
-	}
 	if err := rateFitsStall(f, o.stall); err != nil {
 		return o, "", usageError{err}
 	}
@@ -1075,6 +1072,11 @@ func parseList(args []string, stdout io.Writer, cmd command) (o options, root st
 	}
 	if (text != nil && text.Path == "" || o.totals != nil) && o.report == "-" {
 		return o, "", usageError{errReportStdout}
+	}
+	// Last, once the report's destination is known to be safe: this refusal
+	// is reported there (runWith).
+	if err := foreignFlags(f, o.owners, root); err != nil {
+		return o, "", usageError{err}
 	}
 	if text != nil && text.Path == "" {
 		text.Stdout = stdout
