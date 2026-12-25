@@ -24,3 +24,6 @@
 *.mp4       binary
 *.gz        binary
 *.zst       binary
+
+# Written by scripts/ci/duckdb-notices.sh: folded in a pull request's diff.
+scripts/ci/duckdb-notices.txt linguist-generated
