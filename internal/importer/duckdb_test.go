@@ -120,6 +120,57 @@ func TestRunIgnoresDuckDBRC(t *testing.T) {
 	}
 }
 
+// TestExtensionDir: extensions are loaded from the directory
+// SWATH_DUCKDB_EXTENSION_DIR names, and without it from the user's home. The
+// extensions here are not ones, so each LOAD fails and names the file it chose.
+func TestExtensionDir(t *testing.T) {
+	ctx := context.Background()
+	bin := needDuckDB(t)
+	home, dir := t.TempDir(), t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	t.Setenv(ExtensionDirEnv, "")
+	d, err := FindDuckDB(ctx, bin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, err := d.Run(ctx, Session{Threads: 1, Memory: MinMemory}, "PRAGMA platform;\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, platform, _ := strings.Cut(strings.TrimSpace(string(out)), "\n")
+	loads := func(what, extensions string) {
+		t.Helper()
+		file := filepath.Join(extensions, d.Version, strings.TrimSpace(platform), "swath_test.duckdb_extension")
+		if err := os.MkdirAll(filepath.Dir(file), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(file, []byte("not an extension"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		d, err := FindDuckDB(ctx, bin)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = d.Run(ctx, Session{Threads: 1, Memory: MinMemory}, NoInstall+"LOAD swath_test;\n")
+		if err == nil || !strings.Contains(filepath.ToSlash(err.Error()), filepath.ToSlash(file)+"' is not") {
+			t.Fatalf("%s: LOAD: %v; want it to choose %s", what, err, file)
+		}
+	}
+	loads("variable unset", filepath.Join(home, ".duckdb", "extensions"))
+	t.Setenv(ExtensionDirEnv, dir)
+	loads("variable set", dir)
+	// What Require says to run installs into that directory.
+	if d, err = FindDuckDB(ctx, bin); err != nil {
+		t.Fatal(err)
+	}
+	d.Setup = NoInstall
+	err = d.Require(ctx, "the test", Extension{"swath_test", "INSTALL swath_test"})
+	if want := "SET extension_directories=" + List([]string{dir}) + "; INSTALL swath_test"; err == nil || !strings.Contains(err.Error(), want) {
+		t.Fatalf("Require: %v; want %s", err, want)
+	}
+}
+
 // TestParseStats: a COPY's statistics are its header's three columns and
 // a whole record for every file; a header alone is no file (a COPY of no
 // rows that wrote none), while no output, a header without a column, or a

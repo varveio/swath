@@ -157,6 +157,7 @@ the progress settings.
 | `TERM` | `dumb`: no color with `--color auto` |
 | `TZ` | the time zone of the tables' local times |
 | `TMPDIR` | where text rows on stdout spill (see [Size a run](../size-a-run.md)) |
+| `SWATH_DUCKDB_EXTENSION_DIR` | the directory [`swath import`](swath-import.md#ordering) loads DuckDB's extensions from |
 | `AWS_*`, `GOOGLE_APPLICATION_CREDENTIALS`, `AZURE_STORAGE_*` | credentials, regions and endpoints: [Sources](../sources/README.md) |
 
 The development variables (profiles, engine switches) are in [Diagnostics](../internals/diagnostics.md#environment).
