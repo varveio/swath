@@ -68,7 +68,8 @@ func TestBearerToken(t *testing.T) {
 	if bytes.Contains(raw, []byte("SECRET")) || !bytes.Contains(raw, []byte("[redacted]")) {
 		t.Fatalf("report: %s", raw)
 	}
-	// A failing command: no request goes out, the run fails closed.
+	// A failing command: no request goes out, the run fails closed, and what
+	// the command wrote to stderr, which may be a secret, is not repeated.
 	failing := "echo nope >&2; exit 4"
 	if runtime.GOOS == "windows" { // cmd.exe
 		failing = "(echo nope)1>&2 & exit /b 4"
@@ -76,10 +77,10 @@ func TestBearerToken(t *testing.T) {
 	bad := []string{"s3://bkt", "--endpoint-url", srv.URL, "--s3-bearer-token-command", failing, "--report", report}
 	err = runCount(context.Background(), bad, io.Discard)
 	if exitCode(t, err) != exitFatal || !strings.HasPrefix(err.Error(), "could not obtain credentials (--s3-bearer-token-command): ") ||
-		!strings.HasSuffix(err.Error(), "exited 4: nope") {
+		!strings.Contains(err.Error(), "exited 4 (") || strings.Contains(err.Error(), "nope") {
 		t.Fatalf("failing command: %v", err)
 	}
-	if raw, _ := os.ReadFile(report); !bytes.Contains(raw, []byte(`"cause": "auth"`)) || !bytes.Contains(raw, []byte("exited 4: nope")) {
+	if raw, _ := os.ReadFile(report); !bytes.Contains(raw, []byte(`"cause": "auth"`)) || !bytes.Contains(raw, []byte("exited 4 (")) || bytes.Contains(raw, []byte("nope")) {
 		t.Fatalf("failing command report: %s", raw)
 	}
 	if err := runCount(context.Background(), []string{"s3://bkt", "--endpoint-url", srv.URL, "--s3-bearer-token-command", "x", "--anonymous"}, io.Discard); exitCode(t, err) != exitUsage {

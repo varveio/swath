@@ -108,7 +108,7 @@ clients are described in [providers.md](providers.md) and the page of each provi
   replacing each credential-bearing value with `[redacted]`; clean values are shown unchanged.
   Display redaction leaves the journal on disk and identity comparison unchanged.
   The SAS is scrubbed by parameter name from every error's code and message, 400 query echoes and SDK decoder
-  errors included (`TestSASRedacted`, `TestScrubSASParameters`, `TestRedactedRefusal`). The SDKs' own logs, which quote request headers or URLs, are off: S3 gives its
+  errors included (`TestSASRedacted`, `TestScrubSASParameters`, `TestRedactedRefusal`). `tokensource` leaves the stderr of `--s3-bearer-token-command` out of its error. The SDKs' own logs, which quote request headers or URLs, are off: S3 gives its
   client a logger that discards everything (`logging.Nop`), GCS emits no SDK debug logs (`gcs/client` `TestSDKLogsNothing`), and the command turns azcore's off at startup
   (`TestAzureSDKLogSuppressed`).
 - **Identity and admission.** The resume identity is the inputs the listing was asked with (bucket or container,

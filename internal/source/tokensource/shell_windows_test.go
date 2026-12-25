@@ -16,7 +16,7 @@ func TestWindowsShell(t *testing.T) {
 	if err != nil || tok.AccessToken != `tok-"1"` {
 		t.Fatalf("%v %v", tok, err)
 	}
-	if _, err := (&Command{Cmd: "echo denied 1>&2 & exit /b 3"}).Token(); err == nil || !strings.Contains(err.Error(), "exited 3: denied") {
+	if _, err := (&Command{Cmd: "echo denied 1>&2 & exit /b 3"}).Token(); err == nil || !strings.Contains(err.Error(), "exited 3 (") || strings.Contains(err.Error(), "denied") {
 		t.Fatalf("failure: %v", err)
 	}
 }

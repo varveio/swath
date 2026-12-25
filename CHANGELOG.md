@@ -149,6 +149,8 @@ Notable changes per release. The human summary of the current release is in the
 
 ### Fixed
 
+- When `--s3-bearer-token-command` fails, the error and the run report give its exit status only. They quoted its stderr,
+  which holds the token where a shell traces its commands. Run the command yourself to see its message.
 - `--overwrite` (`swath list` and `swath import`) refuses a dataset of another schema (exit 2) and names both schemas. It
   replaced one: a listing of a local tree gave way to an import of a bucket's inventory, or to a listing of a bucket.
 - `swath import s3-inventory --all-versions` leaves a delete marker's `etag`, `storage_class` and `checksum_algorithm` null,
