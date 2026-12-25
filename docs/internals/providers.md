@@ -220,7 +220,7 @@ the library registers a scheme `source.Open` does not take, or when an allowlist
 | Touch point | What it holds |
 |---|---|
 | `internal/source/<provider>/live.go` | `OpenLive`, the provider's `live.Store` (`Location`, `List`, `Lookup`, `Walk`, `Close`) over a client built as `Open` builds it, and `OpenListing`, its `live.Lister`: the listing `Open` would open, for `refresh`. |
-| `internal/source/<provider>/walk.go` | The store's `Walk`: every entry under a prefix, as package `listing` states. |
+| `internal/source/<provider>/walk.go` | The store's `Walk`: every entry under a prefix, as package `listing` states. `live.Objects` makes an object store's rows entries. |
 | `source/<provider>/` | The public package: typed `Options` and `Open`, and an `init` that registers the address scheme with `live.Register`. |
 | `source/open.go` | The address forms in `Open`'s documentation and refusal, and any field the provider reads in `source.Options`. |
 | `source/protocol.go` | The provider's entry in `protocols`: its scheme, package, address parts, source kind and schema, and an option for each field of `source.Options` it reads, with its class. `source/all`'s `TestProtocolsMatchCommand` compares it with the command's flags and datasets; `TestProtocolSensitiveOptions` lists what a host must not take from someone else. |

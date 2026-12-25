@@ -13,7 +13,6 @@ import (
 	"slices"
 	"strings"
 	"sync/atomic"
-	"time"
 
 	"github.com/Azure/azure-sdk-for-go/sdk/storage/azblob/bloberror"
 
@@ -372,7 +371,7 @@ func children(prefix []byte, items []client.Item, hns bool) (entries []listing.E
 			dirs, blob = true, true
 			e = listing.Entry{Key: []byte(it.Name + "/"), Kind: listing.KindPrefix}
 		default:
-			entries = append(entries, object([]byte(it.Name), it.Size, it.LastModified, it.AccessTier))
+			entries = append(entries, live.Object([]byte(it.Name), it.Size, it.LastModified, it.AccessTier))
 			continue
 		}
 
@@ -400,20 +399,6 @@ func directory(it *client.Item) bool {
 		return false
 	}
 	return client.Directory(m)
-}
-
-// object is an object's entry: its size, its last-modified time when
-// known (micros, Unix microseconds) and its access tier when answered.
-func object(key []byte, size, micros int64, tier string) listing.Entry {
-	e := listing.Entry{Key: key, Kind: listing.KindObject, Size: &size}
-	if micros != 0 {
-		t := time.UnixMicro(micros).UTC()
-		e.LastModified = &t
-	}
-	if tier != "" {
-		e.StorageClass = &tier
-	}
-	return e
 }
 
 // serveSorted serves a whole level, entries in any order: sorted, then at
@@ -543,7 +528,7 @@ func (l *Live) present(ctx context.Context, key []byte, h *client.Head) (listing
 			return listing.LookupResult{State: listing.LookupPresent, Entry: &listing.Entry{Key: dir, Kind: listing.KindPrefix}}, nil
 		}
 	}
-	e := object(bytes.Clone(key), h.Size, h.LastModified, h.AccessTier)
+	e := live.Object(bytes.Clone(key), h.Size, h.LastModified, h.AccessTier)
 	return listing.LookupResult{State: listing.LookupPresent, Entry: &e}, nil
 }
 

@@ -5,7 +5,6 @@ package gcs
 
 import (
 	"context"
-	"time"
 
 	"github.com/varveio/swath/internal/bind"
 	"github.com/varveio/swath/internal/live"
@@ -50,34 +49,7 @@ func (l *Live) Walk(ctx context.Context, w live.Walk, sink live.Sink) error {
 	return nil
 }
 
-// entries are a range's rows as the contract's entries: an object each,
-// its key copied, the values the row's own, which share the page's
-// strings until the walk hands the batch back.
+// entries are a range's rows as the contract's entries, an object each.
 func entries(rows []Row) []listing.Entry {
-	n := 0
-	for i := range rows {
-		n += len(rows[i].Key)
-	}
-	keys := make([]byte, 0, n)
-	out := make([]listing.Entry, len(rows))
-	sizes := make([]int64, len(rows))
-	times := make([]time.Time, len(rows))
-	classes := make([]string, len(rows))
-
-	for i := range rows {
-		o := &rows[i].Data
-		at := len(keys)
-		keys = append(keys, rows[i].Key...)
-		sizes[i] = o.Size
-		out[i] = listing.Entry{Key: keys[at:len(keys):len(keys)], Kind: listing.KindObject, Size: &sizes[i]}
-		if o.Mtime != 0 {
-			times[i] = time.UnixMicro(o.Mtime).UTC()
-			out[i].LastModified = &times[i]
-		}
-		if o.StorageClass != "" {
-			classes[i] = o.StorageClass
-			out[i].StorageClass = &classes[i]
-		}
-	}
-	return out
+	return live.Objects(rows, func(o *Object) (size, micros int64, class string) { return o.Size, o.Mtime, o.StorageClass })
 }
