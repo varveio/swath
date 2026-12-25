@@ -10,6 +10,7 @@ package tree
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"hash/fnv"
 	"math/rand/v2"
@@ -19,6 +20,7 @@ import (
 	"testing"
 
 	"github.com/varveio/swath/internal/schema"
+	"github.com/varveio/swath/internal/source"
 )
 
 // shuffleLister is a byte-exact delimiter listing whose folder entries
@@ -195,8 +197,9 @@ func TestDelimitedRestartRandom(t *testing.T) {
 			if err != nil {
 				// A partial scope refused for a normalized sibling: a
 				// restart must refuse too, never list.
-				if !strings.Contains(err.Error(), "scope") && !strings.Contains(err.Error(), "normaliz") {
-					t.Fatalf("keys %q sel %+q: full walk: %v", keys, sel, err)
+				got, asked, rerr := advWalk(keys, sel, size, seed, true, scope[0])
+				if start := sel[:strings.LastIndexByte(sel, '/')+1]; !errors.Is(err, source.ErrProtocol) || !errors.Is(rerr, source.ErrProtocol) || len(got) != 0 || !slices.Equal(asked, []string{start}) {
+					t.Fatalf("keys %q sel %+q: full walk: %v; restarted after %+q: %v, emitted %q, listed %+q", keys, sel, err, scope[0], rerr, got, asked)
 				}
 				continue
 			}
