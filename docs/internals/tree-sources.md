@@ -182,7 +182,7 @@ A source listed through `Delimited` embeds a `*tree.DelimitedView` in the view i
 embeds `keyrange.Registered`. `NewDelimitedView` builds the reader and its walker and binds them to the row schema.
 The view supplies `Bound`, `Listed` (rows, a directory's included), `Frontier`, `Restart` and `Ended`, by which the
 command says, before a resume whose last part is saved (`registry.Env.Empty`), that the scope was finished: the
-attempt lists nothing and its coverage is complete. `Coverage` is the report's coverage block: the scope's end is
+attempt lists nothing and its own coverage is complete. `Coverage` is the report's coverage block: the scope's end is
 reached when the folders completed, unreadable and vanished are the start folder and every child handed out and not
 pruned, and the listing is complete when none of them was unreadable. The provider keeps what is its own: request
 activity (`objhttp.Activity`), `Locator`, `Identity`, `Capabilities` and `Report`.
@@ -225,8 +225,9 @@ resumed walk sends continuation tokens only (B2's exception above aside), and re
 validation applies to a folder read again, an entry at or before `K` included, and so do the staging bounds:
 `K`'s ancestors are held whole, as they were.
 
-Every `Delimited` walk resumes: `s3.OpenedTree`, `vercel.Opened` and `hdfs.Opened` declare `Capabilities.Resume` and
-take `Restart` and `Ended` from their [view](#the-view-of-a-delimited-walk). Vercel and HDFS match prefixes by their
+Every `Delimited` walk can restart: `s3.OpenedTree`, `vercel.Opened` and `hdfs.Opened` take `Restart` and `Ended`
+from their [view](#the-view-of-a-delimited-walk) and declare `Capabilities.Resume`, S3 only for its own client or a
+supplied one with a route. Vercel and HDFS match prefixes by their
 raw bytes (`ExactPrefixes`), so their resume reads no folder wholly before `K` to check it.
 
 A directory with a row of its own (`FolderPage.Dirs`) sorts before what is below it, so where it holds `K` an earlier
