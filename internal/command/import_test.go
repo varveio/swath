@@ -96,6 +96,35 @@ func TestImportCommand(t *testing.T) {
 	}
 }
 
+// TestOverwriteOtherSchema: neither an import nor a listing replaces the
+// other's dataset with --overwrite: they are of different schemas.
+func TestOverwriteOtherSchema(t *testing.T) {
+	captureStderr(t)
+	inventory, tree := csvInventory(t, `"bkt","a","1","2026-11-30T10:00:00.000Z"`), t.TempDir()
+	if err := os.WriteFile(filepath.Join(tree, "f"), nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	imported := []string{"import", "s3-inventory", inventory, "-q"}
+	listed := []string{"list", tree, "--no-stats"}
+	for _, c := range []struct{ first, then []string }{{listed, imported}, {imported, listed}} {
+		out := filepath.Join(t.TempDir(), "ds")
+		if err := dispatch(t.Context(), append(slices.Clone(c.first), "-o", out), &bytes.Buffer{}); err != nil {
+			t.Fatal(err)
+		}
+		before, err := os.ReadFile(filepath.Join(out, dataset.ManifestName))
+		if err != nil {
+			t.Fatal(err)
+		}
+		err = dispatch(t.Context(), append(slices.Clone(c.then), "-o", out, "--overwrite"), &bytes.Buffer{})
+		if !errors.Is(err, dataset.ErrNotDataset) || !strings.Contains(err.Error(), string(reader.LocalV1)) || !strings.Contains(err.Error(), string(reader.S3ObjectsV1)) {
+			t.Errorf("swath %s over a dataset of swath %s: %v, want it refused, naming both schemas", c.then[0], c.first[0], err)
+		}
+		if after, err := os.ReadFile(filepath.Join(out, dataset.ManifestName)); err != nil || !bytes.Equal(before, after) {
+			t.Errorf("swath %s changed the dataset of swath %s (%v)", c.then[0], c.first[0], err)
+		}
+	}
+}
+
 // TestImportReportSidePath: --report is checked as swath list's is, before
 // the import runs: never a file of the local output (the manifest, the
 // cut file, inside data/, the directory itself), nor inside another

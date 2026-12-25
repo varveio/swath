@@ -266,7 +266,7 @@ The manifest's fields are in [../dataset.md](../format/swath-metadata.md#the-swa
 
 Output safety: the source root is validated first; the output may not be the root or an ancestor of it (by path
 and by dev/inode); a non-empty output is refused unless `--overwrite`, which replaces only a previous dataset of
-this tool, outside the root, removing only its own entries. An output inside the root is skipped by the walk
+this tool and of the run's schema, outside the root, removing only its own entries. An output inside the root is skipped by the walk
 (`source.Excluder`), as a text file, its temporary and its scratch directory are.
 
 **`--overwrite` of a committed dataset keeps it until the replacement commits.** Parts are published early

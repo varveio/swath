@@ -126,6 +126,8 @@ Notable changes per release. The human summary of the current release is in the
 
 ### Fixed
 
+- `--overwrite` (`swath list` and `swath import`) refuses a dataset of another schema (exit 2) and names both schemas. It
+  replaced one: a listing of a local tree gave way to an import of a bucket's inventory, or to a listing of a bucket.
 - An endpoint URL with a port and no host name (`https://:9000`) is refused as a bad `--endpoint-url`, before any request.
 - A listing no longer fails when the store lets it list the bucket and denies one folder in it, as an S3 bucket policy
   can. At its start a run asks for a few folders ahead of time, to share out the work; a denied one ended the run

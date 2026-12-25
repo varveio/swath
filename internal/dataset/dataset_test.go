@@ -232,6 +232,32 @@ func TestOverwriteRefusesFormat2(t *testing.T) {
 	}
 }
 
+// TestOverwriteRefusesOtherSchema: --overwrite refuses a dataset of another
+// schema, naming both, whatever its run left beside it, and leaves it as it was.
+func TestOverwriteRefusesOtherSchema(t *testing.T) {
+	const have, want = "swath/local-entries/v1", "swath/s3-objects/v1"
+	for _, mark := range []string{"", filepath.Join(Workspace, LockName), filepath.Join(JournalDir, "journal"), ErrorName, legacySuccess} {
+		out := t.TempDir()
+		part, manifest := filepath.Join(out, DataDir, PartName(0)), filepath.Join(out, ManifestName)
+		touch(t, part)
+		if mark != "" {
+			touch(t, filepath.Join(out, mark))
+		}
+		if err := os.WriteFile(manifest, []byte(`{"format":"`+seekparquet.Format+`","format_version":0,"draft_revision":1,"schema_id":"`+have+`"}`), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		err := Prepare(out, "", want, true)
+		if !errors.Is(err, ErrNotDataset) || !strings.Contains(err.Error(), have) || !strings.Contains(err.Error(), want) {
+			t.Errorf("beside %q: %v, want ErrNotDataset naming %s and %s", mark, err, have, want)
+		}
+		for _, kept := range []string{part, manifest} {
+			if _, err := os.Stat(kept); err != nil {
+				t.Errorf("beside %q: %v", mark, err)
+			}
+		}
+	}
+}
+
 // TestManaged: a directory is this tool's by its lock, its journal or a
 // manifest that parses as this tool's (format and the swath extension's
 // coverage); an unrelated data/ beside a _SUCCESS, another tool's manifest
@@ -877,7 +903,7 @@ func TestOverwriteRetiresSnapshotEntries(t *testing.T) {
 			filepath.Join(out, snapPatch),
 		)
 
-		// Finish Prepare (directory still has data/ + .swath/lock so isDataset accepts it).
+		// Finish Prepare (directory still has data/ + .swath/lock so replaceable accepts it).
 		if err := Prepare(out, t.TempDir(), id, true); err != nil {
 			t.Fatalf("Prepare(replace=true): %v", err)
 		}
