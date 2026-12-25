@@ -563,7 +563,8 @@ and never on runner variance; the shape suite's bounds follow this rule. A heap 
 runs without it, behind `SWATH_HEAP_GATES` in `go-nonrace`; lighter heap checks (`inventory` `memory_test.go`,
 the default arm of `TestWriterAdmissionCoversHeap`) run in every tier. A test that flakes is fixed in the test: a barrier or a
 deterministic assertion replaces the sleep, the spin or the ratio (#276, #291, #296, #300, #306, #309, #313, #319, #321, #325, #326, #332, #333, #607, #609, #611, #826), not a retry or a silently
-widened bound. The test runs of `go-race`, `go-nonrace`, `go-xos`, `go-race-nightly` and `go-stress.yml` pass an
+widened bound. A test that needs a refused connection takes its address from `internal/porttest`, which keeps the
+port bound: one freed by closing a listener may be given to another test's server. The test runs of `go-race`, `go-nonrace`, `go-xos`, `go-race-nightly` and `go-stress.yml` pass an
 explicit `-timeout`, so a hang ends in a goroutine dump; `go-fixtures` and the shard check's `go test -list` do not.
 
 **Triage a red leg.**

@@ -6,7 +6,6 @@ package command
 import (
 	"context"
 	"io"
-	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -20,24 +19,12 @@ import (
 	"github.com/varveio/swath/internal/dataset"
 	"github.com/varveio/swath/internal/faults"
 	"github.com/varveio/swath/internal/inventory"
+	"github.com/varveio/swath/internal/porttest"
 	"github.com/varveio/swath/internal/shellword"
 	"github.com/varveio/swath/internal/source"
 	"github.com/varveio/swath/internal/source/gcs/gcstest"
 	"github.com/varveio/swath/internal/source/s3/s3test"
 )
-
-// closedPort is a local address nothing listens on: connections to it
-// are refused.
-func closedPort(t *testing.T) string {
-	t.Helper()
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	host := ln.Addr().String()
-	ln.Close()
-	return host
-}
 
 // shortGrace shortens the clients' fail-fast grace for one test.
 func shortGrace(t *testing.T, d time.Duration) {
@@ -77,7 +64,7 @@ func TestUnreachableEndpoint(t *testing.T) {
 	s3test.NoCredentials(t)
 	t.Setenv("STORAGE_EMULATOR_HOST", "")
 	shortGrace(t, time.Second)
-	host := closedPort(t)
+	host := porttest.Refused(t)
 	ep := "http://" + host
 	for _, c := range []struct {
 		name      string
@@ -128,22 +115,22 @@ func TestUnreachableGraceRecovers(t *testing.T) {
 	captureSyncStderr(t)
 	s3test.NoCredentials(t)
 	shortGrace(t, 20*time.Second)
-	host := closedPort(t)
+	port := porttest.Reserve(t)
 	srv := &http.Server{Handler: s3test.Handler(s3test.Backend(t, s3test.Keys(5, 1)))}
 	t.Cleanup(func() { srv.Close() })
 	started := make(chan error, 1)
 	time.AfterFunc(time.Second, func() {
-		ln, err := net.Listen("tcp", host)
+		ln, err := port.Listen()
 		started <- err
 		if err == nil {
 			go srv.Serve(ln)
 		}
 	})
 	var out strings.Builder
-	err := run(context.Background(), []string{"s3://bkt/", "--endpoint-url", "http://" + host, "--s3-path-style", "--s3-region", "us-east-1", "--anonymous",
+	err := run(context.Background(), []string{"s3://bkt/", "--endpoint-url", "http://" + port.Addr, "--s3-path-style", "--s3-region", "us-east-1", "--anonymous",
 		"--columns", "key", "--format", "tsv"}, &out, false)
 	if lerr := <-started; lerr != nil {
-		t.Skipf("the port was taken meanwhile: %v", lerr)
+		t.Fatal(lerr)
 	}
 	if err != nil {
 		t.Fatalf("a server that started inside the grace: %v", err)
@@ -170,6 +157,12 @@ func TestUnreachableAfterAnswer(t *testing.T) {
 		w.Header().Set("Connection", "close")
 		h.ServeHTTP(w, r)
 		srv.Listener.Close() // every later connection is refused
+		p, err := porttest.Retake(srv.Listener.Addr().String())
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		t.Cleanup(p.Close)
 	}))
 	t.Cleanup(srv.Close)
 	report := filepath.Join(t.TempDir(), "report.json")
@@ -198,7 +191,7 @@ func TestUnreachableLeavesNoRun(t *testing.T) {
 	captureSyncStderr(t)
 	s3test.NoCredentials(t)
 	shortGrace(t, 500*time.Millisecond)
-	host := closedPort(t)
+	host := porttest.Refused(t)
 	dir := filepath.Join(t.TempDir(), "ds")
 	report := filepath.Join(t.TempDir(), "report.json")
 	args := func(ep string, extra ...string) []string {
@@ -290,7 +283,7 @@ func TestOverwriteKeepsThePreviousDataset(t *testing.T) {
 	if err := show([]string{dir}, &was); err != nil {
 		t.Fatal(err)
 	}
-	err := run(context.Background(), s3args("http://"+closedPort(t), "--overwrite"), io.Discard, false)
+	err := run(context.Background(), s3args("http://"+porttest.Refused(t), "--overwrite"), io.Discard, false)
 	if code := exitCode(t, err); code != exitStuck {
 		t.Fatalf("exit %d (%v)", code, err)
 	}

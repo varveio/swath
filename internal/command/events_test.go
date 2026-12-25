@@ -32,6 +32,7 @@ import (
 	"github.com/varveio/swath/internal/inventory"
 	"github.com/varveio/swath/internal/journal"
 	"github.com/varveio/swath/internal/jsontime"
+	"github.com/varveio/swath/internal/porttest"
 	"github.com/varveio/swath/internal/registry"
 	"github.com/varveio/swath/internal/source"
 	"github.com/varveio/swath/internal/source/gcs/gcstest"
@@ -530,14 +531,9 @@ func TestBlockedStderrBounded(t *testing.T) {
 // error line, in the JSON outcome's message and in the report's error.
 func TestNeverAnsweredRunNamesCause(t *testing.T) {
 	stderr := captureSyncStderr(t)
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	host := ln.Addr().String()
-	ln.Close()
+	host := porttest.Refused(t)
 	report := filepath.Join(t.TempDir(), "report.json")
-	err = dispatch(context.Background(), []string{"list", "gs://bkt", "--endpoint-url", "http://" + host + gcstest.Path, "--anonymous", "--max-duration", "1s",
+	err := dispatch(context.Background(), []string{"list", "gs://bkt", "--endpoint-url", "http://" + host + gcstest.Path, "--anonymous", "--max-duration", "1s",
 		"--log-format", "json", "--report", report, "--columns", "key"}, io.Discard)
 	if code := conclude(err); code != exitDeadline || !strings.Contains(err.Error(), "every request was failing: GCS "+host+": ") {
 		t.Fatalf("exit %d: %v", code, err)
