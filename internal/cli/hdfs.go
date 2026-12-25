@@ -112,6 +112,7 @@ func (o *hdfsSource) Run(ctx context.Context, env registry.Env) (order.Stats, pa
 	if err := o.PruneDirectories(env.Filter); err != nil {
 		return order.Stats{}, nil, err
 	}
+	o.ObserveUnreadable(env.Unreadable)
 	if env.Empty {
 		o.Ended()
 	}

@@ -284,7 +284,7 @@ type Env struct {
 	// needs Count.
 	Totals *totals.Tally
 	// Unreadable, if set, is told the key prefix of each directory the
-	// source could not read (a local tree's; safe for concurrent use):
+	// source could not read (a local tree's, HDFS's; safe for concurrent use):
 	// swath du marks its row (totals.Tally.Unreadable).
 	Unreadable func(prefix string)
 	// Unread, if set, is told each place the source could not read and

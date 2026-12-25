@@ -64,3 +64,33 @@ func TestHDFSResume(t *testing.T) {
 		t.Errorf("%q, %v", keys, err)
 	}
 }
+
+// TestHDFSDuUnreadable: swath du over HDFS marks the row of a directory the
+// user may not list, whose figures are unknown, as it does a local one's.
+func TestHDFSDuUnreadable(t *testing.T) {
+	t.Setenv(hdfs.TokenEnv, "")
+	t.Setenv(hdfs.UserEnv, "alice")
+	ns := hdfstest.New()
+	ns.Add("/a/", "/a/x", "/locked/", "/locked/y")
+	ns.Fault = func(w http.ResponseWriter, r hdfstest.Request) bool {
+		if r.Path != "/locked" {
+			return false
+		}
+		hdfstest.Exception(w, http.StatusForbidden, "AccessControlException", "")
+		return true
+	}
+	captureStderr(t)
+	var out bytes.Buffer
+	err := runDu(context.Background(), []string{"hdfs://ns1/", "--hdfs-namenode", ns.NameNode(t, 0).URL, "--depth=1", "--format=tsv", "--no-stats", "--no-progress"}, &out)
+	if exitOf(err) != exitIncomplete {
+		t.Fatalf("exit %d: %v", exitOf(err), err)
+	}
+	got := map[string]string{} // each prefix's objects, directories and size
+	for _, l := range strings.Split(strings.TrimSpace(out.String()), "\n") {
+		f := strings.Split(l, "\t")
+		got[f[len(f)-1]] = strings.Join(f[2:5], " ")
+	}
+	if got["a/"] != "1 0 4" || got["locked/"] != `\N \N \N` {
+		t.Errorf("figures %q:\n%s", got, out.String())
+	}
+}

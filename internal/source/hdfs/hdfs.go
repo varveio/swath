@@ -123,6 +123,7 @@ type Opened struct {
 	ns, prefix string
 	stats      Stats       // all but its counters
 	ended      atomic.Bool // an earlier attempt ended the walk (Ended)
+	unreadable func(prefix string)
 }
 
 var (
@@ -164,7 +165,8 @@ func Open(_ context.Context, root string, opt Options) (*Opened, error) {
 		return nil, err
 	}
 
-	folders := tree.NewDelimited(lister{c}, tree.DelimitedOptions[Entry]{
+	o := &Opened{Activity: objhttp.Observe(c), counts: set, off: opt.Admission.Off(true), ns: ns, prefix: prefix}
+	o.folders = tree.NewDelimited(lister{c}, tree.DelimitedOptions[Entry]{
 		Select: prefix, ExactPrefixes: true, Bytes: entryHeap,
 		FolderBytes: folderBytes, StagingBytes: stagingBytes,
 		// A NameNode that has answered comes back, or its standby takes
@@ -180,6 +182,9 @@ func Open(_ context.Context, root string, opt Options) (*Opened, error) {
 				return nil, false
 			case exception(err) == accessControl:
 				c.inc(cUnreadable)
+				if o.unreadable != nil {
+					o.unreadable(folder)
+				}
 				return objhttp.Classed(err), true
 			case exception(err) == fileNotFound, exception(err) == unresolvedPath, errors.Is(err, errNotDirectory):
 				c.inc(cVanished)
@@ -189,17 +194,15 @@ func Open(_ context.Context, root string, opt Options) (*Opened, error) {
 		},
 		Counters: set, Base: treeBase,
 	})
-	walk := tree.NewWalker(folders.Root(), folders, tree.Options[Entry]{Size: func(e *Entry) int64 { return e.Size }})
-	bound, err := bind.Provider[tree.FolderRange, Entry](walk, &Schema)
-	if err != nil {
+	o.walk = tree.NewWalker(o.folders.Root(), o.folders, tree.Options[Entry]{Size: func(e *Entry) int64 { return e.Size }})
+	if o.bound, err = bind.Provider[tree.FolderRange, Entry](o.walk, &Schema); err != nil {
 		return nil, err
 	}
-	st := Stats{Authentication: auth.kind(), NoVerifySSL: opt.Trust.NoVerify}
+	o.stats = Stats{Authentication: auth.kind(), NoVerifySSL: opt.Trust.NoVerify}
 	for _, u := range nameNodes {
-		st.NameNodes = append(st.NameNodes, u.String())
+		o.stats.NameNodes = append(o.stats.NameNodes, u.String())
 	}
-	return &Opened{Activity: objhttp.Observe(c), bound: bound, walk: walk, folders: folders, counts: set, off: opt.Admission.Off(true),
-		ns: ns, prefix: prefix, stats: st}, nil
+	return o, nil
 }
 
 // credentials are what a request carries: a delegation token, or else the
@@ -276,6 +279,11 @@ func (o *Opened) Listed() int64 {
 
 // Frontier reports progress from validated directory pages.
 func (o *Opened) Frontier() (advanced, emptyChained int64) { return o.folders.Frontier() }
+
+// ObserveUnreadable has see told the key prefix of each directory the user
+// may not list, from the walk's workers at once. It is called before the
+// listing starts.
+func (o *Opened) ObserveUnreadable(see func(prefix string)) { o.unreadable = see }
 
 // Locator records the listed directory.
 func (o *Opened) Locator() source.Locator {
