@@ -17,6 +17,7 @@ import (
 
 	"github.com/varveio/swath/internal/importer/hdfsfsimage/fsimage"
 	"github.com/varveio/swath/internal/importer/hdfsfsimage/fsimage/fsimagetest"
+	"github.com/varveio/swath/internal/source/hdfs"
 	"google.golang.org/protobuf/encoding/protowire"
 )
 
@@ -468,8 +469,8 @@ func TestStringLimit(t *testing.T) {
 		_, err := mustOpen(t, b).Strings(context.Background())
 		return err
 	}
-	must(t, try(fsimage.MaxPathBytes))
-	wantErr(t, try(fsimage.MaxPathBytes+1), fsimage.ErrLimit, "STRING_TABLE record 0", "a string of 24001 bytes")
+	must(t, try(hdfs.MaxPathBytes))
+	wantErr(t, try(hdfs.MaxPathBytes+1), fsimage.ErrLimit, "STRING_TABLE record 0", "a string of 24001 bytes")
 }
 
 // TestInflateLimit: a compressed section may inflate to InflatedBytes, or

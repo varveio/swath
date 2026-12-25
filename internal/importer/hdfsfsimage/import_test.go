@@ -21,6 +21,7 @@ import (
 	"github.com/varveio/swath/internal/dataset"
 	"github.com/varveio/swath/internal/importer"
 	ft "github.com/varveio/swath/internal/importer/hdfsfsimage/fsimage/fsimagetest"
+	"github.com/varveio/swath/internal/source/hdfs"
 	"github.com/varveio/swath/reader"
 )
 
@@ -65,17 +66,17 @@ func webHDFS(t *testing.T, prefix string) []string {
 		if err != nil {
 			t.Fatal(err)
 		}
-		e := entry{Mtime: r.Mtime * 1000, Atime: r.Atime * 1000, Mode: uint32(mode), Owner: r.Owner, Group: r.Group, Inode: r.FileID, Present: hasOwner | hasGroup}
+		e := hdfs.Entry{Mtime: r.Mtime * 1000, Atime: r.Atime * 1000, Mode: uint32(mode), Owner: r.Owner, Group: r.Group, Inode: r.FileID, Present: hdfs.HasOwner | hdfs.HasGroup}
 		key := r.Path[1:]
 		switch r.Type {
 		case "DIRECTORY":
-			e.Kind, key = kindDir, key+"/"
+			e.Kind, key = hdfs.KindDir, key+"/"
 		case "SYMLINK":
-			e.Kind, e.LinkTarget = kindSymlink, r.Symlink
-			e.Present |= hasSize | hasLink | hasAtime
+			e.Kind, e.LinkTarget = hdfs.KindSymlink, r.Symlink
+			e.Present |= hdfs.HasSize | hdfs.HasLink | hdfs.HasAtime
 		case "FILE":
-			e.Kind, e.Size, e.Repl = kindFile, r.Length, r.Repl
-			e.Present |= hasSize | hasReplication | hasBlocks | hasAtime
+			e.Kind, e.Size, e.Repl = hdfs.KindFile, r.Length, r.Repl
+			e.Present |= hdfs.HasSize | hdfs.HasReplication | hdfs.HasBlocks | hdfs.HasAtime
 			var open bool
 			if e.Blocks, open = openBlocks[r.Path]; !open {
 				e.Blocks = (r.Length + r.BlockSize - 1) / r.BlockSize
@@ -198,29 +199,29 @@ func TestRun(t *testing.T) {
 
 // describeRead is describe of a row read back.
 func describeRead(e *reader.HDFSEntry) string {
-	r := row{Key: string(e.Key), Data: entry{Mtime: e.LastModified.UnixMicro(), Mode: e.Mode, Inode: int64(e.Inode)}}
+	r := row{Key: string(e.Key), Data: hdfs.Entry{Mtime: e.LastModified.UnixMicro(), Mode: e.Mode, Inode: int64(e.Inode)}}
 	d := &r.Data
-	d.Kind = inodeKind(slices.Index(kindNames[:], e.Kind))
+	d.Kind = map[string]hdfs.Kind{"file": hdfs.KindFile, "dir": hdfs.KindDir, "symlink": hdfs.KindSymlink}[e.Kind]
 	if e.Size != nil {
-		d.Size, d.Present = *e.Size, d.Present|hasSize
+		d.Size, d.Present = *e.Size, d.Present|hdfs.HasSize
 	}
 	if e.Owner != nil {
-		d.Owner, d.Present = *e.Owner, d.Present|hasOwner
+		d.Owner, d.Present = *e.Owner, d.Present|hdfs.HasOwner
 	}
 	if e.Group != nil {
-		d.Group, d.Present = *e.Group, d.Present|hasGroup
+		d.Group, d.Present = *e.Group, d.Present|hdfs.HasGroup
 	}
 	if e.Replication != nil {
-		d.Repl, d.Present = *e.Replication, d.Present|hasReplication
+		d.Repl, d.Present = *e.Replication, d.Present|hdfs.HasReplication
 	}
 	if e.BlockCount != nil {
-		d.Blocks, d.Present = *e.BlockCount, d.Present|hasBlocks
+		d.Blocks, d.Present = *e.BlockCount, d.Present|hdfs.HasBlocks
 	}
 	if e.AccessedAt != nil {
-		d.Atime, d.Present = e.AccessedAt.UnixMicro(), d.Present|hasAtime
+		d.Atime, d.Present = e.AccessedAt.UnixMicro(), d.Present|hdfs.HasAtime
 	}
 	if e.LinkTarget != nil {
-		d.LinkTarget, d.Present = string(*e.LinkTarget), d.Present|hasLink
+		d.LinkTarget, d.Present = string(*e.LinkTarget), d.Present|hdfs.HasLink
 	}
 	return describe(&r, 0)
 }

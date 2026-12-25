@@ -20,7 +20,6 @@ import (
 	"fmt"
 	"io"
 	"path/filepath"
-	"regexp"
 	"strings"
 	"time"
 
@@ -31,6 +30,7 @@ import (
 	"github.com/varveio/swath/internal/importer/hdfsfsimage/fsimage"
 	"github.com/varveio/swath/internal/importer/sorted"
 	"github.com/varveio/swath/internal/registry"
+	"github.com/varveio/swath/internal/source/hdfs"
 )
 
 // Options configure an import: the shared ones (importer.Common) and the
@@ -89,7 +89,7 @@ type job struct {
 // Run imports opt.Image into opt.Out. The report accounts as far as the
 // import got, also when it fails.
 func Run(ctx context.Context, opt Options) (*Report, error) {
-	rep := &Report{Source: registry.RedactPlace(opt.Image), Nameservice: opt.Nameservice, SchemaID: entrySchema.ID}
+	rep := &Report{Source: registry.RedactPlace(opt.Image), Nameservice: opt.Nameservice, SchemaID: hdfs.Schema.ID}
 	defer rep.Start(opt.Destination)()
 	if err := opt.check(); err != nil {
 		return rep, importer.UsageError{Err: err}
@@ -106,14 +106,6 @@ func Run(ctx context.Context, opt Options) (*Report, error) {
 	return rep, rep.Publish(ctx, opt.Destination, rep.SchemaID, im.produce)
 }
 
-// The dataset's source is hdfs://NAMESERVICE.
-const (
-	sourceKind = "hdfs"
-	scheme     = sourceKind + "://"
-)
-
-var nameservice = regexp.MustCompile(`^[0-9A-Za-z._:-]+$`)
-
 // check refuses options no image can satisfy, before anything is read.
 func (opt *Options) check() error {
 	switch {
@@ -121,7 +113,7 @@ func (opt *Options) check() error {
 		return fmt.Errorf("IMAGE %s: want a local path", registry.RedactPlace(opt.Image))
 	case opt.Nameservice == "":
 		return errors.New("--hdfs-nameservice NAME is required: an image does not record its namespace's name")
-	case !nameservice.MatchString(opt.Nameservice):
+	case !hdfs.ValidNameservice(opt.Nameservice):
 		return fmt.Errorf("--hdfs-nameservice %q: want letters, digits, '.', '-', '_' and ':'", opt.Nameservice)
 	}
 	if err := opt.Complete(); err != nil {
@@ -242,7 +234,7 @@ func (im *job) decode(ctx context.Context, r io.ReaderAt, size int64, version *v
 // produce is the import's importer.Produce.
 func (im *job) produce(ctx context.Context, out importer.Output, _ string) ([]dataset.Part, dataset.Meta, error) {
 	start, n := time.Now(), &im.rep.Counts
-	enc := &sorted.Encoder[entry]{Out: out, Schema: &entrySchema, PartSize: im.opt.PartSize, Order: ascending}
+	enc := &sorted.Encoder[hdfs.Entry]{Out: out, Schema: &hdfs.Schema, PartSize: im.opt.PartSize, Order: ascending}
 	run, err := enc.Encode(ctx, im.rows, im.opt.Workers)
 	im.rep.Timings.ConvertMs, n.Unnamed = time.Since(start).Milliseconds(), im.rows.unnamed
 	if err != nil {
@@ -255,7 +247,7 @@ func (im *job) produce(ctx context.Context, out importer.Output, _ string) ([]da
 	if n.RowsEmitted = sorted.Rows(parts); n.RowsEmitted != n.total() {
 		return nil, dataset.Meta{}, &dataset.InvariantError{Reason: fmt.Sprintf("%d inodes to import, %d rows emitted", n.total(), n.RowsEmitted)}
 	}
-	src := dataset.Source{Kind: sourceKind, URI: scheme + im.opt.Nameservice, Container: im.opt.Nameservice}
-	meta, err := importer.Meta(src, im.opt.Prefix, entrySchema.Info, parts, im.origin)
+	src := dataset.Source{Kind: hdfs.SourceKind, URI: hdfs.Root(im.opt.Nameservice, ""), Container: im.opt.Nameservice}
+	meta, err := importer.Meta(src, im.opt.Prefix, hdfs.Schema.Info, parts, im.origin)
 	return parts, meta, err
 }
