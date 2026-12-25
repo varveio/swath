@@ -149,6 +149,11 @@ Notable changes per release. The human summary of the current release is in the
 
 ### Fixed
 
+- A listing of S3, GCS or Azure Blob ends when a store's answer to one request still does not parse after 9 attempts: exit
+  1, cause `parse`, with the parse error, as a listing of Vercel Blob did. It asked again until `--stall-timeout`
+  ended it as `stuck` (exit 75), or for as long as other requests progressed. `swath resume` continues such a dataset run,
+  as before, where the listing can resume. A library walk with `listing.WalkRequest.RequeueExhausted` ends with
+  `listing.ErrUnavailable`. A store that is busy or cannot be reached is still waited for.
 - On Linux, a listing of a file system that gives no entry types stops as soon as it is cancelled in a large directory.
   It went on to stat every entry of the directory first.
 - The text of a GCS or Azure Blob error no longer shows the page token or marker the request continued from: not in the

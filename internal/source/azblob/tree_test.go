@@ -325,7 +325,10 @@ func TestTreeFailExhausted(t *testing.T) {
 }
 
 func treeExhausted() error {
-	err := &client.Error{Status: 503, Code: "ServerBusy"}
+	return exhaustedBy(&client.Error{Status: 503, Code: "ServerBusy"})
+}
+
+func exhaustedBy(err error) error {
 	return &objhttp.ExhaustedError{Attempts: 1, Err: objhttp.Normalize(err)}
 }
 
@@ -900,6 +903,30 @@ func TestTreeAdmissionProbeCancelsBetweenPages(t *testing.T) {
 	_, err := Open(ctx, "az://acct/c", Options{Client: silentInfo{api}, Flat: true, Workers: 1})
 	if !errors.Is(err, cause) || !slices.Equal(markers, []string{""}) {
 		t.Fatalf("admission: err %v, markers %q, want cancellation before the next request", err, markers)
+	}
+}
+
+// TestTreeMalformedAnswer: an answer that still does not parse after the
+// client's retries ends a directory lookup, a page of the listing. The
+// namespace probe takes it for no answer and asks again.
+func TestTreeMalformedAnswer(t *testing.T) {
+	defer keyrange.SetRequeueBackoff(time.Microsecond, time.Microsecond)()
+	calls := 0
+	api := lookupPages{TreeStore: azblobtest.NewTreeStore(nil), list: func(*client.ListInput) (*client.ListOutput, error) {
+		if calls++; calls == 1 {
+			return nil, exhaustedBy(objhttp.ErrSyntax)
+		}
+		return &client.ListOutput{Items: []client.Item{{Name: "d/a", Dir: true, Hierarchical: true}}}, nil
+	}}
+	o := mustOpenTree(t, api, "", 1, 1)
+	l := dirLister{c: o.t.client, p: o.t.p, t: o.t}
+	if _, _, err := l.Lookup(t.Context(), "d/", "a"); !errors.Is(err, objhttp.ErrSyntax) || calls != 1 {
+		t.Errorf("lookup: %v after %d requests, want the malformed answer's failure after one", err, calls)
+	}
+	calls = 0
+	opened, err := Open(t.Context(), "az://acct/c", Options{Client: silentInfo{api}, Workers: 1})
+	if _, ok := opened.(*OpenedTree); !ok || calls != 2 {
+		t.Errorf("admission: opened %T, %v after %d probes, want the namespace proved by the second", opened, err, calls)
 	}
 }
 

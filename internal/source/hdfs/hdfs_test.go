@@ -19,12 +19,14 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/varveio/swath/internal/schema"
 	"github.com/varveio/swath/internal/source"
 	"github.com/varveio/swath/internal/source/hdfs/hdfstest"
+	"github.com/varveio/swath/internal/source/keyrange"
 	"github.com/varveio/swath/internal/source/objhttp"
 	"github.com/varveio/swath/internal/source/tree"
 	"github.com/varveio/swath/reader/listing"
@@ -503,6 +505,35 @@ func TestNoPage(t *testing.T) {
 		ns.Fault = func(w http.ResponseWriter, _ hdfstest.Request) bool { fmt.Fprint(w, body); return true }
 		if _, rep, err := list(t, t.Context(), "hdfs://ns1", Options{NameNodes: []string{ns.NameNode(t, 0).URL}}); err == nil || rep.Coverage.Complete {
 			t.Errorf("%q lists an empty directory", body)
+		}
+	}
+}
+
+// TestMalformedPageStops: a directory whose answer still does not parse
+// after the client's retries ends the listing, though its NameNode has
+// answered and would answer next; a busy one is asked again.
+func TestMalformedPageStops(t *testing.T) {
+	defer keyrange.SetRequeueBackoff(time.Millisecond, time.Millisecond)()
+	asUser(t, "alice")
+	for _, status := range []int{http.StatusOK, http.StatusServiceUnavailable} {
+		ns := hdfstest.New()
+		ns.Add("/d/", "/d/a")
+		var asked atomic.Int64
+		ns.Fault = func(w http.ResponseWriter, r hdfstest.Request) bool {
+			if r.Path != "/d" || asked.Add(1) > 5 { // list's client asks 4 times
+				return false
+			}
+			w.WriteHeader(status)
+			fmt.Fprint(w, `{"DirectoryListing":`)
+			return true
+		}
+		got, _, err := list(t, t.Context(), "hdfs://ns1", Options{NameNodes: []string{ns.NameNode(t, 0).URL}})
+		if status == http.StatusOK {
+			if !errors.Is(err, objhttp.ErrSyntax) || asked.Load() != 4 {
+				t.Errorf("malformed: %v after %d requests, want its failure after 4", err, asked.Load())
+			}
+		} else if err != nil || !slices.Equal(got.keys(), []string{"d/", "d/a"}) || asked.Load() != 6 {
+			t.Errorf("busy: %q, %v after %d requests, want every key after 6", got.keys(), err, asked.Load())
 		}
 	}
 }

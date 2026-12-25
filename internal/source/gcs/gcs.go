@@ -115,7 +115,7 @@ func New(ctx context.Context, opt Options) (*Provider, error) {
 		// below it.
 		StartInclusive: true,
 		AcceptBound:    AcceptBound,
-		Requeue:        objhttp.Requeue,
+		Requeue:        objhttp.RequeuePage,
 		InvalidPage:    objhttp.ErrInvalidPage,
 		Size:           func(o *Object) int64 { return o.Size },
 		Counters:       clientCounters,
@@ -144,7 +144,7 @@ func NewGenerations(ctx context.Context, opt Options) (*GenerationsProvider, err
 		Listing:        keyrange.Listing,
 		InclusiveStart: func(after string) bool { _, ok := ExclusiveStart(after); return !ok },
 		AcceptBound:    AcceptBound,
-		Requeue:        objhttp.Requeue,
+		Requeue:        objhttp.RequeuePage,
 		InvalidPage:    objhttp.ErrInvalidPage,
 		Groups:         GenerationSchema.Groups,
 		GroupOrdinal:   func(g *Generation) int64 { return g.Generation },

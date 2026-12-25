@@ -19,8 +19,9 @@ type WalkRequest struct {
 	// RequeueExhausted asks an object store's page whose client retries
 	// are spent again, after a backoff, for as long as the walk's context
 	// lives, instead of ending the walk with ErrUnavailable: for a caller
-	// whose context carries its own deadline. A local walk has no retries
-	// and ignores it.
+	// whose context carries its own deadline. A page whose answers do not
+	// parse ends the walk all the same. A local walk has no retries and
+	// ignores it.
 	RequeueExhausted bool
 	// ConcurrentEmit says emit is safe for concurrent use: a backend that
 	// scans in parallel may call it from its scanning goroutines, several

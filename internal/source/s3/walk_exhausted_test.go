@@ -112,6 +112,35 @@ func TestWalkRequeuesExhaustedWhenAsked(t *testing.T) {
 	}
 }
 
+// TestWalkEndsOnMalformedPage: a page that still does not parse after the
+// client's retries ends the walk unavailable, RequeueExhausted or not.
+func TestWalkEndsOnMalformedPage(t *testing.T) {
+	s3test.NoCredentials(t)
+	defer keyrange.SetRequeueBackoff(time.Millisecond, time.Millisecond)()
+	const attempts = 2
+	for _, requeue := range []bool{false, true} {
+		var calls atomic.Int64
+		bucket := s3test.Handler(s3test.Backend(t, s3test.Keys(5, 2)))
+		ep := s3test.Serve(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if calls.Add(1) <= attempts {
+				fmt.Fprint(w, `<ListBucketResult><Contents>`)
+				return
+			}
+			bucket.ServeHTTP(w, r)
+		}))
+		cl, err := client.New(t.Context(), client.Config{Endpoint: ep, PathStyle: true, Anonymous: true, Region: "us-east-1",
+			Retry: objhttp.Retry{MaxAttempts: attempts, BaseBackoff: time.Millisecond, MaxBackoff: time.Millisecond}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		l := &Live{bucket: s3test.Name, client: cl, location: "test"}
+		err = l.Walk(t.Context(), live.Walk{Workers: 1, RequeueExhausted: requeue}, discard{})
+		if !errors.Is(err, listing.ErrUnavailable) || !errors.Is(err, objhttp.ErrSyntax) || calls.Load() != attempts {
+			t.Errorf("RequeueExhausted %v: %v after %d requests, want the malformed page's failure, unavailable, after %d", requeue, err, calls.Load(), attempts)
+		}
+	}
+}
+
 // counting is a live.Sink that counts the entries it takes.
 type counting struct{ n atomic.Int64 }
 

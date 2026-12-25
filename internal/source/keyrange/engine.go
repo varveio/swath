@@ -497,7 +497,7 @@ func (p *Engine[P]) listFollowing(ctx context.Context, in *Query, follow func() 
 			return nil, ctx.Err()
 		}
 		if p.d.Requeue != nil && p.d.Requeue(err) && ctx.Err() == nil && !p.opt.FailExhausted {
-			// Never fail the run on retry exhaustion: the page is asked
+			// Never fail the run on such a failure: the page is asked
 			// again after a backoff, for as long as the run lives. Whether
 			// the run still makes progress is the command's watchdog's
 			// decision, not this one's. A caller without one sets

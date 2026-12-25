@@ -378,7 +378,7 @@ Discarded speculative work is `overfetch_keys` and `child_empty.*` below.
 | `peak_queued` | max | ranges | split | peak ranges queued for a worker |
 | `busy_ns` | count | ns |  | sum of Expand wall time |
 | `sink_wait_ns` | count | ns |  | time Expand spent handing rows to the order stage (backpressure) |
-| `requeues` | count | requests |  | pages asked again after the client's retries were exhausted (the run never fails on that) |
+| `requeues` | count | requests |  | pages asked again after the client's retries were exhausted on a transient failure |
 | `structure.requests` | count | requests | structure | delimiter probes (max-keys 32) after a cursor, one per folder level; also counted in requests |
 | `structure.zero_fanout` | count | probes | structure | probes that found no folder at any level |
 | `structure.no_boundary` | count | probes | structure | probes whose folders all lay outside the range |

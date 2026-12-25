@@ -229,6 +229,14 @@ func Requeue(err error) bool {
 	return errors.As(err, &ex) && errors.As(ex.Err, &f) && f.Transient
 }
 
+// RequeuePage is Requeue for a page of a listing. An answer that still
+// does not parse (ErrSyntax) after the client's retries ends the listing:
+// a store that cannot write the page fails it again however long it is
+// asked.
+func RequeuePage(err error) bool {
+	return Requeue(err) && !errors.Is(err, ErrSyntax)
+}
+
 // Retry is a client's retry policy and admission. Zero values take the
 // defaults.
 type Retry struct {

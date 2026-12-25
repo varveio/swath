@@ -71,7 +71,7 @@ func openTree(p *Provider, own bool, reason, root string) (*OpenedTree, error) {
 	// With Policy.FailExhausted a page whose client retries are exhausted
 	// fails the walk, as it fails the range engine, instead of being asked
 	// again for as long as the run lives.
-	requeue := objhttp.Requeue
+	requeue := objhttp.RequeuePage
 	if p.opt.Policy.FailExhausted {
 		requeue = nil
 	}

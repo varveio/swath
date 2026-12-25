@@ -169,7 +169,7 @@ func Open(_ context.Context, root string, opt Options) (*Opened, error) {
 		// HTTP retries cover cut or malformed JSON; do not replay a persistently
 		// bad body again at the folder level after those retries are exhausted.
 		Requeue: func(err error) bool {
-			return !opt.FailExhausted && !errors.Is(err, objhttp.ErrSyntax) && objhttp.Requeue(err)
+			return !opt.FailExhausted && objhttp.RequeuePage(err)
 		},
 		Counters: set, Base: counters.ID(objhttp.NumCounters),
 	}, func(o *Object) int64 { return o.Size }, &Schema)

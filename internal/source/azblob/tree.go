@@ -206,7 +206,7 @@ func (l dirLister) Lookup(ctx context.Context, dir, name string) (tree.Entry[Obj
 	var wait time.Duration
 	for {
 		out, err := l.c.List(ctx, in)
-		if objhttp.Requeue(err) && !l.p.opt.FailExhausted {
+		if objhttp.RequeuePage(err) && !l.p.opt.FailExhausted {
 			l.t.lookupRequeues.Add(1)
 			if err := keyrange.RequeueBackoff(ctx, &wait); err != nil {
 				return tree.Entry[Object]{}, false, err
