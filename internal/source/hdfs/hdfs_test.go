@@ -509,31 +509,43 @@ func TestNoPage(t *testing.T) {
 	}
 }
 
-// TestMalformedPageStops: a directory whose answer still does not parse
-// after the client's retries ends the listing, though its NameNode has
-// answered and would answer next; a busy one is asked again.
+// TestMalformedPageStops: a directory whose answer does not parse is asked
+// again after the client's retries, and ends the listing once they are
+// spent three times, though its NameNode would answer next; a busy one is
+// asked again without end. So for the root, before anything has parsed.
 func TestMalformedPageStops(t *testing.T) {
 	defer keyrange.SetRequeueBackoff(time.Millisecond, time.Millisecond)()
 	asUser(t, "alice")
-	for _, status := range []int{http.StatusOK, http.StatusServiceUnavailable} {
+	for _, tc := range []struct {
+		path   string
+		status int
+		bad    int64 // list's client asks 4 times a round
+		ends   bool
+	}{
+		{"/d", http.StatusOK, 8, false},
+		{"/d", http.StatusOK, 12, true},
+		{"/", http.StatusOK, 8, false},
+		{"/", http.StatusOK, 12, true},
+		{"/d", http.StatusServiceUnavailable, 20, false},
+	} {
 		ns := hdfstest.New()
 		ns.Add("/d/", "/d/a")
 		var asked atomic.Int64
 		ns.Fault = func(w http.ResponseWriter, r hdfstest.Request) bool {
-			if r.Path != "/d" || asked.Add(1) > 5 { // list's client asks 4 times
+			if r.Path != tc.path || asked.Add(1) > tc.bad {
 				return false
 			}
-			w.WriteHeader(status)
+			w.WriteHeader(tc.status)
 			fmt.Fprint(w, `{"DirectoryListing":`)
 			return true
 		}
 		got, _, err := list(t, t.Context(), "hdfs://ns1", Options{NameNodes: []string{ns.NameNode(t, 0).URL}})
-		if status == http.StatusOK {
-			if !errors.Is(err, objhttp.ErrSyntax) || asked.Load() != 4 {
-				t.Errorf("malformed: %v after %d requests, want its failure after 4", err, asked.Load())
+		if tc.ends {
+			if !errors.Is(err, objhttp.ErrSyntax) || asked.Load() != tc.bad {
+				t.Errorf("%+v: %v after %d requests, want the malformed answer's failure", tc, err, asked.Load())
 			}
-		} else if err != nil || !slices.Equal(got.keys(), []string{"d/", "d/a"}) || asked.Load() != 6 {
-			t.Errorf("busy: %q, %v after %d requests, want every key after 6", got.keys(), err, asked.Load())
+		} else if err != nil || !slices.Equal(got.keys(), []string{"d/", "d/a"}) || asked.Load() != tc.bad+1 {
+			t.Errorf("%+v: %q, %v after %d requests, want every key", tc, got.keys(), err, asked.Load())
 		}
 	}
 }

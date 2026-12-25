@@ -112,17 +112,18 @@ func TestWalkRequeuesExhaustedWhenAsked(t *testing.T) {
 	}
 }
 
-// TestWalkEndsOnMalformedPage: a page that still does not parse after the
-// client's retries ends the walk unavailable, RequeueExhausted or not.
+// TestWalkEndsOnMalformedPage: a page that does not parse ends the walk
+// unavailable once the client's retries are spent, or with
+// RequeueExhausted once they are spent three times.
 func TestWalkEndsOnMalformedPage(t *testing.T) {
 	s3test.NoCredentials(t)
 	defer keyrange.SetRequeueBackoff(time.Millisecond, time.Millisecond)()
 	const attempts = 2
-	for _, requeue := range []bool{false, true} {
+	for requeue, want := range map[bool]int64{false: attempts, true: 3 * attempts} {
 		var calls atomic.Int64
 		bucket := s3test.Handler(s3test.Backend(t, s3test.Keys(5, 2)))
 		ep := s3test.Serve(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if calls.Add(1) <= attempts {
+			if calls.Add(1) <= want {
 				fmt.Fprint(w, `<ListBucketResult><Contents>`)
 				return
 			}
@@ -135,8 +136,8 @@ func TestWalkEndsOnMalformedPage(t *testing.T) {
 		}
 		l := &Live{bucket: s3test.Name, client: cl, location: "test"}
 		err = l.Walk(t.Context(), live.Walk{Workers: 1, RequeueExhausted: requeue}, discard{})
-		if !errors.Is(err, listing.ErrUnavailable) || !errors.Is(err, objhttp.ErrSyntax) || calls.Load() != attempts {
-			t.Errorf("RequeueExhausted %v: %v after %d requests, want the malformed page's failure, unavailable, after %d", requeue, err, calls.Load(), attempts)
+		if !errors.Is(err, listing.ErrUnavailable) || !errors.Is(err, objhttp.ErrSyntax) || calls.Load() != want {
+			t.Errorf("RequeueExhausted %v: %v after %d requests, want the malformed page's failure, unavailable, after %d", requeue, err, calls.Load(), want)
 		}
 	}
 }

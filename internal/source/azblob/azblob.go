@@ -308,7 +308,7 @@ func (p *provider[P]) description() keyrange.Description[P] {
 		// and up to Through.
 		Listing:     keyrange.Listing,
 		AcceptBound: AcceptBound,
-		Requeue:     objhttp.RequeuePage,
+		Requeue:     objhttp.Requeue,
 		InvalidPage: objhttp.ErrInvalidPage,
 		Size:        p.size,
 		Counters:    slices.Concat(client.CounterDefs, order.CounterDefs),

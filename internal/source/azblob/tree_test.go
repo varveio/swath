@@ -906,27 +906,48 @@ func TestTreeAdmissionProbeCancelsBetweenPages(t *testing.T) {
 	}
 }
 
-// TestTreeMalformedAnswer: an answer that still does not parse after the
-// client's retries ends a directory lookup, a page of the listing. The
-// namespace probe takes it for no answer and asks again.
-func TestTreeMalformedAnswer(t *testing.T) {
-	defer keyrange.SetRequeueBackoff(time.Microsecond, time.Microsecond)()
-	calls := 0
-	api := lookupPages{TreeStore: azblobtest.NewTreeStore(nil), list: func(*client.ListInput) (*client.ListOutput, error) {
-		if calls++; calls == 1 {
+// malformedPages answers a listing of an empty page and then a page of
+// entry d/a, each page's requests failing rounds times first on an answer
+// that does not parse.
+func malformedPages(rounds int, asked *[]string) lookupPages {
+	return lookupPages{TreeStore: azblobtest.NewTreeStore(nil), list: func(in *client.ListInput) (*client.ListOutput, error) {
+		*asked = append(*asked, in.Marker)
+		n := 0
+		for _, m := range *asked {
+			if m == in.Marker {
+				n++
+			}
+		}
+		switch {
+		case n <= rounds:
 			return nil, exhaustedBy(objhttp.ErrSyntax)
+		case in.Marker == "":
+			return &client.ListOutput{NextMarker: "next"}, nil
 		}
 		return &client.ListOutput{Items: []client.Item{{Name: "d/a", Dir: true, Hierarchical: true}}}, nil
 	}}
-	o := mustOpenTree(t, api, "", 1, 1)
-	l := dirLister{c: o.t.client, p: o.t.p, t: o.t}
-	if _, _, err := l.Lookup(t.Context(), "d/", "a"); !errors.Is(err, objhttp.ErrSyntax) || calls != 1 {
-		t.Errorf("lookup: %v after %d requests, want the malformed answer's failure after one", err, calls)
+}
+
+// TestTreeMalformedRounds: a page of a directory lookup that does not parse
+// is asked again twice, each page counting its own rounds, and ends the
+// listing on the third. The namespace probe takes such an answer for none
+// and asks again without end.
+func TestTreeMalformedRounds(t *testing.T) {
+	defer keyrange.SetRequeueBackoff(time.Microsecond, time.Microsecond)()
+	for _, rounds := range []int{2, 3} {
+		var asked []string
+		o := mustOpenTree(t, malformedPages(rounds, &asked), "", 1, 1)
+		l := dirLister{c: o.t.client, p: o.t.p, t: o.t}
+		_, _, err := l.Lookup(t.Context(), "d/", "a")
+		if rounds == 2 && (err != nil || len(asked) != 6) || rounds == 3 && (!errors.Is(err, objhttp.ErrSyntax) || len(asked) != 3) {
+			t.Errorf("%d rounds a page: %v after requests at %q", rounds, err, asked)
+		}
 	}
-	calls = 0
-	opened, err := Open(t.Context(), "az://acct/c", Options{Client: silentInfo{api}, Workers: 1})
-	if _, ok := opened.(*OpenedTree); !ok || calls != 2 {
-		t.Errorf("admission: opened %T, %v after %d probes, want the namespace proved by the second", opened, err, calls)
+
+	var asked []string
+	opened, err := Open(t.Context(), "az://acct/c", Options{Client: silentInfo{malformedPages(5, &asked)}, Workers: 1})
+	if _, ok := opened.(*OpenedTree); !ok || len(asked) != 12 {
+		t.Errorf("admission: opened %T, %v after %d probes, want the namespace proved after five rounds a page", opened, err, len(asked))
 	}
 }
 

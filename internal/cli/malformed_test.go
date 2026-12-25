@@ -68,9 +68,10 @@ func (a *badAnswers) most() (n int) {
 }
 
 // TestMalformedListing: in every object store's listing, a 200 that does
-// not parse is asked again within the client's retries and ends the
-// listing once they are spent, though the next answer would do, while a
-// 503 is asked again after them. (HDFS: its TestMalformedPageStops.)
+// not parse is asked again past the client's retries, but ends the listing
+// once one page has spent them three times, though the next answer would
+// do; each page counts its own, and a 503 is asked again without end.
+// (HDFS: its TestMalformedPageStops.)
 func TestMalformedListing(t *testing.T) {
 	s3test.NoCredentials(t)
 	defer keyrange.SetRequeueBackoff(time.Millisecond, time.Millisecond)()
@@ -95,7 +96,7 @@ func TestMalformedListing(t *testing.T) {
 	azOptions := func(endpoint, account string) func(*http.Client) (any, error) {
 		return func(hc *http.Client) (any, error) {
 			c, err := azclient.New(t.Context(), azclient.Config{Retry: retry, Endpoint: endpoint, Account: account, Anonymous: true, HTTPClient: hc})
-			return &azblob.Options{Client: c}, err
+			return &azblob.Options{Client: c, Policy: keyrange.Policy{PageSize: 5}}, err
 		}
 	}
 	for _, src := range []struct {
@@ -104,18 +105,18 @@ func TestMalformedListing(t *testing.T) {
 		options    func(*http.Client) (any, error)
 		rows       int64
 	}{
-		{"s3 ranges", "s3://bkt", http.DefaultTransport, s3Options(s3ep, s3.Options{}), 20},
-		{"s3 versions", "s3://bkt", http.DefaultTransport, s3Options(versions, s3.Options{AllVersions: true}), 18},
+		{"s3 ranges", "s3://bkt", http.DefaultTransport, s3Options(s3ep, s3.Options{Policy: keyrange.Policy{PageSize: 5}}), 20},
+		{"s3 versions", "s3://bkt", http.DefaultTransport, s3Options(versions, s3.Options{AllVersions: true, Policy: keyrange.Policy{PageSize: 5}}), 18},
 		{"s3 tree", "s3://bkt", http.DefaultTransport, s3Options(r2, s3.Options{Listing: s3.ListingTree}), int64(len(treeKeys))},
 		{"gcs", "gs://bkt", http.DefaultTransport, func(hc *http.Client) (any, error) {
 			c, err := gcsclient.New(t.Context(), gcsclient.Config{Retry: retry, Endpoint: gcsep, Anonymous: true, HTTPClient: hc})
-			return &gcs.Options{Client: c}, err
+			return &gcs.Options{Client: c, Policy: keyrange.Policy{PageSize: 5}}, err
 		}, 20},
 		{"azblob", "az://" + az.Account + "/" + az.Container, http.DefaultTransport, azOptions(azblobBase(az), az.Account), 20},
 		{"azblob hierarchical", "az://acct/c", http.DefaultTransport, azOptions(hns, "acct"), 3},
 		{"vercel", "vercel://" + verceltest.Store, blobs, func(hc *http.Client) (any, error) {
 			c, err := vercelclient.New(vercelclient.Config{Retry: retry, Token: verceltest.Token, HTTPClient: hc})
-			return &vercel.Options{Client: c}, err
+			return &vercel.Options{Client: c, PageSize: 1}, err
 		}, 2},
 	} {
 		for _, tc := range []struct {
@@ -125,8 +126,9 @@ func TestMalformedListing(t *testing.T) {
 			ends   bool
 		}{
 			{"malformed within the retries", http.StatusOK, attempts - 1, false},
-			{"malformed past the retries", http.StatusOK, attempts + 1, true},
-			{"busy past the retries", http.StatusServiceUnavailable, attempts + 1, false},
+			{"malformed for two rounds", http.StatusOK, 2 * attempts, false},
+			{"malformed for three rounds", http.StatusOK, 3 * attempts, true},
+			{"busy for five rounds", http.StatusServiceUnavailable, 5 * attempts, false},
 		} {
 			t.Run(src.name+"/"+tc.name, func(t *testing.T) {
 				a := &badAnswers{next: src.next, status: tc.status, body: malformed, bad: tc.bad, sent: map[string]int{}}
@@ -146,8 +148,8 @@ func TestMalformedListing(t *testing.T) {
 				st, _, err := s.Run(t.Context(), registry.Env{Text: out, Order: order.Options{Workers: 2, Budget: 1 << 20}})
 				var ex *objhttp.ExhaustedError
 				switch {
-				case tc.ends && (!errors.Is(err, objhttp.ErrSyntax) || !errors.As(err, &ex) || ex.Attempts != attempts || objhttp.Label(err) != string(objhttp.ClassParse) || a.most() != attempts):
-					t.Fatalf("%v, a request sent %d times; want the malformed answer's failure after %d", err, a.most(), attempts)
+				case tc.ends && (!errors.Is(err, objhttp.ErrSyntax) || !errors.As(err, &ex) || ex.Attempts != attempts || objhttp.Label(err) != string(objhttp.ClassParse) || !strings.Contains(err.Error(), "after 3 attempts: malformed listing response: ") || !strings.HasSuffix(err.Error(), "(the page was asked for 3 times)") || a.most() != tc.bad):
+					t.Fatalf("%v, a request sent %d times; want the malformed answer's failure after %d", err, a.most(), tc.bad)
 				case !tc.ends && (err != nil || st.Rows != src.rows || a.most() < tc.bad+1):
 					t.Fatalf("%v, %d rows of %d, a request sent %d times; want a whole listing after %d bad answers", err, st.Rows, src.rows, a.most(), tc.bad)
 				}
