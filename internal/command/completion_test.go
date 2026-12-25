@@ -202,6 +202,20 @@ func TestCompletionCommand(t *testing.T) {
 	}
 }
 
+// zsh offers a flag again after it was given only where its specification
+// starts with '*'. Every flag whose help says repeatable is offered so, and
+// no other but those counted each time (-v, -q).
+func TestZshRepeatable(t *testing.T) {
+	for _, c := range completionContexts() {
+		for _, f := range c.flags {
+			want := strings.Contains(f.usage, "repeatable") || f.long == "verbose" || f.long == "quiet"
+			if got := strings.HasPrefix(zshSpec(f), "'*'") || strings.HasPrefix(zshSpec(f), "'*--"); got != want {
+				t.Errorf("swath %s --%s: offered again %t, want %t: %s", c.key, f.long, got, want, zshSpec(f))
+			}
+		}
+	}
+}
+
 // A colon divides an _arguments specification's fields: one in a value's
 // name is escaped, or zsh takes what follows it for the action.
 func TestZshValueNameColon(t *testing.T) {

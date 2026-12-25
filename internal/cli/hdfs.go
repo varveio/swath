@@ -42,7 +42,7 @@ type hdfsFlagged struct {
 
 func hdfsFlags(fs *pflag.FlagSet, _ bool, shared registry.SharedValues) any {
 	o := &hdfsFlagged{store: registry.Shared[source.Store](shared, StoreGroup), common: registry.Shared[keyrange.Common](shared, EngineGroup), flags: fs}
-	Define(fs, Flag{Name: nameNodeFlag, Metavar: "URL", Shown: ShownURL,
+	Define(fs, Flag{Name: nameNodeFlag, Metavar: "URL", Repeatable: true, Shown: ShownURL,
 		Value: Func(func(v string) error { o.nameNodes = append(o.nameNodes, v); return nil }),
 		Usage: "a NameNode's web address, http(s)://HOST:PORT (required; repeatable)",
 		Long: "Give each NameNode of a high-availability nameservice: Swath asks the next when one is a standby or does not answer. An HttpFS gateway's address serves too. " +

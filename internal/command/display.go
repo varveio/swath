@@ -78,10 +78,10 @@ var globalFlags = []string{"verbose", "quiet", "color", "log-format"}
 
 func (t *termOptions) register(f *pflag.FlagSet) {
 	g := cli.GroupReporting
-	cli.Define(f, cli.Flag{Name: "verbose", Short: "v", Value: cli.Counter(&t.verbose), Group: g,
+	cli.Define(f, cli.Flag{Name: "verbose", Repeatable: true, Short: "v", Value: cli.Counter(&t.verbose), Group: g,
 		Usage: "a start line, progress records; -vv, -vvv: the request log",
 		Long:  "-vv adds each failed request and retry with its cause, -vvv every request (credentials and tokens redacted)."})
-	cli.Define(f, cli.Flag{Name: "quiet", Short: "q", Value: cli.Counter(&t.quiet), Group: g,
+	cli.Define(f, cli.Flag{Name: "quiet", Repeatable: true, Short: "q", Value: cli.Counter(&t.quiet), Group: g,
 		Usage: "no warnings, no automatic progress or closing lines (-qq: no errors)",
 		Long:  "With -qq the exit code and the reports stand alone."})
 	cli.Define(f, cli.Flag{Name: "progress", Value: triFlag{&t.progress, false}, Group: g,
