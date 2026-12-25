@@ -775,7 +775,6 @@ jobs:
           subject-name: ghcr.io/${{ github.repository }}
           subject-digest: ${{ steps.image.outputs.digest }}
           push-to-registry: true
-          create-storage-record: false
 
       # actions/attest-build-provenance@v4
       - name: Attest build provenance for the replay image
@@ -784,7 +783,6 @@ jobs:
           subject-name: ghcr.io/${{ github.repository }}-replay
           subject-digest: ${{ steps.replay-image.outputs.digest }}
           push-to-registry: true
-          create-storage-record: false
 
       # actions/attest-build-provenance@v4
       - name: Attest build provenance for the import image
@@ -793,7 +791,6 @@ jobs:
           subject-name: ghcr.io/${{ github.repository }}-import
           subject-digest: ${{ steps.import-image.outputs.digest }}
           push-to-registry: true
-          create-storage-record: false
 
       # The SBOM covers every target's binaries, so it is attested to every archive.
       # actions/attest-sbom@v4
