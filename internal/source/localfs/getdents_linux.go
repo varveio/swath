@@ -146,7 +146,9 @@ func (p *Provider) expandNative(ctx context.Context, r Range, e source.Emitter[R
 		p.warnf(source.WarnDirectoryTooLarge, "%s is not listed: %v, more than a listing can sort in memory (counted in read_errors; swath du still counts it)", r.path, errTooLarge)
 		return nil
 	}
-	p.resolveUnknown(d.fd, sc)
+	if err := p.resolveUnknown(ctx, d.fd, sc); err != nil {
+		return err
+	}
 	buildKeys(r.prefix, sc)
 	if err := sortChecked(ctx, len(r.prefix), sc, st); err != nil {
 		return err
@@ -194,7 +196,9 @@ func (p *Provider) countSlab(ctx context.Context, d *dirFD, r Range, e source.Em
 			return nil
 		}
 		st.Slabs++
-		p.resolveUnknown(d.fd, sc)
+		if err := p.resolveUnknown(ctx, d.fd, sc); err != nil {
+			return err
+		}
 		buildKeys(r.prefix, sc)
 
 		if p.opt.Fields != Names && (more || len(sc.ents) > chunkThreshold) && d.kept() {
@@ -365,8 +369,11 @@ func hintReaddirplus(fd int, sc *scratch, first int) {
 }
 
 // resolveUnknown types entries the filesystem reported as DT_UNKNOWN.
-func (p *Provider) resolveUnknown(fd int, sc *scratch) {
+func (p *Provider) resolveUnknown(ctx context.Context, fd int, sc *scratch) error {
 	for i := range sc.ents {
+		if i%cancelEvery == cancelEvery-1 && ctx.Err() != nil {
+			return ctx.Err()
+		}
 		e := &sc.ents[i]
 		if e.typ != unix.DT_UNKNOWN {
 			continue
@@ -376,6 +383,7 @@ func (p *Provider) resolveUnknown(fd int, sc *scratch) {
 			e.typ = dtypeOf(kindOfMode(s.Mode))
 		}
 	}
+	return nil
 }
 
 // buildKeys writes every key (prefix+name, plus "/" for directories) into

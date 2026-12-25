@@ -149,6 +149,8 @@ Notable changes per release. The human summary of the current release is in the
 
 ### Fixed
 
+- On Linux, a listing of a file system that gives no entry types stops soon after it is cancelled in a large directory.
+  It went on to stat every entry of the directory first.
 - A GCS or Azure Blob 400 no longer shows the page token or marker in its error, which shows the request's query as the
   request log does. That log now shows Azure's `startFrom`.
 - A library walk or page of an Azure Blob source fails as unavailable when the listing probe that establishes the namespace
