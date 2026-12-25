@@ -73,37 +73,40 @@ For each final or candidate tag, once the environment is approved:
   to every archive of both sets;
 - `SHA256SUMS` over all of them, and a keyless (cosign) signature bundle per asset;
 - multi-arch (`linux/amd64`, `linux/arm64`) images `ghcr.io/varveio/swath` (the lister, on
-  distroless static, for its CA certificates) and `ghcr.io/varveio/swath-replay` (on
-  `scratch`), both from the `Dockerfile`, signed and attested. They carry the archived linux
+  distroless static, for its CA certificates), `ghcr.io/varveio/swath-replay` (on
+  `scratch`) and `ghcr.io/varveio/swath-import` (the lister with the DuckDB command line and extensions
+  `swath import` runs, on distroless cc, for the C and C++ libraries `duckdb` links), all from the
+  `Dockerfile`, signed and attested. They carry the archived linux
   binaries byte for byte, and the archives' three legal files in `/licenses/`: the publish job
   replaces the Dockerfile's build stage with the binaries and notices unpacked from the
   verified archives (`release-assets.sh image-context`): `swath` and its notices from the `swath` set,
-  `swath-replay` and the tools notices from `swath-tools`. `swath-s3check` has no image: it runs
+  `swath-replay` and the tools notices from `swath-tools`. The import image's DuckDB is downloaded by
+  its build, against [pinned checksums](#raising-duckdb). `swath-s3check` has no image: it runs
   from an archive against a scratch bucket, by hand or on a CI runner (`s3check-local.yml`), and its journal, the record of what it wrote, must outlive the run
   until its cleanup succeeds, which a container's filesystem does not unless a directory is mounted.
   The static binary in the archive needs only the host's CA certificates and a writable working
-  directory, and a third image would add a push, a smoke, a signature and attestations to the
+  directory, and an image would add a push, a smoke, a signature and attestations to the
   publish job for a tool that needs none;
-- build provenance for the archives, `SHA256SUMS` and both images, and an SBOM attestation
+- build provenance for the archives, `SHA256SUMS` and the three images, and an SBOM attestation
   for the archives;
 - a GitHub release led by the repository-owned human summary, followed by generated notes
   from the merged pull requests.
 
 ## Container tags
 
-- After the owner publishes a **final**, the owner tags the verified digests of both
-  `ghcr.io/varveio/swath` and `ghcr.io/varveio/swath-replay` with `:X.Y.Z`.
+- After the owner publishes a **final**, the owner tags the verified digests of
+  `ghcr.io/varveio/swath`, `ghcr.io/varveio/swath-replay` and `ghcr.io/varveio/swath-import` with `:X.Y.Z`.
   GitHub Latest also gets `:X.Y`, `:latest` and, from major version 1 on, `:X`. The commands are in
   [Cutting a release](#cutting-a-release).
 - For a **candidate**, the workflow applies only `:X.Y.Z-rc.N` to each image before it
-  publishes the GitHub pre-release. To pin either image, use its digest from the release
+  publishes the GitHub pre-release. To pin an image, use its digest from the release
   body, for example `ghcr.io/varveio/swath@sha256:…`.
 - Main pushes and manual runs of CI build and smoke the images locally
   ([CI architecture](docs/ops/dev/CI.md#registry-and-artifacts)). The Release workflow runs on `v*` tag pushes.
 - GHCR creates a newly published package as private. After the first
-  `ghcr.io/varveio/swath-replay` publish, set that package's visibility to **public** and
-  connect it to this repository before advertising or cutting its first release. Confirm both
-  packages are anonymously pullable as part of the release checklist.
+  `ghcr.io/varveio/swath-replay` or `ghcr.io/varveio/swath-import` publish, set that package's visibility
+  to **public** and connect it to this repository before advertising or cutting its first release. Confirm all
+  three packages are anonymously pullable as part of the release checklist.
 
 ## What gates a release
 
@@ -141,10 +144,12 @@ what guards the bytes it ships, on the tag SHA, from a cold cache:
   recognize or that is not on its allow-list (SPDX identifiers), or when
   the targets link different modules
   ([license gate](docs/internals/testing.md#license-gate));
-- `publish`, before any tag exists: both images' `--version` against the pushed digests,
+- `publish`, before any tag exists: the three images' `--version` against the pushed digests,
   the image smoke (`scripts/ci/smoke-container.sh`: an anonymous listing of a
   small public S3 prefix over HTTPS into a dataset, read back with DuckDB by the manifest's
-  part list, then resumed as a no-op), and the replay image serving that dataset.
+  part list, then resumed as a no-op), the replay image serving that dataset, and the import image
+  loading its DuckDB extensions and importing the repository's S3 Metadata table with them
+  (`scripts/ci/smoke-import-image.sh`). The runner is amd64: the arm64 import image runs in CI only.
 
 The whole-package legs come from the shard table (`go-race-shards.sh --whole-matrix`), so a
 package the table splits later is raced whole at the tag without an edit here. Nightly's
@@ -210,17 +215,18 @@ The steps for `v0.6.0-rc.1`; for another candidate, substitute its version.
    candidate before the final release; for example, inspect the tools archive with
    `tar -tzf rc/swath-tools_linux_amd64.tar.gz`.
    Check the single SPDX file for every binary, checksums and signature bundles for both sets, and
-   build provenance and SBOM attestations for every archive. Confirm both images use the verified
+   build provenance and SBOM attestations for every archive. Confirm the images use the verified
    archives' linux bytes and corresponding notices, pass the digest smokes, and publish only candidate
    tags. Run every command under
-   [Verifying a release](#verifying-a-release) with `TAG=v0.6.0-rc.1`, the archive
-   `swath_linux_amd64.tar.gz`, and the digests from the run's summary. The pinned v0.4.0
+   [Verifying a release](#verifying-a-release) with the archive
+   `swath_linux_amd64.tar.gz` and the assignments under **Release build** in the run's summary. The pinned v0.4.0
    acceptance baseline uses its original combined archives; candidate acceptance uses CI's built binaries.
-7. Set the new `ghcr.io/varveio/swath-replay` package public and connect it to this
-   repository ([Container tags](#container-tags)), then confirm both images pull
+7. Set a package this candidate published for the first time public and connect it to this
+   repository ([Container tags](#container-tags)), then confirm the three images pull
    anonymously and name the tag:
-   `docker run --rm ghcr.io/varveio/swath:0.6.0-rc.1 --version` and the same for
-   `ghcr.io/varveio/swath-replay:0.6.0-rc.1`.
+   `docker --config "$(mktemp -d)" run --pull=always --rm ghcr.io/varveio/swath:0.6.0-rc.1 --version` (no saved
+   login, no local copy) and the same for `ghcr.io/varveio/swath-replay` and `ghcr.io/varveio/swath-import` at the
+   candidate's version. The import image is published from the first candidate after 0.6.0 on.
 
 If a step fails, fix it through a pull request and cut `v0.6.0-rc.2`, retitling the notes;
 do not repair the published candidate by hand.
@@ -255,13 +261,13 @@ do not repair the published candidate by hand.
    The `codesign` job signs and notarizes the darwin binaries and signs the windows ones, `pack`
    writes the archives, the SBOM and `SHA256SUMS` from them, and the run waits on the environment
    again. **Approve it.**
-   The `publish` job pushes both images by digest, smokes them, signs and attests the
+   The `publish` job pushes the three images by digest, smokes them, signs and attests the
    assets and creates the GitHub draft. It downloads the stored assets, verifies them
    and the image digests, and fetches the tag again to check it still names the built commit.
    A successful final stops here. If verification fails, leave the draft unpublished.
 5. **Review and publish the final.** Wait for the `publish` job to succeed. Review the
-   notes and assets on the draft. Copy the four assignments (`TAG`, `BUILT`, `SWATH_IMAGE`
-   and `REPLAY_IMAGE`) from **Release build** in the draft body into Bash. Run each block
+   notes and assets on the draft. Copy the five assignments (`TAG`, `BUILT`, `SWATH_IMAGE`,
+   `REPLAY_IMAGE` and `IMPORT_IMAGE`) from **Release build** in the draft body into Bash. Run each block
    from the Swath checkout with `origin` pointing at `varveio/swath`. The notes-base selector
    returns the current Latest tag only if its version is lower than the final being published.
    ```bash
@@ -282,12 +288,12 @@ do not repair the published candidate by hand.
    ```
    A backport below the current stable Latest is published with `--latest=false`.
 6. **Tag the final images.** Sign Docker in to GHCR as a maintainer with write access to
-   both packages. In a fresh Bash session, copy the four assignments from the release body
+   the three packages. In a fresh Bash session, copy the five assignments from the release body
    again. Every published final gets its exact image tags. Only GitHub Latest gets rolling tags.
    ```bash
    (
      set -euo pipefail
-     : "${TAG:?}" "${BUILT:?}" "${SWATH_IMAGE:?}" "${REPLAY_IMAGE:?}"
+     : "${TAG:?}" "${BUILT:?}" "${SWATH_IMAGE:?}" "${REPLAY_IMAGE:?}" "${IMPORT_IMAGE:?}"
      test "$(./scripts/ci/verify-release-source.sh kind "$TAG")" = final
      gh release view "$TAG" --repo varveio/swath --json isDraft,isPrerelease |
        jq -e '.isDraft == false and .isPrerelease == false'
@@ -302,7 +308,7 @@ do not repair the published candidate by hand.
      else
        test "$(python3 scripts/ci/release-notes-base.py "${latest#v}" <<< "$TAG")" = "$TAG"
      fi
-     for image in "$SWATH_IMAGE" "$REPLAY_IMAGE"; do
+     for image in "$SWATH_IMAGE" "$REPLAY_IMAGE" "$IMPORT_IMAGE"; do
        repo=${image%@*}
        args=()
        for tag in "${tags[@]}"; do args+=(--tag "$repo:$tag"); done
@@ -314,7 +320,7 @@ do not repair the published candidate by hand.
      done
    )
    ```
-   Both images take their bytes from the digests verified in this run. If a registry
+   The images take their bytes from the digests verified in this run. If a registry
    command fails, repeat this step with the same values.
 7. After publishing a new Latest final, update `Formula/swath.rb` in
    [varveio/homebrew-tap](https://github.com/varveio/homebrew-tap) by hand until
@@ -351,6 +357,23 @@ module proxy keeps it; fix forward with the next version instead of moving or de
   policy: `release-assets`, a hand-off between jobs, 1 day; the `go-race-release-SHARD` streams
   30 days.
 
+## Raising DuckDB
+
+`scripts/ci/fetch-duckdb.sh` pins the version of the import image's DuckDB and the SHA-256 of every file,
+for both architectures. DuckDB can replace an extension at its address, and the image build then stops
+with the message that the file has changed upstream, a release's build included. Check the new file, raise
+its pin on `main` and release the next version: a tag already pushed keeps the old pin and cannot be built again.
+
+1. Set the version in `fetch-duckdb.sh`, download each address it builds for `amd64` and `arm64`, and
+   replace the pins with their `sha256sum`.
+2. Raise the DuckDB that `ci.yml`, `release.yml` and `acceptance.yml` install to the same version.
+3. Set the commits of DuckDB, the extensions and the libraries in `scripts/ci/duckdb-notices.sh` and rewrite
+   the notices the image holds: `scripts/ci/duckdb-notices.sh > scripts/ci/duckdb-notices.txt`. A rebuilt
+   extension's new pin needs this step and the next too.
+4. Build the image (`docker build --target swath-import -t swath-import:dev .`) and run
+   `scripts/ci/smoke-import-image.sh swath-import:dev`. It fails when an extension does not load, `orc` through
+   the `.info` file `fetch-duckdb.sh` writes included, or when the notices are for another build of one.
+
 ## Verifying a release
 
 These are the commands a user runs, and the same ones the publish job runs
@@ -361,8 +384,10 @@ every published instruction, which is why the filename is frozen.
 The image signatures are stored in the Sigstore bundle format, which cosign reads from v3:
 cosign 2.x verifies the `SHA256SUMS` bundle but reports no signatures on the images.
 
+Set `TAG`, `SWATH_IMAGE`, `REPLAY_IMAGE` and, for a candidate or release after 0.6.0, `IMPORT_IMAGE` first: paste the
+assignments under **Release build** at the end of the release's notes.
+
 ```sh
-TAG=v0.6.0
 IDENTITY="https://github.com/varveio/swath/.github/workflows/release.yml@refs/tags/${TAG}"
 ISSUER=https://token.actions.githubusercontent.com
 
@@ -373,15 +398,15 @@ sha256sum --check --ignore-missing SHA256SUMS
 cosign verify-blob --bundle SHA256SUMS.sigstore.json \
   --certificate-identity "$IDENTITY" --certificate-oidc-issuer "$ISSUER" SHA256SUMS
 
-# 3. The image, by digest.
-cosign verify --certificate-identity "$IDENTITY" --certificate-oidc-issuer "$ISSUER" \
-  ghcr.io/varveio/swath@sha256:<digest>
-cosign verify --certificate-identity "$IDENTITY" --certificate-oidc-issuer "$ISSUER" \
-  ghcr.io/varveio/swath-replay@sha256:<replay-digest>
+# 3. The images, by digest.
+for image in "$SWATH_IMAGE" "$REPLAY_IMAGE" ${IMPORT_IMAGE:+"$IMPORT_IMAGE"}; do
+  cosign verify --certificate-identity "$IDENTITY" --certificate-oidc-issuer "$ISSUER" "$image"
+done
 
 # 4. Build provenance — which workflow, at which commit, built this.
-gh attestation verify oci://ghcr.io/varveio/swath@sha256:<digest> --repo varveio/swath --cert-identity "$IDENTITY"
-gh attestation verify oci://ghcr.io/varveio/swath-replay@sha256:<replay-digest> --repo varveio/swath --cert-identity "$IDENTITY"
+for image in "$SWATH_IMAGE" "$REPLAY_IMAGE" ${IMPORT_IMAGE:+"$IMPORT_IMAGE"}; do
+  gh attestation verify "oci://$image" --repo varveio/swath --cert-identity "$IDENTITY"
+done
 gh attestation verify SHA256SUMS --repo varveio/swath --cert-identity "$IDENTITY"
 gh attestation verify swath_linux_amd64.tar.gz --repo varveio/swath --cert-identity "$IDENTITY"
 ```

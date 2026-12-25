@@ -31,6 +31,30 @@ Linked into `cmd/swath` unless marked tests.
 | `google.golang.org/api` (`storage/v1`, `option`) (tests) | BSD-3 | Test-only differential oracle for the GCS list client (`oracle_test.go`) and replay evidence tests; not linked into `cmd/swath` or `objfile`. |
 | `github.com/johannesboyne/gofakes3` | MIT | Tests and `bench/s3fake`: an in-process S3 server. |
 
+## Run, not linked
+
+`swath import` runs the `duckdb` command line (MIT) where rows must be sorted by range, and to read ORC reports and S3
+Metadata tables ([import.md](import.md)). The archives and the `swath` image do not hold it; the user installs 1.5 or
+later, or runs the `swath-import` image, which holds DuckDB for its architecture with the extensions the kinds load:
+`iceberg`, the `avro` it loads, `httpfs` and `aws` from DuckDB's repository, and `orc` from the community repository.
+`scripts/ci/fetch-duckdb.sh` names the version and pins each file by SHA-256
+([raising DuckDB](../../RELEASING.md#raising-duckdb)). The files are in `/opt/duckdb`, and the image sets
+`SWATH_DUCKDB_EXTENSION_DIR` to the extensions' directory there, because an image run with `--user` has no home directory
+to find them in.
+
+Their licenses, and those of the libraries built into them, are in the image's `/licenses/DUCKDB_NOTICES`, which is
+`scripts/ci/duckdb-notices.txt`, written by `duckdb-notices.sh` from each source at a pinned commit, and for the crates of `orc`
+from the packages its `Cargo.lock` pins at such a commit. DuckDB and its four extensions are MIT. The repository of `orc` has no license file; its description in DuckDB's community repository
+says MIT, and the library it is built on, `orc-rust`, is Apache-2.0.
+
+### The import image is not scanned
+
+By decision, the nightly OSV scan covers the `swath` and `swath-replay` images and not `swath-import`. The import image's base,
+distroless cc, carries Debian's glibc, GCC runtime and OpenSSL, for which the scan's policy rejected 21 advisories on
+2026-12-24, none with a fixed version; the policy makes no exception for an OS package, so scanning the image would fail
+every night. Its `swath` binary is built from the same source as the scanned image's. What goes unwatched is the base's
+packages and DuckDB with its extensions; Dependabot still raises the base's digest.
+
 ## Built here, and the package considered
 
 | Component | Where | Considered | Why not adopted |

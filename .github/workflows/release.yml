@@ -588,7 +588,7 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ github.token }}
 
-      # Push by digest. Both images are smoked, signed and verified at these digests.
+      # Push by digest. All three images are smoked, signed and verified at these digests.
       - id: image
         name: Build and push the image by digest (untagged)
         # docker/build-push-action@v7
@@ -625,11 +625,30 @@ jobs:
           sbom: true
           provenance: mode=max
 
+      - id: import-image
+        name: Build and push the import image by digest (untagged)
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc
+        with:
+          context: .
+          file: Dockerfile
+          target: swath-import
+          build-contexts: build=image-context
+          platforms: linux/amd64,linux/arm64
+          outputs: type=image,name=ghcr.io/${{ github.repository }}-import,push-by-digest=true,name-canonical=true,push=true
+          labels: |
+            org.opencontainers.image.version=${{ env.VERSION }}
+            org.opencontainers.image.revision=${{ github.sha }}
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.description=swath with the DuckDB that swath import runs
+          sbom: true
+          provenance: mode=max
+
       - name: Record the release build
         id: release-build
         env:
           DIGEST: ${{ steps.image.outputs.digest }}
           REPLAY_DIGEST: ${{ steps.replay-image.outputs.digest }}
+          IMPORT_DIGEST: ${{ steps.import-image.outputs.digest }}
         run: |
           set -euo pipefail
           built=$(git rev-parse HEAD)
@@ -640,6 +659,7 @@ jobs:
             echo "BUILT=$built"
             echo "SWATH_IMAGE=ghcr.io/${GITHUB_REPOSITORY}@${DIGEST:?}"
             echo "REPLAY_IMAGE=ghcr.io/${GITHUB_REPOSITORY}-replay@${REPLAY_DIGEST:?}"
+            echo "IMPORT_IMAGE=ghcr.io/${GITHUB_REPOSITORY}-import@${IMPORT_DIGEST:?}"
             echo '```'
           } > "$RUNNER_TEMP/release-build.md"
 
@@ -660,9 +680,10 @@ jobs:
         env:
           DIGEST: ${{ steps.image.outputs.digest }}
           REPLAY_DIGEST: ${{ steps.replay-image.outputs.digest }}
+          IMPORT_DIGEST: ${{ steps.import-image.outputs.digest }}
         run: |
           set -euo pipefail
-          for pair in "swath ghcr.io/${GITHUB_REPOSITORY}@${DIGEST}" "swath-replay ghcr.io/${GITHUB_REPOSITORY}-replay@${REPLAY_DIGEST}"; do
+          for pair in "swath ghcr.io/${GITHUB_REPOSITORY}@${DIGEST}" "swath-replay ghcr.io/${GITHUB_REPOSITORY}-replay@${REPLAY_DIGEST}" "swath ghcr.io/${GITHUB_REPOSITORY}-import@${IMPORT_DIGEST}"; do
             read -r cmd ref <<< "$pair"
             got=$(docker run --rm "$ref" --version | head -n 1)
             want="$cmd $VERSION ($GITHUB_SHA)"
@@ -687,6 +708,11 @@ jobs:
         env:
           REPLAY_DIGEST: ${{ steps.replay-image.outputs.digest }}
 
+      - name: Smoke — import with the image's DuckDB against the pushed digest
+        run: ./scripts/ci/smoke-import-image.sh "ghcr.io/${GITHUB_REPOSITORY}-import@${IMPORT_DIGEST}"
+        env:
+          IMPORT_DIGEST: ${{ steps.import-image.outputs.digest }}
+
       - name: Install cosign
         # sigstore/cosign-installer@v4
         uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab
@@ -701,6 +727,7 @@ jobs:
         env:
           DIGEST: ${{ steps.image.outputs.digest }}
           REPLAY_DIGEST: ${{ steps.replay-image.outputs.digest }}
+          IMPORT_DIGEST: ${{ steps.import-image.outputs.digest }}
         run: |
           set -euo pipefail
           asset_list=$(./scripts/ci/release-assets.sh list-signable "$VERSION" release-assets)
@@ -710,6 +737,7 @@ jobs:
           done
           cosign sign --yes "ghcr.io/${GITHUB_REPOSITORY}@${DIGEST}"
           cosign sign --yes "ghcr.io/${GITHUB_REPOSITORY}-replay@${REPLAY_DIGEST}"
+          cosign sign --yes "ghcr.io/${GITHUB_REPOSITORY}-import@${IMPORT_DIGEST}"
           ./scripts/ci/release-assets.sh verify-signed "$VERSION" release-assets
 
       - name: List archive attestation subjects
@@ -754,6 +782,14 @@ jobs:
         with:
           subject-name: ghcr.io/${{ github.repository }}-replay
           subject-digest: ${{ steps.replay-image.outputs.digest }}
+          push-to-registry: true
+
+      # actions/attest-build-provenance@v4
+      - name: Attest build provenance for the import image
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8
+        with:
+          subject-name: ghcr.io/${{ github.repository }}-import
+          subject-digest: ${{ steps.import-image.outputs.digest }}
           push-to-registry: true
 
       # The SBOM covers every target's binaries, so it is attested to every archive.
@@ -801,6 +837,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           DIGEST: ${{ steps.image.outputs.digest }}
           REPLAY_DIGEST: ${{ steps.replay-image.outputs.digest }}
+          IMPORT_DIGEST: ${{ steps.import-image.outputs.digest }}
           IDENTITY: https://github.com/${{ github.repository }}/.github/workflows/release.yml@${{ github.ref }}
         run: |
           set -euo pipefail
@@ -834,12 +871,18 @@ jobs:
             --certificate-identity "$IDENTITY" \
             --certificate-oidc-issuer https://token.actions.githubusercontent.com \
             "ghcr.io/${GITHUB_REPOSITORY}-replay@${REPLAY_DIGEST}" > /dev/null
+          cosign verify \
+            --certificate-identity "$IDENTITY" \
+            --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+            "ghcr.io/${GITHUB_REPOSITORY}-import@${IMPORT_DIGEST}" > /dev/null
           echo "::endgroup::"
 
           echo "::group::gh attestation verify"
           gh attestation verify "oci://ghcr.io/${GITHUB_REPOSITORY}@${DIGEST}" \
             --repo "$GITHUB_REPOSITORY"
           gh attestation verify "oci://ghcr.io/${GITHUB_REPOSITORY}-replay@${REPLAY_DIGEST}" \
+            --repo "$GITHUB_REPOSITORY"
+          gh attestation verify "oci://ghcr.io/${GITHUB_REPOSITORY}-import@${IMPORT_DIGEST}" \
             --repo "$GITHUB_REPOSITORY"
           gh attestation verify release-verify/SHA256SUMS --repo "$GITHUB_REPOSITORY"
           while IFS= read -r archive; do
@@ -859,6 +902,7 @@ jobs:
         env:
           DIGEST: ${{ steps.image.outputs.digest }}
           REPLAY_DIGEST: ${{ steps.replay-image.outputs.digest }}
+          IMPORT_DIGEST: ${{ steps.import-image.outputs.digest }}
         run: |
           set -euo pipefail
           docker buildx imagetools create --tag "ghcr.io/${GITHUB_REPOSITORY}:${VERSION}" \
@@ -867,6 +911,9 @@ jobs:
           docker buildx imagetools create --tag "ghcr.io/${GITHUB_REPOSITORY}-replay:${VERSION}" \
             "ghcr.io/${GITHUB_REPOSITORY}-replay@${REPLAY_DIGEST}"
           docker buildx imagetools inspect "ghcr.io/${GITHUB_REPOSITORY}-replay:${VERSION}"
+          docker buildx imagetools create --tag "ghcr.io/${GITHUB_REPOSITORY}-import:${VERSION}" \
+            "ghcr.io/${GITHUB_REPOSITORY}-import@${IMPORT_DIGEST}"
+          docker buildx imagetools inspect "ghcr.io/${GITHUB_REPOSITORY}-import:${VERSION}"
 
       - name: Publish the release candidate
         if: needs.source.outputs.kind == 'rc'

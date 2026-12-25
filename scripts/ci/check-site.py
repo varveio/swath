@@ -568,7 +568,7 @@ def check_channel(site: Path, pages: list[Page]) -> list[str]:
                                 f"names the main channel")
 
     # A version tag in an example would go stale with the next release.
-    tag_pattern = re.compile(r"ghcr\.io/varveio/swath(?:-replay)?:([\w.\-]+)")
+    tag_pattern = re.compile(r"ghcr\.io/varveio/swath(?:-replay|-import)?:([\w.\-]+)")
     for page in pages:
         for tag in sorted(set(tag_pattern.findall(page.text))):
             if tag != IMAGE_TAG:
