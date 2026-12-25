@@ -536,6 +536,20 @@ func TestDescribeHTTPErrorOmitsProviderText(t *testing.T) {
 	}
 }
 
+// TestDescribeObserverOmitsKnownCode: a placement lookup's observer is told
+// of the status alone, without the service code a page's observer sees.
+func TestDescribeObserverOmitsKnownCode(t *testing.T) {
+	endpoint := s3test.Serve(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusServiceUnavailable) // a HEAD answer's code is its status text
+	}))
+	obs := &observed{}
+	_, err := open(t, endpoint, s3test.Name).Describe(objfile.WithObserver(t.Context(), obs))
+	want := listing.ErrUnavailable.Error() + ": S3 503"
+	if err == nil || len(obs.results) != 1 || obs.results[0].Err == nil || obs.results[0].Err.Error() != want {
+		t.Errorf("Describe error = %v, observed %v, want one attempt failed %q", err, obs.results, want)
+	}
+}
+
 func TestListObserverOmitsProviderText(t *testing.T) {
 	const echoed = "Authorization: Bearer fixture-token; response-marker"
 	for _, code := range []string{"AccessDenied", "unknown-response-marker"} {
