@@ -36,7 +36,7 @@ type Error struct {
 	// body code (JSON included), scrubbed of the SAS and capped at 64 KiB.
 	Code    string
 	Message string
-	Query   string // the request's query without the SAS, on a 400
+	Query   string // the request's query without the SAS, on a 400; Error shows it redacted (objhttp.ShownQuery)
 	// Wait is the answer's Retry-After (0 when absent).
 	Wait time.Duration
 }
@@ -50,7 +50,7 @@ func (e *Error) Error() string {
 		s += ": " + e.Message
 	}
 	if e.Query != "" {
-		s += " (request ?" + e.Query + ")"
+		s += " (request ?" + objhttp.ShownQuery(e.Query) + ")"
 	}
 	return s
 }

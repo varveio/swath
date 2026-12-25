@@ -82,13 +82,14 @@ type job struct {
 // import got, also when it fails.
 func Run(ctx context.Context, opt Options) (*Report, error) {
 	opt.Mode = cmp.Or(opt.Mode, sorted.ModeAuto)
-	rep := &Report{Source: registry.RedactPlace(opt.Source), SourceURI: registry.RedactPlace(opt.URI), SchemaID: string(reader.ExternalV1),
+	rep := &Report{Source: registry.RedactPlace(opt.Source), SchemaID: string(reader.ExternalV1),
 		ModeRequested: opt.Mode, ExtraColumns: []string{}, Dropped: []string{}}
 	defer rep.Start(opt.Destination)()
 	var err error
 	if rep.ListedAt, err = opt.check(); err != nil {
 		return rep, importer.UsageError{Err: err}
 	}
+	rep.SourceURI = opt.URI // checked: it carries no credential
 	if err := opt.Preflight(ctx, rep.SchemaID); err != nil {
 		return rep, err
 	}
@@ -141,8 +142,9 @@ func (opt *Options) check() (*time.Time, error) {
 	}
 	u, err := url.Parse(opt.URI)
 	switch {
-	case err != nil || u.Scheme == "":
-		return nil, fmt.Errorf("--source-uri %s: want an address with a scheme, such as https://example.org/pub/", registry.RedactPlace(opt.URI))
+	case err != nil || u.Scheme == "" || !strings.HasPrefix(opt.URI[len(u.Scheme):], "://"):
+		// user:SECRET@host parses, user as its scheme.
+		return nil, fmt.Errorf("--source-uri %s: want an address with a scheme, such as https://example.org/pub/", registry.RedactURL(opt.URI))
 	case u.User != nil || u.RawQuery != "" || u.Fragment != "":
 		return nil, errors.New("--source-uri: want an address without credentials, a query or a fragment: the manifest records it")
 	}

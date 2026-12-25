@@ -73,7 +73,7 @@ func (c *Client) listURL(in *ListInput) *url.URL {
 		q.Set("endOffset", in.EndOffset)
 	}
 	if in.PageToken != "" {
-		q.Set("pageToken", in.PageToken)
+		q.Set(pageTokenParam, in.PageToken)
 	}
 	if p := c.cfg.UserProject; p != "" {
 		q.Set("userProject", p)
@@ -112,6 +112,9 @@ func exchange[T, R any](c *Client, ctx context.Context, r *objfile.Request, targ
 	done := c.Tally.Attempt()
 	resp, err := c.http[c.pick()].Do(req)
 	done()
+	if e, ok := errors.AsType[*url.Error](err); ok {
+		e.URL = objhttp.ShownURL(req.URL) // net/http names the whole query, the page token in it
+	}
 	v, err := outcome(c, actx, ctx, &s, resp, err, parse)
 	end(int64(len(s.Body)), err)
 	return v, err
@@ -211,7 +214,7 @@ func mayHoldError(body []byte) bool {
 
 // responseError builds an *Error from a non-200 HTTP response: the HTTP
 // status sent (ignoring any body-supplied code), the JSON error envelope's
-// message and first reason when present, a redacted redirect target on 3xx,
+// message, without the request's page token, and first reason when present, a redacted redirect target on 3xx,
 // the request's query on 400, and a status-text fallback on non-2xx answers
 // without an error envelope.
 func responseError(status int, header http.Header, body []byte, u *url.URL) *Error {
@@ -236,6 +239,9 @@ func responseError(status int, header http.Header, body []byte, u *url.URL) *Err
 	if loc := header.Get("Location"); status/100 == 3 && e.Message == "" && loc != "" {
 		loc, _, _ = strings.Cut(loc, "?") // a signed URL's credentials are its query
 		e.Message = "redirect to " + loc + " (not followed)"
+	}
+	if u != nil {
+		e.Message = objhttp.HideParam(e.Message, u, pageTokenParam)
 	}
 	if status == http.StatusBadRequest && u != nil {
 		e.Query = u.RawQuery // a malformed request names itself

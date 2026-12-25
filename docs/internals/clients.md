@@ -96,11 +96,11 @@ clients are described in [providers.md](providers.md) and the page of each provi
   GCS rotates pooled HTTP clients and Azure rotates its SDK services.
 - **Secret-safe diagnostics.** [Endpoint validation](#endpoint-validation) refuses credential-bearing
   endpoint URLs before they can be recorded. `registry.RedactArgv`, shared by the command and listing,
-  replaces every URL flag declared by the shared flag groups (`registry.FlagGroup.URLs`, currently
-  `--endpoint-url`) with `[redacted]` when it cannot parse or contains user information, `?` or `#`,
+  replaces every URL flag declared by the shared flag groups and the providers (`registry.FlagGroup.URLs`,
+  `registry.Factory.URLs`: `--endpoint-url`, `--hdfs-namenode`) with `[redacted]` unless it is an `http` or `https` URL without user information, `?` or `#`,
   in either argument spelling. Clean values are kept for resume. This also protects failure reports
   and recorded arguments supplied to listing (`command` `TestEndpointUserinfoReports`,
-  `TestEndpointQuerySecrecy`; `registry` `TestRedactEndpointArgv`). User information, queries and
+  `TestEndpointQuerySecrecy`; `TestURLWithoutSchemeSecrecy`; `registry` `TestRedactEndpointArgv`). User information, queries and
   fragments in a root authority are refused before provider dispatch and redacted even on refusal. Clean roots, buckets and endpoints
   remain in diagnostics. Provider parse errors use `source.RedactRoot` to hide an unsafe authority;
   Azure also keeps its SAS redaction. Diagnostic reads of older journals redact
@@ -108,7 +108,10 @@ clients are described in [providers.md](providers.md) and the page of each provi
   replacing each credential-bearing value with `[redacted]`; clean values are shown unchanged.
   Display redaction leaves the journal on disk and identity comparison unchanged.
   The SAS is scrubbed by parameter name from every error's code and message, 400 query echoes and SDK decoder
-  errors included (`TestSASRedacted`, `TestScrubSASParameters`, `TestRedactedRefusal`). The SDKs' own logs, which quote request headers or URLs, are off: S3 gives its
+  errors included (`TestSASRedacted`, `TestScrubSASParameters`, `TestRedactedRefusal`). `objhttp.ShownQuery` shows a
+  request's query in the request log and in a 400's error alike: the listing's own parameters, and `[redacted]` for
+  any other, the continuation token included. `objhttp.ShownURL` does so for the URL a transport failure names, and
+  `objhttp.HideParam` takes the token out of a service's message that repeats the request. `tokensource` leaves the stderr of `--s3-bearer-token-command` out of its error. The SDKs' own logs, which quote request headers or URLs, are off: S3 gives its
   client a logger that discards everything (`logging.Nop`), GCS emits no SDK debug logs (`gcs/client` `TestSDKLogsNothing`), and the command turns azcore's off at startup
   (`TestAzureSDKLogSuppressed`).
 - **Identity and admission.** The resume identity is the inputs the listing was asked with (bucket or container,

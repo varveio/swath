@@ -103,13 +103,13 @@ func registerFlags(f *pflag.FlagSet, o *options, diag bool) {
 	def(cli.Flag{Name: "max-inodes", Value: cli.Count(&o.maxInodes, 1), Metavar: "N", Default: strconv.Itoa(totals.DefaultMaxInodes),
 		Group: cli.GroupTotals, Commands: []string{cmdDu}, Usage: "local: the most hard-linked files to remember",
 		Long: "Unless --count-links. Raise it for a tree of more hard-linked files when memory allows (about 100 bytes each)."})
-	def(cli.Flag{Name: "from-dataset", Value: cli.Text(&o.fromDataset), Metavar: "DIR", Shown: cli.ShownURL, Group: cli.GroupTotals, Commands: []string{cmdDu},
+	def(cli.Flag{Name: "from-dataset", Value: cli.Text(&o.fromDataset), Metavar: "DIR", Shown: cli.ShownPlace, Group: cli.GroupTotals, Commands: []string{cmdDu},
 		Usage: "total the dataset saved in DIR (swath list -o DIR) instead of listing",
 		Long: "An optional SOURCE, the dataset's source as listed or a path or URL below it, restricts the totals to it, sought rather than scanned. DIR is a local dataset directory; " +
 			"without this option swath du DIR totals DIR's own files. Options that shape a listing are refused. Stderr names the dataset's source, " +
 			"when it was listed and what its listing covered."})
 
-	def(cli.Flag{Name: "output", Short: "o", Shown: cli.ShownURL, Value: cli.Text(&o.out), Metavar: "PATH", Group: cli.GroupOutput, Commands: writing,
+	def(cli.Flag{Name: "output", Short: "o", Shown: cli.ShownPlace, Value: cli.Text(&o.out), Metavar: "PATH", Group: cli.GroupOutput, Commands: writing,
 		Usage: "a dataset DIR, a .tsv or .jsonl file (.gz, .zst), or - (stdout)",
 		Long:  "A name ending in .parquet is refused unless it ends in / (an explicit directory). A file's name says its format; a --format that agrees with it is accepted."})
 	def(cli.Flag{Name: "format", Value: cli.Text(&o.format), Metavar: "auto|table|tsv|jsonl", Group: cli.GroupOutput,
@@ -612,6 +612,8 @@ func shownValue(fl *pflag.Flag, value string) string {
 	case cli.ShownNever:
 		return redacted
 	case cli.ShownURL:
+		return registry.RedactURL(value)
+	case cli.ShownPlace:
 		return registry.RedactPlace(value)
 	}
 	return value

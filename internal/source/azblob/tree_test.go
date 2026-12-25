@@ -729,6 +729,31 @@ func TestTreeDirectoryKeyLimit(t *testing.T) {
 	}
 }
 
+// TestTreeProbeFailsExhausted: with Policy.FailExhausted a namespace
+// listing probe whose client retries are exhausted is admission's failure,
+// unavailable, after that one probe and before its context ends; an
+// asserted flat namespace does not stand in for it.
+func TestTreeProbeFailsExhausted(t *testing.T) {
+	defer keyrange.SetRequeueBackoff(time.Millisecond, time.Millisecond)()
+	for _, flat := range []bool{false, true} {
+		t.Run(fmt.Sprintf("flat=%v", flat), func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second) // bounds an admission that does not end
+			defer cancel()
+			store := azblobtest.NewTreeStore([]string{"a/b"})
+			store.Fail = func(n int) error {
+				if n == 3 { // it is asked again: end it
+					cancel()
+				}
+				return treeExhausted()
+			}
+			_, err := Open(ctx, "az://acct/c", Options{Client: refusedInfo{store}, Workers: 1, Flat: flat, Policy: keyrange.Policy{FailExhausted: true}})
+			if n := len(store.Log()); err == nil || !errors.Is(objhttp.Classed(err), listing.ErrUnavailable) || ctx.Err() != nil || n != 1 {
+				t.Fatalf("%v after %d probes, want the probe's failure, unavailable, after one", err, n)
+			}
+		})
+	}
+}
+
 func TestTreeProbeAdmissionRetries(t *testing.T) {
 	for _, canceled := range []bool{false, true} {
 		t.Run(fmt.Sprintf("canceled=%v", canceled), func(t *testing.T) {

@@ -61,7 +61,7 @@ A provider package knows nothing of the command line or of the registry. The com
 the options value, filled by the parse), `Defaults`, and `Open(ctx, Request) (Source, error)`. Beside the flags
 it declares what the command would otherwise know by name: `Title` (the help group of the provider's flags),
 `Usage` (the root form in the help's SOURCE line), `Secrets` (flags never recorded, with the environment
-variable that may stand in on resume) and `Operational` (flags a resume may change: how requests are
+variable that may stand in on resume), `URLs` (its own flags redacted as a group's `URLs` are, below) and `Operational` (flags a resume may change: how requests are
 authenticated; secrets are operational without being listed). The S3 factory, for one (`internal/cli/s3.go`):
 
 ```go

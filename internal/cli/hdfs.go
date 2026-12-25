@@ -28,7 +28,7 @@ func init() {
 		Scheme: "hdfs", Title: "HDFS", Example: "hdfs://analytics/warehouse/", Usage: "hdfs://NAMESERVICE[/path]",
 		EncoderBytes: parquetout.EncoderBytes(&hdfs.Schema), Schemas: []schema.Info{hdfs.Schema.Info},
 		Classify: objhttp.Label, KeyPrefix: hdfs.KeyPrefix,
-		Shared: []*registry.FlagGroup{StoreGroup, EngineGroup}, Flags: hdfsFlags,
+		Shared: []*registry.FlagGroup{StoreGroup, EngineGroup}, Flags: hdfsFlags, URLs: []string{nameNodeFlag},
 		Defaults: func() any { return &hdfsFlagged{} }, Workers: hdfs.DefaultWorkers, Open: openHDFS, CheckFilter: checkHDFSFilter,
 	})
 }

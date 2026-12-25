@@ -114,6 +114,9 @@ type Factory struct {
 	// that prints one: the command never records their values, and a resume
 	// must be given them again.
 	Secrets []Secret
+	// URLs are the provider's own flags whose value is a URL, redacted as a
+	// shared group's are (FlagGroup.URLs).
+	URLs []string
 	// Usage is the root form for the command's help ("s3://bucket[/prefix]";
 	// "a local directory" for local paths).
 	Usage string
@@ -501,8 +504,9 @@ func Redact(root string) string {
 	return RedactPlace(Canonical(root))
 }
 
-// RedactPlace is a URL-valued flag's value (cli.ShownURL) as it may be
-// shown or recorded: redacted as Redact redacts a root, in the form given.
+// RedactPlace is the value of a flag that takes a local path or a URL
+// (cli.ShownPlace) as it may be shown or recorded: redacted as Redact
+// redacts a root, in the form given.
 func RedactPlace(root string) string {
 	if rootCredentials(root) {
 		return source.RedactRoot(root)
@@ -543,7 +547,7 @@ func rootCredentials(root string) bool {
 
 // RedactArgv copies a canonical command line (each flag --name=value or
 // --name, then the operands) for reports and journals: registered secret
-// flags, credential-bearing URL flags (FlagGroup.URLs) and
+// flags, credential-bearing URL flags (Factory.URLs, FlagGroup.URLs) and
 // credentials in the operands (source roots) are redacted; any other
 // flag's value is data (a filter), kept as given. The command redacts by
 // each flag's table entry (cli.Flag.Shown) as it records the line;
@@ -560,6 +564,9 @@ func RedactArgv(argv []string) []string {
 		for _, s := range f.Secrets {
 			secrets[s.Flag] = true
 		}
+		for _, u := range f.URLs {
+			urls[u] = true
+		}
 	}
 	for _, g := range Groups() {
 		for _, u := range g.URLs {
@@ -575,11 +582,14 @@ func RedactArgv(argv []string) []string {
 			continue
 		}
 		hide := secrets[name]
-		if urls[name] {
+		if urls[name] || name == outputFlag {
 			if !eq && i+1 < len(argv) {
 				value = argv[i+1]
 			}
 			hide = RedactURL(value) != value
+			if name == outputFlag {
+				hide = source.UnsafeURL(value)
+			}
 		}
 		if !hide {
 			out = append(out, a)
@@ -595,23 +605,30 @@ func RedactArgv(argv []string) []string {
 }
 
 // OutputURLFlags are the output's flags whose value is a URL that may
-// carry a credential (a destination's endpoint, a dataset URI): RedactArgv
+// carry a credential (a destination's endpoint): RedactArgv
 // hides each as it hides a provider's (FlagGroup.URLs), whichever
 // caller records the command line.
-var OutputURLFlags = []string{"output", "output-endpoint-url"}
+var OutputURLFlags = []string{"output-endpoint-url"}
+
+// outputFlag is the output itself, a local path or a URL: RedactArgv hides
+// one that may carry a credential (source.UnsafeURL).
+const outputFlag = "output"
 
 // OutputSecretFlags are the output's flags whose value is a secret (an
 // Azure destination's SAS): RedactArgv hides each as it hides a provider's
 // (Factory.Secrets), and a resume must be given it again.
 var OutputSecretFlags = []string{"output-azure-sas-token"}
 
-// RedactURL omits URL values that may carry credentials, including malformed
-// ones whose parse errors would quote the input.
+// RedactURL is a URL-valued flag's value (cli.ShownURL) as it may be shown or
+// recorded: as given when it is an http or https URL that carries no
+// credential (source.HTTPURL), all such a flag takes, or empty (not given).
+// Any other is hidden whole: which part of it is a credential cannot be told
+// (in user:SECRET@host:9870, user parses as the scheme).
 func RedactURL(value string) string {
-	if source.UnsafeURL(value) {
-		return redactedValue
+	if _, ok := source.HTTPURL(value); ok || value == "" {
+		return value
 	}
-	return value
+	return redactedValue
 }
 
 // Factories returns the registered factories, by scheme.

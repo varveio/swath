@@ -42,7 +42,7 @@ letter case). The decoded page must name `kind: storage#objects` (so `{}`, `null
 value is a `parse` failure, retried, never an empty final page), every item must be present, a size must fit
 `int64` and a time must be RFC 3339. Any 2xx other than 200 is an answer, not a page (class `other`, or
 `throttle` by its reason). An answer is a `client.Error` by the HTTP status sent (never the body's `code`), with
-the first reason and the message; a 400 names its query. The User-Agent is Swath's product token
+the first reason and the message; a 400 names its query (`objhttp.ShownQuery`, without the page token). The User-Agent is Swath's product token
 (`swath/<version>`). `TestAnswers` drives each scripted answer through
 the client: class, retry decision, attempts and counters, the answer, every body closed once, no redirect
 followed. Credentials: `--anonymous` (shared with S3 and Azure Blob) sends none, and is the only way a request goes

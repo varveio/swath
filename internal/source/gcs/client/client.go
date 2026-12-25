@@ -51,6 +51,8 @@ const readScope = "https://www.googleapis.com/auth/devstorage.read_only"
 // which a client can require of every 200;
 // versionFields adds what a generations listing reads (timeDeleted).
 const (
+	pageTokenParam = "pageToken" // the query parameter that continues a listing
+
 	fields        = "kind,nextPageToken,prefixes,items(name,size,updated,timeCreated,etag,generation,metageneration,storageClass,md5Hash,crc32c,contentType)"
 	versionFields = "kind,nextPageToken,prefixes,items(name,size,updated,timeCreated,timeDeleted,etag,generation,metageneration,storageClass,md5Hash,crc32c,contentType)"
 )
@@ -120,7 +122,7 @@ type Error struct {
 	Status  int
 	Reason  string // the first error's reason (notFound, forbidden, rateLimitExceeded, ...)
 	Message string
-	Query   string // the request's query, on a 400
+	Query   string // the request's query, on a 400; Error shows it redacted (objhttp.ShownQuery)
 }
 
 func (e *Error) Error() string {
@@ -132,7 +134,7 @@ func (e *Error) Error() string {
 		s += ": " + e.Message
 	}
 	if e.Query != "" {
-		s += " (request ?" + e.Query + ")"
+		s += " (request ?" + objhttp.ShownQuery(e.Query) + ")"
 	}
 	return s
 }

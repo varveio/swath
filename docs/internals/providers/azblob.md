@@ -100,7 +100,7 @@ Errors carry no SAS: answers that
 quote the query, redirect targets, transport errors and the SDK decoder's errors are scrubbed of every parameter
 the SAS names, found by name wherever the SDK sorted it into the query and however it is encoded (as sent,
 decoded, escaped again), its value replaced and the rest of the text kept; a 400's parsed query drops the SAS's
-parameters and keeps the request's (`TestSASRedacted`, `TestScrubSASParameters`). The Azure SDK's own
+parameters and keeps the request's, of which the error's text hides the marker (`TestSASRedacted`, `TestScrubSASParameters`). The Azure SDK's own
 log, which quotes request URLs, is off in Swath: the command clears azcore's log listener at startup, so
 `AZURE_SDK_GO_LOGGING=all` prints nothing. A library host that leaves that log on gets each failed answer without its
 body: the client keeps the body from the SDK and reads the code itself (`TestSDKLogWithheld`). The root is redacted where the command parses
@@ -135,7 +135,8 @@ nothing: a container SAS met it on a flat account and on a hierarchical one alik
 on transient failures (5xx, throttling, timeouts: `objhttp.Requeue`) decides nothing: the round is asked again
 after the engine's requeue backoff (`keyrange.RequeueBackoff`), as a listing page is, for as long as the run
 lives, so a service that never answers stops as stuck (exit 75), never refused (a library walk, `Policy.FailExhausted`,
-fails with that call's error instead, class unavailable); an endpoint nothing ever
+fails with that call's error instead, class unavailable, the listing probe below included, also with
+`--azure-assume-flat`); an endpoint nothing ever
 answered at (objhttp's fail-fast) stops as unreachable (exit 75); with `--azure-assume-flat` the listing reaches
 the same stop. (3) Anything else (a refusal, another code or a missing header
 there too, another failure, no Data Lake host) is unknown. For current blobs, a directory listing can

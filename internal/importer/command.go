@@ -144,7 +144,7 @@ type Common struct {
 // long help: the kind's Help.Prefix, or nothing for swath import --help.
 func DefineCommon(f *pflag.FlagSet, c *Common, prefix string) {
 	g := cli.GroupOutput
-	cli.Define(f, cli.Flag{Name: "output", Short: "o", Familiar: []string{"out"}, Shown: cli.ShownURL, Value: cli.Text(&c.Out), Metavar: "PATH", Group: g,
+	cli.Define(f, cli.Flag{Name: "output", Short: "o", Familiar: []string{"out"}, Shown: cli.ShownPlace, Value: cli.Text(&c.Out), Metavar: "PATH", Group: g,
 		Usage: "the dataset: a local DIR, or a bucket prefix (s3://, gs://, az://)"})
 	cli.Define(f, cli.Flag{Name: "overwrite", Familiar: []string{"force"}, Value: cli.Switch(&c.Overwrite), Group: g,
 		Usage: "replace a previous dataset in a local -o"})

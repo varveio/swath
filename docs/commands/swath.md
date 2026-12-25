@@ -70,8 +70,11 @@ stderr> See 'swath list --help'.
 ```
 
 Swath redacts credential arguments: `--azure-sas-token`, `--output-azure-sas-token`,
-`--s3-bearer-token-command`, and the user information, query or fragment of SOURCE, `--endpoint-url`, `--output-endpoint-url` or a URL
-given to `-o` are `[redacted]` in errors, logs, the report and the journal. Plain paths are shown as typed.
+`--s3-bearer-token-command`, and the user information, query or fragment of SOURCE or a URL
+given to `-o` are `[redacted]` in errors, logs, the report and the journal. A value of `--endpoint-url`,
+`--output-endpoint-url` or `--hdfs-namenode` is shown only when it is an `http` or
+`https` URL with none of them, and is `[redacted]` whole otherwise.
+Plain paths are shown as typed.
 
 `-h` prints a command's short help (the usage, the examples and the most used options), `--help` all of it.
 Both go to stdout and exit 0; `swath` alone prints its own short help. `swath list` and `swath du` refuse `-h`

@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -261,5 +262,47 @@ func TestErrorPageThenValidPage(t *testing.T) {
 	}
 	if got := c.Counters(); got.Attempts != 2 || got.Retries != 1 || got.ParseFailures != 1 {
 		t.Fatalf("counters %+v", got)
+	}
+}
+
+// TestBadRequestHidesPageToken: the text of a 400 shows what the listing
+// asked for and not the page token it continues from, as the request log
+// does, also where the service's message repeats the request.
+func TestBadRequestHidesPageToken(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// the page token as it is, and the query as sent
+		body(400, fmt.Sprintf(`{"error":{"message":"Invalid page token: %s in %s","errors":[{"reason":"invalid"}]}}`, r.URL.Query().Get("pageToken"), r.URL.RawQuery))(w, r)
+	}))
+	defer srv.Close()
+	c, err := New(t.Context(), Config{Endpoint: srv.URL + "/storage/v1/", Anonymous: true, Retry: objhttp.Retry{MaxAttempts: 1}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = c.List(t.Context(), &ListInput{Bucket: "b", Prefix: "p/", PageToken: "CiCURSOR+/==", MaxResults: 7})
+	if err == nil || strings.Contains(err.Error(), "CURSOR") || !strings.Contains(err.Error(), "maxResults=7&") || !strings.Contains(err.Error(), "prefix=p%2F") {
+		t.Fatalf("%v, want the prefix and the page size without the page token", err)
+	}
+	if !strings.Contains(err.Error(), "Invalid page token: [redacted] in ") {
+		t.Fatalf("%v, want the service's message without the page token", err)
+	}
+}
+
+// TestTransportErrorHidesPageToken: a request that got no answer names its
+// URL without the page token, and is still the transport's failure, asked
+// again.
+func TestTransportErrorHidesPageToken(t *testing.T) {
+	srv := httptest.NewServer(http.NotFoundHandler())
+	srv.Close()
+	c, err := New(t.Context(), Config{Endpoint: srv.URL + "/storage/v1/", Anonymous: true, Retry: objhttp.Retry{MaxAttempts: 1}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = c.List(t.Context(), &ListInput{Bucket: "b", Prefix: "p/", PageToken: "CiCURSOR+/==", MaxResults: 7})
+	e, ok := errors.AsType[*url.Error](err)
+	if !ok || e.Op != "Get" || !errors.As(err, new(*net.OpError)) || !objhttp.Requeue(err) {
+		t.Fatalf("not a transport failure to ask again: %v", err)
+	}
+	if strings.Contains(err.Error(), "CURSOR") || !strings.Contains(e.URL, "/storage/v1/b/b/o?") || !strings.Contains(e.URL, "&maxResults=7&[redacted]&prefix=p%2F&") {
+		t.Fatalf("the URL without the page token: %v", err)
 	}
 }
