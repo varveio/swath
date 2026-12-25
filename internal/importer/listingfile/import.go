@@ -142,7 +142,7 @@ func (opt *Options) check() (*time.Time, error) {
 	u, err := url.Parse(opt.URI)
 	switch {
 	case err != nil || u.Scheme == "":
-		return nil, fmt.Errorf("--source-uri %s: want an address with a scheme, such as https://example.org/pub/", registry.RedactPlace(opt.URI))
+		return nil, fmt.Errorf("--source-uri %s: want an address with a scheme, such as https://example.org/pub/", registry.RedactURL(opt.URI))
 	case u.User != nil || u.RawQuery != "" || u.Fragment != "":
 		return nil, errors.New("--source-uri: want an address without credentials, a query or a fragment: the manifest records it")
 	}

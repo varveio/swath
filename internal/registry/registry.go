@@ -114,6 +114,9 @@ type Factory struct {
 	// that prints one: the command never records their values, and a resume
 	// must be given them again.
 	Secrets []Secret
+	// URLs are the provider's own flags whose value is a URL, redacted as a
+	// shared group's are (FlagGroup.URLs).
+	URLs []string
 	// Usage is the root form for the command's help ("s3://bucket[/prefix]";
 	// "a local directory" for local paths).
 	Usage string
@@ -501,8 +504,9 @@ func Redact(root string) string {
 	return RedactPlace(Canonical(root))
 }
 
-// RedactPlace is a URL-valued flag's value (cli.ShownURL) as it may be
-// shown or recorded: redacted as Redact redacts a root, in the form given.
+// RedactPlace is the value of a flag that takes a local path or a URL
+// (cli.ShownPlace) as it may be shown or recorded: redacted as Redact
+// redacts a root, in the form given.
 func RedactPlace(root string) string {
 	if rootCredentials(root) {
 		return source.RedactRoot(root)
@@ -543,7 +547,7 @@ func rootCredentials(root string) bool {
 
 // RedactArgv copies a canonical command line (each flag --name=value or
 // --name, then the operands) for reports and journals: registered secret
-// flags, credential-bearing URL flags (FlagGroup.URLs) and
+// flags, credential-bearing URL flags (Factory.URLs, FlagGroup.URLs) and
 // credentials in the operands (source roots) are redacted; any other
 // flag's value is data (a filter), kept as given. The command redacts by
 // each flag's table entry (cli.Flag.Shown) as it records the line;
@@ -559,6 +563,9 @@ func RedactArgv(argv []string) []string {
 	for _, f := range Factories() {
 		for _, s := range f.Secrets {
 			secrets[s.Flag] = true
+		}
+		for _, u := range f.URLs {
+			urls[u] = true
 		}
 	}
 	for _, g := range Groups() {
@@ -605,7 +612,8 @@ var OutputURLFlags = []string{"output", "output-endpoint-url"}
 // (Factory.Secrets), and a resume must be given it again.
 var OutputSecretFlags = []string{"output-azure-sas-token"}
 
-// RedactURL omits URL values that may carry credentials, including malformed
+// RedactURL is a URL-valued flag's value (cli.ShownURL) as it may be shown or
+// recorded: it omits URL values that may carry credentials, including malformed
 // ones whose parse errors would quote the input.
 func RedactURL(value string) string {
 	if source.UnsafeURL(value) {

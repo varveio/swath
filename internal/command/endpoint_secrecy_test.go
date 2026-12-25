@@ -27,6 +27,7 @@ import (
 	"github.com/varveio/swath/internal/dataset"
 	"github.com/varveio/swath/internal/inventory"
 	"github.com/varveio/swath/internal/journal"
+	"github.com/varveio/swath/internal/registry"
 	"github.com/varveio/swath/internal/source/azblob/azblobtest"
 	"github.com/varveio/swath/internal/source/gcs/gcstest"
 	"github.com/varveio/swath/internal/source/s3/s3test"
@@ -146,6 +147,59 @@ func TestSecretsNeverEchoed(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+// TestURLWithoutSchemeSecrecy: a flag whose value is a URL (cli.ShownURL)
+// hides one that holds a query, given without its scheme too, in the
+// recorded command and in the registry's second pass, and keeps a clean one
+// as typed, which a resume compares.
+func TestURLWithoutSchemeSecrecy(t *testing.T) {
+	seen := 0
+	newFlags(&options{}, true).VisitAll(func(fl *pflag.Flag) {
+		if cli.Described(fl).Shown != cli.ShownURL {
+			return
+		}
+		seen++
+		for value, want := range map[string]string{
+			"nn:9870/?delegation=SECRET":                    redacted,
+			"nn:9870/webhdfs?user.name=x&delegation=SECRET": redacted,
+			"host/?sig=SECRET":                              redacted,
+			"host/#SECRET":                                  redacted,
+			"http://nn.example.com:9870":                    "http://nn.example.com:9870",
+			"https://host/proxy%2Ftenant/":                  "https://host/proxy%2Ftenant/",
+		} {
+			p, err := parseFlags(newFlags(&options{}, true), cmdDiagList, []string{"--" + fl.Name, value, "s3://b"}, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			line := []string{"--" + fl.Name + "=" + want}
+			if !slices.Equal(p.recorded, line) {
+				t.Errorf("--%s %s: recorded %q, want %q", fl.Name, value, p.recorded, line)
+			}
+			if got := registry.RedactArgv(p.given); !slices.Equal(got, line) {
+				t.Errorf("--%s %s: the registry records %q, want %q", fl.Name, value, got, line)
+			}
+		}
+	})
+	if seen < 3 {
+		t.Fatalf("%d URL flags, want --endpoint-url, --output-endpoint-url and --hdfs-namenode", seen)
+	}
+
+	stderr := captureStderr(t)
+	report := filepath.Join(t.TempDir(), "report.json")
+	args := []string{"list", "hdfs://ns/", "--hdfs-namenode", "nn:9870/?delegation=SECRET", "-o", filepath.Join(t.TempDir(), "ds"), "--report", report}
+	if err := dispatch(t.Context(), args, io.Discard); exitCode(t, err) != exitUsage {
+		t.Fatalf("a NameNode without a scheme: %v", err)
+	}
+	raw, err := os.ReadFile(report)
+	if err != nil || bytes.Contains(raw, []byte("SECRET")) || strings.Contains(stderr.String(), "SECRET") {
+		t.Errorf("credential in the report or on stderr (%v): %s\n%s", err, raw, stderr)
+	}
+
+	args = []string{"import", "listing", "l.parquet", "--source-uri", "host/?sig=SECRET", "-o", filepath.Join(t.TempDir(), "ds")}
+	if err := dispatch(t.Context(), args, io.Discard); err == nil || !strings.Contains(err.Error(), "--source-uri [redacted]: ") {
+		t.Errorf("a --source-uri without a scheme: %v", err)
 	}
 }
 

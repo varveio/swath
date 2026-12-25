@@ -96,11 +96,11 @@ clients are described in [providers.md](providers.md) and the page of each provi
   GCS rotates pooled HTTP clients and Azure rotates its SDK services.
 - **Secret-safe diagnostics.** [Endpoint validation](#endpoint-validation) refuses credential-bearing
   endpoint URLs before they can be recorded. `registry.RedactArgv`, shared by the command and listing,
-  replaces every URL flag declared by the shared flag groups (`registry.FlagGroup.URLs`, currently
-  `--endpoint-url`) with `[redacted]` when it cannot parse or contains user information, `?` or `#`,
+  replaces every URL flag declared by the shared flag groups and the providers (`registry.FlagGroup.URLs`,
+  `registry.Factory.URLs`: `--endpoint-url`, `--hdfs-namenode`) with `[redacted]` when it cannot parse or contains user information, `?` or `#`,
   in either argument spelling. Clean values are kept for resume. This also protects failure reports
   and recorded arguments supplied to listing (`command` `TestEndpointUserinfoReports`,
-  `TestEndpointQuerySecrecy`; `registry` `TestRedactEndpointArgv`). User information, queries and
+  `TestEndpointQuerySecrecy`; `TestURLWithoutSchemeSecrecy`; `registry` `TestRedactEndpointArgv`). User information, queries and
   fragments in a root authority are refused before provider dispatch and redacted even on refusal. Clean roots, buckets and endpoints
   remain in diagnostics. Provider parse errors use `source.RedactRoot` to hide an unsafe authority;
   Azure also keeps its SAS redaction. Diagnostic reads of older journals redact

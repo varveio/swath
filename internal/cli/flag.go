@@ -66,8 +66,10 @@ type Flag struct {
 	// --s3-region): the unknown-flag error suggests the flag for them.
 	Familiar []string
 	// Shown is how a recorded or reported command line shows the value:
-	// as typed (""), as a URL (ShownURL: one that may carry a credential,
-	// its userinfo, query and fragment redacted), as typed unless the flag
+	// as typed (""), as a URL (ShownURL: a service's address, hidden whole
+	// when it may carry a credential or does not parse), as a place
+	// (ShownPlace: a local path as typed, a URL with its userinfo, query and
+	// fragment redacted), as typed unless the flag
 	// refuses it (ShownAccepted: a name that a secret may be typed in place
 	// of) or never (ShownNever: a secret).
 	Shown string
@@ -79,6 +81,7 @@ type Flag struct {
 // The values of Flag.Shown.
 const (
 	ShownURL      = "url"
+	ShownPlace    = "place"
 	ShownAccepted = "accepted"
 	ShownNever    = "never"
 )
