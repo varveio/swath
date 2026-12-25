@@ -705,6 +705,21 @@ func status(code int) func(http.ResponseWriter) {
 	}
 }
 
+// TestDescribeObserverOmitsKnownCode: a placement lookup's observer is told
+// of the status alone, without the reason a page's observer sees.
+func TestDescribeObserverOmitsKnownCode(t *testing.T) {
+	endpoint := serve(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusForbidden)
+		fmt.Fprint(w, `{"error":{"errors":[{"reason":"forbidden"}]}}`)
+	}))
+	obs := &observed{}
+	_, err := open(t, endpoint, "bkt").Describe(objfile.WithObserver(t.Context(), obs))
+	want := listing.ErrAuth.Error() + ": GCS 403"
+	if err == nil || len(obs.results) != 1 || obs.results[0].Err == nil || obs.results[0].Err.Error() != want {
+		t.Errorf("Describe error = %v, observed %v, want one attempt failed %q", err, obs.results, want)
+	}
+}
+
 func TestListObserverOmitsProviderText(t *testing.T) {
 	const echoed = "Authorization: Bearer fixture-token; response-marker"
 	for _, code := range []string{"forbidden", "unknown-response-marker"} {
