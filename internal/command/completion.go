@@ -389,6 +389,12 @@ func zshDesc(s string) string {
 	return strings.NewReplacer(`\`, `\\`, `[`, `\[`, `]`, `\]`).Replace(s)
 }
 
+// zshMessage is a value's name in an _arguments specification, whose
+// fields a colon divides.
+func zshMessage(s string) string {
+	return strings.NewReplacer(`\`, `\\`, `:`, `\:`).Replace(s)
+}
+
 // zshSpec is f as an _arguments specification.
 func zshSpec(f compFlag) string {
 	spec := "[" + zshDesc(f.usage) + "]"
@@ -396,11 +402,11 @@ func zshSpec(f compFlag) string {
 	case kindEnum:
 		spec += ":value:(" + f.words() + ")"
 	case kindFile:
-		spec += ":" + f.metavar + ":_files"
+		spec += ":" + zshMessage(f.metavar) + ":_files"
 	case kindDir:
-		spec += ":" + f.metavar + ":_files -/"
+		spec += ":" + zshMessage(f.metavar) + ":_files -/"
 	case kindValue:
-		spec += ":" + f.metavar + ": "
+		spec += ":" + zshMessage(f.metavar) + ": "
 	}
 	long, short := "--"+f.long, "-"+f.short
 	if f.kind != kindSwitch {

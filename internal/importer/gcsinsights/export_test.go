@@ -402,7 +402,7 @@ func TestExportLeft(t *testing.T) {
 		if fails {
 			said = fmt.Sprint(err)
 		}
-		if fails != errors.Is(err, errChanged) || !rep.StagingLeft || !strings.Contains(said, "delete what is under "+rep.Staging) || len(b.Names()) != 2 {
+		if fails != errors.Is(err, errChanged) || !fails && err != nil || !rep.StagingLeft || !strings.Contains(said, "delete what is under "+rep.Staging) || len(b.Names()) != 2 {
 			t.Errorf("%v, left %t, said %q, the bucket holds %q", err, rep.StagingLeft, said, b.Names())
 		}
 	}
