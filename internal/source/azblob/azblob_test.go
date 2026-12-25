@@ -17,6 +17,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/varveio/swath/internal/live"
@@ -456,14 +457,16 @@ func TestAdmissionWaitsOutABusyService(t *testing.T) {
 		if err != nil || p.Stats().Namespace != want || b.calls.Load() != 4 {
 			t.Fatalf("dfs %v: %v after %d calls, want admitted by %s on the fourth", dfs, err, b.calls.Load(), want)
 		}
-		b = &busyAPI{dfs: dfs}
-		b.busy.Store(math.MaxInt64)
-		ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
-		_, err = New(ctx, Options{Account: "acct", Container: "c", Client: b})
-		cancel()
-		if !errors.Is(err, context.DeadlineExceeded) || errors.Is(err, source.ErrUnsupported) || b.calls.Load() < 2 {
-			t.Fatalf("dfs %v, never answered: %v after %d calls, want the context's end", dfs, err, b.calls.Load())
-		}
+		synctest.Test(t, func(t *testing.T) {
+			b := &busyAPI{dfs: dfs}
+			b.busy.Store(math.MaxInt64)
+			ctx, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
+			defer cancel()
+			_, err := New(ctx, Options{Account: "acct", Container: "c", Client: b})
+			if !errors.Is(err, context.DeadlineExceeded) || errors.Is(err, source.ErrUnsupported) || b.calls.Load() < 50/4 { // the longest backoff is 4 ms
+				t.Fatalf("dfs %v, never answered: %v after %d calls, want the context's end", dfs, err, b.calls.Load())
+			}
+		})
 	}
 }
 

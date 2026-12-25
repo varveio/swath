@@ -9,12 +9,12 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
-	"net/url"
 	"os"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/Azure/azure-sdk-for-go/sdk/azcore"
@@ -22,17 +22,17 @@ import (
 	"github.com/Azure/azure-sdk-for-go/sdk/azidentity"
 
 	"github.com/varveio/swath/internal/source/objhttp"
+	"github.com/varveio/swath/internal/source/objhttp/objhttptest"
 )
 
 // entraServer is a local Microsoft Entra ID (instance discovery, tenant
 // metadata, the v2.0 token endpoint issuing tok-N for a client secret,
 // valid for expires seconds) and a blob endpoint answering each listing
-// with one blob, recording each request's Authorization. Every request
-// reaches it through a transport that rewrites the host, so the
-// authority (login.test), Microsoft's discovery host and the storage
-// endpoint are all this server.
+// with one blob, recording each request's Authorization. It answers every
+// request in memory whatever its host, so the authority (login.test),
+// Microsoft's discovery host and the storage endpoint are all this server.
 type entraServer struct {
-	*httptest.Server
+	client  *http.Client
 	tokens  atomic.Int64 // token requests
 	expires int
 	delay   time.Duration // before a token answer
@@ -43,9 +43,9 @@ type entraServer struct {
 
 const tenant = "tenant1"
 
-func newEntraServer(t *testing.T, expires int) *entraServer {
+func newEntraServer(expires int) *entraServer {
 	es := &entraServer{expires: expires}
-	es.Server = httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	es.client = objhttptest.InMemory(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		auth := "https://login.test/" + tenant
 		switch {
@@ -85,8 +85,7 @@ func newEntraServer(t *testing.T, expires int) *entraServer {
 		default:
 			http.NotFound(w, r)
 		}
-	}))
-	t.Cleanup(es.Close)
+	})
 	return es
 }
 
@@ -94,18 +93,6 @@ func (es *entraServer) seen() []string {
 	es.mu.Lock()
 	defer es.mu.Unlock()
 	return append([]string(nil), es.auths...)
-}
-
-// rewrite sends every request to the test server, whatever its host.
-type rewrite struct {
-	host string
-	next http.RoundTripper
-}
-
-func (r rewrite) RoundTrip(req *http.Request) (*http.Response, error) {
-	req = req.Clone(req.Context())
-	req.URL.Scheme, req.URL.Host = "https", r.host
-	return r.next.RoundTrip(req)
 }
 
 // clearEntra empties the environment DefaultAzureCredential reads, so the
@@ -126,9 +113,7 @@ func entraEnv(t *testing.T, es *entraServer) Config {
 	t.Setenv("AZURE_CLIENT_ID", "cid")
 	t.Setenv("AZURE_CLIENT_SECRET", "cs")
 	t.Setenv("AZURE_AUTHORITY_HOST", "https://login.test/")
-	u, _ := url.Parse(es.URL)
-	return Config{Endpoint: "https://storage.test", Account: "acct",
-		HTTPClient: &http.Client{Transport: rewrite{u.Host, es.Client().Transport}}}
+	return Config{Endpoint: "https://storage.test", Account: "acct", HTTPClient: es.client}
 }
 
 // fixed is an Entra ID source that builds cred, or fails with err.
@@ -161,7 +146,7 @@ func newEntraClient(t *testing.T, cfg Config, cred azcore.TokenCredential) *Clie
 // fresh one when it expires, although the context New ran under has
 // ended; the listing carries it as a bearer token.
 func TestEntraEnvironmentCredential(t *testing.T) {
-	es := newEntraServer(t, 1)
+	es := newEntraServer(1)
 	cfg := entraEnv(t, es)
 	cfg.MaxAttempts = 1
 	ctx, cancel := context.WithCancel(context.Background())
@@ -191,40 +176,42 @@ func TestEntraEnvironmentCredential(t *testing.T) {
 // retried; the request ends bounded by its attempts as a requeued
 // credential timeout, and no listing request goes out unauthenticated.
 func TestEntraSlowRefreshBounded(t *testing.T) {
-	es := newEntraServer(t, 3600)
-	es.delay = 10 * time.Second
-	cfg := entraEnv(t, es)
-	cfg.RequestTimeout, cfg.MaxAttempts, cfg.BaseBackoff = 150*time.Millisecond, 2, time.Millisecond
-	c, err := New(context.Background(), cfg)
-	if err != nil {
-		t.Fatal(err)
-	}
-	start := time.Now()
-	_, err = c.List(context.Background(), &ListInput{Container: "c"})
-	if d := time.Since(start); d > 2*time.Second {
-		t.Fatalf("List took %s with a 150 ms request timeout", d)
-	}
-	var ex *objhttp.ExhaustedError
-	var ce *objhttp.CredentialError
-	if !errors.As(err, &ex) || ex.Attempts != 2 || !errors.As(err, &ce) || !ce.Timeout {
-		t.Fatalf("err %v, want two attempts exhausted on a credential timeout", err)
-	}
-	if objhttp.Classify(err) != objhttp.ClassTimeout || !objhttp.Requeue(err) {
-		t.Fatalf("class %q: an exhausted token timeout is a requeued timeout", objhttp.Classify(err))
-	}
-	if n := c.Counters(); n.Timeouts != 2 || n.Retries != 1 || n.Attempts != 0 {
-		t.Fatalf("counters %+v, want two timeouts (one retried) and no HTTP attempt", n)
-	}
-	if len(es.seen()) != 0 {
-		t.Fatalf("listing requests %q without a token", es.seen())
-	}
+	synctest.Test(t, func(t *testing.T) {
+		es := newEntraServer(3600)
+		es.delay = 10 * time.Second
+		cfg := entraEnv(t, es)
+		cfg.RequestTimeout, cfg.MaxAttempts, cfg.BaseBackoff = 150*time.Millisecond, 2, time.Millisecond
+		c, err := New(context.Background(), cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		start := time.Now()
+		_, err = c.List(context.Background(), &ListInput{Container: "c"})
+		if d := time.Since(start); d < 2*cfg.RequestTimeout || d > 2*cfg.RequestTimeout+cfg.BaseBackoff {
+			t.Fatalf("List took %s, want two attempts of %s", d, cfg.RequestTimeout)
+		}
+		var ex *objhttp.ExhaustedError
+		var ce *objhttp.CredentialError
+		if !errors.As(err, &ex) || ex.Attempts != 2 || !errors.As(err, &ce) || !ce.Timeout {
+			t.Fatalf("err %v, want two attempts exhausted on a credential timeout", err)
+		}
+		if objhttp.Classify(err) != objhttp.ClassTimeout || !objhttp.Requeue(err) {
+			t.Fatalf("class %q: an exhausted token timeout is a requeued timeout", objhttp.Classify(err))
+		}
+		if n := c.Counters(); n.Timeouts != 2 || n.Retries != 1 || n.Attempts != 0 {
+			t.Fatalf("counters %+v, want two timeouts (one retried) and no HTTP attempt", n)
+		}
+		if len(es.seen()) != 0 {
+			t.Fatalf("listing requests %q without a token", es.seen())
+		}
+	})
 }
 
 // TestEntraRefusedGrant: a token endpoint that refuses the grant (a wrong
 // secret) stops the request at once: one token request, not retried, no
 // listing request, class auth.
 func TestEntraRefusedGrant(t *testing.T) {
-	es := newEntraServer(t, 3600)
+	es := newEntraServer(3600)
 	es.status = 401
 	cfg := entraEnv(t, es)
 	cfg.BaseBackoff = time.Millisecond
@@ -247,7 +234,7 @@ func TestEntraRefusedGrant(t *testing.T) {
 // but that cannot work (a client id without its secret or tenant) is a
 // credential error at the first request, never anonymity.
 func TestEntraConfiguredButBroken(t *testing.T) {
-	es := newEntraServer(t, 3600)
+	es := newEntraServer(3600)
 	cfg := entraEnv(t, es)
 	os.Unsetenv("AZURE_CLIENT_SECRET")
 	os.Unsetenv("AZURE_TENANT_ID")
@@ -267,17 +254,13 @@ func TestEntraConfiguredButBroken(t *testing.T) {
 }
 
 type countingCredential struct {
-	calls, active, peak atomic.Int64
-	delay               time.Duration
-	err                 error
+	calls atomic.Int64
+	delay time.Duration
+	err   error
 }
 
 func (c *countingCredential) GetToken(ctx context.Context, _ policy.TokenRequestOptions) (azcore.AccessToken, error) {
 	c.calls.Add(1)
-	n := c.active.Add(1)
-	defer c.active.Add(-1)
-	for p := c.peak.Load(); n > p && !c.peak.CompareAndSwap(p, n); p = c.peak.Load() {
-	}
 	time.Sleep(c.delay)
 	if c.err != nil {
 		return azcore.AccessToken{}, c.err
@@ -288,28 +271,33 @@ func (c *countingCredential) GetToken(ctx context.Context, _ policy.TokenRequest
 // TestConcurrentBearerRequests checks shared-source wiring and bearer headers.
 // The waiter and refresh mechanics live in tokensource.
 func TestConcurrentBearerRequests(t *testing.T) {
-	var bearer atomic.Int64
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Header.Get(headerAuthorization) == "Bearer tok" {
-			bearer.Add(1)
-		}
-		fmt.Fprint(w, page(""))
-	}))
-	defer srv.Close()
-	cred := &countingCredential{delay: 10 * time.Millisecond}
-	c := newEntraClient(t, Config{Endpoint: srv.URL}, cred)
-	var wg sync.WaitGroup
-	for range 4 {
-		wg.Go(func() {
-			if _, err := c.List(context.Background(), &ListInput{Container: "c"}); err != nil {
-				t.Error(err)
+	synctest.Test(t, func(t *testing.T) {
+		var bearer atomic.Int64
+		hc := objhttptest.InMemory(func(w http.ResponseWriter, r *http.Request) {
+			if r.Header.Get(headerAuthorization) == "Bearer tok" {
+				bearer.Add(1)
 			}
+			fmt.Fprint(w, page(""))
 		})
-	}
-	wg.Wait()
-	if cred.calls.Load() != 1 || cred.peak.Load() != 1 || bearer.Load() != 4 {
-		t.Fatalf("%d token calls (peak %d concurrent), %d bearer requests", cred.calls.Load(), cred.peak.Load(), bearer.Load())
-	}
+		cred := &countingCredential{delay: time.Second}
+		c := newEntraClient(t, Config{Endpoint: "http://store.example", HTTPClient: hc}, cred)
+		var wg sync.WaitGroup
+		for range 4 {
+			wg.Go(func() {
+				if _, err := c.List(context.Background(), &ListInput{Container: "c"}); err != nil {
+					t.Error(err)
+				}
+			})
+		}
+		synctest.Wait() // no time passes: all four wait for the token
+		if cred.calls.Load() != 1 || bearer.Load() != 0 {
+			t.Fatalf("while a token is asked for: %d token calls, %d bearer requests, want one and none", cred.calls.Load(), bearer.Load())
+		}
+		wg.Wait()
+		if cred.calls.Load() != 1 || bearer.Load() != 4 {
+			t.Fatalf("%d token calls, %d bearer requests", cred.calls.Load(), bearer.Load())
+		}
+	})
 }
 
 // TestEntraDefaultChain: with no SAS, key or supplied credential, the
