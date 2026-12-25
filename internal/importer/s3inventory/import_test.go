@@ -925,6 +925,59 @@ func TestImportORC(t *testing.T) {
 	}
 }
 
+// TestPatternRefused: files at a path duckdb would read as a pattern are
+// refused where duckdb is to read them, never read from the path the pattern
+// matches; where Go reads them, they are imported.
+func TestPatternRefused(t *testing.T) {
+	csv := func(dir, key string) { writeInventory(t, dir, currentCols, []string{cur(key, 1)}) }
+	pq := func(dir, key string) { writeParquetInventory(t, dir, []string{key}) }
+	orc := func(dir, key string) {
+		file := map[string]string{"a": "f000.orc", "other": "f001.orc"}[key]
+		if err := os.CopyFS(dir, os.DirFS(orcInventory(t, file))); err != nil {
+			t.Fatal(err)
+		}
+		// The two have one name, as a pattern of their directories needs.
+		m, err := os.ReadFile(filepath.Join(dir, "manifest.json"))
+		if err == nil {
+			err = os.WriteFile(filepath.Join(dir, "manifest.json"), bytes.ReplaceAll(m, []byte(file), []byte("f.orc")), 0o644)
+		}
+		if err := errors.Join(err, os.Rename(filepath.Join(dir, "data", file), filepath.Join(dir, "data", "f.orc"))); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, c := range []struct {
+		name, mode string
+		write      func(dir, key string)
+		duckdb     bool
+	}{
+		{"csv", sorted.ModeStream, csv, false}, {"csv", sorted.ModeRange, csv, true},
+		{"parquet", sorted.ModeStream, pq, false}, {"parquet", sorted.ModeRange, pq, true},
+		{"orc", sorted.ModeStream, orc, true}, {"orc", sorted.ModeRange, orc, true},
+	} {
+		t.Run(c.name+"/"+c.mode, func(t *testing.T) {
+			bin := ""
+			if c.name == "orc" {
+				bin = needORC(t)
+			} else if c.duckdb {
+				bin = importertest.DuckDB(t)
+			}
+			base := t.TempDir()
+			src := filepath.Join(base, "report[1]")
+			c.write(src, "a")
+			c.write(filepath.Join(base, "report1"), "other")
+			out, _, err := importInto(t, src, Options{Mode: c.mode, DuckDB: bin})
+			switch {
+			case !c.duckdb && err != nil:
+				t.Error(err)
+			case c.duckdb && err == nil:
+				t.Errorf("imported %q, want report[1] refused", keysOf(scan(t, out)))
+			case c.duckdb && (!strings.Contains(err.Error(), src) || !strings.Contains(err.Error(), "as a pattern") || dataset.Committed(out)):
+				t.Errorf("%v, want the pattern refused", err)
+			}
+		})
+	}
+}
+
 // TestORCColumnsDeclared: an ORC file without a column its manifest
 // names fails the import in every mode, also when another file has it.
 func TestORCColumnsDeclared(t *testing.T) {

@@ -222,7 +222,14 @@ func (im *job) convert(ctx context.Context, out importer.Output) ([]dataset.Part
 	}
 	defer im.rep.Timings.Convert(start, files.From)
 	files.Open = im.openInput
-	if im.inv.Format == FormatORC {
+	if im.inv.Format == FormatORC { // duckdb reads it in every mode
+		at := im.inv.Files
+		if im.bucket != nil {
+			at = []importer.File{{Path: im.scratch}} // their copies'
+		}
+		if err := importer.CheckPaths(at); err != nil {
+			return nil, err
+		}
 		files.Duck = im.duckdb
 	}
 	if im.inv.Format == FormatParquet && im.opt.Mode != sorted.ModeRange {
