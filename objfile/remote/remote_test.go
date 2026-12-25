@@ -314,6 +314,100 @@ func TestOpenWithAzure(t *testing.T) {
 	}
 }
 
+// TestOpenWithAnonymous: no request of an anonymous Store carries a
+// credential, given in the Options or in the environment, or waits for one
+// to be found, and its scope is a signed Store's: a snapshot recorded
+// under that scope restores.
+func TestOpenWithAnonymous(t *testing.T) {
+	missing := t.TempDir() + "/none.json"
+	for _, tc := range []struct {
+		name, location, path string
+		env                  map[string]string
+		o                    Options
+	}{
+		{"s3 environment", "s3://bkt/ds", "", map[string]string{"AWS_ACCESS_KEY_ID": "AKIDTEST", "AWS_SECRET_ACCESS_KEY": secret, "AWS_SESSION_TOKEN": secret}, Options{Region: "eu-west-3"}},
+		{"gs file", "gs://bkt/ds", "/storage/v1/", nil, Options{CredentialsFile: missing}},
+		{"gs environment", "gs://bkt/ds", "/storage/v1/", map[string]string{"GOOGLE_APPLICATION_CREDENTIALS": missing}, Options{}},
+		{"az SAS", "az://acct/bkt/ds", "", nil, Options{SAS: "%zz&sig=" + secret}},
+		{"az environment", "az://acct/bkt/ds", "", map[string]string{"AZURE_TENANT_ID": "t", "AZURE_CLIENT_ID": "c", "AZURE_CLIENT_SECRET": secret}, Options{}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			isolate(t)
+			for k, v := range tc.env {
+				t.Setenv(k, v)
+			}
+			st := &store{}
+			srv := serve(t, st)
+			srv.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.Header.Get("Authorization") != "" || r.Header.Get("X-Amz-Security-Token") != "" || strings.Contains(r.URL.RawQuery, "sig=") {
+					t.Errorf("%s %s carries a credential", r.Method, r.URL.Path)
+				}
+				r.URL.Path = strings.TrimPrefix(r.URL.Path, "/acct")
+				st.ServeHTTP(w, r)
+			})
+			tc.o.Anonymous, tc.o.Endpoint = true, srv.URL+tc.path
+			scope, _ := check(t, srv, tc.location, &tc.o)
+			want := tc.location + "/ at " + tc.o.Endpoint
+			if scope != want {
+				t.Errorf("Scope = %q, want %q", scope, want)
+			}
+			s, err := OpenWith(t.Context(), tc.location, tc.o)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer s.Close()
+			signed := `{"version":1,"scope":"` + want + `","objects":{}}`
+			if _, err := objfile.Restore(s, s.Scope(), []byte(signed)); err != nil {
+				t.Errorf("restoring a signed Store's snapshot: %v", err)
+			}
+		})
+	}
+}
+
+// TestOpenWithAnonymousRefused: a private bucket read anonymously fails
+// with the store's status, and the refusal is asked for once: no retry, no
+// second try with credentials.
+func TestOpenWithAnonymousRefused(t *testing.T) {
+	for _, tc := range []struct {
+		name, location, path string
+		status               int
+	}{
+		{"s3", "s3://bkt/ds", "", http.StatusForbidden},
+		{"gs", "gs://bkt/ds", "/storage/v1/", http.StatusUnauthorized},
+		{"az", "az://acct/bkt/ds", "", http.StatusForbidden},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			isolate(t)
+			t.Setenv("AWS_ACCESS_KEY_ID", "AKIDTEST")
+			t.Setenv("AWS_SECRET_ACCESS_KEY", secret)
+			var asked atomic.Int32
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				asked.Add(1)
+				if r.Header.Get("Authorization") != "" {
+					t.Errorf("%s %s carries a credential", r.Method, r.URL.Path)
+				}
+				http.Error(w, "", tc.status)
+			}))
+			t.Cleanup(srv.Close)
+			s, err := OpenWith(t.Context(), tc.location, Options{Anonymous: true, Region: "eu-west-3", Endpoint: srv.URL + tc.path})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer s.Close()
+			_, err = objfile.Pin(s, s.Scope()).Open(t.Context(), "obj")
+			// The Azure SDK's error has the status as a field.
+			var status interface{ HTTPStatusCode() int }
+			var az *azcore.ResponseError
+			if got := errors.As(err, &status) && status.HTTPStatusCode() == tc.status || errors.As(err, &az) && az.StatusCode == tc.status; !got {
+				t.Fatalf("opening an object: %v, want the store's %d", err, tc.status)
+			}
+			if n := asked.Load(); n != 1 {
+				t.Errorf("the store was asked %d times, want 1", n)
+			}
+		})
+	}
+}
+
 // TestOpenWithAzureFake: a dataset in the Azure fake (a manifest and a
 // part) reads through OpenWith on the fake's endpoint, under the dataset's
 // prefix.
@@ -390,11 +484,21 @@ func refusedRedirect(t *testing.T, what string, err error, status int) {
 // request, so no SAS.
 func TestOpenWithAzureRefusesRedirect(t *testing.T) {
 	isolate(t)
-	for _, status := range []int{http.StatusTemporaryRedirect, http.StatusFound} {
-		t.Run(strconv.Itoa(status), func(t *testing.T) {
+	signed := Options{SAS: "sv=2026-06-06&sp=rl&sig=" + secret}
+	for _, tc := range []struct {
+		status int
+		o      Options
+	}{
+		{http.StatusTemporaryRedirect, signed},
+		{http.StatusFound, signed},
+		{http.StatusTemporaryRedirect, Options{Anonymous: true}},
+	} {
+		t.Run(fmt.Sprintf("%d/anonymous=%t", tc.status, tc.o.Anonymous), func(t *testing.T) {
+			status := tc.status
 			endpoint, reached := azureRedirect(t, status)
 			ctx := context.Background()
-			s, err := OpenWith(ctx, "az://acct/ctr/ds", Options{Endpoint: endpoint, SAS: "sv=2026-06-06&sp=rl&sig=" + secret})
+			tc.o.Endpoint = endpoint
+			s, err := OpenWith(ctx, "az://acct/ctr/ds", tc.o)
 			if err != nil {
 				t.Fatal(err)
 			}
