@@ -369,17 +369,21 @@ func Compile[P any](s *Spec, sc *schema.Schema[P]) (func(*schema.Row[P]) bool, e
 	}, nil
 }
 
-// The engagement of NarrowPrefix, for the run report: why the listed
-// prefix was or was not narrowed by the includes.
+// The engagement of NarrowPrefix / NarrowPrefixes, for the run report: why
+// the listed prefix was or was not narrowed by the includes.
 const (
 	// Narrowed: the includes share a literal prefix longer than the
 	// source's, which is listed in its place.
 	Narrowed = "narrowed"
+	// NarrowPrefixes: the includes imply several disjoint literal prefixes
+	// inside the source's scope, each listed as its own root range.
+	NarrowPrefixes = "narrowed_prefixes"
 	// NarrowUnanchored: an include has no literal prefix (a glob without
 	// a '/', which matches at any depth, or a regex not starting ^literal).
 	NarrowUnanchored = "include_without_prefix"
-	// NarrowNoLonger: the includes' common literal prefix does not extend
-	// the source's.
+	// NarrowNoLonger: the includes' literal prefixes do not narrow the
+	// source's scope (an include covers the scope itself, or none can match
+	// keys under it).
 	NarrowNoLonger = "no_longer_prefix"
 	// NarrowUnsupported: the provider lists only the prefix its root names
 	// (registry.Factory.WithPrefix).
@@ -391,34 +395,92 @@ const (
 	NarrowDeclined = "provider_declined_prefix"
 )
 
-// NarrowPrefix is the listed prefix the includes imply inside scope (the
-// prefix the source names), and its engagement (Narrowed, or why not; ""
-// without includes): the longest literal prefix common to every include,
-// glob (after Base) and regex (^literal) alike, when it extends scope.
-// Every key an include matches starts with it, so the rows are the same
-// and the requests fewer. Excludes never change it. s is valid
-// (Validate).
-func (s *Spec) NarrowPrefix(scope string) (string, string) {
+// includeLiterals extracts each include's literal prefix (after Base), or
+// returns the reason narrowing cannot use literal prefixes ("" with no
+// includes, NarrowUnanchored when any include has no literal prefix).
+func (s *Spec) includeLiterals() ([]string, string) {
 	if s == nil || len(s.Include)+len(s.IncludeRegex) == 0 {
-		return scope, ""
+		return nil, ""
 	}
-	var lits []string
+	lits := make([]string, 0, len(s.Include)+len(s.IncludeRegex))
 	for _, p := range s.Include {
 		lit, ok := globLiteral(p)
 		if !ok {
-			return scope, NarrowUnanchored
+			return nil, NarrowUnanchored
 		}
 		lits = append(lits, s.Base+lit)
 	}
 	for _, p := range s.IncludeRegex {
 		lit := regexLiteral(p)
 		if lit == "" {
-			return scope, NarrowUnanchored
+			return nil, NarrowUnanchored
 		}
 		lits = append(lits, s.Base+lit)
 	}
-	common := lits[0]
-	for _, l := range lits[1:] {
+	return lits, ""
+}
+
+// NarrowPrefix is the logical listed prefix the includes imply inside scope
+// (the prefix the source names), and its engagement (Narrowed, or why not;
+// "" without includes): the longest UTF-8 literal prefix common to every
+// include, glob (after Base) and regex (^literal) alike, when it extends
+// scope. Every key an include matches starts with it, so the rows are the
+// same and the requests fewer. Excludes never change it. s is valid
+// (Validate).
+func (s *Spec) NarrowPrefix(scope string) (string, string) {
+	lits, why := s.includeLiterals()
+	if len(lits) == 0 {
+		return scope, why
+	}
+	common := commonUTF8Prefix(lits)
+	if len(common) <= len(scope) || !strings.HasPrefix(common, scope) {
+		return scope, NarrowNoLonger
+	}
+	return common, Narrowed
+}
+
+// DisjointPrefixes works out the minimal byte-sorted set of disjoint
+// literal prefixes strictly inside scope (the logical scope from
+// NarrowPrefix) that the includes imply. Returns nil when there are no
+// includes, any include has no literal prefix, any include covers all of
+// scope, or no include narrows below scope. Used as fallback listing roots
+// when the store refuses the shared logical scope with AccessDenied.
+func (s *Spec) DisjointPrefixes(scope string) []string {
+	lits, why := s.includeLiterals()
+	if why != "" || len(lits) == 0 {
+		return nil
+	}
+	kept := make([]string, 0, len(lits))
+	for _, l := range lits {
+		if strings.HasPrefix(scope, l) {
+			// l == scope or l is a prefix of scope: this include covers
+			// every key in scope, so physical sub-prefixes cannot cover it.
+			return nil
+		}
+		if strings.HasPrefix(l, scope) {
+			kept = append(kept, l)
+		}
+		// Otherwise l and scope diverge before either ends: no key under
+		// scope can start with l.
+	}
+	if len(kept) == 0 {
+		return nil
+	}
+	slices.Sort(kept)
+	out := kept[:0]
+	for _, l := range kept {
+		if len(out) == 0 || !strings.HasPrefix(l, out[len(out)-1]) {
+			out = append(out, l)
+		}
+	}
+	return out
+}
+
+// commonUTF8Prefix is the longest prefix common to all strings in ss
+// (non-empty), trimmed back to a UTF-8 rune start so it stays valid text.
+func commonUTF8Prefix(ss []string) string {
+	common := ss[0]
+	for _, l := range ss[1:] {
 		n := 0
 		for n < len(common) && n < len(l) && common[n] == l[n] {
 			n++
@@ -427,17 +489,15 @@ func (s *Spec) NarrowPrefix(scope string) (string, string) {
 	}
 	// A cut inside a character (é and è share a byte) is taken back to its
 	// start: the listed prefix stays text.
-	for len(common) > 0 && len(common) < len(lits[0]) && !utf8.RuneStart(lits[0][len(common)]) {
+	for len(common) > 0 && len(common) < len(ss[0]) && !utf8.RuneStart(ss[0][len(common)]) {
 		common = common[:len(common)-1]
 	}
-	if len(common) <= len(scope) || !strings.HasPrefix(common, scope) {
-		return scope, NarrowNoLonger
-	}
-	return common, Narrowed
+	return common
 }
 
 // regexLiteral is the literal a regex anchored at the key's start begins
-// with (^logs/2026), "" for none.
+// with (^logs/2026), "" for none. Stops before U+FFFD because Go's regexp
+// decodes invalid UTF-8 bytes in a key as U+FFFD.
 func regexLiteral(p string) string {
 	re, err := syntax.Parse(p, syntax.Perl)
 	if err != nil {
@@ -445,7 +505,13 @@ func regexLiteral(p string) string {
 	}
 	if re.Op == syntax.OpConcat && len(re.Sub) >= 2 && re.Sub[0].Op == syntax.OpBeginText &&
 		re.Sub[1].Op == syntax.OpLiteral && re.Sub[1].Flags&syntax.FoldCase == 0 {
-		return string(re.Sub[1].Rune)
+		rs := re.Sub[1].Rune
+		for i, r := range rs {
+			if r == utf8.RuneError {
+				return string(rs[:i])
+			}
+		}
+		return string(rs)
 	}
 	return ""
 }

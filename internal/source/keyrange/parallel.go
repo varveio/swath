@@ -38,6 +38,7 @@ const (
 	warm          // the tiling at a prior's cuts (SeedFrom), of (after, ⊤] on a resume
 	reused        // a reused coverage certificate: the order stage replays it (Replay), the engine never lists it
 	planned       // a counted prior's plan (Planner): the order stage admits its tiles, never expands it
+	multi         // disjoint narrowed prefixes: emits one plain unseeded interval range per active prefix
 )
 
 type origin uint8
@@ -70,6 +71,7 @@ func (s pivotSource) String() string {
 // Range is one unit of listing work.
 type Range struct {
 	kind   kind
+	root   int // index into Engine.roots (0 for single-prefix)
 	lo, hi string
 	open   bool
 	sb     structure // folder boundaries known inside (lo, hi), from the parent's structure probe
@@ -281,6 +283,8 @@ func (p *Engine[P]) Root() Range {
 	switch {
 	case p.opt.Sequential:
 		return Range{kind: whole}
+	case p.multi:
+		return Range{kind: multi}
 	case p.plan != nil:
 		return Range{kind: planned}
 	case p.opt.Prior != nil:
@@ -298,6 +302,8 @@ func (p *Engine[P]) Expand(ctx context.Context, r Range, e source.Emitter[Range,
 	switch r.kind {
 	case whole:
 		return p.expandSequential(ctx, e)
+	case multi:
+		return p.expandMulti(e)
 	case seed:
 		return p.expandSeed(ctx, e)
 	case warm:
@@ -404,6 +410,81 @@ func (p *Engine[P]) cutReuse(rc *reuseCut, t Range, out []Range) []Range {
 		break
 	}
 	return out
+}
+
+// expandMulti emits one plain unseeded interval range per active prefix in
+// p.roots, skipping prefixes at or below the resume key and splicing any
+// reused certificates wholly contained inside a prefix.
+func (p *Engine[P]) expandMulti(e source.Emitter[Range, P]) error {
+	after := p.resumeKey()
+	p.lock()
+	tiles := make([]Range, 0, len(p.roots)+2*len(p.reuse))
+	ci := 0
+	for i, pref := range p.roots {
+		if after != "" {
+			if ceil, ok := prefixCeil(pref); ok && after >= ceil {
+				for ci < len(p.reuse) && strings.HasPrefix(p.reuse[ci].Lo, pref) {
+					ci++
+				}
+				continue
+			}
+		}
+		lo, rem := "", ""
+		if after != "" && after >= pref {
+			if s := p.safeStartFor(i, after); s != after {
+				lo, rem = s, after
+			} else {
+				lo = after
+			}
+		}
+		for ci < len(p.reuse) && p.reuse[ci].Lo < pref {
+			ci++
+		}
+		pos := max(lo, rem)
+		for ci < len(p.reuse) && !p.reuse[ci].HiOpen && strings.HasPrefix(p.reuse[ci].Lo, pref) && strings.HasPrefix(p.reuse[ci].Hi, pref) {
+			s := p.reuse[ci]
+			if s.Hi <= pos {
+				ci++
+				continue
+			}
+			start := max(s.Lo, after)
+			if start > pos {
+				g := Range{root: i, lo: pos, hi: start, id: p.ids.Add(1), born: fromSeed, gapEnd: true}
+				if pos == max(lo, rem) {
+					g.lo, g.after = lo, rem
+				} else if safe := p.safeStartFor(i, pos); safe != pos {
+					g.lo, g.after = safe, pos
+				}
+				tiles = append(tiles, g)
+			}
+			tiles = append(tiles, Range{kind: reused, root: i, cert: ci, lo: start, hi: s.Hi, id: p.ids.Add(1), born: fromSeed})
+			pos = s.Hi
+			ci++
+		}
+		g := Range{root: i, lo: pos, open: true, id: p.ids.Add(1), born: fromSeed}
+		if pos == max(lo, rem) {
+			g.lo, g.after = lo, rem
+		} else if safe := p.safeStartFor(i, pos); safe != pos {
+			g.lo, g.after = safe, pos
+		}
+		tiles = append(tiles, g)
+	}
+	p.account(time.Now())
+	p.queued += p.queue(tiles)
+	p.c.Max(cMaxQueued, int64(p.queued))
+	if p.opt.Resume != nil {
+		p.c.Set(cResumedRanges, int64(len(tiles)))
+	}
+	p.unlock()
+	if p.tr != nil {
+		p.traceTiles(tiles)
+	}
+	for _, t := range tiles {
+		if err := e.Child(t); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // expandResume hands on (after, ⊤], the rest of the scope after a
@@ -559,10 +640,11 @@ func (p *Engine[P]) expandRange(ctx context.Context, r Range, e source.Emitter[R
 			<-ch
 		}
 	}()
-	in := p.query()
+	in := p.queryFor(r.root)
 	if r.scoped {
 		in.Prefix, in.scoped = r.scope, true
 	}
+	rootPrefix := p.rootPrefix(r.root)
 	in.After = r.lo
 	in.Through, in.Bounded = r.hi, !r.open
 	c := r.lo
@@ -579,13 +661,34 @@ func (p *Engine[P]) expandRange(ctx context.Context, r Range, e source.Emitter[R
 	wait, _ := e.(source.Awaiter) // the account's only: whether the output waits for r
 	llo := max(r.lo, r.after)
 	k := p.resumeKey()
+	spanLo, spanHi, spanOpen := llo, r.hi, r.open
+	if fence != nil && p.multi {
+		// In multi-prefix mode every sealed certificate must stay wholly
+		// inside its prefix (so certificates across prefixes never overlap
+		// and never cover gap keys if a resume returns to single-prefix).
+		// An unsplit range starting from the beginning of its prefix (llo == "")
+		// skips durable capture; its split children and resumed ranges start
+		// inside the prefix and fence normally.
+		// An open range declares its prefix's ceiling, inclusive; when that is
+		// the next prefix itself (a/ and a0), its exact key is the next
+		// range's, so such a range declares nothing either.
+		if llo == "" {
+			fence = nil
+		} else if r.open {
+			ceil, ok := prefixCeil(rootPrefix)
+			spanHi, spanOpen = ceil, !ok
+			if next := r.root + 1; ok && next < len(p.roots) && p.roots[next] == ceil {
+				fence = nil
+			}
+		}
+	}
 	fenceAt := func(x string, top bool) {
-		if fence != nil && (top || (x >= llo && x >= k && (p.safe(x) || x == k))) {
+		if fence != nil && (top || (x >= spanLo && x >= k && (p.safe(x) || x == k))) {
 			fence.Fence(x, top)
 		}
 	}
 	if fence != nil {
-		fence.Span(llo, r.hi, r.open)
+		fence.Span(spanLo, spanHi, spanOpen)
 	}
 	p.maybeProbe(pctx, st, r, c)
 	// The end check (endcheck.go): afterKey, the chain started after a key;
@@ -795,7 +898,16 @@ func (p *Engine[P]) expandRange(ctx context.Context, r Range, e source.Emitter[R
 		}
 		switch {
 		case done:
-			fenceAt(r.hi, r.open)
+			switch {
+			case !r.open:
+				fenceAt(r.hi, false)
+			case !p.multi:
+				fenceAt("", true)
+			case c != "":
+				// In multi-prefix mode an open range closes at its last
+				// emitted key inside its prefix, never at ⊤.
+				fenceAt(c, false)
+			}
 		case p.d.Groups && grp.open:
 			// A hot key's group is still open: rows of key c may follow on
 			// the next page, so c is not yet a fence (every row up to it
@@ -939,7 +1051,7 @@ func (p *Engine[P]) ceiling(r Range) (string, bool) {
 		if r.scoped {
 			return prefixCeil(r.scope)
 		}
-		return prefixCeil(p.opt.Prefix)
+		return prefixCeil(p.rootPrefix(r.root))
 	}
 	return r.hi, true
 }
@@ -1309,12 +1421,12 @@ func (p *Engine[P]) commit(st *running, r Range, c string, pv pivot) (lower, upp
 		lowerCapped = false
 		p.c.Inc(cStructureLowerComplete)
 	}
-	lower = Range{lo: c, hi: m, scope: r.scope, scoped: r.scoped, id: p.ids.Add(1), born: fromLower, depth: depth, pivot: pv.src, hiSrc: pv.src, tile: r.tile,
+	lower = Range{root: r.root, lo: c, hi: m, scope: r.scope, scoped: r.scoped, id: p.ids.Add(1), born: fromLower, depth: depth, pivot: pv.src, hiSrc: pv.src, tile: r.tile,
 		handout: r.open || r.handout, sb: structure{bounds: within(st.sb.bounds, c, m), capped: lowerCapped}, zeroes: st.zeroes, ranOut: r.ranOut}
-	upper = Range{lo: m, hi: r.hi, open: r.open, scope: r.scope, scoped: r.scoped, id: p.ids.Add(1), born: fromUpper, depth: depth, pivot: pv.src, hiSrc: r.hiSrc, tile: r.tile,
+	upper = Range{root: r.root, lo: m, hi: r.hi, open: r.open, scope: r.scope, scoped: r.scoped, id: p.ids.Add(1), born: fromUpper, depth: depth, pivot: pv.src, hiSrc: r.hiSrc, tile: r.tile,
 		handout: r.handout, sb: structure{bounds: within(st.sb.bounds, m, r.hi), capped: st.sb.capped},
 		gen: min(r.gen+1, gallopMaxGen), anchor: pv.chain, zeroes: st.zeroes,
-		stall: !r.scoped && stalled(c, m, r, len(p.opt.Prefix)), gapEnd: r.gapEnd, ranOut: r.ranOut}
+		stall: !r.scoped && stalled(c, m, r, len(p.rootPrefix(r.root))), gapEnd: r.gapEnd, ranOut: r.ranOut}
 	lower.lat, upper.lat, lower.slow, upper.slow = st.lat, st.lat, pv.slow, pv.slow
 	lower.est, lower.estOK, lower.prior = pv.lower, pv.estOK, pv.prior
 	lower.grown, upper.grown = st.grown, st.grown

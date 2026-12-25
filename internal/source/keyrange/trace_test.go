@@ -390,3 +390,186 @@ func TestTraceDrops(t *testing.T) {
 		t.Fatal("the trace feature is on in a run without a trace")
 	}
 }
+
+// TestTraceMultiPrefix: an ordinary run after ResolvePrefixes writes the exact
+// same trace schema (no prefix fields, single-scope tiling). A multi-prefix
+// run (after ResolvePrefixes sees access_denied) tags each range with its
+// prefix so per-prefix tiling and range lifecycle hold independently.
+func TestTraceMultiPrefix(t *testing.T) {
+	var keys []string
+	for _, pref := range []string{"raw/2025/", "raw/2027/"} {
+		for i := range 80 {
+			keys = append(keys, fmt.Sprintf("%sobj-%04d", pref, i))
+		}
+	}
+	keys = append(keys, "raw/20255/gap")
+	slices.Sort(keys)
+	prefixes := []string{"raw/2025/", "raw/2026/", "raw/2027/"}
+
+	// Ordinary bucket: ResolvePrefixes keeps single-prefix; trace passes checkTrace untouched.
+	apiOpen := newSorted(keys, true, 1)
+	apiOpen.PageCap = 7
+	pOpen, err := New(Options{Prefix: "raw/202", Seed: true, SeedFirstPage: true, PageSize: 7, Workers: 4},
+		Description[Object]{Target: "test", Listing: Listing}, fetchFrom(apiOpen))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := pOpen.ResolvePrefixes(context.Background(), prefixes); err != nil {
+		t.Fatal(err)
+	}
+	var bufOpen bytes.Buffer
+	wOpen := runtrace.New(&bufOpen)
+	pOpen.TraceTo(wOpen)
+	cOpen := &collect{}
+	if _, err := order.Run[Range, Object](context.Background(), pOpen, cOpen, &Schema, order.Options{Workers: 4, Budget: 500 * 256}); err != nil {
+		t.Fatal(err)
+	}
+	if err := wOpen.Close(time.Second, "ok", ""); err != nil {
+		t.Fatal(err)
+	}
+	gotOpen := keysOf(cOpen.rows)
+	if len(gotOpen) != len(keys) {
+		t.Fatalf("open: %d keys, want %d", len(gotOpen), len(keys))
+	}
+	evsOpen := decode(t, bufOpen.Bytes())
+	for _, e := range evsOpen {
+		if _, has := e["prefix"]; has && e.name() != "run_start" {
+			t.Fatalf("ordinary run emitted prefix field on %s: %v", e.name(), e)
+		}
+	}
+	checkTrace(t, "ordinary-after-probe", evsOpen, gotOpen)
+
+	// Restricted bucket refusing "raw/202": multi-prefix trace tiles each prefix cleanly.
+	api := newSorted(keys, true, 1)
+	api.PageCap = 7
+	fetch, refused := guardedFetch(fetchFrom(api), prefixes)
+	p, err := New(Options{
+		Prefix: "raw/202", Seed: true, SeedFirstPage: true,
+		PageSize: 7, Workers: 4, SplitCoin: coin(11),
+	}, Description[Object]{Target: "test", Listing: Listing}, fetch)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := p.ResolvePrefixes(context.Background(), prefixes); err != nil {
+		t.Fatal(err)
+	}
+	var buf bytes.Buffer
+	w := runtrace.New(&buf)
+	p.TraceTo(w)
+	c := &collect{}
+	if _, err := order.Run[Range, Object](context.Background(), p, c, &Schema, order.Options{Workers: 4, Budget: 500 * 256}); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.Close(time.Second, "ok", ""); err != nil {
+		t.Fatal(err)
+	}
+	if got := refused(); !slices.Equal(got, []string{"raw/202"}) {
+		t.Fatalf("refused = %q, want [raw/202]", got)
+	}
+	evs := decode(t, buf.Bytes())
+	type rng struct {
+		prefix      string
+		lo, hi, cur string
+		open        bool
+		made        bool
+		claimed     int
+		ends        int
+		pages       int
+		rows        int64
+	}
+	ranges := map[uint64]*rng{}
+	get := func(id uint64) *rng {
+		if ranges[id] == nil {
+			ranges[id] = &rng{}
+		}
+		return ranges[id]
+	}
+	byPrefix := map[string][]span{}
+	var rows int64
+	seeded, splits := 0, 0
+	for i, e := range evs {
+		f, ok := required[e.name()]
+		if !ok {
+			t.Fatalf("event %d: unknown kind %q", i, e.name())
+		}
+		for _, k := range append([]string{"ts_ns"}, f...) {
+			if _, ok := e[k]; !ok {
+				t.Fatalf("%s lacks %s: %v", e.name(), k, e)
+			}
+		}
+		switch e.name() {
+		case "seeded":
+			seeded++
+			r := get(e.id(t))
+			r.made = true
+			r.prefix, _ = e["prefix"].(string)
+			if r.prefix == "" {
+				t.Fatalf("multi-prefix seeded event lacks prefix: %v", e)
+			}
+			r.lo, _ = e.key(t, "lo")
+			r.hi, _ = e.key(t, "hi")
+			r.open = e["open"] == true
+		case "claimed":
+			r := get(e.id(t))
+			if !r.made {
+				t.Fatalf("range %d claimed before made", e.id(t))
+			}
+			r.claimed++
+			if cp, _ := e["prefix"].(string); cp != r.prefix {
+				t.Fatalf("range %d claimed prefix %q, made %q", e.id(t), cp, r.prefix)
+			}
+			r.cur = r.lo
+		case "page":
+			r := get(e.id(t))
+			after, _ := e.key(t, "after")
+			l, _ := e.key(t, "last")
+			if after != r.cur {
+				t.Fatalf("range %d page after %q != cursor %q", e.id(t), after, r.cur)
+			}
+			r.cur = l
+			r.pages++
+			r.rows += e.int(t, "rows")
+			rows += e.int(t, "rows")
+			if e["done"] == true {
+				byPrefix[r.prefix] = append(byPrefix[r.prefix], span{r.lo, r.hi, r.open})
+			}
+		case "split":
+			splits++
+			r := get(e.id(t))
+			r.ends++
+			cKey, _ := e.key(t, "cursor")
+			mKey, _ := e.key(t, "pivot")
+			byPrefix[r.prefix] = append(byPrefix[r.prefix], span{r.lo, cKey, false})
+			for _, child := range []struct {
+				f      string
+				lo, hi string
+				open   bool
+			}{{"lower", cKey, mKey, false}, {"upper", mKey, r.hi, r.open}} {
+				k := get(uint64(e.int(t, child.f)))
+				k.made, k.prefix, k.lo, k.hi, k.open = true, r.prefix, child.lo, child.hi, child.open
+			}
+		case "completed":
+			r := get(e.id(t))
+			r.ends++
+			if e.int(t, "rows") != r.rows {
+				t.Fatalf("range %d completed rows %d != pages %d", e.id(t), e.int(t, "rows"), r.rows)
+			}
+		case "failed":
+			t.Fatalf("unexpected failed event: %v", e)
+		}
+	}
+	for id, r := range ranges {
+		if !r.made || r.claimed != 1 || r.ends != 1 {
+			t.Fatalf("range %d made=%v claimed=%d ends=%d", id, r.made, r.claimed, r.ends)
+		}
+	}
+	if seeded+2*splits != len(ranges) {
+		t.Fatalf("seeded(%d) + 2*splits(%d) != ranges(%d)", seeded, splits, len(ranges))
+	}
+	if rows != int64(len(c.rows)) {
+		t.Fatalf("trace rows %d != listed %d", rows, len(c.rows))
+	}
+	for _, pref := range prefixes {
+		checkTiling(t, "multi/"+pref, byPrefix[pref])
+	}
+}

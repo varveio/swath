@@ -218,6 +218,7 @@ diagnostics.totals_view.runs int64
 invocation.argv []string
 invocation.encoders int
 invocation.metadata string
+invocation.narrowed_prefixes []string
 invocation.narrowing string
 invocation.out string
 invocation.part_size_bytes int64

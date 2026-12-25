@@ -13,6 +13,7 @@ import (
 	"testing"
 
 	"github.com/varveio/swath/internal/counters"
+	"github.com/varveio/swath/internal/source"
 	"github.com/varveio/swath/internal/source/azblob/azblobtest"
 	"github.com/varveio/swath/internal/source/azblob/client"
 	"github.com/varveio/swath/internal/source/keyrange"
@@ -690,4 +691,73 @@ func (a *Adapter) Len() int {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	return len(a.chains)
+}
+
+type funcLister func(ctx context.Context, in *client.ListInput) (*client.ListOutput, error)
+
+func (f funcLister) List(ctx context.Context, in *client.ListInput) (*client.ListOutput, error) {
+	return f(ctx, in)
+}
+
+// TestPrefixMismatchRejected checks that the adapter rejects any raw blob name
+// or folder roll-up outside the requested prefix before consume can discard
+// subsequent matching items.
+func TestPrefixMismatchRejected(t *testing.T) {
+	t.Run("blob outside prefix before matching blob", func(t *testing.T) {
+		l := funcLister(func(ctx context.Context, in *client.ListInput) (*client.ListOutput, error) {
+			return &client.ListOutput{
+				Items: []client.Item{
+					{Name: "A/stray"},
+					{Name: "a/kept"},
+				},
+			}, nil
+		})
+		a := New(l, "c", nil, 0)
+		_, err := a.Fetch(context.Background(), &keyrange.Query{Prefix: "a/", Max: 10})
+		if !errors.Is(err, source.ErrProtocol) {
+			t.Fatalf("error = %v, want source.ErrProtocol", err)
+		}
+	})
+
+	t.Run("folder roll-up outside prefix", func(t *testing.T) {
+		l := funcLister(func(ctx context.Context, in *client.ListInput) (*client.ListOutput, error) {
+			return &client.ListOutput{
+				Items: []client.Item{
+					{Name: "A/", Prefix: true},
+				},
+			}, nil
+		})
+		a := New(l, "c", nil, 0)
+		_, err := a.Fetch(context.Background(), &keyrange.Query{Prefix: "a/", Delimiter: "/", Max: 10, Probe: true})
+		if !errors.Is(err, source.ErrProtocol) {
+			t.Fatalf("error = %v, want source.ErrProtocol", err)
+		}
+	})
+}
+
+// TestOneResponseProbeDoesNotFollowEmptyPages verifies that an undelimited
+// probe (ResolvePrefixes's max-1 probe) consumes only the first wire listing
+// response and never follows empty continuing pages.
+func TestOneResponseProbeDoesNotFollowEmptyPages(t *testing.T) {
+	var calls atomic.Int32
+	l := funcLister(func(ctx context.Context, in *client.ListInput) (*client.ListOutput, error) {
+		if calls.Add(1) > 1 {
+			t.Fatalf("adapter sent %d wire List calls for a one-response probe", calls.Load())
+		}
+		return &client.ListOutput{
+			Items:      nil,
+			NextMarker: "m1",
+		}, nil
+	})
+	a := New(l, "c", nil, 0)
+	p, err := a.Fetch(context.Background(), &keyrange.Query{Prefix: "a/", Max: 1, Probe: true})
+	if err != nil {
+		t.Fatalf("Fetch: %v", err)
+	}
+	if calls.Load() != 1 {
+		t.Fatalf("calls = %d, want 1", calls.Load())
+	}
+	if !p.Truncated || p.Token == "" {
+		t.Fatalf("page = %+v, want truncated with token", p)
+	}
 }

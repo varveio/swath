@@ -1011,6 +1011,44 @@ func sealedSpill(t *testing.T, ranges int) (*os.Root, *fencedTree) {
 	return root, f
 }
 
+// TestDurableKeep: Keep retires what it is told to, on disk too, before the
+// attempt starts; the rest still replays its own rows, and a later recovery
+// finds nothing to reject.
+func TestDurableKeep(t *testing.T) {
+	root, f := sealedSpill(t, 6)
+	c, err := RecoverDurable(root, nil, testUUID, "ident", "test", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	all := c.Spans()
+	if len(all) < 2 {
+		t.Fatalf("%d certificates recovered, want at least 2", len(all))
+	}
+	want := []Span{all[1]}
+	if err := c.Keep(func(s Span) bool { return s == all[1] }); err != nil {
+		t.Fatal(err)
+	}
+	if got := c.Spans(); !slices.Equal(got, want) {
+		t.Fatalf("kept %+v, want %+v", got, want)
+	}
+	r := recoverAll(t, c, root, nil)
+	defer r.Close()
+	if got := r.Spans(); !slices.Equal(got, want) {
+		t.Fatalf("recovered %+v, want %+v", got, want)
+	}
+	for why, n := range r.Report().Resume.Rejected {
+		if n != 0 {
+			t.Fatalf("recovery rejected %d (%s)", n, why)
+		}
+	}
+	if err := r.Start(slots(64), 0, nil); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := replayAll(t, r, nil); !slices.Equal(got, f.keys(inSpans(want, ""))) {
+		t.Fatalf("replayed %d rows, the kept certificate holds %d", len(got), len(f.keys(inSpans(want, ""))))
+	}
+}
+
 // TestDurableReducedCap: a resume with a smaller cap (or spill cap) retires
 // the highest-keyed certificates first (rejected_budget) and keeps the rest;
 // recovery, bounded by the format, not by the attempt, cuts none.

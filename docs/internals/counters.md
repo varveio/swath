@@ -249,6 +249,7 @@ Discarded speculative work is `overfetch_keys` and `child_empty.*` below.
 | `requests` | count | requests |  | logical listing requests (a call the client retried or the engine requeued is one); attempts counts HTTP requests |
 | `overfetch_keys` | count | keys |  | keys listed past a range's hi (or at or below a resume key) and dropped |
 | `truncated_at_max_keys` | flag |  | max_keys | -max-keys stopped the listing; the dataset is incomplete |
+| `narrowed.prefixes` | gauge | prefixes | narrowed_prefixes | disjoint literal prefixes listed independently after the shared prefix probe returned access_denied |
 | `seed.prefixes` | count | prefixes | seed | common prefixes on the top level's seed pages |
 | `seed.cuts` | count | cuts | seed | cut points the seed tiled the scope at (every level, after the subsample) |
 | `seed.unsafe` | count | prefixes | seed | prefixes dropped as unusable start-after values |

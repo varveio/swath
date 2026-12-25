@@ -90,7 +90,7 @@ and its own credentials. See
 - <a id="option-include"></a>[`--include GLOB`](#option-include)\
   keep keys this glob matches (repeatable: any of them)
 
-  Matched against the key below SOURCE: with a '/' from SOURCE's root (logs/\*.gz), without one the last segment at any depth (\*.gz). \* and ? stay within a segment, \*\* is whole segments, \[a-z\], \[!a-z\], {a,b}, \\c. Includes sharing a literal prefix narrow the listed prefix. Filters select rows; recursive excludes can also prune local traversal.
+  Matched against the key below SOURCE: with a '/' from SOURCE's root (logs/\*.gz), without one the last segment at any depth (\*.gz). \* and ? stay within a segment, \*\* is whole segments, \[a-z\], \[!a-z\], {a,b}, \\c. Anchored includes narrow the listed prefix; on S3, GCS and flat Azure in parallel mode, if probing the shared prefix returns access denied, Swath lists their disjoint prefixes separately. Recursive excludes can also prune local traversal.
 
 - <a id="option-exclude"></a>[`--exclude GLOB`](#option-exclude)\
   drop keys this glob matches (repeatable; beats any include)

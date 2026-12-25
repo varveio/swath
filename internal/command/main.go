@@ -1157,13 +1157,13 @@ func runWith(ctx context.Context, cmd command, args []string, stdout io.Writer, 
 		// meant the listing a dataset holds learns the command for it.
 		noteKept(errOut, "hint: "+escapeControl(root)+" is a swath dataset; to total what it lists: swath du --from-dataset "+shellOperand(root)+"\n")
 	}
-	root, narrowing := narrowRoot(root, &o.filter)
+	root, prefixes, narrowing := narrowRoot(root, &o.filter)
 	var original string
 	if cmd.held() == nil && root != given {
 		original = given
 	}
 	cfg := inventory.Config{
-		Source: inventory.SourceConfig{URI: root, OriginalURI: original, Options: o.sources[pf.Scheme], SeedFrom: o.seedFrom, Narrowing: narrowing, Held: cmd.held(), Diag: cmd.diag},
+		Source: inventory.SourceConfig{URI: root, OriginalURI: original, Prefixes: prefixes, Options: o.sources[pf.Scheme], SeedFrom: o.seedFrom, Narrowing: narrowing, Held: cmd.held(), Diag: cmd.diag},
 		// A text file is always replaced (written beside its name and
 		// renamed into place): --overwrite asks for what happens anyway.
 		Output: inventory.OutputConfig{Replace: o.overwrite && o.text == nil, Resume: resumed, NoJournal: o.noJournal, Text: o.text},
@@ -1292,7 +1292,7 @@ func runWith(ctx context.Context, cmd command, args []string, stdout io.Writer, 
 	if resumed && narrowing == filter.Narrowed && narrowedSince(err, pf, given, root) {
 		err = &narrowedResume{err}
 	}
-	if err == nil && sum.Outcome.Complete && sum.Output.RowsFetched+sum.Output.RowsRetained == 0 && pf.KeyPrefix != nil {
+	if err == nil && sum.Outcome.Complete && sum.Output.RowsFetched+sum.Output.RowsRetained == 0 && pf.KeyPrefix != nil && sum.Invocation.Narrowing != filter.NarrowPrefixes {
 		// A mistyped prefix lists nothing, which is no failure: it says so,
 		// as swath du --from-dataset does.
 		if p, perr := pf.KeyPrefix(root); perr == nil && p != "" {
@@ -1747,32 +1747,43 @@ func (s *size) Set(v string) error {
 	return nil
 }
 
-// narrowRoot is an object-store root narrowed to the prefix the includes
-// imply (filter.Spec.NarrowPrefix), and the narrowing's engagement: the
-// same rows, fewer requests. A resume replays the same command, so it
-// narrows the same way. Only a provider that can name another prefix
+// narrowRoot is an object-store root narrowed to the logical prefix the
+// includes share (filter.Spec.NarrowPrefix), any disjoint physical fallback
+// prefixes strictly inside that logical scope (filter.Spec.DisjointPrefixes,
+// used only if the store refuses the shared prefix with access_denied), and
+// the narrowing's engagement. Logical scope and identity stay identical to
+// single-prefix narrowing. Only a provider that can name another prefix
 // (registry.Factory.WithPrefix) narrows, and only where it can name the
 // prefix (filter.NarrowDeclined otherwise).
-func narrowRoot(root string, f *filter.Spec) (string, string) {
+func narrowRoot(root string, f *filter.Spec) (string, []string, string) {
 	pf, err := registry.Lookup(root)
 	if err != nil {
-		return root, ""
+		return root, nil, ""
 	}
 	prefix := "" // a local tree's keys are relative to its root
 	if pf.KeyPrefix != nil {
 		if prefix, err = pf.KeyPrefix(root); err != nil {
-			return root, ""
+			return root, nil, ""
 		}
 	}
-	n, why := f.NarrowPrefix(prefix)
-	switch {
-	case why != filter.Narrowed:
-		return root, why
-	case pf.WithPrefix == nil:
-		return root, filter.NarrowUnsupported
+	narrowed, why := f.NarrowPrefix(prefix)
+	if pf.WithPrefix == nil {
+		if why == filter.Narrowed {
+			return root, nil, filter.NarrowUnsupported
+		}
+		return root, nil, why
 	}
-	if narrowed := pf.WithPrefix(root, n); narrowed != root {
-		return narrowed, why
+	listed := root
+	if why == filter.Narrowed {
+		if r := pf.WithPrefix(root, narrowed); r != root {
+			listed = r
+		} else {
+			return root, nil, filter.NarrowDeclined
+		}
 	}
-	return root, filter.NarrowDeclined
+	effective := prefix
+	if listed != root {
+		effective = narrowed
+	}
+	return listed, f.DisjointPrefixes(effective), why
 }

@@ -134,6 +134,10 @@ type SourceConfig struct {
 	// Narrowing is how the includes narrowed URI (filter.Narrowed, or why
 	// not; "" without includes): the report's invocation.narrowing.
 	Narrowing string
+	// Prefixes are the disjoint, byte-sorted literal prefixes the includes
+	// imply strictly inside URI, listed one by one if the store refuses URI
+	// (source.MultiPrefix).
+	Prefixes []string
 	// Held, if set, is a local directory the caller holds open, listed
 	// instead of URI, which is then "" (registry.Request.Held).
 	Held *source.Held
@@ -951,13 +955,34 @@ func owned(ctx context.Context, cfg Config, sum Report, src registry.Source, s s
 		}
 	}
 	if cfg.Trace != nil {
-		t, ok := src.(source.Traced)
-		if !ok {
+		if _, ok := src.(source.Traced); !ok {
 			return sum.failed(&ConfigError{Reason: "--trace: this source listing mode does not support range traces"})
 		}
-		t.TraceTo(cfg.Trace)
 	}
 	sum.Output.PartsRetained, sum.Output.RowsRetained = jr.resumedParts(), jr.resumedRows()
+	if len(cfg.Source.Prefixes) > 0 && !jr.complete() {
+		if mp, ok := src.(source.MultiPrefix); ok {
+			if err := mp.ResolvePrefixes(ctx, cfg.Source.Prefixes); err != nil {
+				_ = jr.closeCache(false)
+				if cfg.Trace != nil {
+					src.(source.Traced).TraceTo(cfg.Trace)
+				}
+				if r, ok := src.(source.Reporter); ok {
+					sum.setSource(r.Report())
+				}
+				a := &attempt{jr: jr, sum: sum}
+				a.durable()
+				return a.sum.failed(err)
+			}
+			if listed := mp.ListedPrefixes(); len(listed) > 0 {
+				sum.Invocation.Narrowing = filter.NarrowPrefixes
+				sum.Invocation.NarrowedPrefixes = listed
+			}
+		}
+	}
+	if cfg.Trace != nil {
+		src.(source.Traced).TraceTo(cfg.Trace)
+	}
 	return pipeline(ctx, cfg, sum, src, s, jr)
 }
 
@@ -1509,6 +1534,15 @@ func (a *attempt) startCache(oopt *order.Options, src registry.Source, cancel co
 	c := a.jr.cacheOf()
 	if c == nil {
 		return nil
+	}
+	if mp, ok := src.(source.MultiPrefix); ok {
+		if listed := mp.ListedPrefixes(); len(listed) > 0 {
+			if err := c.Keep(func(s order.Span) bool {
+				return source.SpanWithinPrefixes(source.Span{Lo: s.Lo, Hi: s.Hi, HiOpen: s.HiOpen}, listed)
+			}); err != nil {
+				return err
+			}
+		}
 	}
 	f, fences := src.(source.Fencing)
 	ru, reusing := src.(source.Reusing)

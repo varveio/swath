@@ -51,7 +51,7 @@ configured cap or the largest observed value, depending on the field.
 | `run.id` | Shared across a journaled run and its resumes and used in remote part names `data/RUN/ATTEMPT/`. An unjournaled run uses its attempt ID. Absent before the output opens. |
 | `args_hash` | SHA-256 of the frozen tool, format, schema, key cap, writer, part size, row bound, provider, source identity (including route, region and prefix) and filters, plus bucket destination identity and layout when applicable. Excludes credentials. |
 | `invocation.argv` | Canonical arguments, with each option spelled `--name=value`. Swath substitutes `[redacted]` for secret values and URL user info, query and fragment in source, destination and endpoints. Other values, including filter rules, retain their spelling. |
-| `invocation.source`, `invocation.narrowing` | Effective source root and the result of include-prefix narrowing. See [filter rules](filter-rules.md#what-narrows-the-listing). |
+| `invocation.source`, `invocation.narrowing`, `invocation.narrowed_prefixes` | Effective source root, the result of include-prefix narrowing, and the disjoint prefixes listed separately when the shared-prefix probe returned `access_denied` (`narrowing` is `narrowed_prefixes`). See [filter rules](filter-rules.md#what-narrows-the-listing). |
 | `invocation.out`, `invocation.resume`, `invocation.schema_id`, `invocation.metadata` | Output path, whether continuing a run, schema and metadata tier where applicable. |
 | `invocation.workers`, `invocation.encoders`, `invocation.sort_buffer_bytes`, `invocation.part_size_bytes` | Worker and encoder counts, ordering budget and target part size. |
 

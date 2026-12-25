@@ -95,29 +95,19 @@ stderr> See 'swath list --help'.
 
 ## What narrows the listing
 
-On S3, GCS, Azure Blob and Vercel Blob, when every include has a literal prefix (an anchored glob's text up to its first wildcard, a regex's `^literal`), Swath lists only
-the longest prefix common to them. `--include 'logs/2026/0*/**'` on `s3://bucket` lists `logs/2026/0` as its prefix. The rows are the same; narrowing can save requests. A folder walk may still read siblings in the containing folder. A glob without a `/`, or a regex without `^literal`, turns it
-off; excludes never change it. On Azure Blob the narrowed prefix goes into the source URL beside its SAS,
-and a prefix the URL cannot carry is not narrowed: a `?` in the prefix when the URL holds a SAS, or text
-after a `?` that would read as a SAS (`--include 'a\?sig=1/**'`). Swath then lists the source as given and
-filters the rows, and the report says why. An exclude never narrows the initial prefix. Recursive excludes can still save directory requests on Azure hierarchical namespaces.
+On S3, GCS, Azure Blob and Vercel Blob, when every include has a literal prefix (an anchored glob's text up to its first wildcard, a regex's `^literal`, stopping before `U+FFFD`), Swath narrows the listed prefix to the longest valid UTF-8 prefix all includes share inside SOURCE: `--include 'logs/2026/0*/**'` on `s3://example-bucket` lists `logs/2026/0`.
 
-Narrowing changes the listed scope, which a dataset given to `--seed-from` must match: a dataset of
-`az://acct/ctr --include 'logs/**'` (scope `logs/`) seeds the same command, not `az://acct/ctr` without the
-include, and the reverse is refused too ([the cut file](cut-file.md#the-cut-file)).
+On S3, GCS and flat Azure in parallel mode (current objects and `--all-versions`), when includes also imply disjoint literal prefixes strictly inside that shared prefix (such as `--include 'raw/2025/**' --include 'raw/2026/**'`), Swath probes the shared prefix once (`max-keys=1`, no delimiter) before listing. If the store answers, listing runs at the shared prefix unchanged; if it returns `access_denied`, Swath lists those disjoint prefixes separately in one run and one dataset without requesting the shared prefix or gaps again, while keeping the dataset's `source` and `scope` at the shared prefix ([multiple narrowed prefixes](../internals/range-engine.md#multiple-narrowed-prefixes)). The bucket must allow listing at and below each folder, since a run also lists narrower prefixes inside it; a policy that allows only the exact folder string can still fail. Any other probe error, or a refused sub-prefix, fails the run and names it.
 
-Local and mounted trees and Azure hierarchical namespaces also avoid traversing subtrees covered by recursive exclude globs, as described
-above. Their run report records the rule classification in `diagnostics.source.stats.pruning` and the directories
-not entered in `diagnostics.source.stats.pruned_dirs`. Swath may still read the excluded directory's own
-metadata, but it does not enter the directory, so errors below it are not reported. No count or byte total is inferred for unvisited
-descendants.
+The rows are always the same as listing SOURCE and filtering them. A folder walk may still read siblings in the containing folder. A glob without a `/`, or a regex without `^literal`, turns narrowing off; excludes never narrow the initial prefix. On Azure Blob a narrowed prefix goes into the source URL beside its SAS, and a prefix the URL cannot carry is skipped (`?` with a SAS, or text after `?` that reads as a SAS); with `--azure-assume-flat`, a refused namespace probe falls through to the flat assertion.
 
-Without includes the report omits `invocation.narrowing`. With includes it records the reason: `narrowed` (and `invocation.source` names the
-narrowed prefix), `include_without_prefix`, `no_longer_prefix` (the common prefix does not extend SOURCE's),
-`provider_lists_root` (a provider that only lists its root) or `provider_declined_prefix` (the provider cannot use the inferred scope without changing the result). `output.rows_filtered` counts observed rows the filters dropped; descendants
-that were never visited are not counted in either `rows_fetched` or `rows_filtered`.
+Narrowing changes the listed scope, which a dataset given to `--seed-from` must match: a dataset of `az://acct/ctr --include 'logs/**'` (scope `logs/`) seeds the same command, not `az://acct/ctr` without the include, and the reverse is refused too ([the cut file](cut-file.md#the-cut-file)).
 
-On an Azure hierarchical namespace the walk starts at a directory. A partial last component can narrow the walk to its parent. If an include could select the directory row itself, Swath keeps a wider root so that row survives. [Azure Blob Storage](../sources/azure.md).
+Local and mounted trees and Azure hierarchical namespaces also prune subtrees covered by recursive exclude globs, recording the rule classification in `diagnostics.source.stats.pruning` and unvisited directories in `diagnostics.source.stats.pruned_dirs`. Swath may still read an excluded directory's own metadata, and infers no counts or bytes for unvisited descendants.
+
+Without includes the report omits `invocation.narrowing`. With includes it records `narrowed` (with `invocation.source` naming the narrowed prefix), `narrowed_prefixes` (disjoint prefixes listed after a refused shared-prefix probe, with `invocation.narrowed_prefixes` and `narrowed.prefixes`), `include_without_prefix`, `no_longer_prefix` (an include covers SOURCE or none can match under it), `provider_lists_root` or `provider_declined_prefix`. `output.rows_filtered` counts observed rows dropped by filters; unvisited descendants are counted in neither `rows_fetched` nor `rows_filtered`.
+
+On an Azure hierarchical namespace the walk starts at a directory; a partial last component narrows to its parent, or keeps a wider root if an include could select the directory row itself ([Azure Blob Storage](../sources/azure.md)).
 
 ## Example
 

@@ -109,7 +109,7 @@ func TestEndCheckGroupCutAtBound(t *testing.T) {
 	f := &lying{versioned: v, match: func(q *Query) bool { return q.After == "a/1" && q.Token == "" },
 		page: func(v *versioned) *Page[Object] { return &Page[Object]{Rows: []Row{v.rows[1]}} }} // b's first version, final
 	p := endGroupEngine(t, f.fetch, Options{Workers: 1, PageSize: 10})
-	p.witness(&Page[Object]{Rows: []Row{v.rows[4]}}) // c, listed by the range above
+	p.witness(0, &Page[Object]{Rows: []Row{v.rows[4]}}) // c, listed by the range above
 	b := &batches{}
 	if err := p.expandRange(t.Context(), Range{lo: "a/1", hi: "b", id: 1, born: fromSeed}, b); err != nil {
 		t.Fatal(err)
@@ -347,7 +347,7 @@ func TestEndCheckLastKeyManyVersions(t *testing.T) {
 	p := endGroupEngine(t, v.fetch, Options{Workers: 1, PageSize: 1})
 	g := groups[Object]{open: true, run: versions - 1, tail: sizeID(&v.rows[versions-1].Data)}
 	before := p.frontier.Load()
-	got, err := p.wholeGroup(t.Context(), &g, v.rows[versions:], "b", "b")
+	got, err := p.wholeGroup(t.Context(), 0, &g, v.rows[versions:], "b", "b")
 	st = p.Stats()
 	if err != nil || got != ends || p.frontier.Load()-before != st.Get(cEndGroupRequests) || st.Get(cEmptyChainPages) != 0 {
 		t.Fatalf("verdict %v, err %v, requests %d, progress %d, uncounted pages %d: want ends, every page progress", got, err,
@@ -545,10 +545,10 @@ func TestEndCheckYoungRowsHideOlder(t *testing.T) {
 				t.Fatal(err)
 			}
 			if tc.witness != "" {
-				p.witness(&Page[Object]{Rows: []Row{{Key: tc.witness, Data: Object{Size: time.Now().UnixMicro()}}}})
+				p.witness(0, &Page[Object]{Rows: []Row{{Key: tc.witness, Data: Object{Size: time.Now().UnixMicro()}}}})
 			}
 			if tc.floor != "" {
-				lower(&p.seen.floor, tc.floor)
+				lower(&p.seen[0].floor, tc.floor)
 			}
 			more, _, err := checkEndOnce(t.Context(), p, &Query{After: "a/1", Max: page}, &Page[Object]{Rows: []Row{{Key: "a/3"}}}, "a/1")
 			// Without b/z the answer asked again reaches c/9: settled, not
@@ -593,7 +593,7 @@ func TestEndCheckYoungNewestVersion(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		p.witness(&Page[Object]{Rows: v.rows[1:]})
+		p.witness(0, &Page[Object]{Rows: v.rows[1:]})
 		more, _, err := checkEndOnce(t.Context(), p, &Query{After: "a", Max: 10}, &Page[Object]{}, "a")
 		if st := p.Stats(); !errors.Is(err, source.ErrOmitted) || st.Get(cEndOmitted) != 1 || st.Get(cEndUnconfirmed) != 0 {
 			t.Errorf("%d young versions, page %d: more %v, err %v, omitted %d, unconfirmed %d: want omitted_keys, c's older version is not listed",

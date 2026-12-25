@@ -166,29 +166,31 @@ func (p *Engine[P]) old(r *schema.Row[P]) bool {
 }
 
 // witness records a page's greatest key from before the run, its greatest
-// key of any age and its greatest common prefix.
-func (p *Engine[P]) witness(out *Page[P]) {
+// key of any age and its greatest common prefix, scoped to root.
+func (p *Engine[P]) witness(root int, out *Page[P]) {
+	sw := p.seen[root]
 	if n := len(out.Rows); n > 0 {
-		raise(&p.seen.young, out.Rows[n-1].Key)
+		raise(&sw.young, out.Rows[n-1].Key)
 	}
 	for i := len(out.Rows) - 1; i >= 0; i-- {
 		if p.old(&out.Rows[i]) {
-			raise(&p.seen.key, out.Rows[i].Key)
+			raise(&sw.key, out.Rows[i].Key)
 			break
 		}
 	}
 	if n := len(out.Prefixes); n > 0 {
-		raise(&p.seen.prefix, out.Prefixes[n-1]) // sorted by list
+		raise(&sw.prefix, out.Prefixes[n-1]) // sorted by list
 	}
 }
 
-// past is the greatest witness above l and whether it is a folder; "" when
-// none is.
-func (p *Engine[P]) past(l string) (w string, folder bool) {
-	if k := p.seen.key.Load(); k != nil && *k > l {
+// past is the greatest witness above l in root and whether it is a folder;
+// "" when none is.
+func (p *Engine[P]) past(root int, l string) (w string, folder bool) {
+	sw := p.seen[root]
+	if k := sw.key.Load(); k != nil && *k > l {
 		w = *k
 	}
-	if f := p.seen.prefix.Load(); f != nil && *f > l && *f > w {
+	if f := sw.prefix.Load(); f != nil && *f > l && *f > w {
 		w, folder = *f, true
 	}
 	return w, folder
@@ -233,7 +235,7 @@ func (p *Engine[P]) checkEnd(ctx context.Context, in *Query, out *Page[P], at ch
 	// below the resume key is not judged: its rows are an earlier run's,
 	// published by it, and the chain drops them.
 	if err == nil && v == ends && p.d.Groups && l > at.resume {
-		v, err = p.wholeGroup(ctx, at.g, out.Rows, at.emitted, l)
+		v, err = p.wholeGroup(ctx, in.root, at.g, out.Rows, at.emitted, l)
 	}
 	return v, l, err
 }
@@ -241,17 +243,17 @@ func (p *Engine[P]) checkEnd(ctx context.Context, in *Query, out *Page[P], at ch
 // settle is checkEnd's verdict on the claim that nothing follows l.
 func (p *Engine[P]) settle(ctx context.Context, in *Query, l string) (verdict, error) {
 	p.c.Inc(cEndClaims)
-	w, folder := p.past(l)
+	w, folder := p.past(in.root, l)
 	if w == "" {
 		var err error
-		if w, err = p.confirm(ctx, l); err != nil {
+		if w, err = p.confirm(ctx, in.root, l); err != nil {
 			return ends, err
 		}
 		if w == "" {
 			// Only a key that may be the run's own time's write follows
 			// l: it cannot keep the chain going, but a service that still
 			// ends the listing below it omits it.
-			if y := p.seen.young.Load(); y != nil && *y > l {
+			if y := p.seen[in.root].young.Load(); y != nil && *y > l {
 				return p.askAgain(ctx, in, l, *y, false)
 			}
 			return ends, nil
@@ -273,7 +275,7 @@ func (p *Engine[P]) askAgain(ctx context.Context, in *Query, l, w string, folder
 				return ends, err
 			}
 		}
-		there, young, err := p.exists(ctx, w)
+		there, young, err := p.exists(ctx, in.root, w)
 		if err != nil {
 			return ends, err
 		}
@@ -282,7 +284,7 @@ func (p *Engine[P]) askAgain(ctx context.Context, in *Query, l, w string, folder
 			// greatest witness is never lowered, so the claim is not taken
 			// on its word: the ladder asks whether anything else follows.
 			p.c.Inc(cEndRacedGone)
-			if w, err = p.confirm(ctx, l); err != nil || w == "" {
+			if w, err = p.confirm(ctx, in.root, l); err != nil || w == "" {
 				return ends, err
 			}
 			if try > endTries {
@@ -351,13 +353,13 @@ func (p *Engine[P]) askAgain(ctx context.Context, in *Query, l, w string, folder
 // store's key of any length is confirmed; past them, a service that sends
 // fresh tokens with versions of l forever is followed as the chain's own
 // group would be, until the command's watchdog stops the run as stuck.
-func (p *Engine[P]) wholeGroup(ctx context.Context, g *groups[P], rows []schema.Row[P], c, l string) (verdict, error) {
+func (p *Engine[P]) wholeGroup(ctx context.Context, root int, g *groups[P], rows []schema.Row[P], c, l string) (verdict, error) {
 	id, n, ok := p.anchor(g, rows, c, l)
 	if !ok {
 		return ends, nil
 	}
 	p.c.Inc(cEndGroupChecks)
-	q := &Query{Prefix: l, Max: p.opt.PageSize, chain: &chainState{vouched: n}}
+	q := &Query{root: root, Prefix: l, Max: p.opt.PageSize, chain: &chainState{vouched: n}}
 	found := false
 	for {
 		p.c.Inc(cEndGroupRequests)
@@ -463,7 +465,7 @@ func (p *Engine[P]) follows(ctx context.Context, in *Query, l, w string, young b
 	}
 	// Young keys first may hide older ones behind them: the pages are
 	// followed to an older key or to w (readOn).
-	q := &Query{Prefix: in.Prefix, After: p.safeStart(l), Max: in.Max}
+	q := &Query{root: in.root, Prefix: in.Prefix, After: p.safeStartFor(in.root, l), Max: in.Max}
 	k, reached, err := p.readOn(ctx, searchFollows, q, out, func(pg *Page[P]) bool {
 		n := len(pg.Rows)
 		return n > 0 && pg.Rows[n-1].Key >= w
@@ -528,7 +530,7 @@ func (p *Engine[P]) readOn(ctx context.Context, s search, q *Query, out *Page[P]
 // itself, a key at or below l is a broken listing too: a service that kept
 // answering with l would otherwise be asked forever.
 func (p *Engine[P]) listAfter(ctx context.Context, in *Query, l string) (*Page[P], error) {
-	q := &Query{Prefix: in.Prefix, After: p.safeStart(l), Max: in.Max}
+	q := &Query{root: in.root, Prefix: in.Prefix, After: p.safeStartFor(in.root, l), Max: in.Max}
 	prev, dropped := q.After, false // dropped: prev is a key listed, not the bound
 	var tokens *TokenWindow
 	for {
@@ -573,16 +575,16 @@ func (p *Engine[P]) listAfter(ctx context.Context, in *Query, l string) (*Page[P
 // run started (less a minute) and no older row follows it under w (a
 // key's older version, a folder's older key; older, whose errYoung leaves
 // it unknown). w lies in the scope: every witness was listed under it.
-func (p *Engine[P]) exists(ctx context.Context, w string) (there, young bool, err error) {
+func (p *Engine[P]) exists(ctx context.Context, root int, w string) (there, young bool, err error) {
 	p.c.Inc(cEndWitnessChecks)
-	out, err := p.list(ctx, &Query{Prefix: w, Max: 1})
+	out, err := p.list(ctx, &Query{root: root, Prefix: w, Max: 1})
 	if err != nil || len(out.Rows) == 0 {
 		return false, false, err
 	}
 	if p.old(&out.Rows[0]) || !out.Truncated {
 		return true, !p.old(&out.Rows[0]), nil
 	}
-	k, err := p.older(ctx, searchExists, w, "")
+	k, err := p.older(ctx, root, searchExists, w, "")
 	return true, k == "", err
 }
 
@@ -591,16 +593,16 @@ func (p *Engine[P]) exists(ctx context.Context, w string) (there, young bool, er
 // first (the rows up to a refused after dropped, listAfter; readOn), or ""
 // when the listing ends with none: young keys first must not hide an older
 // one behind them. Past the bound it is errYoung: none older is not known.
-func (p *Engine[P]) older(ctx context.Context, s search, prefix, after string) (string, error) {
-	out, err := p.listAfter(ctx, &Query{Prefix: prefix, Max: p.opt.PageSize}, after)
+func (p *Engine[P]) older(ctx context.Context, root int, s search, prefix, after string) (string, error) {
+	out, err := p.listAfter(ctx, &Query{root: root, Prefix: prefix, Max: p.opt.PageSize}, after)
 	if err != nil {
 		return "", err
 	}
-	k, _, err := p.readOn(ctx, s, &Query{Prefix: prefix, After: p.safeStart(after), Max: p.opt.PageSize}, out, nil)
+	k, _, err := p.readOn(ctx, s, &Query{root: root, Prefix: prefix, After: p.safeStartFor(root, after), Max: p.opt.PageSize}, out, nil)
 	return k, err
 }
 
-// confirm asks whether any key from before the run follows l in the scope,
+// confirm asks whether any key from before the run follows l in root's scope,
 // for a claim no witness contradicts: the key found, or "" when none
 // follows. The ladder
 // asks, with max-keys 1 and in one round trip, the folder of l after l,
@@ -609,9 +611,10 @@ func (p *Engine[P]) older(ctx context.Context, s search, prefix, after string) (
 // and '0' itself. No request starts after a key below a folder of its
 // prefix, the shape that omits keys, nor after a bound the provider
 // refuses (listAfter, with a page of keys to drop).
-func (p *Engine[P]) confirm(ctx context.Context, l string) (string, error) {
+func (p *Engine[P]) confirm(ctx context.Context, root int, l string) (string, error) {
+	sw := p.seen[root]
 	for {
-		if f := p.seen.floor.Load(); f != nil && l >= *f {
+		if f := sw.floor.Load(); f != nil && l >= *f {
 			p.c.Inc(cEndFloor)
 			return "", nil
 		}
@@ -619,16 +622,16 @@ func (p *Engine[P]) confirm(ctx context.Context, l string) (string, error) {
 		// ranges above the scope's last key end together, and one ladder
 		// covers them all. Its key found past l is l's witness; past it
 		// only, or its failure, leaves l its own ladder.
-		p.seen.mu.Lock()
+		sw.mu.Lock()
 		// The floor again, under the lock: a ladder that ended since the
 		// first look set it, and its flight is gone.
-		if f := p.seen.floor.Load(); f != nil && l >= *f {
-			p.seen.mu.Unlock()
+		if f := sw.floor.Load(); f != nil && l >= *f {
+			sw.mu.Unlock()
 			p.c.Inc(cEndFloor)
 			return "", nil
 		}
 		var wait *flight
-		for _, f := range p.seen.flights {
+		for _, f := range sw.flights {
 			if f.l <= l && (wait == nil || f.l > wait.l) {
 				wait = f
 			}
@@ -636,7 +639,7 @@ func (p *Engine[P]) confirm(ctx context.Context, l string) (string, error) {
 		if wait == nil {
 			break
 		}
-		p.seen.mu.Unlock()
+		sw.mu.Unlock()
 		p.c.Inc(cEndLadderWaits)
 		select {
 		case <-wait.done:
@@ -647,20 +650,20 @@ func (p *Engine[P]) confirm(ctx context.Context, l string) (string, error) {
 			return wait.found, nil
 		}
 		if wait.err != nil || wait.found != "" {
-			p.seen.mu.Lock()
+			sw.mu.Lock()
 			break
 		}
 	}
 	f := &flight{l: l, done: make(chan struct{})}
-	p.seen.flights = append(p.seen.flights, f)
-	p.seen.mu.Unlock()
+	sw.flights = append(sw.flights, f)
+	sw.mu.Unlock()
 	defer func() {
-		p.seen.mu.Lock()
-		p.seen.flights = slices.DeleteFunc(p.seen.flights, func(x *flight) bool { return x == f })
-		p.seen.mu.Unlock()
+		sw.mu.Lock()
+		sw.flights = slices.DeleteFunc(sw.flights, func(x *flight) bool { return x == f })
+		sw.mu.Unlock()
 		close(f.done)
 	}()
-	f.found, f.err = p.climb(ctx, l)
+	f.found, f.err = p.climb(ctx, root, l)
 	return f.found, f.err
 }
 
@@ -672,9 +675,10 @@ type flight struct {
 	done     chan struct{}
 }
 
-// climb runs the ladder for a claim after l (confirm).
-func (p *Engine[P]) climb(ctx context.Context, l string) (string, error) {
-	steps := ladder(l, p.opt.Prefix)
+// climb runs the ladder for a claim after l in root's scope (confirm).
+func (p *Engine[P]) climb(ctx context.Context, root int, l string) (string, error) {
+	sw := p.seen[root]
+	steps := ladder(l, p.rootPrefix(root))
 	p.c.Inc(cEndLadders)
 	p.c.Add(cEndLadderRequests, int64(len(steps)))
 	found := make([]string, len(steps))
@@ -683,12 +687,13 @@ func (p *Engine[P]) climb(ctx context.Context, l string) (string, error) {
 	for i := range steps {
 		wg.Go(func() {
 			q := &steps[i]
+			q.root = root
 			var out *Page[P]
 			var err error
 			if q.After != "" && !p.safe(q.After) {
 				// A refused bound: after its accepted prefix, a page at a
 				// time, the keys up to it dropped.
-				out, err = p.listAfter(ctx, &Query{Prefix: q.Prefix, Max: p.opt.PageSize}, q.After)
+				out, err = p.listAfter(ctx, &Query{root: root, Prefix: q.Prefix, Max: p.opt.PageSize}, q.After)
 			} else {
 				out, err = p.list(ctx, q)
 			}
@@ -698,8 +703,8 @@ func (p *Engine[P]) climb(ctx context.Context, l string) (string, error) {
 				} else {
 					// A young key is a witness, which never keeps a chain
 					// going (checkEnd), and may hide an older one.
-					raise(&p.seen.young, out.Rows[0].Key)
-					found[i], err = p.older(ctx, searchLadder, q.Prefix, q.After)
+					raise(&sw.young, out.Rows[0].Key)
+					found[i], err = p.older(ctx, root, searchLadder, q.Prefix, q.After)
 				}
 			}
 			errs[i] = err
@@ -721,7 +726,7 @@ func (p *Engine[P]) climb(ctx context.Context, l string) (string, error) {
 	if unsettled {
 		return "", errYoung
 	}
-	lower(&p.seen.floor, l)
+	lower(&sw.floor, l)
 	return "", nil
 }
 

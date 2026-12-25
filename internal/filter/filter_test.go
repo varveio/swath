@@ -404,34 +404,36 @@ func TestNarrowPrefix(t *testing.T) {
 	}
 }
 
-// TestNarrowCoversKept: for random keys and include rules, every key the
-// filters keep lies under the narrowed prefix (the narrowing never drops a
-// row), and the narrowed prefix lies under the source's.
+// TestNarrowCoversKept: for random keys (including invalid UTF-8 bytes)
+// and include rules (including U+FFFD), every key the filters keep lies
+// under the legacy narrowed prefix and under one of DisjointPrefixes (when
+// present), and every prefix lies under the source's.
 func TestNarrowCoversKept(t *testing.T) {
 	rng := rand.New(rand.NewPCG(1, 2))
-	alphabet := []string{"a", "b", "/", "é", "è", "*", "\n"}
-	word := func(n int) string {
+	keyAlphabet := []string{"a", "b", "/", "é", "è", "*", "\n", "\xff", "\xef\xbf\xbd"}
+	patAlphabet := []string{"a", "b", "/", "é", "è", "*", "\n", "\xef\xbf\xbd"}
+	word := func(alpha []string, n int) string {
 		var b strings.Builder
 		for range rng.IntN(n) {
-			b.WriteString(alphabet[rng.IntN(len(alphabet))])
+			b.WriteString(alpha[rng.IntN(len(alpha))])
 		}
 		return b.String()
 	}
 	var keys []string
-	for range 400 {
-		keys = append(keys, word(8))
+	for range 450 {
+		keys = append(keys, word(keyAlphabet, 8))
 	}
 	slices.Sort(keys)
 	keys = slices.Compact(keys)
 	globTail := []string{"", "*", "**", "/**", "?", "{a,b}", "[ab]", "/*", "*b"}
-	narrowed := 0
+	narrowed, disjoint := 0, 0
 	for range 3000 {
-		scope := word(4)
+		scope := word(patAlphabet, 4)
 		base := scope[:strings.LastIndexByte(scope, '/')+1]
 		var s Spec
 		s.Base = base
 		for range 1 + rng.IntN(3) {
-			lit := strings.NewReplacer("*", `\*`).Replace(word(5))
+			lit := strings.NewReplacer("*", `\*`).Replace(word(patAlphabet, 5))
 			switch rng.IntN(3) {
 			case 0:
 				s.IncludeRegex = append(s.IncludeRegex, "^"+regexp.QuoteMeta(lit)+[]string{"", ".*", "b", "(a|b)"}[rng.IntN(4)])
@@ -456,19 +458,45 @@ func TestNarrowCoversKept(t *testing.T) {
 		if why == Narrowed {
 			narrowed++
 		}
+		prefs := s.DisjointPrefixes(prefix)
+		if len(prefs) > 0 {
+			disjoint++
+			for i, p := range prefs {
+				if !strings.HasPrefix(p, prefix) || len(p) <= len(prefix) {
+					t.Fatalf("%v in %q (effective %q): bad disjoint prefix %q", s.Descriptions(), scope, prefix, p)
+				}
+				if i > 0 && (p <= prefs[i-1] || strings.HasPrefix(p, prefs[i-1])) {
+					t.Fatalf("%v in %q: disjoint prefixes not sorted/disjoint: %q", s.Descriptions(), scope, prefs)
+				}
+			}
+		}
 		keep, err := Compile(&s, sch)
 		if err != nil {
 			t.Fatal(err)
 		}
 		for _, k := range keys {
 			r := schema.Row[obj]{Key: k}
-			if strings.HasPrefix(k, scope) && (keep == nil || keep(&r)) && !strings.HasPrefix(k, prefix) {
-				t.Fatalf("%v in %q: %q is kept but outside the narrowed prefix %q", s.Descriptions(), scope, k, prefix)
+			if strings.HasPrefix(k, scope) && (keep == nil || keep(&r)) {
+				if !strings.HasPrefix(k, prefix) {
+					t.Fatalf("%v in %q: %q is kept but outside the narrowed prefix %q", s.Descriptions(), scope, k, prefix)
+				}
+				if len(prefs) > 0 {
+					covered := false
+					for _, p := range prefs {
+						if strings.HasPrefix(k, p) {
+							covered = true
+							break
+						}
+					}
+					if !covered {
+						t.Fatalf("%v in %q: %q is kept but outside DisjointPrefixes %q", s.Descriptions(), scope, k, prefs)
+					}
+				}
 			}
 		}
 	}
-	if narrowed < 300 {
-		t.Fatalf("only %d of the rule sets narrowed", narrowed)
+	if narrowed < 300 || disjoint < 300 {
+		t.Fatalf("narrowed %d, disjoint %d: too few rule sets exercised", narrowed, disjoint)
 	}
 }
 
@@ -639,5 +667,267 @@ func TestGlobRefusesRegexSigns(t *testing.T) {
 		if err := (&Spec{Include: []string{p}}).Validate(); err != nil {
 			t.Errorf("%q refused: %v", p, err)
 		}
+	}
+}
+
+// TestDisjointPrefixes covers legacy logical scope preservation (NarrowPrefix)
+// and separate physical fallback prefix extraction (DisjointPrefixes):
+// duplicates, nesting, SOURCE prefix clipping (including partial SOURCE with
+// an out-of-scope include leaving one or several roots), UTF-8 characters
+// sharing leading bytes, and unanchored includes.
+func TestDisjointPrefixes(t *testing.T) {
+	for _, tc := range []struct {
+		name         string
+		spec         Spec
+		scope        string
+		wantCommon   string
+		wantWhy      string
+		wantDisjoint []string
+	}{
+		{
+			name:       "no includes",
+			spec:       Spec{Exclude: []string{"tmp/**"}},
+			scope:      "raw/",
+			wantCommon: "raw/",
+			wantWhy:    "",
+		},
+		{
+			name:         "two disjoint folders sharing parent prefix",
+			spec:         Spec{Include: []string{"raw/2026/**", "raw/2025/**"}},
+			scope:        "",
+			wantCommon:   "raw/202",
+			wantWhy:      Narrowed,
+			wantDisjoint: []string{"raw/2025/", "raw/2026/"},
+		},
+		{
+			name:         "disjoint folders with no shared prefix",
+			spec:         Spec{Include: []string{"z/*", "a/**", "m/sub/*"}},
+			scope:        "",
+			wantCommon:   "",
+			wantWhy:      NarrowNoLonger,
+			wantDisjoint: []string{"a/", "m/sub/", "z/"},
+		},
+		{
+			name:         "duplicates collapse to single prefix already equal to effective scope",
+			spec:         Spec{Include: []string{"raw/2025/**", "raw/2025/*"}, IncludeRegex: []string{"^raw/2025/"}},
+			scope:        "",
+			wantCommon:   "raw/2025/",
+			wantWhy:      Narrowed,
+			wantDisjoint: nil,
+		},
+		{
+			name:         "nested prefixes removed when covered by broader one",
+			spec:         Spec{Include: []string{"raw/2025/01/**", "raw/2025/**", "raw/2026/02/*", "raw/2026/**", "raw/2025/01/02/*"}},
+			scope:        "",
+			wantCommon:   "raw/202",
+			wantWhy:      Narrowed,
+			wantDisjoint: []string{"raw/2025/", "raw/2026/"},
+		},
+		{
+			name:         "exact key prefix covers folder under it",
+			spec:         Spec{Include: []string{"/raw/2025", "raw/2025/**"}},
+			scope:        "",
+			wantCommon:   "raw/2025",
+			wantWhy:      Narrowed,
+			wantDisjoint: nil,
+		},
+		{
+			name:         "exact keys without trailing slash",
+			spec:         Spec{Include: []string{"/raw/a", "/raw/b"}},
+			scope:        "",
+			wantCommon:   "raw/",
+			wantWhy:      Narrowed,
+			wantDisjoint: []string{"raw/a", "raw/b"},
+		},
+		{
+			name:         "respects SOURCE folder prefix",
+			spec:         Spec{Include: []string{"2025/**", "2026/**"}, Base: "raw/"},
+			scope:        "raw/",
+			wantCommon:   "raw/202",
+			wantWhy:      Narrowed,
+			wantDisjoint: []string{"raw/2025/", "raw/2026/"},
+		},
+		{
+			name:         "partial SOURCE keeps legacy logical scope and extracts surviving physical roots",
+			spec:         Spec{Include: []string{"/19/**", "/2025/**", "/2026/**"}, Base: "logs/"},
+			scope:        "logs/20",
+			wantCommon:   "logs/20",
+			wantWhy:      NarrowNoLonger,
+			wantDisjoint: []string{"logs/2025/", "logs/2026/"},
+		},
+		{
+			name:         "partial SOURCE with one surviving include keeps legacy scope and returns one physical root",
+			spec:         Spec{Include: []string{"/19/**", "/2025/**"}, Base: "logs/"},
+			scope:        "logs/20",
+			wantCommon:   "logs/20",
+			wantWhy:      NarrowNoLonger,
+			wantDisjoint: []string{"logs/2025/"},
+		},
+		{
+			name:       "all includes disjoint from SOURCE prefix",
+			spec:       Spec{Include: []string{"/19/**"}, Base: "logs/"},
+			scope:      "logs/20",
+			wantCommon: "logs/20",
+			wantWhy:    NarrowNoLonger,
+		},
+		{
+			name:       "include covering whole SOURCE prefix disables disjoint prefixes",
+			spec:       Spec{Include: []string{"2025/**", "**/x"}, Base: "raw/"},
+			scope:      "raw/",
+			wantCommon: "raw/",
+			wantWhy:    NarrowNoLonger,
+		},
+		{
+			name:       "include literal shorter than partial SOURCE prefix covers scope",
+			spec:       Spec{Include: []string{"/20*/**", "/2025/**"}, Base: "logs/"},
+			scope:      "logs/20",
+			wantCommon: "logs/20",
+			wantWhy:    NarrowNoLonger,
+		},
+		{
+			name:         "UTF-8 characters sharing leading bytes stay valid and sorted by bytes",
+			spec:         Spec{Include: []string{"d/é/*", "d/è/*"}},
+			scope:        "",
+			wantCommon:   "d/",
+			wantWhy:      Narrowed,
+			wantDisjoint: []string{"d/è/", "d/é/"},
+		},
+		{
+			name:       "unanchored glob disables narrowing and disjoint prefixes",
+			spec:       Spec{Include: []string{"raw/2025/**", "*.parquet"}},
+			scope:      "",
+			wantCommon: "",
+			wantWhy:    NarrowUnanchored,
+		},
+		{
+			name:       "unanchored regex disables narrowing and disjoint prefixes",
+			spec:       Spec{Include: []string{"raw/2025/**"}, IncludeRegex: []string{"raw/2026/"}},
+			scope:      "",
+			wantCommon: "",
+			wantWhy:    NarrowUnanchored,
+		},
+		{
+			name:         "mixed glob and anchored regex",
+			spec:         Spec{Include: []string{"raw/2025/**"}, IncludeRegex: []string{"^raw/2026/"}, Exclude: []string{"*/tmp/*"}},
+			scope:        "",
+			wantCommon:   "raw/202",
+			wantWhy:      Narrowed,
+			wantDisjoint: []string{"raw/2025/", "raw/2026/"},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if err := tc.spec.Validate(); err != nil {
+				t.Fatalf("Validate: %v", err)
+			}
+			gotCommon, gotWhy := tc.spec.NarrowPrefix(tc.scope)
+			if gotCommon != tc.wantCommon || gotWhy != tc.wantWhy {
+				t.Fatalf("NarrowPrefix(%q) = (%q, %q), want (%q, %q)",
+					tc.scope, gotCommon, gotWhy, tc.wantCommon, tc.wantWhy)
+			}
+			gotDisjoint := tc.spec.DisjointPrefixes(gotCommon)
+			if !slices.Equal(gotDisjoint, tc.wantDisjoint) {
+				t.Fatalf("DisjointPrefixes(%q) = %q, want %q", gotCommon, gotDisjoint, tc.wantDisjoint)
+			}
+		})
+	}
+}
+
+// TestNarrowInvalidUTF8Differential verifies that literal prefix extraction
+// stops before U+FFFD (and raw invalid UTF-8 bytes) in both glob and regex
+// paths: Go's regexp matches invalid UTF-8 bytes as U+FFFD, so a prefix
+// carrying \xef\xbf\xbd would drop a matching key such as "a/\xff/x".
+func TestNarrowInvalidUTF8Differential(t *testing.T) {
+	keys := []string{
+		"a/\xff/x",
+		"a/\x80/y",
+		"a/\xef\xbf\xbd/z",
+		"b/1",
+		"c/2",
+	}
+	for _, tc := range []struct {
+		name         string
+		spec         Spec
+		wantCommon   string
+		wantDisjoint []string
+		mustKeep     string
+	}{
+		{
+			name:         "glob with U+FFFD and sibling prefix",
+			spec:         Spec{Include: []string{"a/\xef\xbf\xbd/**", "b/**"}},
+			wantCommon:   "",
+			wantDisjoint: []string{"a/", "b/"},
+			mustKeep:     "a/\xff/x",
+		},
+		{
+			name:         "single glob with U+FFFD narrows only to bytes before U+FFFD",
+			spec:         Spec{Include: []string{"a/\xef\xbf\xbd/**"}},
+			wantCommon:   "a/",
+			wantDisjoint: nil,
+			mustKeep:     "a/\xff/x",
+		},
+		{
+			name:         "glob with backslash-escaped U+FFFD",
+			spec:         Spec{Include: []string{"a/\\\xef\xbf\xbd/**", "b/**"}},
+			wantCommon:   "",
+			wantDisjoint: []string{"a/", "b/"},
+			mustKeep:     "a/\xff/x",
+		},
+		{
+			name:         "regex with U+FFFD",
+			spec:         Spec{IncludeRegex: []string{"^a/\xef\xbf\xbd/", "^b/"}},
+			wantCommon:   "",
+			wantDisjoint: []string{"a/", "b/"},
+			mustKeep:     "a/\xff/x",
+		},
+		{
+			name:         "single regex with U+FFFD narrows only to bytes before U+FFFD",
+			spec:         Spec{IncludeRegex: []string{"^a/\xef\xbf\xbd/"}},
+			wantCommon:   "a/",
+			wantDisjoint: nil,
+			mustKeep:     "a/\xff/x",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if err := tc.spec.Validate(); err != nil {
+				t.Fatalf("Validate: %v", err)
+			}
+			keep, err := Compile(&tc.spec, sch)
+			if err != nil {
+				t.Fatalf("Compile: %v", err)
+			}
+			// Confirm the compiled predicate actually matches the invalid-UTF-8 key.
+			if r := (schema.Row[obj]{Key: tc.mustKeep}); !keep(&r) {
+				t.Fatalf("compiled predicate did not match %q", tc.mustKeep)
+			}
+			common, _ := tc.spec.NarrowPrefix("")
+			if common != tc.wantCommon {
+				t.Fatalf("NarrowPrefix = %q, want %q", common, tc.wantCommon)
+			}
+			disjoint := tc.spec.DisjointPrefixes(common)
+			if !slices.Equal(disjoint, tc.wantDisjoint) {
+				t.Fatalf("DisjointPrefixes(%q) = %q, want %q", common, disjoint, tc.wantDisjoint)
+			}
+			for _, k := range keys {
+				r := schema.Row[obj]{Key: k}
+				if !keep(&r) {
+					continue
+				}
+				if !strings.HasPrefix(k, common) {
+					t.Fatalf("kept key %q dropped by NarrowPrefix %q", k, common)
+				}
+				if len(disjoint) > 0 {
+					covered := false
+					for _, p := range disjoint {
+						if strings.HasPrefix(k, p) {
+							covered = true
+							break
+						}
+					}
+					if !covered {
+						t.Fatalf("kept key %q dropped by DisjointPrefixes %q", k, disjoint)
+					}
+				}
+			}
+		})
 	}
 }

@@ -158,10 +158,11 @@ func hierarchical(c string, floor int) bool {
 // probeStructure lists the folders after c at every level at once and
 // returns the coarsest level that has any inside (c, hi); hi "" is the
 // open frontier.
-func (p *Engine[P]) probeStructure(ctx context.Context, c, hi string) structure {
-	prefixes := structurePrefixes(c, hi, len(p.opt.Prefix))
+func (p *Engine[P]) probeStructure(ctx context.Context, root int, c, hi string) structure {
+	floor := len(p.rootPrefix(root))
+	prefixes := structurePrefixes(c, hi, floor)
 	if hi == "" {
-		prefixes = frontierPrefixes(c, len(p.opt.Prefix))
+		prefixes = frontierPrefixes(c, floor)
 	}
 	type level struct {
 		cps    []string
@@ -171,7 +172,7 @@ func (p *Engine[P]) probeStructure(ctx context.Context, c, hi string) structure 
 	var wg sync.WaitGroup
 	for i, pre := range prefixes {
 		wg.Go(func() {
-			in := p.query()
+			in := p.queryFor(root)
 			in.Prefix, in.After, in.Delimiter, in.Max, in.Probe = pre, c, "/", min(structureKeys, p.opt.PageSize), true
 			p.c.Inc(cStructureRequests)
 			out, err := p.list(ctx, in)
@@ -210,7 +211,7 @@ func (p *Engine[P]) probeStructure(ctx context.Context, c, hi string) structure 
 // flight, not suppressed, and an idle worker now. Called without mu.
 func (p *Engine[P]) maybeProbe(ctx context.Context, st *running, r Range, c string) {
 	mode := p.opt.Structure
-	if r.scoped || mode == StructureOff || !hierarchical(c, len(p.opt.Prefix)) || !p.safe(c) {
+	if r.scoped || mode == StructureOff || !hierarchical(c, len(p.rootPrefix(r.root))) || !p.safe(c) {
 		return
 	}
 	why := probeFrontier
@@ -240,7 +241,7 @@ func (p *Engine[P]) maybeProbe(ctx context.Context, st *running, r Range, c stri
 	ch := make(chan structure, 1)
 	st.pending = ch
 	p.unlock()
-	probe := func() { ch <- p.probeStructure(ctx, c, r.hi) }
+	probe := func() { ch <- p.probeStructure(ctx, r.root, c, r.hi) }
 	if probeInline {
 		probe()
 		return

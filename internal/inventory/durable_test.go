@@ -12,6 +12,8 @@ import (
 	"fmt"
 	"hash/crc32"
 	"net/http"
+	"net/http/httputil"
+	neturl "net/url"
 	"os"
 	"path/filepath"
 	"slices"
@@ -26,6 +28,7 @@ import (
 	"github.com/johannesboyne/gofakes3/backend/s3mem"
 
 	"github.com/varveio/swath/internal/faults"
+	"github.com/varveio/swath/internal/filter"
 	"github.com/varveio/swath/internal/journal"
 	"github.com/varveio/swath/internal/order"
 	"github.com/varveio/swath/internal/schema"
@@ -262,6 +265,79 @@ func TestDurableSpillResume(t *testing.T) {
 	// the kill leaves only empty gaps (ubuntu-24.04-arm CI).
 	if o := sum.Output; o.RowsFetched+d.Resume.ReplayedRows != o.RowsEmitted {
 		t.Fatalf("listed %d rows and replayed %d, handed on %d", o.RowsFetched, d.Resume.ReplayedRows, o.RowsEmitted)
+	}
+}
+
+// TestDurableResumeAcrossPermissionChange: a run over several include
+// prefixes is killed with certificates on disk, and the store's answer for
+// the shared prefix changes before the resume. The dataset is the
+// uninterrupted, unrestricted run's either way: a certificate that crosses
+// a prefix is dropped, one inside a prefix stays usable.
+func TestDurableResumeAcrossPermissionChange(t *testing.T) {
+	backend, _, _ := slowFrontier(t, "d06/")
+	target, err := neturl.Parse(backend)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var restricted atomic.Bool
+	var refused atomic.Int64
+	proxy := httputil.NewSingleHostReverseProxy(target)
+	url := s3test.Serve(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		q := r.URL.Query()
+		// d04/ is outside the includes, so nothing may ask for it either.
+		if pref := q.Get("prefix"); restricted.Load() && q.Has("list-type") && (len(pref) < len("d00/") || strings.HasPrefix(pref, "d04")) {
+			refused.Add(1)
+			w.Header().Set("Content-Type", "application/xml")
+			w.WriteHeader(http.StatusForbidden)
+			_, _ = w.Write([]byte(`<?xml version="1.0" encoding="UTF-8"?><Error><Code>AccessDenied</Code><Message>Access Denied</Message></Error>`))
+			return
+		}
+		proxy.ServeHTTP(w, r)
+	}))
+	config := func(out string, resume bool) Config {
+		cfg := durableConfig(url, out, resume)
+		cfg.Source.URI = "s3://bkt/d0"
+		spec := &filter.Spec{}
+		for _, d := range []string{"d00/", "d01/", "d02/", "d03/", "d05/", "d06/", "d07/", "d08/"} {
+			spec.Include = append(spec.Include, "/"+d+"**")
+			cfg.Source.Prefixes = append(cfg.Source.Prefixes, d)
+		}
+		cfg.Filter = spec
+		return cfg
+	}
+	ref := filepath.Join(t.TempDir(), "ref")
+	if _, err := Run(context.Background(), config(ref, false)); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name          string
+		before, after bool // the shared prefix is refused
+	}{{"refused then allowed", true, false}, {"allowed then refused", false, true}} {
+		t.Run(tc.name, func(t *testing.T) {
+			out := filepath.Join(t.TempDir(), "ds")
+			restricted.Store(tc.before)
+			defer restricted.Store(false)
+			crashDurable(t, config(out, false), "spill-unlink", 1)
+			files := len(durableFiles(t, out))
+			if files == 0 {
+				t.Fatal("no certificate on disk after the crash")
+			}
+			restricted.Store(tc.after)
+			refused.Store(0)
+			sum, err := Run(context.Background(), config(out, true))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if n := refused.Load(); (n == 1) != tc.after || n > 1 {
+				t.Fatalf("%d refused requests on the resume", n)
+			}
+			sameDataset(t, tc.name, ref, out)
+			d := sum.Resources.Spill.Durable
+			if d == nil || d.Resume == nil {
+				t.Fatalf("no durable account: %+v", d)
+			}
+			t.Logf("%d files after the crash: accepted %d, replayed %d rows", files, d.Resume.Accepted, d.Resume.ReplayedRows)
+		})
 	}
 }
 

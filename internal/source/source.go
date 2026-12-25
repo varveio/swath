@@ -247,6 +247,34 @@ type Reusing interface {
 	Reuse(spans []Span)
 }
 
+// MultiPrefix is a source that can list several disjoint literal prefixes as
+// independent root ranges in one run (keyrange.Engine). ResolvePrefixes probes
+// the shared prefix once before listing begins; on access_denied it configures
+// the source to list prefixes independently. ListedPrefixes returns the
+// prefixes it lists independently (non-empty when engaged), or nil when it
+// lists a single prefix.
+type MultiPrefix interface {
+	ResolvePrefixes(ctx context.Context, prefixes []string) error
+	ListedPrefixes() []string
+}
+
+// SpanWithinPrefixes reports whether s is a bounded non-⊥ span wholly
+// contained inside one prefix in prefixes (sorted, disjoint).
+func SpanWithinPrefixes(s Span, prefixes []string) bool {
+	if s.HiOpen || s.Lo == "" {
+		return false
+	}
+	for _, pref := range prefixes {
+		if strings.HasPrefix(s.Lo, pref) {
+			return strings.HasPrefix(s.Hi, pref)
+		}
+		if pref > s.Lo {
+			return false
+		}
+	}
+	return false
+}
+
 // UnsafeURL reports whether a URL-valued setting (an endpoint) may carry a
 // credential or be reinterpreted downstream: it does not parse, has user
 // information, a literal ? or #, or a path whose escapes decode to ?, #, %

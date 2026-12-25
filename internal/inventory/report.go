@@ -227,18 +227,19 @@ type Build = buildinfo.Build
 
 // Invocation is what was asked.
 type Invocation struct {
-	Argv           []string `json:"argv"`
-	Source         string   `json:"source"`              // the root as recorded
-	Narrowing      string   `json:"narrowing,omitempty"` // how the includes narrowed source (filter.Narrowed, or why not)
-	Out            string   `json:"out,omitempty"`       // the dataset directory; empty for a dry run
-	Resume         bool     `json:"resume,omitempty"`    // continued an interrupted run
-	SchemaID       string   `json:"schema_id"`
-	Metadata       string   `json:"metadata,omitempty"` // the metadata tier (--metadata), for providers with tiers
-	Workers        int      `json:"workers"`
-	Encoders       int      `json:"encoders"`
-	RowBudgetBytes int64    `json:"sort_buffer_bytes"` // --sort-buffer; how it was chosen: Diagnostics.SortBuffer
-	PartSizeBytes  int64    `json:"part_size_bytes"`
-	Prior          *Prior   `json:"prior,omitempty"` // the --seed-from prior the range engine started from
+	Argv             []string `json:"argv"`
+	Source           string   `json:"source"`                      // the root as recorded
+	Narrowing        string   `json:"narrowing,omitempty"`         // how the includes narrowed source (filter.Narrowed, or why not)
+	NarrowedPrefixes []string `json:"narrowed_prefixes,omitempty"` // disjoint prefixes listed independently (filter.NarrowPrefixes)
+	Out              string   `json:"out,omitempty"`               // the dataset directory; empty for a dry run
+	Resume           bool     `json:"resume,omitempty"`            // continued an interrupted run
+	SchemaID         string   `json:"schema_id"`
+	Metadata         string   `json:"metadata,omitempty"` // the metadata tier (--metadata), for providers with tiers
+	Workers          int      `json:"workers"`
+	Encoders         int      `json:"encoders"`
+	RowBudgetBytes   int64    `json:"sort_buffer_bytes"` // --sort-buffer; how it was chosen: Diagnostics.SortBuffer
+	PartSizeBytes    int64    `json:"part_size_bytes"`
+	Prior            *Prior   `json:"prior,omitempty"` // the --seed-from prior the range engine started from
 }
 
 // The outcome vocabulary, in one place. Three separate dimensions:
