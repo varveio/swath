@@ -37,6 +37,9 @@ func writeImage(t testing.TB, img *ft.Image) string {
 // loadFile loads opt.Image as Run does, in batches of frameBytes.
 func loadFile(opt Options, frameBytes int) (*job, error) {
 	opt.Nameservice = "ns"
+	if err := opt.Complete(); err != nil {
+		return nil, err
+	}
 	if err := opt.check(); err != nil {
 		return nil, err
 	}

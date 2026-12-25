@@ -21,6 +21,7 @@ import (
 	"github.com/varveio/swath/internal/dataset"
 	"github.com/varveio/swath/internal/importer"
 	ft "github.com/varveio/swath/internal/importer/hdfsfsimage/fsimage/fsimagetest"
+	"github.com/varveio/swath/internal/importer/importertest"
 	"github.com/varveio/swath/reader"
 )
 
@@ -134,8 +135,8 @@ func TestHadoopImage(t *testing.T) {
 }
 
 // into is the shared options of an import into out.
-func into(out string) importer.Common {
-	return importer.Common{Destination: importer.Destination{Out: out}}
+func into(t *testing.T, out string) importer.Common {
+	return importertest.Completed(t, importer.Common{Destination: importer.Destination{Out: out}})
 }
 
 // TestRun imports the image Hadoop saved and reads the dataset back: its
@@ -143,7 +144,7 @@ func into(out string) importer.Common {
 func TestRun(t *testing.T) {
 	for _, prefix := range []string{"", "snap/"} {
 		out := filepath.Join(t.TempDir(), "ds")
-		opt := Options{Common: into(out), Image: hadoopImage, Nameservice: "ns1", VersionFile: hadoopVersion}
+		opt := Options{Common: into(t, out), Image: hadoopImage, Nameservice: "ns1", VersionFile: hadoopVersion}
 		opt.Prefix, opt.PartSize = prefix, 1
 		rep, err := Run(t.Context(), opt)
 		if err != nil {
@@ -230,7 +231,7 @@ func describeRead(e *reader.HDFSEntry) string {
 func TestRunLongest(t *testing.T) {
 	longest := []byte(strings.Repeat("€", 8000))
 	img := chain(0, 0, ft.INode{Type: ft.Symlink, Name: longest, Target: longest})
-	rep, err := Run(t.Context(), Options{Common: into(filepath.Join(t.TempDir(), "ds")), Image: writeImage(t, img), Nameservice: "ns"})
+	rep, err := Run(t.Context(), Options{Common: into(t, filepath.Join(t.TempDir(), "ds")), Image: writeImage(t, img), Nameservice: "ns"})
 	if err != nil || rep.Rows != 1 {
 		t.Fatalf("%v, report %+v", err, rep)
 	}
@@ -246,7 +247,7 @@ func TestRunEmpty(t *testing.T) {
 		img          *ft.Image
 	}{{"root without an entry", "", chain(0, 0)}, {"root with an empty entry", "", entered}, {"empty directory", "aa/", chain(1, 2)}} {
 		out := filepath.Join(t.TempDir(), "ds")
-		opt := Options{Common: into(out), Image: writeImage(t, c.img), Nameservice: "ns"}
+		opt := Options{Common: into(t, out), Image: writeImage(t, c.img), Nameservice: "ns"}
 		opt.Prefix = c.prefix
 		if rep, err := Run(t.Context(), opt); err != nil || rep.Rows != 0 || !dataset.Committed(out) {
 			t.Errorf("%s: report %+v, %v", c.name, rep, err)
@@ -261,7 +262,7 @@ func TestRunChecksOutputFirst(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(out, "notes.txt"), nil, 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := Run(t.Context(), Options{Common: into(out), Image: filepath.Join(out, "missing"), Nameservice: "ns"}); !errors.Is(err, dataset.ErrNotEmpty) {
+	if _, err := Run(t.Context(), Options{Common: into(t, out), Image: filepath.Join(out, "missing"), Nameservice: "ns"}); !errors.Is(err, dataset.ErrNotEmpty) {
 		t.Fatalf("%v, want -o refused", err)
 	}
 }
@@ -270,7 +271,7 @@ func TestRunChecksOutputFirst(t *testing.T) {
 func TestPrefixRefused(t *testing.T) {
 	for prefix, want := range map[string]string{
 		"data/small.txt/": "names no directory", "nope/": "names no directory", "link/to-dir/": "names no directory",
-		"data": "ends in /", "a//b/": "is empty", "a/../": "is empty", "/a/": "is empty", "a\xff/": "not UTF-8",
+		"data": "ends in /", "a//b/": "is empty", "a/../": "is empty", "/a/": "is empty",
 	} {
 		if _, err := loadFile(Options{Image: hadoopImage, Common: importer.Common{Prefix: prefix}}, frameBytes); err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("%q: %v, want a refusal saying %q", prefix, err, want)

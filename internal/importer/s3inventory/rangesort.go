@@ -5,13 +5,12 @@ package s3inventory
 
 import (
 	"github.com/varveio/swath/internal/importer/sorted"
-	"github.com/varveio/swath/internal/source"
 )
 
 // source is the inventory as the range path sorts it: every file at once,
 // its rows checked and filtered by sourceSQL and again by the rules as the
 // sorted files are read back.
-func (im *job) source(paths []string) (src sorted.Source[Object], err error) {
+func (im *job) source(paths []string, r *rules) (src sorted.Source[Object], err error) {
 	gz := false
 	switch im.inv.Format {
 	case FormatCSV:
@@ -23,9 +22,7 @@ func (im *job) source(paths []string) (src sorted.Source[Object], err error) {
 			}
 		}
 	}
-	src.Select = sourceSQL(im.inv, paths, gz, &im.rules)
-	src.Open = func(path string) (sorted.File[Object], error) { return openParquet(path, &im.rules, nil) }
-	src.SeedFrom = im.opt.SeedFrom
-	src.Seed = source.Locator{Kind: "s3", Root: scheme + im.inv.Bucket, Container: im.inv.Bucket}
+	src.Select = sourceSQL(im.inv, paths, gz, r)
+	src.Open = func(path string) (sorted.File[Object], error) { return openParquet(path, r, nil) }
 	return src, err
 }

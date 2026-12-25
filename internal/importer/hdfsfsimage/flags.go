@@ -64,12 +64,3 @@ func define(f *pflag.FlagSet) importer.RunFunc {
 		return Run(ctx, o)
 	}
 }
-
-// Summary is the closing line's account, with the image's last transaction.
-func (r *Report) Summary() importer.Summary {
-	note := ""
-	if r.Image != nil {
-		note = fmt.Sprintf("transaction %d", r.Image.TransactionID)
-	}
-	return r.Published.Summary(r.Timings.WallMs, note)
-}

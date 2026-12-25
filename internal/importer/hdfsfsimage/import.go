@@ -124,9 +124,6 @@ func (opt *Options) check() error {
 	case !nameservice.MatchString(opt.Nameservice):
 		return fmt.Errorf("--hdfs-nameservice %q: want letters, digits, '.', '-', '_' and ':'", opt.Nameservice)
 	}
-	if err := opt.Complete(); err != nil {
-		return err
-	}
 	if opt.Prefix == "" {
 		return nil
 	}

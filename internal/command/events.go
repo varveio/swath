@@ -249,13 +249,14 @@ func (f startFields) words() string {
 	return "to " + f.Destination
 }
 
-// start prints the start line (-v): the source, where its rows go (to
-// stdout, to DIR, to FILE, as totals, as a count) and the attempt.
-func (l *eventLog) start(f startFields) {
+// start prints the start line (-v): what is done (listing, importing), the
+// source, where its rows go (to stdout, to DIR, to FILE, as totals, as a
+// count) and the attempt.
+func (l *eventLog) start(doing string, f startFields) {
 	if !l.shows(lvInfo) {
 		return
 	}
-	msg := "listing " + f.Source + " " + f.words()
+	msg := doing + " " + f.Source + " " + f.words()
 	if l.json {
 		l.print(lvInfo, evStart, msg, f)
 		return

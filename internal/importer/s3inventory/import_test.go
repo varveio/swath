@@ -125,6 +125,7 @@ func importInto(t *testing.T, src string, o Options) (string, *Report, error) {
 	if o.Workers == 0 {
 		o.Workers = 4
 	}
+	o.Common = importertest.Completed(t, o.Common)
 	rep, err := Run(context.Background(), o)
 	return o.Out, rep, err
 }
@@ -618,6 +619,10 @@ func TestStreamWidespread(t *testing.T) {
 	if rep.ModeUsed != sorted.ModeRange || rep.Fallback == "" || rep.Range == nil || rep.Range.Splitters == 0 || rep.Range.Ranges != rep.Range.Splitters+1 {
 		t.Fatalf("report %+v", rep)
 	}
+	// The rows the stream read before it gave up are not counted again.
+	if n := rep.Counts.RowsRead; n == nil || *n != int64(len(keys)) || rep.Summary().Note != "sorted by duckdb: "+rep.Fallback {
+		t.Errorf("%v rows read of %d, note %q", n, len(keys), rep.Summary().Note)
+	}
 	if got := keysOf(scan(t, out)); !slices.Equal(got, keys) {
 		t.Fatalf("%d keys, want %d in order", len(got), len(keys))
 	}
@@ -656,6 +661,10 @@ func TestModes(t *testing.T) {
 			out, rep, err := importInto(t, src, Options{Mode: mode, DuckDB: bin, AllVersions: versions})
 			if err != nil {
 				t.Fatalf("%s (versions %v): %v", mode, versions, err)
+			}
+			// duckdb leaves the entries out uncounted, for current objects.
+			if n := rep.Counts; n.RowsEmitted != rep.Rows || (n.RowsRead == nil) != (mode == sorted.ModeRange && !versions) || n.RowsRead != nil && *n.RowsRead != 200 {
+				t.Errorf("%s (versions %v): counts %+v of %d rows", mode, versions, n, rep.Rows)
 			}
 			got := read(out)
 			if want == nil {
@@ -1009,8 +1018,8 @@ func TestS3(t *testing.T) {
 	dsrv := httptest.NewServer(dst)
 	defer dsrv.Close()
 	read := SourceOptions{Endpoint: isrv.URL, Region: "us-east-1", Anonymous: true}
-	o := Options{Source: "s3://inv/inv/" + testBucket + "/cfg/2026-12-01T01-00Z/", Read: read, Common: importer.Common{Workers: 2,
-		Destination: importer.Destination{Out: "s3://out/ds", Remote: &inventory.RemoteOutput{Location: "s3://out/ds", Endpoint: dsrv.URL, Region: "us-east-1"}}}}
+	o := Options{Source: "s3://inv/inv/" + testBucket + "/cfg/2026-12-01T01-00Z/", Read: read, Common: importertest.Completed(t, importer.Common{Workers: 2,
+		Destination: importer.Destination{Out: "s3://out/ds", Remote: &inventory.RemoteOutput{Location: "s3://out/ds", Endpoint: dsrv.URL, Region: "us-east-1"}}})}
 	rep, err := Run(context.Background(), o)
 	if err != nil {
 		t.Fatal(err)

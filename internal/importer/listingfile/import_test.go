@@ -89,6 +89,7 @@ func run(t *testing.T, source string, o Options) (string, *Report, error) {
 		o.DuckDB = importertest.DuckDB(t)
 	}
 	o.Out = filepath.Join(t.TempDir(), "out")
+	o.Common = importertest.Completed(t, o.Common)
 	rep, err := Run(context.Background(), o)
 	return o.Out, rep, err
 }
@@ -219,8 +220,8 @@ func TestToBucket(t *testing.T) {
 	dst := s3fake.New("out")
 	srv := httptest.NewServer(dst)
 	defer srv.Close()
-	rep, err := Run(t.Context(), Options{Source: write(t, filepath.Join(t.TempDir(), "l.parquet"), entries()...), URI: uri, Common: importer.Common{
-		Destination: importer.Destination{Out: "s3://out/ds", Remote: &inventory.RemoteOutput{Location: "s3://out/ds", Endpoint: srv.URL, Region: "us-east-1"}}}})
+	rep, err := Run(t.Context(), Options{Source: write(t, filepath.Join(t.TempDir(), "l.parquet"), entries()...), URI: uri, Common: importertest.Completed(t, importer.Common{
+		Destination: importer.Destination{Out: "s3://out/ds", Remote: &inventory.RemoteOutput{Location: "s3://out/ds", Endpoint: srv.URL, Region: "us-east-1"}}})})
 	if err != nil {
 		t.Fatal(err)
 	}

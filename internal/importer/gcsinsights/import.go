@@ -216,9 +216,6 @@ func (opt *Options) check() (DatasetID, error) {
 			return id, fmt.Errorf("--staging: %w", err)
 		}
 	}
-	if err := opt.Complete(); err != nil {
-		return id, err
-	}
 	if opt.Endpoint != "" {
 		if _, err := objhttp.ParseEndpoint(opt.Endpoint, "http(s)://host[:port]/bigquery/v2/"); err != nil {
 			return id, fmt.Errorf("--endpoint-url: %w", err)

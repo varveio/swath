@@ -95,3 +95,12 @@ func untar(r io.Reader, dir string) error {
 		}
 	}
 }
+
+// Completed is c as the command completes it for every kind (Common.Resolve).
+func Completed(t testing.TB, c importer.Common) importer.Common {
+	t.Helper()
+	if err := c.Complete(); err != nil {
+		t.Fatal(err)
+	}
+	return c
+}

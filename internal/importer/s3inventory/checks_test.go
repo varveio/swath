@@ -334,8 +334,8 @@ func TestPreflightFirst(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(out, "mine"), nil, 0o644); err != nil {
 		t.Fatal(err)
 	}
-	_, err := Run(t.Context(), Options{Source: filepath.Join(out, "no-report"), Common: importer.Common{Destination: importer.Destination{Out: out}}})
-	if err == nil || errors.Is(err, os.ErrNotExist) || !strings.Contains(err.Error(), "-o: ") {
+	_, err := Run(t.Context(), Options{Source: filepath.Join(out, "no-report"), Common: importertest.Completed(t, importer.Common{Destination: importer.Destination{Out: out}})})
+	if err == nil || !errors.Is(err, dataset.ErrNotEmpty) {
 		t.Fatalf("%v, want OUT refused", err)
 	}
 }
@@ -639,7 +639,7 @@ func TestORCTranscodeKeepsEveryEntry(t *testing.T) {
 	inv.Files[0].Path, inv.Files[1].Path = filepath.Join(dir, "a.orc"), filepath.Join(dir, "b.orc")
 	im := &job{opt: Options{DuckDB: bin, Common: importer.Common{Workers: 6}}, inv: inv, rules: rules{bucket: testBucket}, scratch: scratch, rep: &Report{}}
 	for i := range inv.Files {
-		if _, err := im.openInput(context.Background(), i); err == nil {
+		if _, err := im.openInput(context.Background(), i, &im.rules); err == nil {
 			t.Fatal("the fake duckdb wrote no file, yet it was opened")
 		}
 	}
@@ -748,7 +748,7 @@ func TestReadBounded(t *testing.T) {
 			t.Fatal(err)
 		}
 		im := &job{inv: inv, rules: *r}
-		rd, err := im.openInput(context.Background(), 0)
+		rd, err := im.openInput(context.Background(), 0, &im.rules)
 		if err != nil {
 			t.Fatal(err)
 		}

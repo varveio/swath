@@ -121,9 +121,6 @@ func Run(ctx context.Context, opt Options) (*Report, error) {
 // check refuses options no import can run with, before anything is read; it
 // returns a gs:// Source's bucket, "" for a local one.
 func (opt *Options) check() (bucket string, err error) {
-	if err := opt.Complete(); err != nil {
-		return "", err
-	}
 	if err := sorted.CheckMode(opt.Mode, opt.SeedFrom); err != nil {
 		return "", err
 	}
@@ -174,10 +171,10 @@ func (im *job) convert(ctx context.Context, out importer.Output, scratch string)
 	enc := &sorted.Encoder[Object]{Out: out, Schema: im.schema, PartSize: im.opt.PartSize, Order: gcsobject.Checked}
 	rows := gcsobject.Reader{Bucket: inv.bucket, Fields: inv.fields, Prefix: im.opt.Prefix, SeedFrom: im.opt.SeedFrom}
 	parts, kept, noncurrent, err := rows.Convert(ctx, enc, im.opt.Mode, files, &rep.Conversion)
+	n.RowsEmitted, n.NoncurrentSkipped = kept, noncurrent
 	if err != nil {
 		return nil, err
 	}
-	n.RowsEmitted, n.NoncurrentSkipped = kept, noncurrent
 	if im.opt.Prefix == "" && n.RowsEmitted+n.NoncurrentSkipped != n.RowsRead {
 		return nil, &dataset.InvariantError{Reason: fmt.Sprintf("%d rows in the report, %d noncurrent, %d to import", n.RowsRead, n.NoncurrentSkipped, n.RowsEmitted)}
 	}

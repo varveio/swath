@@ -5,17 +5,18 @@ package command
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 
 	"github.com/spf13/pflag"
 
+	"github.com/varveio/swath/internal/buildinfo"
 	"github.com/varveio/swath/internal/cli"
-	"github.com/varveio/swath/internal/dataset"
 	"github.com/varveio/swath/internal/importer"
 	"github.com/varveio/swath/internal/importer/gcsinsights"
 	"github.com/varveio/swath/internal/importer/gcsinventory"
@@ -23,6 +24,8 @@ import (
 	"github.com/varveio/swath/internal/importer/listingfile"
 	"github.com/varveio/swath/internal/importer/s3inventory"
 	"github.com/varveio/swath/internal/importer/s3metadata"
+	"github.com/varveio/swath/internal/importer/sorted"
+	"github.com/varveio/swath/internal/inventory"
 	"github.com/varveio/swath/internal/registry"
 )
 
@@ -124,7 +127,8 @@ func runImport(ctx context.Context, k importer.Kind, args []string, stdout io.Wr
 	run := kindFlags(f, &c, k)
 	t.registerGlobal(f)
 	p, err := parseFlags(f, cmd, args, nil)
-	setLog(t, "")
+	att := newAttempt()
+	setLog(t, "") // help and a usage error are no attempt
 	if errors.Is(err, pflag.ErrHelp) {
 		s := styleFor(stdout, t.color, p.longHelp)
 		var b strings.Builder
@@ -145,7 +149,10 @@ func runImport(ctx context.Context, k importer.Kind, args []string, stdout io.Wr
 		return usageError{err}
 	}
 	if err := c.Resolve(); err != nil {
-		return usageError{fmt.Errorf("-o %s: %w", registry.Redact(c.Out), err)}
+		return usageError{err}
+	}
+	if err := sorted.CheckFlags(ctx, f); err != nil {
+		return usageError{err}
 	}
 	if c.Report != "" && c.Report != "-" { // - is stdout
 		// As swath list's --report (checkSidePaths): never a file of the
@@ -163,44 +170,80 @@ func runImport(ctx context.Context, k importer.Kind, args []string, stdout io.Wr
 		}
 		c.Report = dest
 	}
-	c.Log = func(msg string) { elog().event(lvInfo, evProgress, msg, struct{}{}) }
-	rep, runErr := run(ctx, p.operands[0], c)
+	setLog(t, att.ID)
+	l, source := elog(), p.operands[0]
+	c.Log = func(msg string) { l.event(lvInfo, evProgress, msg, struct{}{}) }
+	start := startFields{registry.RedactPlace(source), modeDataset, registry.RedactPlace(c.Out)}
+	if abs, err := filepath.Abs(source); err == nil && !strings.Contains(source, "://") {
+		start.Source = abs // as a listing's
+	}
+	l.start("importing", start)
+	rep, runErr := run(ctx, source, c)
 	if ue := (importer.UsageError{}); errors.As(runErr, &ue) {
 		return usageError{runErr}
 	}
-	if rerr := writeImportReport(c.Report, importer.Envelope{Kind: k.Name, Report: rep}, stdout); rerr != nil {
-		return errors.Join(runErr, rerr)
+
+	// From here an import ends as a listing does: one classification of its
+	// error, in the report, the outcome event and the exit code.
+	env := importer.Envelope{ReportVersion: inventory.ReportVersion, Kind: k.Name, Build: buildinfo.Read(), Attempt: att, Report: rep}
+	var sum importer.Summary
+	if runErr == nil {
+		sum = rep.Summary()
+		cov := &sum.Meta.Coverage
+		env.Outcome = inventory.Outcome{Status: inventory.StatusCommitted, Complete: cov.Complete, StopReason: cov.StopReason}
+	} else {
+		env.Outcome.Status = inventory.StatusFailed
 	}
+	o := classify(runErr, context.Cause(ctx), "")
+	o.Attempt = att
+	account(&env.Outcome, o)
+	o = o.withCoverage(env.Outcome)
 	if runErr != nil {
-		return runErr
-	}
-	if l := elog(); l.quiet == 0 {
-		s := rep.Summary()
-		msg := fmt.Sprintf("imported %d rows into %s: %d parts, %d bytes", s.Rows, registry.Redact(c.Out), s.Parts, s.ParquetBytes)
-		if s.Note != "" {
-			msg += " (" + s.Note + ")"
+		if o.Class == inventory.ClassRefused {
+			runErr = explain(runErr) // what to do about -o
 		}
-		l.print(lvInfo, evOutcome, msg+fmt.Sprintf(" in %.1fs", float64(s.WallMs)/1000), struct{}{})
+		runErr = &exitError{error: runErr, code: o.ExitCode, out: o}
+	}
+	if err := reportFailed(runErr, writeImportReport(c.Report, env, stdout)); err != nil {
+		return err
+	}
+	l.ended(o)
+	switch {
+	case l.quiet > 0:
+	case l.json && sum.Note != "":
+		l.print(lvInfo, evProgress, sum.Note, struct{}{}) // no closing lines have it
+	case !l.json:
+		tty, _ := stderrTerminal()
+		writeStats(errOut, importStats(sum, start.Destination), palette(colorEnabled(t.color, os.LookupEnv, tty)), false)
 	}
 	return nil
 }
 
-// writeImportReport writes the report to path, or stdout for -; a
-// stream (streamed) is written in place, as swath list's report is.
+// importStats is a committed import's closing block: a listing's result line
+// (statsLines), then what the dataset was made from, as swath show says it,
+// and what the kind adds.
+func importStats(s importer.Summary, out string) []string {
+	m := &s.Meta
+	r := inventory.Report{Invocation: inventory.Invocation{Out: out},
+		Outcome: inventory.Outcome{Status: inventory.StatusCommitted, Complete: m.Coverage.Complete, StopReason: m.Coverage.StopReason},
+		Timings: inventory.Timings{WallMs: s.WallMs},
+		Output:  inventory.Output{RowsCommitted: s.Rows, CommittedObjectBytes: m.CommittedObjectBytes, PartsWritten: s.Parts, OutputBytes: s.ParquetBytes}}
+	from := "from " + originText(m.Origin, m.SourceTime)
+	if s.Note != "" {
+		from += "; " + s.Note
+	}
+	return []string{statsLines(&r, false, datasetNouns(m.Source.Kind, m.SchemaID), false)[0], escapeControl(from)}
+}
+
+// writeImportReport writes the report to path, or stdout for -.
 func writeImportReport(path string, r importer.Envelope, stdout io.Writer) error {
 	switch path {
 	case "":
 		return nil
 	case "-":
-		enc := json.NewEncoder(stdout)
-		enc.SetIndent("", "  ")
-		return enc.Encode(r)
+		return printReport(stdout, r)
 	}
-	write := func() error { return dataset.ReplaceJSON(path, r, dataset.Durable) }
-	if streamed(path) {
-		write = func() error { return writeStream(path, r) }
-	}
-	if err := write(); err != nil {
+	if err := writeReportFile(path, r); err != nil {
 		return fmt.Errorf("the report is not written to %s: %w", path, err)
 	}
 	return nil

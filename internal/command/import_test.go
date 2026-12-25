@@ -22,7 +22,6 @@ import (
 	"github.com/varveio/swath/internal/importer"
 	"github.com/varveio/swath/internal/importer/gcsinventory/inventorytest"
 	"github.com/varveio/swath/internal/importer/importertest"
-	"github.com/varveio/swath/reader"
 )
 
 // csvInventory writes a one-file CSV S3 Inventory report of lines into a
@@ -72,7 +71,8 @@ func TestImportCommand(t *testing.T) {
 	if rep.Kind != "s3-inventory" || rep.Rows != 2 || rep.ModeUsed != "stream" || rep.SchemaID != "swath/s3-objects/v1" || !dataset.Committed(out) {
 		t.Fatalf("report %+v", rep)
 	}
-	if !strings.Contains(stderr.String(), "swath: imported 2 rows into "+out) {
+	if lines := strings.Split(stderr.String(), "\n"); len(lines) != 3 || !strings.HasPrefix(lines[0], "  complete: 2 objects, 3 B in ") ||
+		!strings.Contains(lines[0], "s → "+out+" (1 part, ") || lines[1] != "  from an S3 Inventory report" {
 		t.Fatalf("stderr: %s", stderr)
 	}
 	for _, args := range [][]string{
@@ -355,14 +355,10 @@ func TestImportHelp(t *testing.T) {
 	}
 }
 
-// TestImportKinds pins reader's origin kinds, and that each kind's Name is
-// the origin kind its import records, in the manifest and the report: one
-// spelling for the command word and the dataset.
+// TestImportKinds pins the kinds' names, which are reader's origin kinds, and
+// that each is the origin kind its import records, in the manifest and the
+// report: one spelling for the command word and the dataset.
 func TestImportKinds(t *testing.T) {
-	if reader.OriginS3Inventory != "s3-inventory" || reader.OriginS3Metadata != "s3-metadata" || reader.OriginGCSInsights != "gcs-insights" || reader.OriginGCSInventory != "gcs-inventory" ||
-		reader.OriginHDFSImage != "hdfs-fsimage" || reader.OriginListing != "listing" {
-		t.Fatalf("reader's origin kinds %q, %q, %q, %q, %q, %q", reader.OriginS3Inventory, reader.OriginS3Metadata, reader.OriginGCSInsights, reader.OriginGCSInventory, reader.OriginHDFSImage, reader.OriginListing)
-	}
 	captureStderr(t)
 	sources := map[string][]string{
 		"s3-inventory": {csvInventory(t, `"bkt","a","1","2026-11-30T10:00:00.000Z"`)},
@@ -376,7 +372,7 @@ func TestImportKinds(t *testing.T) {
 		case "gcs-insights":
 			sources[k.Name] = insightsArgs(insightsServer(t, "a", "b"))
 		case "gcs-inventory":
-			sources[k.Name] = []string{inventorytest.Local(t, gcsInventory(t, "a", "b")), "--duckdb", importertest.DuckDB(t)}
+			sources[k.Name] = []string{inventorytest.Local(t, gcsInventory(t, "a", "b"))}
 		case "listing":
 			sources[k.Name] = []string{listingFile(t, filepath.Join(t.TempDir(), "l.parquet")), "--source-uri", "https://example.org/pub/"}
 		}

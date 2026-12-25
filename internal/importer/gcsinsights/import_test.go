@@ -119,6 +119,7 @@ func importFrom(t *testing.T, s *bigquerytest.Server, o Options) (string, *Repor
 	o.Out = cmp.Or(o.Out, filepath.Join(t.TempDir(), "out"))
 	o.pageRows = cmp.Or(o.pageRows, 2)
 	o.retry = objhttp.Retry{MaxAttempts: cmp.Or(o.retry.MaxAttempts, 3), BaseBackoff: time.Millisecond, MaxBackoff: time.Millisecond}
+	o.Common = importertest.Completed(t, o.Common)
 	rep, err := Run(context.Background(), o)
 	return o.Out, rep, err
 }
@@ -793,7 +794,7 @@ func TestCancelledAsking(t *testing.T) {
 	})
 	out := filepath.Join(t.TempDir(), "out")
 	_, err := Run(ctx, Options{Source: bigquerytest.Source, Bucket: "logs", Endpoint: s.Endpoint(), CredentialsFile: s.CredentialsFile(),
-		Common: importer.Common{Destination: importer.Destination{Out: out}}})
+		Common: importertest.Completed(t, importer.Common{Destination: importer.Destination{Out: out}})})
 	if !errors.Is(err, context.Canceled) || len(s.Queries()) != 2 {
 		t.Fatalf("%v after %d queries", err, len(s.Queries()))
 	}
@@ -850,7 +851,6 @@ func TestUsage(t *testing.T) {
 		"want a bucket's name alone":   func(o *Options) { o.Bucket = "gs://logs" },
 		"--billing-project":            func(o *Options) { o.BillingProject = "a/b" },
 		"--location":                   func(o *Options) { o.Location = "US&x=1" },
-		"--prefix: not UTF-8":          func(o *Options) { o.Prefix = "\xff" },
 		"--endpoint-url":               func(o *Options) { o.Endpoint = "https://user:pw@host/" },
 		"cannot be negative":           func(o *Options) { o.MaxBytesBilled = -1 },
 		"SOURCE gs://logs: want bq://": func(o *Options) { o.Source = "gs://logs" },
@@ -870,7 +870,7 @@ func TestUsage(t *testing.T) {
 // listing's do.
 func TestCredentials(t *testing.T) {
 	_, err := Run(context.Background(), Options{Source: bigquerytest.Source, Bucket: "logs", CredentialsFile: filepath.Join(t.TempDir(), "absent.json"),
-		Common: importer.Common{Destination: importer.Destination{Out: filepath.Join(t.TempDir(), "out")}}})
+		Common: importertest.Completed(t, importer.Common{Destination: importer.Destination{Out: filepath.Join(t.TempDir(), "out")}})})
 	var ce *objhttp.CredentialError
 	if !errors.As(err, &ce) || !ce.CredentialRefused() {
 		t.Fatalf("%v, want a credential error", err)

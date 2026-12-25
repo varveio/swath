@@ -420,7 +420,7 @@ _swath_import_s3-inventory() {
         '--s3-profile=[the shared config profile: its credentials, region and endpoint]:NAME: ' \
         '--s3-region=[the region of an s3:// SOURCE'\''s bucket]:NAME: ' \
         '--scratch=[where temporary files go (default: in the output'\''s workspace, or the system'\''s for a bucket -o)]:DIR:_files -/' \
-        '--seed-from=[a previous dataset of the bucket, whose key distribution sets the range sort'\''s key ranges]:PATH:_files' \
+        '--seed-from=[a previous dataset of the bucket, a local directory, whose key distribution sets the range sort'\''s key ranges]:PATH:_files' \
         '(-v --verbose)'{-v,--verbose}'[a start line, progress records; -vv, -vvv: the request log]' \
         '(-j --workers)'{-j+,--workers=}'[goroutines reading files, sorting and encoding at once (default: one per CPU)]:N: ' \
         '(-h --help)'{-h,--help}'[print help]' \
@@ -451,7 +451,7 @@ _swath_import_s3-metadata() {
         '--s3-profile=[the shared config profile: its credentials, region and endpoint]:NAME: ' \
         '--s3-region=[the region of an s3:// SOURCE'\''s bucket]:NAME: ' \
         '--scratch=[where temporary files go (default: in the output'\''s workspace, or the system'\''s for a bucket -o)]:DIR:_files -/' \
-        '--seed-from=[a previous dataset of the bucket, whose key distribution sets the range sort'\''s key ranges]:PATH:_files' \
+        '--seed-from=[a previous dataset of the bucket, a local directory, whose key distribution sets the range sort'\''s key ranges]:PATH:_files' \
         '--snapshot=[the table'\''s snapshot to read (default: the current one)]:ID: ' \
         '(-v --verbose)'{-v,--verbose}'[a start line, progress records; -vv, -vvv: the request log]' \
         '(-j --workers)'{-j+,--workers=}'[goroutines reading files, sorting and encoding at once (default: one per CPU)]:N: ' \
@@ -517,7 +517,7 @@ _swath_import_gcs-inventory() {
         '(-q --quiet)'{-q,--quiet}'[no warnings, no automatic progress or closing lines (-qq: no errors)]' \
         '--report=[write the import'\''s JSON report to FILE (- for stdout)]:FILE:_files' \
         '--scratch=[where temporary files go (default: in the output'\''s workspace, or the system'\''s for a bucket -o)]:DIR:_files -/' \
-        '--seed-from=[a previous dataset of the bucket, whose key distribution sets the range sort'\''s key ranges]:PATH:_files' \
+        '--seed-from=[a previous dataset of the bucket, a local directory, whose key distribution sets the range sort'\''s key ranges]:PATH:_files' \
         '(-v --verbose)'{-v,--verbose}'[a start line, progress records; -vv, -vvv: the request log]' \
         '(-j --workers)'{-j+,--workers=}'[goroutines reading files, sorting and encoding at once (default: one per CPU)]:N: ' \
         '(-h --help)'{-h,--help}'[print help]' \
