@@ -422,19 +422,11 @@ func object(key []byte, size, micros int64, tier string) listing.Entry {
 // cursor.
 func serveSorted(entries []listing.Entry, last []byte, max int) *live.Level {
 	slices.SortFunc(entries, func(a, b listing.Entry) int { return bytes.Compare(a.Key, b.Key) })
-	if last != nil {
-		at, found := slices.BinarySearchFunc(entries, last, func(e listing.Entry, k []byte) int { return bytes.Compare(e.Key, k) })
-		if found {
-			at++
-		}
-		entries = entries[at:]
-	}
-
-	n := min(len(entries), max)
-	lvl := split(entries[:n])
-	if n < len(entries) {
+	page, more := live.After(entries, last, max)
+	lvl := split(page)
+	if more {
 		lvl.Truncated = true
-		lvl.Next, _ = cursor{sorted: true, last: entries[n-1].Key}.encode() // a sorted cursor always encodes
+		lvl.Next, _ = cursor{sorted: true, last: page[len(page)-1].Key}.encode() // a sorted cursor always encodes
 	}
 	return lvl
 }
