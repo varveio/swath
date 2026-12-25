@@ -35,9 +35,10 @@ Of two images of one namespace, the one with the higher transaction ID is the la
 
 ## Memory
 
-An image is in no key order, so the import holds an index of the whole namespace in memory, with `--prefix` too. A
-synthetic image of 12 million entries with names of 20 bytes took 3.6 GiB at its peak. The import uses neither `duckdb`
-nor `--scratch` disk.
+An image is in no key order, so the import holds an index of the whole namespace, which must fit in memory, with
+`--prefix` too. Allow some 350 bytes for each inode, more where names are long. A synthetic image of 12 million entries
+with names of 20 bytes took 3.6 GiB at its peak. The import does not use `duckdb`; for disk, see
+[Disk space](swath-import.md#disk-space).
 
 ## What the dataset holds
 
@@ -45,8 +46,8 @@ nor `--scratch` disk.
 - An entry that only a snapshot keeps is left out. The `--report` file counts it in `unreachable`.
 - Names are kept byte for byte, UTF-8 or not. `--prefix` itself must be UTF-8.
 - Quotas, ACLs, extended attributes, storage policies and block locations are left out.
-- A malformed image fails the import. So do a name or symlink target over 24,000 bytes, more than the longest path HDFS
-  takes, and a key over 65,536 bytes.
+- A malformed image fails the import. So do a name, owner, group or symlink target over 24,000 bytes, more than the longest path HDFS
+  takes, a key over 65,536 bytes, and file lengths that sum to 2^63 bytes or more.
 
 `swath show` reads the dataset, and so do SQL and the [reader package](../../reader/README.md).
 `swath du --from-dataset` does not yet.
