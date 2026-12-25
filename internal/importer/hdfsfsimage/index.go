@@ -41,9 +41,10 @@ type node struct {
 type flag uint8
 
 const (
-	striped flag = 1 << iota
-	listed       // a child in some DirEntry
-	entered      // the parent of a DirEntry
+	striped  flag = 1 << iota
+	listed        // a child in some DirEntry
+	entered       // the parent of a DirEntry
+	accessed      // the image gives its atime
 )
 
 // index is an image's namespace, immutable once built: the inodes in file
@@ -92,12 +93,23 @@ type builder struct {
 // batches of about frameBytes.
 func build(ctx context.Context, im *fsimage.Image, workers, frameBytes int) (*index, error) {
 	b := &builder{im: im, workers: workers, frameBytes: frameBytes, ix: &index{}}
-	for _, step := range []func(context.Context) error{b.inodes, b.references, b.dirs, b.order} {
-		if err := step(ctx); err != nil {
-			return nil, err
-		}
+	if err := b.build(ctx); err != nil {
+		return nil, err
 	}
 	return b.ix, nil
+}
+
+// build runs the steps, looking at ctx between them.
+func (b *builder) build(ctx context.Context) error {
+	for _, step := range []func(context.Context) error{b.inodes, b.sortIDs, b.references, b.dirs, b.order} {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if err := step(ctx); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // frameBytes is the size of a batch of records decoded at once; tests
@@ -156,6 +168,9 @@ func (c *inodeChunk) add(n *fsimage.INode) error {
 	if n.Striped {
 		x.flags |= striped
 	}
+	if n.HasAccessTime {
+		x.flags |= accessed
+	}
 	c.arena = binary.AppendUvarint(c.arena, uint64(len(n.Name)))
 	c.arena = append(c.arena, n.Name...)
 	if n.Type == fsimage.TypeSymlink {
@@ -166,8 +181,7 @@ func (c *inodeChunk) add(n *fsimage.INode) error {
 	return nil
 }
 
-// inodes decodes INODE into the index's nodes and arena, then sorts their
-// IDs, refusing a repeated one.
+// inodes decodes INODE into the index's nodes and arena.
 func (b *builder) inodes(ctx context.Context) error {
 	h, err := b.im.INodeHeader()
 	if err != nil {
@@ -209,7 +223,14 @@ func (b *builder) inodes(ctx context.Context) error {
 		ix.arena = append(ix.arena, chunks[i].arena...)
 		chunks[i] = nil
 	}
-	b.ids = make([]idPos, count)
+	return nil
+}
+
+// sortIDs sorts the inodes' IDs, refusing a repeated one, and finds the
+// root.
+func (b *builder) sortIDs(context.Context) error {
+	ix := b.ix
+	b.ids = make([]idPos, len(ix.nodes))
 	for i := range ix.nodes {
 		b.ids[i] = idPos{ix.nodes[i].id, uint32(i)}
 	}
@@ -513,24 +534,33 @@ type Tally struct {
 
 func (t Tally) total() int64 { return t.Files + t.Dirs + t.Symlinks }
 
-// tally counts the inodes below directory at.
-func (ix *index) tally(at uint32) Tally {
+// tally counts the inodes below directory at, and refuses files whose
+// lengths sum past an int64: the dataset records their total, which wraps.
+func (ix *index) tally(ctx context.Context, at uint32) (Tally, error) {
 	var t Tally
+	var size int64
 	stack := []uint32{at}
 	for len(stack) > 0 {
+		if err := ctx.Err(); err != nil {
+			return t, err
+		}
 		d := &ix.nodes[stack[len(stack)-1]]
 		stack = stack[:len(stack)-1]
 		for _, k := range ix.children(d) {
-			switch ix.nodes[k].typ {
+			switch n := &ix.nodes[k]; n.typ {
 			case fsimage.TypeDirectory:
 				t.Dirs++
 				stack = append(stack, k)
 			case fsimage.TypeSymlink:
 				t.Symlinks++
 			default:
+				if n.length > math.MaxInt64-size { // no length is negative
+					return t, malformed("the files hold more than %d bytes", int64(math.MaxInt64))
+				}
+				size += n.length
 				t.Files++
 			}
 		}
 	}
-	return t
+	return t, nil
 }

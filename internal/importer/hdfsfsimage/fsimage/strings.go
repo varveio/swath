@@ -50,7 +50,7 @@ const stringTableMaskBits = 3
 
 // Strings decodes STRING_TABLE: a header with numEntry and maskBits, then
 // exactly numEntry delimited entries. Duplicate ids, a name that is not
-// UTF-8 (protobuf strings are), a maskBits other than 0 or 3, a short count
+// UTF-8 (protobuf strings are) or longer than limits.StringBytes, a maskBits other than 0 or 3, a short count
 // or trailing entries are rejected. An image without the section has an
 // empty table.
 func (im *Image) Strings(ctx context.Context) (StringTable, error) {
@@ -92,7 +92,7 @@ func (im *Image) Strings(ctx context.Context) (StringTable, error) {
 		if i >= uint64(count) {
 			return formatErr("STRING_TABLE holds more than its %d entries", count)
 		}
-		id, s, err := decodeStringEntry(rec)
+		id, s, err := decodeStringEntry(rec, im.limits.StringBytes)
 		if err != nil {
 			return &recordErr{section: SectionStringTable, index: i, err: err}
 		}
@@ -111,7 +111,9 @@ func (im *Image) Strings(ctx context.Context) (StringTable, error) {
 	return t, nil
 }
 
-func decodeStringEntry(b []byte) (id uint32, s string, err error) {
+// decodeStringEntry decodes one entry, refusing a string over maxBytes
+// before it is copied.
+func decodeStringEntry(b []byte, maxBytes int) (id uint32, s string, err error) {
 	const m = "StringTableSection.Entry"
 	for len(b) > 0 {
 		num, typ, k, err := consumeTag(m, b)
@@ -124,10 +126,15 @@ func decodeStringEntry(b []byte) (id uint32, s string, err error) {
 			id, k, err = consumeUint32(m, num, typ, b)
 		case 2:
 			var v []byte
-			if v, k, err = consumeBytes(m, num, typ, b); err == nil && !utf8.Valid(v) {
+			switch v, k, err = consumeBytes(m, num, typ, b); {
+			case err != nil:
+			case len(v) > maxBytes:
+				err = limitErr("%s: a string of %d bytes, over %d", m, len(v), maxBytes)
+			case !utf8.Valid(v):
 				err = formatErr("%s: a name that is not UTF-8", m)
+			default:
+				s = string(v)
 			}
-			s = string(v)
 		default:
 			k, err = skip(m, num, typ, b)
 		}

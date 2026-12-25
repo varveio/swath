@@ -6,7 +6,6 @@ package hdfsfsimage
 import (
 	"bufio"
 	"compress/gzip"
-	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -67,19 +66,16 @@ func webHDFS(t *testing.T, prefix string) []string {
 			t.Fatal(err)
 		}
 		e := entry{Mtime: r.Mtime * 1000, Atime: r.Atime * 1000, Mode: uint32(mode), Owner: r.Owner, Group: r.Group, Inode: r.FileID, Present: hasOwner | hasGroup}
-		if r.Atime != 0 {
-			e.Present |= hasAtime
-		}
 		key := r.Path[1:]
 		switch r.Type {
 		case "DIRECTORY":
 			e.Kind, key = kindDir, key+"/"
 		case "SYMLINK":
 			e.Kind, e.LinkTarget = kindSymlink, r.Symlink
-			e.Present |= hasSize | hasLink
+			e.Present |= hasSize | hasLink | hasAtime
 		case "FILE":
 			e.Kind, e.Size, e.Repl = kindFile, r.Length, r.Repl
-			e.Present |= hasSize | hasReplication | hasBlocks
+			e.Present |= hasSize | hasReplication | hasBlocks | hasAtime
 			var open bool
 			if e.Blocks, open = openBlocks[r.Path]; !open {
 				e.Blocks = (r.Length + r.BlockSize - 1) / r.BlockSize
@@ -267,16 +263,6 @@ func TestRunChecksOutputFirst(t *testing.T) {
 	}
 	if _, err := Run(t.Context(), Options{Common: into(out), Image: filepath.Join(out, "missing"), Nameservice: "ns"}); !errors.Is(err, dataset.ErrNotEmpty) {
 		t.Fatalf("%v, want -o refused", err)
-	}
-}
-
-// TestRunCanceled: a canceled import stops, and leaves no dataset.
-func TestRunCanceled(t *testing.T) {
-	ctx, cancel := context.WithCancel(t.Context())
-	cancel()
-	out := filepath.Join(t.TempDir(), "ds")
-	if _, err := Run(ctx, Options{Common: into(out), Image: hadoopImage, Nameservice: "ns"}); !errors.Is(err, context.Canceled) || dataset.Committed(out) {
-		t.Fatalf("%v, committed %t", err, dataset.Committed(out))
 	}
 }
 

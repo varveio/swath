@@ -125,6 +125,11 @@ func SchemaIDs() []SchemaID {
 // maxBlobNameBytes the longest Azure blob name (1,024 UTF-16 code units).
 const maxObjectKeyBytes, maxBlobNameBytes = 1024, 3072
 
+// maxHDFSKeyBytes is the longest key of an HDFS entry swath writes. HDFS
+// creates no path over 24,000 bytes, but the rename of a directory can
+// leave longer ones below it.
+const maxHDFSKeyBytes = 64 << 10
+
 var (
 	textKey   = ColumnSpec{Name: "key", Type: TypeString, Required: true}
 	binaryKey = ColumnSpec{Name: "key", Type: TypeBinary, Required: true}
@@ -243,7 +248,7 @@ var schemas = map[SchemaID]SchemaSpec{
 	// Names are bytes; size is a file's logical length, null for a
 	// directory; replication is null where HDFS has none (directories,
 	// symlinks, erasure-coded files); inode is the HDFS file ID.
-	HDFSEntriesV1: {ID: HDFSEntriesV1, Key: binaryKey, UniqueKeys: true, Columns: []ColumnSpec{
+	HDFSEntriesV1: {ID: HDFSEntriesV1, Key: binaryKey, UniqueKeys: true, MaxKeyBytes: maxHDFSKeyBytes, Columns: []ColumnSpec{
 		{Name: "size", Type: TypeInt64},
 		{Name: "last_modified", Type: TypeTimestampMicros, Required: true},
 		{Name: "kind", Type: TypeString, Required: true},

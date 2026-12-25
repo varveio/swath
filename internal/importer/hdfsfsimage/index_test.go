@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"math/rand/v2"
 	"os"
 	"path/filepath"
@@ -208,6 +209,12 @@ func TestValidation(t *testing.T) {
 		{"a target longer than any path", "a symlink target of 24001 bytes", func(img *ft.Image) {
 			img.INodes[2].Type, img.INodes[2].Target = ft.Symlink, make([]byte, maxPath+1)
 		}},
+		{"an owner longer than any path", "a string of 24001 bytes", func(img *ft.Image) {
+			img.Strings = []ft.String{{ID: ft.Key(ft.UserOrdinal, 1), Str: strings.Repeat("sec-", maxPath/4+1)[:maxPath+1]}}
+		}},
+		{"files of 2^63 bytes in all", "more than 9223372036854775807 bytes", func(img *ft.Image) {
+			img.INodes[2].Blocks, img.INodes[3].Blocks = []ft.Block{{ID: 1, NumBytes: math.MaxInt64}}, []ft.Block{{ID: 2, NumBytes: 1}}
+		}},
 		{"time beyond microseconds", "outside the range", func(img *ft.Image) { img.INodes[2].ModTime = 1 << 62 }},
 	} {
 		t.Run(c.name, func(t *testing.T) {
@@ -221,6 +228,104 @@ func TestValidation(t *testing.T) {
 				t.Fatalf("%v: carries a name", err)
 			}
 		})
+	}
+}
+
+// TestLengthsSum: files of 2^63-1 bytes in all, the most a total holds, are
+// imported.
+func TestLengthsSum(t *testing.T) {
+	img := sample()
+	img.INodes[2].Blocks, img.INodes[3].Blocks = []ft.Block{{ID: 1, NumBytes: math.MaxInt64 - 1}}, []ft.Block{{ID: 2, NumBytes: 1}}
+	drain(t, mustLoad(t, img, Options{}, frameBytes))
+}
+
+// TestWithNameReferent: a WithName reference is only an old name in a
+// snapshot, so one to an inode the image lacks changes no row; a directory
+// that lists one is refused (TestValidation, "live WithName reference").
+func TestWithNameReferent(t *testing.T) {
+	want := lines(drain(t, mustLoad(t, sample(), Options{}, frameBytes)))
+	img := sample()
+	img.Refs = append(img.Refs, ft.Reference{ReferredID: 99, LastSnapshotID: 1}, ft.Reference{ReferredID: ft.RootID, LastSnapshotID: 1})
+	if got := lines(drain(t, mustLoad(t, img, Options{}, frameBytes))); !slices.Equal(got, want) {
+		t.Fatalf("listed %q, want %q", got, want)
+	}
+}
+
+// cancelWhen is a context that is canceled when when says so.
+type cancelWhen struct {
+	context.Context
+	when func() bool
+}
+
+func (c cancelWhen) Err() error {
+	if c.when() {
+		return context.Canceled
+	}
+	return nil
+}
+
+// TestBuildCanceled: a cancellation stops the index's build at each phase
+// that reads nothing: before the IDs are sorted, before a directory's
+// children are, and before a directory is counted.
+func TestBuildCanceled(t *testing.T) {
+	b, _ := sample().MustBuild()
+	im, err := fsimage.Open(bytes.NewReader(b), int64(len(b)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	bl := &builder{im: im, workers: 1, frameBytes: frameBytes, ix: &index{}}
+	decoded := cancelWhen{context.Background(), func() bool { return len(bl.ix.nodes) > 0 }}
+	if err := bl.build(decoded); !errors.Is(err, context.Canceled) || bl.ids != nil {
+		t.Errorf("canceled once the inodes were decoded: %v, %d IDs sorted", err, len(bl.ids))
+	}
+	bl = &builder{im: im, workers: 1, frameBytes: frameBytes, ix: &index{}}
+	if err := bl.build(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	canceled, cancel := context.WithCancel(context.Background())
+	cancel()
+	if err := bl.order(canceled); !errors.Is(err, context.Canceled) {
+		t.Errorf("sorting directories: %v", err)
+	}
+	if n, err := bl.ix.tally(canceled, bl.ix.root); !errors.Is(err, context.Canceled) {
+		t.Errorf("counting: %+v, %v", n, err)
+	}
+}
+
+// heldReader holds the read at offset at until released.
+type heldReader struct {
+	io.ReaderAt
+	at            int64
+	held, release chan struct{}
+}
+
+func (h *heldReader) ReadAt(p []byte, off int64) (int, error) {
+	if off == h.at {
+		close(h.held)
+		<-h.release
+	}
+	return h.ReaderAt.ReadAt(p, off)
+}
+
+// TestDecodeCanceled: a cancellation while the directories are read, the
+// inodes indexed, ends the import with it.
+func TestDecodeCanceled(t *testing.T) {
+	b, sum := sample().MustBuild()
+	r := &heldReader{bytes.NewReader(b), int64(sum.Find(fsimage.SectionINodeDir).Offset), make(chan struct{}), make(chan struct{})}
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	im := &job{opt: Options{Common: importer.Common{Workers: 2}}, rep: &Report{}}
+	done := make(chan error, 1)
+	go func() { done <- im.decode(ctx, r, int64(len(b)), nil, frameBytes) }()
+	select {
+	case <-r.held:
+	case err := <-done:
+		t.Fatalf("ended before the directories were read: %v", err)
+	}
+	cancel()
+	close(r.release)
+	if err := <-done; !errors.Is(err, context.Canceled) || im.rep.Counts.INodes != 0 {
+		t.Fatalf("%v, counts %+v, want the build canceled", err, im.rep.Counts)
 	}
 }
 

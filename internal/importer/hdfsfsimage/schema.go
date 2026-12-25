@@ -4,6 +4,7 @@
 package hdfsfsimage
 
 import (
+	"github.com/varveio/swath/internal/importer/hdfsfsimage/fsimage"
 	"github.com/varveio/swath/internal/schema"
 	"github.com/varveio/swath/reader"
 )
@@ -80,20 +81,18 @@ var entrySchema = schema.Bind(reader.HDFSEntriesV1, schema.Schema[entry]{
 	Heap:  entryHeap,
 })
 
-// maxPath is the UTF-8 length of the longest path HDFS creates:
-// HdfsServerConstants.MAX_PATH_LENGTH, 8000 Java chars (UTF-16 code
-// units), each at most 3 bytes in UTF-8. It bounds a name, whose own limit
+// maxPath is the longest path HDFS creates. It bounds a name, whose own limit
 // (dfs.namenode.fs-limits.max-component-length, 255 bytes by default) an
 // operator can raise or turn off, and a symlink's target, whose length the
 // NameNode does not check: a longer one fails the import.
-const maxPath = 3 * 8000
+const maxPath = fsimage.MaxPathBytes
 
 // maxKey is the longest key an import writes: a longer one fails it. The
 // NameNode checks maxPath when a path is created but not when an ancestor
 // is renamed, so a namespace can hold longer paths; the cap leaves headroom
 // for them while it bounds the memory a key takes and the first and last
 // keys a part's index records.
-const maxKey = 64 << 10
+var maxKey = entrySchema.MaxKeyBytes
 
 func entryHeap(e *entry) int64 { return int64(len(e.Owner) + len(e.Group) + len(e.LinkTarget)) }
 

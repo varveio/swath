@@ -63,6 +63,17 @@ func TestSample(t *testing.T) {
 	}
 }
 
+// TestAccessTimeZero: a file's or symlink's access time is the image's, also
+// at the epoch, which a user can set; a directory has none.
+func TestAccessTimeZero(t *testing.T) {
+	img := chain(1, 2, ft.INode{Type: ft.File, Name: []byte("f")}, ft.INode{Type: ft.Symlink, Name: []byte("l"), Target: []byte("f")})
+	for i, r := range drain(t, mustLoad(t, img, Options{}, frameBytes)) {
+		if want := i > 0; r.Data.has(hasAtime) != want || r.Data.Atime != 0 {
+			t.Errorf("%s: access time %d, present %t, want 0, %t", r.Key, r.Data.Atime, r.Data.has(hasAtime), want)
+		}
+	}
+}
+
 // chain is an image of n directories of names of nameLen bytes, each the
 // only child of the last, the deepest holding leaves.
 func chain(n, nameLen int, leaves ...ft.INode) *ft.Image {
@@ -96,7 +107,7 @@ func TestLongKey(t *testing.T) {
 	}
 	im := mustLoad(t, chain(maxKey/1024, 1023, ft.INode{Type: ft.File, Name: []byte("f")}), Options{}, frameBytes)
 	_, err := im.rows.Read()
-	if want := fmt.Sprintf("inode %d: a key of %d bytes", ft.RootID+maxKey/1024+1, maxKey+1); err == nil || !strings.Contains(err.Error(), want) || strings.Contains(err.Error(), "aaa") {
+	if want := fmt.Sprintf("inode %d: a key of %d bytes", ft.RootID+uint64(maxKey)/1024+1, maxKey+1); err == nil || !strings.Contains(err.Error(), want) || strings.Contains(err.Error(), "aaa") {
 		t.Fatalf("%v, want the longer key refused, saying %q", err, want)
 	}
 }

@@ -226,10 +226,14 @@ func (im *job) decode(ctx context.Context, r io.ReaderAt, size int64, version *v
 	}
 	n := &im.rep.Counts
 	n.INodes = int64(len(ix.nodes))
-	n.Tally = ix.tally(ix.root)
+	if n.Tally, err = ix.tally(ctx, ix.root); err != nil {
+		return err
+	}
 	n.Unreachable = n.INodes - 1 - n.total()
 	if dir != ix.root {
-		n.Tally = ix.tally(dir)
+		if n.Tally, err = ix.tally(ctx, dir); err != nil {
+			return err
+		}
 	}
 	im.rows = newWalk(ix, strs, dir, im.opt.Prefix)
 	return nil

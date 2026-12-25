@@ -12,6 +12,7 @@ import (
 	"reflect"
 	"runtime"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/varveio/swath/internal/importer/hdfsfsimage/fsimage"
@@ -43,16 +44,16 @@ func TestDecodeSample(t *testing.T) {
 	want := []fsimage.INode{
 		{ID: 16385, Type: fsimage.TypeDirectory, Name: []byte{}, ModTime: t0, Perm: perm(0o755)},
 		{ID: 16386, Type: fsimage.TypeDirectory, Name: []byte("a"), ModTime: t0 + 1, Perm: perm(0o755)},
-		{ID: 16387, Type: fsimage.TypeFile, Name: []byte("f1"), ModTime: t0 + 2, AccessTime: t0 + 3, Perm: perm(0o644),
+		{ID: 16387, Type: fsimage.TypeFile, Name: []byte("f1"), ModTime: t0 + 2, AccessTime: t0 + 3, HasAccessTime: true, Perm: perm(0o644),
 			Replication: 3, Blocks: 3, Length: 2*134217728 + 1290},
-		{ID: 16388, Type: fsimage.TypeSymlink, Name: []byte("link"), Target: []byte("../a/f1"), ModTime: t0 + 4, AccessTime: t0 + 5, Perm: perm(0o777)},
+		{ID: 16388, Type: fsimage.TypeSymlink, Name: []byte("link"), Target: []byte("../a/f1"), ModTime: t0 + 4, AccessTime: t0 + 5, HasAccessTime: true, Perm: perm(0o777)},
 		{ID: 16389, Type: fsimage.TypeDirectory, Name: []byte("b\xff%41\x01"), ModTime: t0 + 6, Perm: perm(0o1777)},
-		{ID: 16390, Type: fsimage.TypeFile, Name: []byte("uc"), ModTime: t0 + 7, AccessTime: t0 + 7, Perm: perm(0o600),
+		{ID: 16390, Type: fsimage.TypeFile, Name: []byte("uc"), ModTime: t0 + 7, AccessTime: t0 + 7, HasAccessTime: true, Perm: perm(0o600),
 			Replication: 1, UnderConstruction: true, Blocks: 1, Length: 7},
-		{ID: 16391, Type: fsimage.TypeFile, Name: []byte("ec"), ModTime: t0 + 8, AccessTime: t0 + 8, Perm: perm(0o640),
+		{ID: 16391, Type: fsimage.TypeFile, Name: []byte("ec"), ModTime: t0 + 8, AccessTime: t0 + 8, HasAccessTime: true, Perm: perm(0o640),
 			Striped: true, Blocks: 1, Length: 393216},
-		{ID: 16392, Type: fsimage.TypeFile, Name: []byte("renamed"), ModTime: t0 + 9, AccessTime: t0 + 9, Perm: perm(0o644), Replication: 2},
-		{ID: 16393, Type: fsimage.TypeFile, Name: []byte("deleted"), ModTime: t0 + 10, AccessTime: t0 + 10, Perm: perm(0o644), Replication: 2},
+		{ID: 16392, Type: fsimage.TypeFile, Name: []byte("renamed"), ModTime: t0 + 9, AccessTime: t0 + 9, HasAccessTime: true, Perm: perm(0o644), Replication: 2},
+		{ID: 16393, Type: fsimage.TypeFile, Name: []byte("deleted"), ModTime: t0 + 10, AccessTime: t0 + 10, HasAccessTime: true, Perm: perm(0o644), Replication: 2},
 		{ID: 16394, Type: fsimage.TypeDirectory, Name: []byte("e"), ModTime: t0 + 11, Perm: perm(0o700)},
 	}
 	for _, codec := range []fsimagetest.Codec{fsimagetest.None, fsimagetest.Zlib, fsimagetest.Gzip} {
@@ -233,6 +234,24 @@ func TestDecodeINodeRejects(t *testing.T) {
 			var n fsimage.INode
 			wantErr(t, fsimage.DecodeINode(c.rec, &n), fsimage.ErrFormat, c.frag)
 		})
+	}
+}
+
+// TestAccessTimePresence: a file or symlink has the access time its record
+// gives, 0 too, and none where the record has no such field.
+func TestAccessTimePresence(t *testing.T) {
+	for _, c := range []struct {
+		typ   uint64
+		field protowire.Number // the type's sub-message
+		atime protowire.Number
+	}{{1, 4, 3}, {3, 6, 4}} {
+		for _, sub := range [][]byte{nil, vf(c.atime, 0)} {
+			var n fsimage.INode
+			must(t, fsimage.DecodeINode(slices.Concat(vf(1, c.typ), vf(2, 1), bf(c.field, sub)), &n))
+			if want := sub != nil; n.HasAccessTime != want || n.AccessTime != 0 {
+				t.Errorf("type %d, sub-message %x: %d, %t, want 0, %t", c.typ, sub, n.AccessTime, n.HasAccessTime, want)
+			}
+		}
 	}
 }
 
@@ -439,6 +458,18 @@ func TestStringTableLimit(t *testing.T) {
 		return err
 	}
 	wantErr(t, strs(func(l *fsimage.Limits) { l.StringTableBytes = 16 }), fsimage.ErrLimit, "STRING_TABLE", "string table byte limit")
+}
+
+// TestStringLimit: a string of the table may be as long as a path, and no
+// longer.
+func TestStringLimit(t *testing.T) {
+	try := func(n int) error {
+		b, _ := fsimagetest.Sample(fsimagetest.Options{Strings: []fsimagetest.String{{ID: 1, Str: strings.Repeat("a", n)}}}).MustBuild()
+		_, err := mustOpen(t, b).Strings(context.Background())
+		return err
+	}
+	must(t, try(fsimage.MaxPathBytes))
+	wantErr(t, try(fsimage.MaxPathBytes+1), fsimage.ErrLimit, "STRING_TABLE record 0", "a string of 24001 bytes")
 }
 
 // TestInflateLimit: a compressed section may inflate to InflatedBytes, or

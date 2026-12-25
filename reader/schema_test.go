@@ -34,7 +34,7 @@ func TestSchema(t *testing.T) {
 		t.Errorf("local key %+v, max %d", local.Key, local.MaxKeyBytes)
 	}
 	hdfs, _ := Schema(HDFSEntriesV1)
-	if hdfs.Key.Type != TypeBinary || !slices.Equal(hdfs.ColumnNames(), []string{"size", "last_modified", "kind", "mode", "owner", "group",
+	if hdfs.Key.Type != TypeBinary || hdfs.MaxKeyBytes != 65536 || !slices.Equal(hdfs.ColumnNames(), []string{"size", "last_modified", "kind", "mode", "owner", "group",
 		"replication", "block_count", "accessed_at", "inode", "link_target"}) {
 		t.Errorf("hdfs %+v", hdfs)
 	}

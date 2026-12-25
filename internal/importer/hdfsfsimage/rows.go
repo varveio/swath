@@ -98,7 +98,7 @@ func (w *walk) entry(n *node) entry {
 			e.Present |= hasReplication
 		}
 	}
-	if n.typ != fsimage.TypeDirectory && n.atime != 0 {
+	if n.flags&accessed != 0 {
 		e.Atime = n.atime * 1000
 		e.Present |= hasAtime
 	}

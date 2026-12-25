@@ -65,9 +65,11 @@ type INode struct {
 	Name []byte
 	Perm Permission
 	// ModTime and AccessTime are milliseconds since the Unix epoch. A
-	// directory has no access time.
-	ModTime    int64
-	AccessTime int64
+	// directory has no access time. HasAccessTime: the record gives one, as
+	// Hadoop's writer does for every file and symlink, 0 included.
+	ModTime       int64
+	AccessTime    int64
+	HasAccessTime bool
 
 	// Replication is a contiguous file's replication; zero when striped.
 	Replication uint32
@@ -166,7 +168,7 @@ func decodeFile(b []byte, n *INode) error {
 			n.ModTime = int64(v)
 		case 3:
 			v, k, err = consumeVarint(m, num, typ, b)
-			n.AccessTime = int64(v)
+			n.AccessTime, n.HasAccessTime = int64(v), true
 		case 5:
 			v, k, err = consumeFixed64(m, num, typ, b)
 			n.Perm = Permission(v)
@@ -290,7 +292,7 @@ func decodeSymlink(b []byte, n *INode) error {
 			n.ModTime = int64(v)
 		case 4:
 			v, k, err = consumeVarint(m, num, typ, b)
-			n.AccessTime = int64(v)
+			n.AccessTime, n.HasAccessTime = int64(v), true
 		default:
 			k, err = skip(m, num, typ, b)
 		}
