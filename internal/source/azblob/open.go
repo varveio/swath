@@ -69,17 +69,24 @@ func OpenNarrowed(ctx context.Context, root, original string, opt Options) (Inve
 	if opt.AllVersions {
 		return nil, errors.New("Azure Blob: Options.AllVersions lists every entry: use OpenVersions")
 	}
-	narrowed := opt.Prefix
+	narrowed := ""
 	if original != "" {
 		account, container, prefix, _, err := ParseURL(original)
 		if err != nil {
 			return nil, err
 		}
-		if account != opt.Account || container != opt.Container || !strings.HasPrefix(narrowed, prefix) {
+		if account != opt.Account || container != opt.Container || !strings.HasPrefix(opt.Prefix, prefix) {
 			return nil, errors.New("Azure Blob: narrowed root is outside the original scope")
 		}
-		opt.Prefix = prefix
+		narrowed, opt.Prefix = opt.Prefix, prefix
 	}
+	return openScope(ctx, opt, narrowed)
+}
+
+// openScope opens the current blobs of the account, container and prefix
+// opt names, as they are: no address is parsed. narrowed, when not "", is
+// the longer prefix opt.Prefix narrows to (OpenNarrowed).
+func openScope(ctx context.Context, opt Options, narrowed string) (Inventory, error) {
 	p, own, hns, err := admitted(ctx, opt)
 	if err != nil {
 		return nil, err
@@ -95,12 +102,11 @@ func OpenNarrowed(ctx context.Context, root, original string, opt Options) (Inve
 				p.opt.Prefix = dir
 			}
 		}
-		if original == "" {
-			narrowed = ""
-		}
 		return openTree(p, own, narrowed)
 	}
-	p.opt.Prefix = narrowed
+	if narrowed != "" {
+		p.opt.Prefix = narrowed
+	}
 	if err := p.flat(own); err != nil {
 		return nil, err
 	}
