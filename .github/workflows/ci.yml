@@ -468,9 +468,10 @@ jobs:
       # The Go images, built as release.yml builds them but compiled here rather than promoted
       # from release archives: both architectures of each target (no push), then the
       # builder-native ones loaded for the smokes. No QEMU: the build stage cross-compiles and
-      # neither runtime stage has a RUN, so the arm64 builds here also guard against a runtime
-      # stage that would need emulation. The two targets share the build stage, so the second
-      # build reuses the first's layers from the builder and only the first writes the cache.
+      # no runtime stage has a RUN, so the arm64 builds here also guard against a runtime
+      # stage that would need emulation. The targets share the build stage, so the later
+      # builds reuse the first's layers from the builder and only the first writes the cache. The
+      # import image's DuckDB is in no cache: every run downloads it and checks its pins.
       - name: Set up Docker Buildx
         if: needs.changes.outputs.images == 'true'
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069  # v4.4.1
@@ -503,6 +504,18 @@ jobs:
           build-args: SWATH_REVISION=${{ github.sha }}
           cache-from: type=gha,scope=swath-go
 
+      - name: Build Go import image (both architectures, no push)
+        if: needs.changes.outputs.images == 'true'
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc  # v7.4.0
+        with:
+          context: .
+          file: Dockerfile
+          target: swath-import
+          platforms: linux/amd64,linux/arm64
+          push: false
+          build-args: SWATH_REVISION=${{ github.sha }}
+          cache-from: type=gha,scope=swath-go
+
       - name: Build Go lister image (builder-native arch) + load for smoke
         if: needs.changes.outputs.images == 'true'
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc  # v7.4.0
@@ -527,6 +540,18 @@ jobs:
           build-args: SWATH_REVISION=${{ github.sha }}
           cache-from: type=gha,scope=swath-go
 
+      - name: Build Go import image (builder-native arch) + load for smoke
+        if: needs.changes.outputs.images == 'true'
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc  # v7.4.0
+        with:
+          context: .
+          file: Dockerfile
+          target: swath-import
+          load: true
+          tags: swath-import-go:ci
+          build-args: SWATH_REVISION=${{ github.sha }}
+          cache-from: type=gha,scope=swath-go
+
       # The lister smoke reads the dataset back with DuckDB, checksum-verified before it runs.
       - name: Install DuckDB CLI
         if: needs.changes.outputs.images == 'true'
@@ -542,7 +567,7 @@ jobs:
         if: needs.changes.outputs.images == 'true'
         run: |
           set -euo pipefail
-          for image in swath-go:ci swath-replay-go:ci; do
+          for image in swath-go:ci swath-replay-go:ci swath-import-go:ci; do
             docker run --rm "$image" --version | tee /dev/stderr | grep -q "$GITHUB_SHA"
           done
           smoke="$RUNNER_TEMP/image-smoke"
@@ -561,8 +586,46 @@ jobs:
             tee "$smoke/capture-smoke.log"
           grep -q "sorting it with the image's sort-fixture" "$smoke/capture-smoke.log"
 
+      - name: Smoke — Go import image loads its DuckDB extensions and imports an S3 Metadata table
+        if: needs.changes.outputs.images == 'true'
+        run: ./scripts/ci/smoke-import-image.sh swath-import-go:ci "$RUNNER_TEMP/import-smoke"
+
       - name: Trim the Go build cache and save it on main
         uses: ./.github/actions/save-go-cache
+
+  # The arm64 import image, run where it is native: it holds a duckdb and extensions built elsewhere
+  # for arm64, which go-build and the release only cross-build and never start. Built from the
+  # Dockerfile without go-build's cache, whose layers are amd64.
+  go-import-arm64:
+    needs: changes
+    runs-on: ${{ needs.changes.outputs.images == 'true' && 'ubuntu-24.04-arm' || 'ubuntu-latest' }}
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+
+      - name: Set up Docker Buildx
+        if: needs.changes.outputs.images == 'true'
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069  # v4.4.1
+        with:  # release.yml's pins
+          version: v0.38.1
+          driver-opts: |
+            image=moby/buildkit:v0.34.2@sha256:c5f8862f52499773af85bc07695b2379ef08e8002352b0df2c4864c91d78dabe
+
+      - name: Build Go import image (arm64) + load for smoke
+        if: needs.changes.outputs.images == 'true'
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc  # v7.4.0
+        with:
+          context: .
+          file: Dockerfile
+          target: swath-import
+          platforms: linux/arm64
+          load: true
+          tags: swath-import-go:ci
+          build-args: SWATH_REVISION=${{ github.sha }}
+
+      - name: Smoke — the arm64 import image loads its DuckDB extensions and imports an S3 Metadata table
+        if: needs.changes.outputs.images == 'true'
+        run: ./scripts/ci/smoke-import-image.sh swath-import-go:ci "$RUNNER_TEMP/import-smoke"
 
   # Ordinary PRs keep arm64 coverage of the packages raced on amd64, without
   # repeating the CLI/engine matrices already raced on arm64. The shard table owns
@@ -762,7 +825,7 @@ jobs:
   # `if: always()` is not optional. Without it a failed dependency SKIPS this job, and GitHub
   # counts a skipped required check as passed, so the pull request could merge over a red job.
   ci-gate:
-    needs: [changes, scripts, go-lint, go-docs, go-race, go-nonrace, go-build, go-xos, go-fixtures, acceptance-baseline, acceptance-candidate, acceptance-tripwire]
+    needs: [changes, scripts, go-lint, go-docs, go-race, go-nonrace, go-build, go-import-arm64, go-xos, go-fixtures, acceptance-baseline, acceptance-candidate, acceptance-tripwire]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -793,7 +856,7 @@ jobs:
   # Full-scope PRs exercise this gate too; release accepts only its main push
   # result at the exact SHA. Ordinary scoped PRs do not emit this qualification.
   go-full-gate:
-    needs: [changes, go-lint, go-docs, go-race, go-nonrace, go-build, go-xos, go-fixtures, acceptance-baseline, acceptance-candidate]
+    needs: [changes, go-lint, go-docs, go-race, go-nonrace, go-build, go-import-arm64, go-xos, go-fixtures, acceptance-baseline, acceptance-candidate]
     if: always() && (github.event_name != 'pull_request' || needs.changes.outputs.full == 'true')
     runs-on: ubuntu-latest
     timeout-minutes: 5
