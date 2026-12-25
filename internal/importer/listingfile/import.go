@@ -15,6 +15,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -97,6 +98,9 @@ func Run(ctx context.Context, opt Options) (*Report, error) {
 		return rep, err
 	}
 	for _, path := range paths {
+		if strings.ContainsAny(path, "*?[") {
+			return rep, importer.UsageError{Err: fmt.Errorf("FILE %s: duckdb reads *, ? and [ in a path as a pattern; rename it", path)}
+		}
 		fi, err := os.Stat(path)
 		if err != nil {
 			return rep, err
@@ -111,8 +115,14 @@ func Run(ctx context.Context, opt Options) (*Report, error) {
 		rep.ExtraColumns = append(rep.ExtraColumns, c.Name)
 	}
 	rep.Dropped = append(rep.Dropped, im.cols.dropped...)
-	if len(rep.Dropped) > 0 && opt.Log != nil {
-		opt.Log("left out, of a type a dataset does not hold: column " + strings.Join(rep.Dropped, ", "))
+	if opt.Log != nil {
+		for _, name := range rep.Dropped {
+			why := "type"
+			if slices.Contains(im.cols.unnamed, name) {
+				why = "name"
+			}
+			opt.Log(fmt.Sprintf("left out column %.64q: its %s is one a dataset does not hold", name, why))
+		}
 	}
 	return rep, rep.Publish(ctx, opt.Destination, rep.SchemaID, im.produce)
 }
@@ -229,10 +239,14 @@ func (im *job) convert(ctx context.Context, enc *sorted.Encoder[external.Entry],
 }
 
 // query is the files at paths as the range path sorts them: --prefix's rows,
-// a null key, which must not take the row from the sort, as "". check, which
-// reads them back, refuses that one.
+// the key a VARCHAR whatever it was. A null key, which must not take the row
+// from the sort, is "": check, which reads the rows back, refuses it.
 func (im *job) query(paths []string) string {
-	exprs := []string{"coalesce(key, '') AS key"}
+	key := "coalesce(key::VARCHAR, '')"
+	if !im.cols.text { // a cast would escape the bytes
+		key = "CASE WHEN key IS NULL THEN '' ELSE coalesce(try(decode(key)), " + importer.Refuse("'key ' || left(hex(key), 64) || ' (hex): not UTF-8'") + ") END"
+	}
+	exprs := []string{key + " AS key"}
 	for _, name := range im.cols.read {
 		if name != "key" {
 			exprs = append(exprs, importer.Ident(name))
@@ -240,7 +254,7 @@ func (im *job) query(paths []string) string {
 	}
 	q := "SELECT " + strings.Join(exprs, ", ") + " FROM " + importer.ReadParquet(paths)
 	if p := im.opt.Prefix; p != "" {
-		q += " WHERE coalesce(key, '') = '' OR " + importer.UnderPrefix("key", p)
+		q = "SELECT * FROM (" + q + ") WHERE key = '' OR " + importer.UnderPrefix("key", p)
 	}
 	return q
 }

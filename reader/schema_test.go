@@ -38,6 +38,9 @@ func TestSchema(t *testing.T) {
 		"replication", "block_count", "accessed_at", "inode", "link_target"}) {
 		t.Errorf("hdfs %+v", hdfs)
 	}
+	if ext, _ := Schema(ExternalV1); ext.Key.Type != TypeBinary || ext.MaxKeyBytes != 65536 {
+		t.Errorf("external %+v", ext)
+	}
 	az, _ := Schema(AzureObjectsV1)
 	if az.Key.Type != TypeString || az.MaxKeyBytes != 3072 || len(az.Columns) != 24 {
 		t.Errorf("azure %+v", az)

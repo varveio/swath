@@ -128,7 +128,7 @@ const maxObjectKeyBytes, maxBlobNameBytes = 1024, 3072
 
 // maxHDFSKeyBytes is the longest key of an HDFS entry swath writes. HDFS
 // creates no path over 24,000 bytes, but the rename of a directory can
-// leave longer ones below it.
+// leave longer ones below it. An external listing's keys have the same bound.
 const maxHDFSKeyBytes = 64 << 10
 
 var (
@@ -265,7 +265,7 @@ var schemas = map[SchemaID]SchemaSpec{
 	// Names are bytes. Every value but the kind is the listing's word, null
 	// where it has none. A hardlink's size is 0: its bytes are those of the
 	// entry link_target names. What else a listing gives is in extra columns.
-	ExternalV1: {ID: ExternalV1, Key: binaryKey, UniqueKeys: true, Columns: []ColumnSpec{
+	ExternalV1: {ID: ExternalV1, Key: binaryKey, UniqueKeys: true, MaxKeyBytes: maxHDFSKeyBytes, Columns: []ColumnSpec{
 		{Name: "size", Type: TypeInt64},
 		{Name: "last_modified", Type: TypeTimestampMicros},
 		{Name: "kind", Type: TypeString, Required: true},

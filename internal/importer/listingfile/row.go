@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 	"sync/atomic"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/parquet-go/parquet-go"
@@ -45,14 +46,15 @@ var extraTypes = map[schema.Type]struct {
 type columns struct {
 	read    []string      // those read, the schema's and the extra ones
 	extra   []schema.Spec // in the file's order
-	dropped []string      // of a type a dataset does not hold
+	dropped []string      // those left out
+	unnamed []string      // of dropped, those left out for their names (carried)
+	text    bool          // the key is a string, not bytes
 }
 
 // readColumns sorts out the columns of the files at paths, which must all
 // have the same ones: a value of a column is of one type.
 func readColumns(paths []string) (c columns, err error) {
 	var first []sorted.Column
-	var names []string // in any of them
 	for i, path := range paths {
 		cols, err := sorted.Columns(path)
 		if err != nil {
@@ -61,18 +63,21 @@ func readColumns(paths []string) (c columns, err error) {
 		if i == 0 {
 			first = cols
 		}
-		for _, col := range cols {
-			if !slices.Contains(names, col.Name) {
-				names = append(names, col.Name)
+		for _, col := range slices.Concat(first, cols) {
+			if got, want := typeIn(cols, col.Name), typeIn(first, col.Name); got != want {
+				return c, fmt.Errorf("%s: column %s is %s, and %s in %s", path, col.Name, got, want, paths[0])
 			}
 		}
-	}
-	if err := sorted.SameColumns(paths, names); err != nil {
-		return c, err
 	}
 	seen := slices.Clone(coreColumns)
 	for _, col := range first {
 		if slices.Contains(coreColumns, col.Name) {
+			if err := checkCore(col); err != nil {
+				return c, fmt.Errorf("%s: column %s: %w", paths[0], col.Name, err)
+			}
+			if typ, _ := extraType(col.Type); col.Name == "key" {
+				c.text = typ == schema.String
+			}
 			c.read = append(c.read, col.Name)
 			continue
 		}
@@ -82,17 +87,65 @@ func readColumns(paths []string) (c columns, err error) {
 			return c, fmt.Errorf("%s: column %s differs only in case from %s", paths[0], col.Name, seen[i])
 		}
 		seen = append(seen, col.Name)
-		if typ, ok := extraType(col.Type); ok {
-			c.read = append(c.read, col.Name)
-			c.extra = append(c.extra, schema.Spec{Name: col.Name, Type: typ})
-		} else {
-			c.dropped = append(c.dropped, col.Name)
+		typ, ok := extraType(col.Type)
+		if ok && !carried(col.Name) {
+			c.unnamed = append(c.unnamed, col.Name)
+			ok = false
 		}
+		if !ok {
+			c.dropped = append(c.dropped, col.Name)
+			continue
+		}
+		c.read = append(c.read, col.Name)
+		c.extra = append(c.extra, schema.Spec{Name: col.Name, Type: typ})
 	}
 	if !slices.Contains(c.read, "key") {
 		return c, fmt.Errorf("%s: no key column, the path of each entry", paths[0])
 	}
 	return c, nil
+}
+
+// typeIn is the type of the column name among cols, as an error says it.
+func typeIn(cols []sorted.Column, name string) string {
+	i := slices.IndexFunc(cols, func(c sorted.Column) bool { return c.Name == name })
+	switch {
+	case i < 0:
+		return "missing"
+	case cols[i].Type == nil:
+		return "nested or repeated"
+	}
+	return cols[i].Type.String()
+}
+
+// carried reports whether an extra column can keep its name: the writer
+// takes a name from a struct tag, where a comma ends it and "" and "-" are
+// none, SQL is text, and the range path has a bucket_id of its own
+// (importer.Duck.Partition), in any case.
+func carried(name string) bool {
+	return name != "" && name != "-" && utf8.ValidString(name) && !strings.Contains(name, ",") &&
+		!strings.ContainsFunc(name, unicode.IsControl) && !strings.EqualFold(name, "bucket_id")
+}
+
+// checkCore refuses a column of the schema's that is not one value a row, of
+// a type it is read from.
+func checkCore(c sorted.Column) error {
+	if c.Type == nil {
+		return errors.New("nested or repeated, not one value")
+	}
+	kind := sorted.Text
+	switch c.Name {
+	case "size":
+		kind = sorted.Int
+	case "last_modified":
+		kind = sorted.Time
+	}
+	if _, err := sorted.Int64s(c.Type, kind, false); err != nil {
+		return err
+	}
+	if _, ok := extraType(c.Type); kind == sorted.Text && !ok {
+		return fmt.Errorf("type %s is not a string", c.Type)
+	}
+	return nil
 }
 
 // extraType is the type an extra column of Parquet type t (nil: nested) has
@@ -138,11 +191,18 @@ func (im *job) open(path string, n *tally) (sorted.File[external.Entry], error) 
 	return sorted.OpenParquet(path, im.bind, func(e *record) (*external.Row, error) { return im.check(e, n) })
 }
 
+// maxValue is the longest value read, but for a key: a batch holds many.
+const maxValue = 1 << 20
+
 // bind is how a column's values are set in a row.
 func (im *job) bind(leaf parquet.LeafColumn) (sorted.Setter[record], error) {
 	at, kind := im.column(leaf.Path[0])
 	if at == nil {
 		return nil, nil
+	}
+	name, limit := leaf.Path[0], maxValue
+	if name == "key" {
+		limit = external.Schema.MaxKeyBytes
 	}
 	num, err := sorted.Int64s(leaf.Node.Type(), kind, false)
 	return func(e *record, v parquet.Value, ar *sorted.Arena) (err error) {
@@ -150,14 +210,18 @@ func (im *job) bind(leaf parquet.LeafColumn) (sorted.Setter[record], error) {
 		to.Set = true
 		switch kind {
 		case sorted.Text:
-			to.Str = ar.Str(v.ByteArray())
+			b := v.ByteArray()
+			if len(b) > limit {
+				return fmt.Errorf("%w: column %s: %d bytes (the limit is %d): %.64q", importer.ErrMalformed, name, len(b), limit, b)
+			}
+			to.Str = ar.Str(b)
 		case sorted.Flag:
 			if v.Boolean() {
 				to.Int = 1
 			}
 		default:
 			if to.Int, err = num(v); err != nil {
-				err = fmt.Errorf("column %s: %w", leaf.Path[0], err)
+				err = fmt.Errorf("column %s: %w", name, err)
 			}
 		}
 		return err
@@ -224,6 +288,11 @@ func (im *job) check(e *record, n *tally) (*external.Row, error) {
 		return nil, refuse("a %s with no link_target", d.Kind)
 	case !link && d.LinkTarget.Set:
 		return nil, refuse("a %s has a link_target", d.Kind)
+	}
+	if d.Kind == external.KindHardlink {
+		if err := checkPath(d.LinkTarget.Str); err != nil { // it is a key
+			return nil, refuse("link_target %.64q: %w", d.LinkTarget.Str, err)
+		}
 	}
 	for i := range d.Extra {
 		if c := im.cols.extra[i]; c.Type == schema.String && !utf8.ValidString(d.Extra[i].Str) {
