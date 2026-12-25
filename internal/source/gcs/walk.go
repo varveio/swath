@@ -6,7 +6,6 @@ package gcs
 import (
 	"context"
 
-	"github.com/varveio/swath/internal/bind"
 	"github.com/varveio/swath/internal/live"
 	"github.com/varveio/swath/internal/order"
 	"github.com/varveio/swath/internal/source/keyrange"
@@ -33,17 +32,12 @@ func (l *Live) Walk(ctx context.Context, w live.Walk, sink live.Sink) error {
 		workers = walkWorkers
 	}
 
-	p, err := New(ctx, Options{Bucket: l.bucket, Prefix: string(w.Prefix), Workers: workers, Client: l.client,
+	o, err := Open(ctx, "gs://"+l.bucket+"/"+string(w.Prefix), Options{Workers: workers, Client: l.client,
 		Policy: keyrange.Policy{Sequential: workers == 1, FailExhausted: !w.RequeueExhausted}})
 	if err != nil {
 		return failure(ctx, err)
 	}
-	b, err := bind.Provider[Range, Object](p, &Schema)
-	if err != nil {
-		return err
-	}
-
-	if err := live.Count(ctx, b, order.Options{Workers: workers}, entries, sink); err != nil {
+	if err := live.Count(ctx, o.Bound(), order.Options{Workers: workers}, entries, sink); err != nil {
 		return failure(ctx, err)
 	}
 	return nil
