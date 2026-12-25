@@ -137,8 +137,6 @@ func (t listTransport) CloseIdleConnections() {
 	}
 }
 
-func (c *Client) PoolSize() int { return len(c.http) }
-
 func (c *Client) CloseIdleConnections() {
 	for _, h := range c.http {
 		h.CloseIdleConnections()
