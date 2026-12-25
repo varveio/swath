@@ -158,7 +158,8 @@ and checks the interfaces and capabilities.
 
 A source that is not resumable (or declines `Resume`) runs without a journal; it still takes the output lock
 like every run with an output. `swath resume` on it is an error. S3's folder walk (`--s3-listing tree`) is
-resumable off the range engine: `s3.OpenedTree` is a view of its own, with the live interfaces (`Live`,
+resumable off the range engine: `s3.OpenedTree` embeds
+[`tree.DelimitedView`](tree-sources.md#the-view-of-a-delimited-walk), and has the live interfaces (`Live`,
 `Advancing`, `Requested`, `Faulted`), `Identified`, `Capable`, `Reporter`, `Priced` and `Resumable`
 ([its restart](tree-sources.md#resume-of-a-delimited-walk)), and none of the range engine's others.
 
@@ -178,8 +179,9 @@ The provider exports typed openers: `Open(ctx, root, Options)`, and `OpenVersion
 parse the root into the options, construct the provider and bind it to its row schema (`bind.Provider`),
 returning its opened view (`Opened[P]`). A range-engine view embeds `keyrange.Registered` set to that same
 provider, and supplies `Bound`, `Locator`, `Identity`, `Capabilities`, `Report` and, where known, `Tariff`,
-with compile-time interface assertions for each row type. The provider exports the root's own syntax too:
-`ParseURL`, `KeyPrefix` and `WithPrefix`. It imports no flag package, registry or writer, and does not
+with compile-time interface assertions for each row type. A source listed folder by folder with tokens only embeds
+[`tree.DelimitedView`](tree-sources.md#the-view-of-a-delimited-walk) instead, which supplies `Bound`.
+The provider exports the root's own syntax too: `ParseURL`, `KeyPrefix` and `WithPrefix`. It imports no flag package, registry or writer, and does not
 register itself (`cli` `TestProviderImportBoundary`).
 
 Its file in `internal/cli` (`s3.go`, `gcs.go`, `azblob.go`, `localfs.go`, `vercel.go`, `hdfs.go`) registers the factory described above

@@ -159,7 +159,7 @@ func TestB2FolderLongKeys(t *testing.T) {
 		if !slices.Equal(got, want) {
 			t.Errorf("page size %d: %d of %d keys", size, len(got), len(want))
 		}
-		if n := o.t.Stats().Counters.Value("b2.long_key_restarts"); (n > 0) != (size > 0) {
+		if n := o.stats().Counters.Value("b2.long_key_restarts"); (n > 0) != (size > 0) {
 			t.Errorf("page size %d: %d restarts", size, n)
 		}
 	}
