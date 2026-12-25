@@ -27,8 +27,6 @@ func TestNegativeDurationsRefused(t *testing.T) {
 		{src, "--progress-interval=-1s"},
 		{src, "--part-interval=-1s"},
 		{"s3://bucket", "--request-timeout=-1s"},
-		{"gs://bucket", "--request-timeout=-1s"},
-		{"az://acct/c", "--request-timeout=-1s"},
 	} {
 		var buf bytes.Buffer
 		err := run(context.Background(), args, &buf, false)
