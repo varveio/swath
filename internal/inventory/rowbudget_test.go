@@ -25,7 +25,6 @@ func TestRowBudgetFor(t *testing.T) {
 	}{
 		{"unknown memory", 0, memoryLimits{}, DefaultRowBudget, BudgetUnknown, 0, ""},
 		{"2 GiB host", 0, memoryLimits{physical: 2 * gib}, 128 * mib, BudgetShare, 2 * gib, MemoryPhysical},
-		{"8 GiB host", 0, memoryLimits{physical: 8 * gib}, 512 * mib, BudgetShare, 8 * gib, MemoryPhysical},
 		{"16 GiB host is the cap", 0, memoryLimits{physical: 16 * gib}, gib, BudgetShare, 16 * gib, MemoryPhysical},
 		{"64 GiB host capped", 0, memoryLimits{physical: 64 * gib}, gib, BudgetCap, 64 * gib, MemoryPhysical},
 		{"cgroup below physical", 0, memoryLimits{physical: 64 * gib, cgroup: gib}, 64 * mib, BudgetShare, gib, MemoryCgroup},

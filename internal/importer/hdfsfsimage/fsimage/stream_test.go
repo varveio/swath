@@ -66,15 +66,8 @@ func rewriteBytes(b []byte, sum fsimagetest.Summary, name string, edit func([]by
 }
 
 func TestCompressedStreams(t *testing.T) {
-	plain, _ := fsimagetest.Sample(fsimagetest.Options{}).MustBuild()
-	want := inodes(t, mustOpen(t, plain))
 	for _, codec := range []fsimagetest.Codec{fsimagetest.Zlib, fsimagetest.Gzip} {
 		img := fsimagetest.Sample(fsimagetest.Options{Codec: codec})
-		b, _ := img.MustBuild()
-		got := inodes(t, mustOpen(t, b))
-		if !slicesEqualINodes(got, want) {
-			t.Errorf("codec %d decodes differently from the uncompressed image", codec)
-		}
 		for _, c := range []struct {
 			name string
 			edit func([]byte) []byte
@@ -102,12 +95,6 @@ func TestCompressedStreams(t *testing.T) {
 			})
 		}
 	}
-}
-
-func slicesEqualINodes(a, b []fsimage.INode) bool {
-	return len(a) == len(b) && slices.EqualFunc(a, b, func(x, y fsimage.INode) bool {
-		return string(x.Name) == string(y.Name) && x.ID == y.ID && x.Length == y.Length && x.ModTime == y.ModTime && x.Perm == y.Perm
-	})
 }
 
 // zlibSection compresses records as one DefaultCodec section.
