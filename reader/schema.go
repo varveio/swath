@@ -14,15 +14,16 @@ type SchemaID string
 
 // The schema ids swath writes.
 const (
-	S3ObjectsV1      SchemaID = "swath/s3-objects/v1"      // S3 current objects
-	S3VersionsV1     SchemaID = "swath/s3-versions/v1"     // S3 versions and delete markers (--all-versions)
-	GCSObjectsV1     SchemaID = "swath/gcs-objects/v1"     // Cloud Storage live objects
-	GCSGenerationsV1 SchemaID = "swath/gcs-generations/v1" // Cloud Storage generations (--all-versions)
-	AzureObjectsV1   SchemaID = "swath/azure-objects/v1"   // Azure Blob current blobs
-	AzureVersionsV1  SchemaID = "swath/azure-versions/v1"  // Azure Blob versions, snapshots and soft-deleted blobs (--all-versions)
-	VercelObjectsV1  SchemaID = "swath/vercel-objects/v1"  // Vercel Blob current objects
-	LocalV1          SchemaID = "swath/local-entries/v1"   // a filesystem tree
-	HDFSEntriesV1    SchemaID = "swath/hdfs-entries/v1"    // an HDFS namespace
+	S3ObjectsV1      SchemaID = "swath/s3-objects/v1"       // S3 current objects
+	S3VersionsV1     SchemaID = "swath/s3-versions/v1"      // S3 versions and delete markers (--all-versions)
+	GCSObjectsV1     SchemaID = "swath/gcs-objects/v1"      // Cloud Storage live objects
+	GCSGenerationsV1 SchemaID = "swath/gcs-generations/v1"  // Cloud Storage generations (--all-versions)
+	AzureObjectsV1   SchemaID = "swath/azure-objects/v1"    // Azure Blob current blobs
+	AzureVersionsV1  SchemaID = "swath/azure-versions/v1"   // Azure Blob versions, snapshots and soft-deleted blobs (--all-versions)
+	VercelObjectsV1  SchemaID = "swath/vercel-objects/v1"   // Vercel Blob current objects
+	LocalV1          SchemaID = "swath/local-entries/v1"    // a filesystem tree
+	HDFSEntriesV1    SchemaID = "swath/hdfs-entries/v1"     // an HDFS namespace
+	ExternalV1       SchemaID = "swath/external-entries/v1" // a tree of a source swath does not list, from another tool's listing
 )
 
 // ColumnType is a column's physical and logical Parquet type.
@@ -127,7 +128,7 @@ const maxObjectKeyBytes, maxBlobNameBytes = 1024, 3072
 
 // maxHDFSKeyBytes is the longest key of an HDFS entry swath writes. HDFS
 // creates no path over 24,000 bytes, but the rename of a directory can
-// leave longer ones below it.
+// leave longer ones below it. An external listing's keys have the same bound.
 const maxHDFSKeyBytes = 64 << 10
 
 var (
@@ -259,6 +260,15 @@ var schemas = map[SchemaID]SchemaSpec{
 		{Name: "block_count", Type: TypeInt64},
 		{Name: "accessed_at", Type: TypeTimestampMicros},
 		{Name: "inode", Type: TypeUint64, Required: true},
+		{Name: "link_target", Type: TypeBinary},
+	}},
+	// Names are bytes. Every value but the kind is the listing's word, null
+	// where it has none. A hardlink's size is 0: its bytes are those of the
+	// entry link_target names. What else a listing gives is in extra columns.
+	ExternalV1: {ID: ExternalV1, Key: binaryKey, UniqueKeys: true, MaxKeyBytes: maxHDFSKeyBytes, Columns: []ColumnSpec{
+		{Name: "size", Type: TypeInt64},
+		{Name: "last_modified", Type: TypeTimestampMicros},
+		{Name: "kind", Type: TypeString, Required: true},
 		{Name: "link_target", Type: TypeBinary},
 	}},
 }

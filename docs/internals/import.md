@@ -71,6 +71,7 @@ sorted range found out of order is an invariant error, never repaired.
 | `gcs-insights --staging` | the Parquet files BigQuery exports | `Convert`, through `gcsobject.Reader` | the pass falls back | the export and its removal |
 | `hdfs-fsimage` | a NameNode image | `Encode` | never | the image decoder (`fsimage`), the index and its walk, its schema |
 | `s3-metadata` | a snapshot of an Iceberg table | `ByRange` | always | the table's lookup and snapshot, SQL, which row of a key is current |
+| `listing` | another tool's Parquet files, local | `Convert` | the pass falls back, or `--mode range` | which columns are the schema's, extra or left out, and the rules of a path and a kind |
 
 The directory of an export is listed again after its files are deleted, for one BigQuery finishes late, at most
 `removals` deletions.
@@ -91,7 +92,7 @@ A kind is one package, `internal/importer/KIND`; `gcsinventory` is the smallest.
    a bucket.
 3. **A row reader**, `Files.Open`. For Parquet it is `sorted.OpenParquet` with a setter for each column; call
    `ReadFooters` first.
-4. **An `Order`**: checks the keys ascend (`importer.OrderError` when not, which is what is repaired), arranges or
+4. **An `Order`**: `sorted.Ascending` when each key has one row. Else it checks the keys ascend (`importer.OrderError` when not, which is what is repaired), arranges or
    reduces a key's rows, and hands them on.
 5. **A `sorted.Source`** for the range sort: the SELECT of the same rows, how a key's rows are sorted, and the reader of
    the sorted files.

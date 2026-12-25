@@ -1,0 +1,15 @@
+{
+  "generated": [
+    "synopsis",
+    "import-file",
+    "import-directory"
+  ],
+  "cases": [
+    {
+      "id": "from-csv",
+      "fixture": "empty",
+      "requires": "duckdb",
+      "setup": "printf 'path,bytes,sha256\\nb,2,bb\\na/,,\\na/c,3,cc\\n' > mirror.csv"
+    }
+  ]
+}

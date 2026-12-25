@@ -30,6 +30,7 @@ COLUMNS = {
     "swath/azure-objects/v1": ["size", "last_modified", "etag", "md5", "blob_type", "created_at"],
     "swath/vercel-objects/v1": ["size", "last_modified", "etag"],
     "swath/local-entries/v1": ["size", "last_modified", "kind", "link_target"],
+    "swath/external-entries/v1": ["size", "last_modified", "kind", "link_target"],
 }
 
 

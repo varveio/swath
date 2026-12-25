@@ -1,7 +1,7 @@
 # swath import
 
-`swath import` converts a store's own record of its keys, such as an AWS S3 Inventory report, into a Swath
-dataset, without listing the store. Experimental.
+`swath import` converts a store's own record of its keys, such as an AWS S3 Inventory report, or a listing another tool
+made, into a Swath dataset, without listing the source. Experimental.
 
 ## Synopsis
 
@@ -21,9 +21,9 @@ recorded as the dataset's scope.
 
 ## Origin and time
 
-The manifest records the source as complete for its scope, with no listing time. Under `origin` it says what
+The manifest records the source as complete for its scope (`listing` can say otherwise), with no listing time. Under `origin` it says what
 it was made from, its `kind` the KIND ([The dataset format](../dataset.md#the-swath-extension)). Only
-`s3-inventory` and `gcs-inventory` write `source_time` and `consistency` `eventual` so far. The `--report` file
+`s3-inventory`, `gcs-inventory` and `listing` write `source_time` and `consistency` `eventual` so far. The `--report` file
 names the KIND in its `kind` member too. Varve 0.3.0 cannot read an imported dataset, because it has no
 listing time ([#872](https://github.com/varveio/swath/issues/872)).
 
@@ -36,6 +36,7 @@ listing time ([#872](https://github.com/varveio/swath/issues/872)).
 | `gcs-insights` | the linked BigQuery dataset of a GCS Storage Insights dataset, `bq://PROJECT.DATASET`, with `--bucket` | [`swath import gcs-insights`](swath-import-gcs-insights.md) |
 | `gcs-inventory` | the `_manifest.json` of a GCS inventory report in Parquet, local or `gs://BUCKET/PATH` | [`swath import gcs-inventory`](swath-import-gcs-inventory.md) |
 | `hdfs-fsimage` | an HDFS NameNode image (fsimage) on local disk, with `--hdfs-nameservice` | [`swath import hdfs-fsimage`](swath-import-hdfs-fsimage.md) |
+| `listing` | a local Parquet file, or a directory of them, with a row per entry of a source Swath does not list | [`swath import listing`](swath-import-listing.md) |
 
 ## Destinations
 
@@ -62,6 +63,7 @@ when that is not enough:
 | `gcs-insights` | yes, sorted by BigQuery | only with `--staging`, past the limits above |
 | `gcs-inventory` | each file does, and the files overlap | past the limits above |
 | `hdfs-fsimage` | no: its whole index is sorted [in memory](swath-import-hdfs-fsimage.md#memory) | never |
+| `listing` | it need not | past the limits above |
 
 Each kind takes those of these flags it has a use for:
 
@@ -145,7 +147,7 @@ Every kind takes these; each kind's page lists them with its own.
 ## Examples
 
 An S3 Inventory report on local disk, a bucket's S3 Metadata inventory table, a bucket in a GCS Storage Insights
-dataset, a GCS inventory report in a bucket, and an HDFS NameNode image:
+dataset, a GCS inventory report in a bucket, an HDFS NameNode image, and a listing another tool made:
 
 <!-- import-kinds:begin -->
 ```sh
@@ -154,6 +156,7 @@ swath import s3-metadata s3://logs -o logs-inventory
 swath import gcs-insights bq://my-project.my_insights --bucket logs -o logs-inventory
 swath import gcs-inventory gs://logs-reports/daily/report_manifest.json -o logs-inventory
 swath import hdfs-fsimage ./fsimage_0000000000000004242 --hdfs-nameservice analytics -o analytics-namespace
+swath import listing mirror.parquet --source-uri https://example.org/pub/ -o mirror-inventory
 ```
 <!-- import-kinds:end -->
 
@@ -181,4 +184,5 @@ An import cannot be resumed (`swath resume` continues listings only): run it aga
 [`swath import gcs-insights`](swath-import-gcs-insights.md),
 [`swath import gcs-inventory`](swath-import-gcs-inventory.md),
 [`swath import hdfs-fsimage`](swath-import-hdfs-fsimage.md),
+[`swath import listing`](swath-import-listing.md),
 [`swath list`](swath-list.md), [`swath show`](swath-show.md), [The Swath dataset format](../dataset.md)

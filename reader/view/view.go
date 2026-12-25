@@ -116,6 +116,9 @@ func Open(d *reader.Dataset) (*Inventory, error) {
 	if spec.ID == reader.HDFSEntriesV1 {
 		return nil, fmt.Errorf("%w: %s, an HDFS namespace", listing.ErrUnsupported, spec.ID)
 	}
+	if spec.ID == reader.ExternalV1 { // its directories would read as objects
+		return nil, fmt.Errorf("%w: %s, a listing another tool made", listing.ErrUnsupported, spec.ID)
+	}
 	if key := m.Manifest.Key; key.Column != spec.Key.Name || !key.Unique {
 		return nil, fmt.Errorf("%w: %w", listing.ErrInvalidPage, &reader.SemanticError{Kind: reader.KindSchema, Column: key.Column,
 			Err: fmt.Errorf("the manifest's key; %s's is the unique column %s", spec.ID, spec.Key.Name)})

@@ -168,6 +168,7 @@ func TestShowImported(t *testing.T) {
 		`{"kind": "gcs-inventory"}`:                        "a GCS inventory report",
 		`{"kind": "hdfs-fsimage", "transaction_id": 4242}`: "an HDFS image at transaction 4242",
 		`{"kind": "hdfs-fsimage"}`:                         "an HDFS image",
+		`{"kind": "listing", "source_files": 1}`:           "a listing another tool made",
 		`{"kind": "tape"}`:                                 `a source of kind "tape"`,
 	} {
 		m := dataset.Manifest{Coverage: dataset.Coverage{Complete: true}, Origin: json.RawMessage(origin)}
