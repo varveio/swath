@@ -35,6 +35,13 @@ import (
 // defaults (Open). They do not change any other client's credentials,
 // endpoint or connection pool; the fields of another provider are ignored.
 type Options struct {
+	// Anonymous reads a public bucket or container: the store is sent no
+	// credentials, whatever the other options and the environment hold.
+	// CredentialsFile and SAS are not used, and Profile gives its settings
+	// without its credentials; an s3:// location still needs a region.
+	// OpenDestination refuses it. A gs:// read is also unsigned when
+	// STORAGE_EMULATOR_HOST is set.
+	Anonymous bool
 	// CredentialsFile (gs://) is a Google credentials JSON file (a service
 	// account's key, or authorized-user credentials); "" uses Application
 	// Default Credentials. Either way OpenWith requests the read-only scope
@@ -138,6 +145,9 @@ func OpenDestination(ctx context.Context, location string, o Options) (*Destinat
 	l, err := objfile.ParseLocation(location)
 	if err != nil {
 		return nil, err
+	}
+	if o.Anonymous {
+		return nil, errors.New("remote: a destination takes no anonymous writes")
 	}
 	switch l.Scheme {
 	case "gs":
@@ -288,12 +298,15 @@ func createAzure(l objfile.Location, o Options) (*Destination, error) {
 }
 
 // azureClient is a client of account's blob service on o's endpoint
-// (azureService) over tr, authorized by o's SAS, which error bodies are
-// scrubbed of (scrubbed), or else by DefaultAzureCredential, whose token
-// exchanges go through a client of their own bounded by the request
-// timeout.
+// (azureService) over tr: without credentials with o.Anonymous, else
+// authorized by o's SAS, which error bodies are scrubbed of (scrubbed), or
+// else by DefaultAzureCredential, whose token exchanges go through a client
+// of their own bounded by the request timeout.
 func azureClient(account string, o Options, tr http.RoundTripper) (*azsdk.Client, error) {
 	service := azureService(account, o.Endpoint)
+	if o.Anonymous {
+		o.SAS = ""
+	}
 	sas := strings.TrimPrefix(o.SAS, "?")
 	q, err := url.ParseQuery(sas)
 	if err != nil {
@@ -305,6 +318,9 @@ func azureClient(account string, o Options, tr http.RoundTripper) (*azsdk.Client
 	// As the S3 client: a redirect is the answer.
 	hc := &http.Client{Transport: tr, CheckRedirect: noRedirect}
 	opts := &azsdk.ClientOptions{ClientOptions: azcore.ClientOptions{Transport: hc}}
+	if o.Anonymous {
+		return azsdk.NewClientWithNoCredential(service, opts)
+	}
 	if sas != "" {
 		client, err := azsdk.NewClientWithNoCredential(service+"?"+sas, opts)
 		if err != nil {

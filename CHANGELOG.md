@@ -12,6 +12,8 @@ Notable changes per release. The human summary of the current release is in the
   `block_count`. A user is taken from `HADOOP_USER_NAME`, and a cluster with Kerberos takes a delegation token from
   `HDFS_DELEGATION_TOKEN`, over `https` only. A directory the user may not list leaves the listing `partial` (exit 3).
   An interrupted listing does not resume. `command.ListOptions` gains `HDFSNameNodes`.
+- `objfile/remote.Options.Anonymous` reads a dataset in a public bucket or container: `OpenWith` then sends no credentials,
+  whatever the environment holds. `OpenDestination` refuses it.
 - `--vercel-token-env NAME` (`swath list`, `du` and `resume`), `source.Options.Vercel.TokenEnv` and `source/vercel.Options.TokenEnv`
   name the variable that holds a Vercel Blob store's token, so that one environment can hold several stores' tokens. The name
   is `PREFIX_READ_WRITE_TOKEN`, as Vercel gives it; no other variable is read.
