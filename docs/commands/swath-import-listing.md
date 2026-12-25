@@ -32,7 +32,7 @@ columns are found by name, in any order:
 |---|---|---|
 | `key` | string or binary | refused: every row needs one |
 | `size` | integer | unknown |
-| `last_modified` | timestamp | unknown |
+| `last_modified` | timestamp, or a date, read as its midnight in UTC | unknown |
 | `kind` | string: `file`, `dir`, `symlink`, `hardlink` or `other` | `dir` for a key that ends in `/`, else `file` |
 | `link_target` | string or binary, at most 4,096 bytes | refused for a `symlink` or `hardlink`; any other kind must have none |
 
@@ -40,8 +40,8 @@ columns are found by name, in any order:
 convert or leave out such names first. A key is a path relative to the source: `/` between names, none in front, and no
 empty, `.` or `..` name. A directory's key ends in `/` and no other does. Directories need no rows: a dataset without them has the same files.
 
-Any other column is an **extra column**, kept under its own name when it holds strings, binary, integers, timestamps
-or booleans. A column of another type (a float, a decimal, a
+Any other column is an **extra column**, kept under its own name when it holds strings, binary, integers, timestamps,
+dates or booleans. A date becomes the timestamp of its midnight in UTC. A column of another type (a float, a decimal, a
 list) is left out, and the `--report` file names it in `dropped_columns`: cast it to a string or an integer to keep it.
 
 DuckDB can make such a file from anything it reads, here a CSV with a path, a size and a checksum:

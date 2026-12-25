@@ -210,8 +210,8 @@ func integer(t parquet.Type) (plain, unsigned bool) {
 func plainInt64(v parquet.Value) (int64, error) { return v.Int64(), nil }
 
 // micros is how a time column's values are read as epoch microseconds: a
-// TIMESTAMP's of any unit (or its converted type), INT96, or with epoch
-// plain INT64 microseconds; nil for any other type. A time past int64
+// TIMESTAMP's of any unit (or its converted type), INT96, a DATE's (its
+// midnight, UTC), or with epoch plain INT64 microseconds; nil for any other type. A time past int64
 // microseconds is refused, and a nanosecond one before 1970 truncates to
 // the microsecond at or before it.
 func micros(t parquet.Type, epoch bool) func(parquet.Value) (int64, error) {
@@ -223,6 +223,8 @@ func micros(t parquet.Type, epoch bool) func(parquet.Value) (int64, error) {
 	switch k := t.Kind(); {
 	case k == parquet.Int96:
 		return func(v parquet.Value) (int64, error) { return int96Micros(v.Int96()) }
+	case k == parquet.Int32 && date(t):
+		return dateMicros
 	case k != parquet.Int64:
 		return nil
 	case ts != nil && ts.Unit.Value.Duration() == time.Nanosecond:
@@ -233,6 +235,26 @@ func micros(t parquet.Type, epoch bool) func(parquet.Value) (int64, error) {
 		return plainInt64
 	}
 	return nil
+}
+
+// date reports whether a type is DATE, or its converted type.
+func date(t parquet.Type) bool {
+	if lt := t.LogicalType(); lt != nil && lt.Value != nil {
+		_, ok := lt.Value.(*format.DateType)
+		return ok
+	}
+	ct := t.ConvertedType()
+	return ct != nil && *ct == deprecated.Date
+}
+
+const dayMicros = 86_400_000_000
+
+func dateMicros(v parquet.Value) (int64, error) {
+	day := int64(v.Int32())
+	if day > math.MaxInt64/dayMicros || day < math.MinInt64/dayMicros {
+		return 0, fmt.Errorf("%w: date %d days from 1970 is past the microseconds a time holds", importer.ErrMalformed, day)
+	}
+	return day * dayMicros, nil
 }
 
 func millisMicros(v parquet.Value) (int64, error) {
@@ -256,7 +278,7 @@ func nanosMicros(v parquet.Value) (int64, error) {
 // the Julian day) to epoch microseconds: nanoseconds past a day's, or a
 // day past int64 microseconds, are refused.
 func int96Micros(i deprecated.Int96) (int64, error) {
-	const unixJulianDay, dayMicros = 2440588, 86_400_000_000
+	const unixJulianDay = 2440588
 	nanos := uint64(i[1])<<32 | uint64(i[0])
 	day := int64(i[2]) - unixJulianDay
 	if nanos >= dayMicros*1000 {

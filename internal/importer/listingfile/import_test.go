@@ -44,6 +44,7 @@ type entry struct {
 	Layer  *uint32    `parquet:"layer"`
 	Seen   *time.Time `parquet:"first_seen,timestamp(microsecond)"`
 	Signed *bool      `parquet:"signed"`
+	Built  *int32     `parquet:"built,date"`
 	Score  *float64   `parquet:"score"`
 	Tags   []string   `parquet:"tags,list"`
 	Names  []string   `parquet:"names"`
@@ -61,7 +62,7 @@ func entries() []entry {
 		{Key: "d/", Size: new(int64(4096))}, // a directory by its key
 		{Key: "d/hard", Kind: new("hardlink"), Size: new(int64(7)), Link: new("d/f")},
 		{Key: "d/f", Kind: new("file"), Size: new(int64(7)), Mtime: &at, Owner: new("pkg"), Digest: []byte("\xff\x01"), Layer: new(uint32(1<<32 - 1)),
-			Seen: &at, Signed: new(false), Score: new(1.5), Tags: []string{"x"}, Names: []string{"y"}},
+			Seen: &at, Signed: new(false), Built: new(int32(20788)), Score: new(1.5), Tags: []string{"x"}, Names: []string{"y"}},
 		{Key: emoji},
 		{Key: "d/link", Kind: new("symlink"), Link: new("../elsewhere")},
 		{Key: privateUse, Kind: new("other"), Owner: new("")},
@@ -107,7 +108,7 @@ func TestImport(t *testing.T) {
 			t.Fatal(err)
 		}
 		extra := []schema.Spec{{Name: "owner", Type: schema.String}, {Name: "digest", Type: schema.Binary}, {Name: "layer", Type: schema.Int64},
-			{Name: "first_seen", Type: schema.TimestampMicros}, {Name: "signed", Type: schema.Bool}}
+			{Name: "first_seen", Type: schema.TimestampMicros}, {Name: "signed", Type: schema.Bool}, {Name: "built", Type: schema.TimestampMicros}}
 		cols := external.NewSchema(extra).Specs()[1:]
 		for i := range cols {
 			if cols[i].Type == schema.Binary {
@@ -118,11 +119,11 @@ func TestImport(t *testing.T) {
 			privateUse + " kind=other owner=",
 			emoji + " kind=file",
 			"d/ size=4096 kind=dir",
-			"d/f size=7 last_modified=2026-12-01T02:03:04.005Z kind=file owner=pkg digest=\xff\x01 layer=4294967295 first_seen=2026-12-01T02:03:04.005Z signed=false",
+			"d/f size=7 last_modified=2026-12-01T02:03:04.005Z kind=file owner=pkg digest=\xff\x01 layer=4294967295 first_seen=2026-12-01T02:03:04.005Z signed=false built=2026-12-01T00:00:00Z",
 			"d/hard size=0 kind=hardlink link_target=d/f",
 			"d/link kind=symlink link_target=../elsewhere",
 		})
-		if want := []string{"owner", "digest", "layer", "first_seen", "signed"}; !slices.Equal(rep.ExtraColumns, want) {
+		if want := []string{"owner", "digest", "layer", "first_seen", "signed", "built"}; !slices.Equal(rep.ExtraColumns, want) {
 			t.Errorf("extra columns %q, want %q", rep.ExtraColumns, want)
 		}
 		if want := []string{"score", "tags", "names"}; !slices.Equal(rep.Dropped, want) {
@@ -145,7 +146,7 @@ func TestImport(t *testing.T) {
 		}
 		got, _ := json.Marshal(origin)
 		if want := `{"extra_columns":[{"name":"owner","type":"string"},{"name":"digest","type":"binary"},{"name":"layer","type":"int64"},` +
-			`{"name":"first_seen","type":"timestamp"},{"name":"signed","type":"bool"}],"kind":"listing","source_files":1}`; string(got) != want {
+			`{"name":"first_seen","type":"timestamp"},{"name":"signed","type":"bool"},{"name":"built","type":"timestamp"}],"kind":"listing","source_files":1}`; string(got) != want {
 			t.Errorf("origin %s\nwant   %s", got, want)
 		}
 	})

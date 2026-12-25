@@ -201,5 +201,5 @@ that tool did, and are not what a filesystem reported.
 
 A directory may have no row. A part can have more columns, those the listing had beyond these. The manifest's
 `origin.extra_columns` lists each with its `name` and `type`: `string`, `binary`, `int64`, `timestamp` or `bool`, the
-types above. Two datasets of this schema can have different extra columns, and
+types above; a date the listing had is a `timestamp`. Two datasets of this schema can have different extra columns, and
 a column of the same name can mean something else.
