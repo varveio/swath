@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"unicode/utf8"
 
 	"github.com/parquet-go/parquet-go"
@@ -18,7 +19,27 @@ import (
 	"github.com/varveio/swath/internal/importer"
 	"github.com/varveio/swath/internal/importer/sorted"
 	"github.com/varveio/swath/internal/schema"
+	"github.com/varveio/swath/reader"
 )
+
+// coreColumns are the schema's columns, the key first.
+var coreColumns = func() []string {
+	spec, _ := reader.Schema(reader.ExternalV1)
+	return slices.Concat([]string{spec.Key.Name}, spec.ColumnNames())
+}()
+
+// extraTypes are the types an extra column has: as docs/format/schemas.md
+// names each, and how its values are read.
+var extraTypes = map[schema.Type]struct {
+	name string
+	kind sorted.ValueKind
+}{
+	schema.String:          {"string", sorted.Text},
+	schema.Binary:          {"binary", sorted.Text},
+	schema.Int64:           {"int64", sorted.Int},
+	schema.TimestampMicros: {"timestamp", sorted.Time},
+	schema.Bool:            {"bool", sorted.Flag},
+}
 
 // columns are how a listing's columns are taken.
 type columns struct {
@@ -27,53 +48,66 @@ type columns struct {
 	dropped []string      // of a type a dataset does not hold
 }
 
-// readColumns sorts out the columns of the file at path.
-func readColumns(path string) (c columns, err error) {
-	all, err := sorted.Columns(path)
-	if err != nil {
+// readColumns sorts out the columns of the files at paths, which must all
+// have the same ones: a value of a column is of one type.
+func readColumns(paths []string) (c columns, err error) {
+	var first []sorted.Column
+	var names []string // in any of them
+	for i, path := range paths {
+		cols, err := sorted.Columns(path)
+		if err != nil {
+			return c, err
+		}
+		if i == 0 {
+			first = cols
+		}
+		for _, col := range cols {
+			if !slices.Contains(names, col.Name) {
+				names = append(names, col.Name)
+			}
+		}
+	}
+	if err := sorted.SameColumns(paths, names); err != nil {
 		return c, err
 	}
-	for _, col := range all {
+	seen := slices.Clone(coreColumns)
+	for _, col := range first {
 		if slices.Contains(coreColumns, col.Name) {
 			c.read = append(c.read, col.Name)
 			continue
 		}
 		// A second Size beside size, or in its place, is a mistake, and SQL
 		// reads the two as one.
-		if i := slices.IndexFunc(append(slices.Clone(coreColumns), c.read...), func(n string) bool { return strings.EqualFold(n, col.Name) }); i >= 0 {
-			return c, fmt.Errorf("%s: column %s differs only in case from %s", path, col.Name, append(slices.Clone(coreColumns), c.read...)[i])
+		if i := slices.IndexFunc(seen, func(n string) bool { return strings.EqualFold(n, col.Name) }); i >= 0 {
+			return c, fmt.Errorf("%s: column %s differs only in case from %s", paths[0], col.Name, seen[i])
 		}
-		typ, ok := schema.Type(0), false
-		if col.Leaf != nil {
-			typ, ok = extraType(col.Leaf.Node.Type())
-		}
-		if !ok {
+		seen = append(seen, col.Name)
+		if typ, ok := extraType(col.Type); ok {
+			c.read = append(c.read, col.Name)
+			c.extra = append(c.extra, schema.Spec{Name: col.Name, Type: typ})
+		} else {
 			c.dropped = append(c.dropped, col.Name)
-			continue
 		}
-		c.read = append(c.read, col.Name)
-		c.extra = append(c.extra, schema.Spec{Name: col.Name, Type: typ})
 	}
 	if !slices.Contains(c.read, "key") {
-		return c, fmt.Errorf("%s: no key column, the path of each entry", path)
+		return c, fmt.Errorf("%s: no key column, the path of each entry", paths[0])
 	}
 	return c, nil
 }
 
-// valueKinds are how the values of an extra column of each type are read.
-var valueKinds = map[schema.Type]sorted.ValueKind{schema.String: sorted.Text, schema.Binary: sorted.Text, schema.Int64: sorted.Int,
-	schema.TimestampMicros: sorted.Time, schema.Bool: sorted.Flag}
-
-// extraType is the type an extra column of Parquet type t has in the
-// dataset, false when a dataset has none for it (a float, a decimal, a date).
+// extraType is the type an extra column of Parquet type t (nil: nested) has
+// in the dataset, false when a dataset has none for it (a float, a decimal).
 func extraType(t parquet.Type) (schema.Type, bool) {
+	if t == nil {
+		return 0, false
+	}
 	if t.Kind() == parquet.ByteArray {
 		if lt := t.LogicalType(); lt != nil && lt.Value != nil {
 			switch lt.Value.(type) {
 			case *format.StringType, *format.EnumType, *format.JsonType:
 				return schema.String, true
 			}
-			return schema.String, false
+			return 0, false
 		}
 		ct := t.ConvertedType() // all an older writer gives
 		if ct == nil {
@@ -81,122 +115,128 @@ func extraType(t parquet.Type) (schema.Type, bool) {
 		}
 		return schema.String, *ct == deprecated.UTF8 || *ct == deprecated.Enum || *ct == deprecated.Json
 	}
-	for typ, kind := range valueKinds {
-		if kind == sorted.Text {
-			continue
-		}
-		if _, err := sorted.Int64s(t, kind, false); err == nil {
+	for _, typ := range []schema.Type{schema.Int64, schema.TimestampMicros, schema.Bool} {
+		if _, err := sorted.Int64s(t, extraTypes[typ].kind, false); err == nil {
 			return typ, true
 		}
 	}
-	return schema.String, false
+	return 0, false
 }
 
-// open opens a file of the listing's rows, its own or one duckdb sorted.
-func (im *job) open(path string) (sorted.File[external.Entry], error) {
-	return sorted.OpenParquet(path, im.bind, im.check)
+// record is a row as read: check makes its key and kind the row's.
+type record struct {
+	external.Row
+	key, kind external.Value
+}
+
+// tally counts the rows kept.
+type tally struct{ kept, symlinks, hardlinks atomic.Int64 }
+
+// open opens a file of the listing's rows, counted in n: its own or one
+// duckdb sorted.
+func (im *job) open(path string, n *tally) (sorted.File[external.Entry], error) {
+	return sorted.OpenParquet(path, im.bind, func(e *record) (*external.Row, error) { return im.check(e, n) })
 }
 
 // bind is how a column's values are set in a row.
-func (im *job) bind(leaf parquet.LeafColumn) (sorted.Setter[external.Row], error) {
-	name, t := leaf.Path[0], leaf.Node.Type()
-	set := func(kind sorted.ValueKind, at func(*external.Row) *external.Value) (sorted.Setter[external.Row], error) {
-		num, err := sorted.Int64s(t, kind, false)
-		return func(r *external.Row, v parquet.Value, ar *sorted.Arena) (err error) {
-			to := at(r)
-			to.Set = true
-			switch kind {
-			case sorted.Text:
-				to.Str = ar.Str(v.ByteArray())
-			case sorted.Flag:
-				if v.Boolean() {
-					to.Int = 1
-				}
-			default:
-				if to.Int, err = num(v); err != nil {
-					err = fmt.Errorf("column %s: %w", name, err)
-				}
-			}
-			return err
-		}, err
+func (im *job) bind(leaf parquet.LeafColumn) (sorted.Setter[record], error) {
+	at, kind := im.column(leaf.Path[0])
+	if at == nil {
+		return nil, nil
 	}
+	num, err := sorted.Int64s(leaf.Node.Type(), kind, false)
+	return func(e *record, v parquet.Value, ar *sorted.Arena) (err error) {
+		to := at(e)
+		to.Set = true
+		switch kind {
+		case sorted.Text:
+			to.Str = ar.Str(v.ByteArray())
+		case sorted.Flag:
+			if v.Boolean() {
+				to.Int = 1
+			}
+		default:
+			if to.Int, err = num(v); err != nil {
+				err = fmt.Errorf("column %s: %w", leaf.Path[0], err)
+			}
+		}
+		return err
+	}, err
+}
+
+// column is where a row has the value of a column, and what its values are;
+// nil for one that is not read.
+func (im *job) column(name string) (at func(*record) *external.Value, kind sorted.ValueKind) {
 	switch name {
 	case "key":
-		_, err := sorted.Int64s(t, sorted.Text, false)
-		return func(r *external.Row, v parquet.Value, ar *sorted.Arena) error {
-			r.Key = ar.Str(v.ByteArray())
-			return nil
-		}, err
+		return func(e *record) *external.Value { return &e.key }, sorted.Text
 	case "size":
-		return set(sorted.Int, func(r *external.Row) *external.Value { return &r.Data.Size })
+		return func(e *record) *external.Value { return &e.Data.Size }, sorted.Int
 	case "last_modified":
-		return set(sorted.Time, func(r *external.Row) *external.Value { return &r.Data.Modified })
+		return func(e *record) *external.Value { return &e.Data.Modified }, sorted.Time
 	case "kind":
-		_, err := sorted.Int64s(t, sorted.Text, false)
-		return func(r *external.Row, v parquet.Value, ar *sorted.Arena) error {
-			b := v.ByteArray()
-			i := slices.IndexFunc(external.Kinds, func(k string) bool { return k == string(b) })
-			if i < 0 {
-				return fmt.Errorf("%w: kind %.64q: want one of %s", importer.ErrMalformed, b, strings.Join(external.Kinds, ", "))
-			}
-			r.Data.Kind = external.Kinds[i]
-			return nil
-		}, err
+		return func(e *record) *external.Value { return &e.kind }, sorted.Text
 	case "link_target":
-		return set(sorted.Text, func(r *external.Row) *external.Value { return &r.Data.LinkTarget })
+		return func(e *record) *external.Value { return &e.Data.LinkTarget }, sorted.Text
 	}
 	i := slices.IndexFunc(im.cols.extra, func(c schema.Spec) bool { return c.Name == name })
 	if i < 0 {
-		return nil, nil
+		return nil, 0
 	}
-	extra, err := set(valueKinds[im.cols.extra[i].Type], func(r *external.Row) *external.Value {
-		if r.Data.Extra == nil {
-			r.Data.Extra = make([]external.Value, len(im.cols.extra))
+	return func(e *record) *external.Value {
+		if e.Data.Extra == nil {
+			e.Data.Extra = make([]external.Value, len(im.cols.extra))
 		}
-		return &r.Data.Extra[i]
-	})
-	if err != nil || im.cols.extra[i].Type != schema.String {
-		return extra, err
-	}
-	return func(r *external.Row, v parquet.Value, ar *sorted.Arena) error {
-		if !utf8.Valid(v.ByteArray()) {
-			return fmt.Errorf("%w: column %s is not UTF-8", importer.ErrMalformed, name)
-		}
-		return extra(r, v, ar)
-	}, nil
+		return &e.Data.Extra[i]
+	}, extraTypes[im.cols.extra[i].Type].kind
 }
 
-// check is a row of the dataset, nil when --prefix leaves it out.
-func (im *job) check(r *external.Row) (*external.Row, error) {
-	if r.Key != "" && !strings.HasPrefix(r.Key, im.opt.Prefix) { // as source selects
+// check is the dataset's row of one as read, nil when --prefix leaves it out.
+func (im *job) check(e *record, n *tally) (*external.Row, error) {
+	r, d := &e.Row, &e.Row.Data
+	if r.Key = e.key.Str; r.Key != "" && !strings.HasPrefix(r.Key, im.opt.Prefix) { // as source selects
 		return nil, nil
 	}
-	if err := checkPath(r.Key); err != nil {
-		return nil, fmt.Errorf("%w: key %.64q: %w", importer.ErrMalformed, r.Key, err)
+	refuse := func(format string, a ...any) error {
+		return fmt.Errorf("%w: key %.64q: "+format, append([]any{importer.ErrMalformed, r.Key}, a...)...)
 	}
-	e := &r.Data
+	if err := checkPath(r.Key); err != nil {
+		return nil, refuse("%w", err)
+	}
 	slash := strings.HasSuffix(r.Key, "/")
-	if e.Kind == "" {
-		if e.Kind = external.KindFile; slash {
-			e.Kind = external.KindDir
+	switch i := slices.Index(external.Kinds, e.kind.Str); {
+	case i >= 0:
+		d.Kind = external.Kinds[i]
+	case e.kind.Set:
+		return nil, refuse("kind %.64q: want one of %s", e.kind.Str, strings.Join(external.Kinds, ", "))
+	case slash:
+		d.Kind = external.KindDir
+	default:
+		d.Kind = external.KindFile
+	}
+	link := d.Kind == external.KindSymlink || d.Kind == external.KindHardlink
+	switch {
+	case slash != (d.Kind == external.KindDir):
+		return nil, refuse("a %s: a directory's key, and no other, ends in /", d.Kind)
+	case d.Size.Int < 0:
+		return nil, refuse("size %d", d.Size.Int)
+	case link && d.LinkTarget.Str == "":
+		return nil, refuse("a %s with no link_target", d.Kind)
+	case !link && d.LinkTarget.Set:
+		return nil, refuse("a %s has a link_target", d.Kind)
+	}
+	for i := range d.Extra {
+		if c := im.cols.extra[i]; c.Type == schema.String && !utf8.ValidString(d.Extra[i].Str) {
+			return nil, refuse("column %s is not UTF-8", c.Name)
 		}
 	}
-	link := e.Kind == external.KindSymlink || e.Kind == external.KindHardlink
-	refuse := func(reason string) error {
-		return fmt.Errorf("%w: %s %.64q: %s", importer.ErrMalformed, e.Kind, r.Key, reason)
-	}
-	switch {
-	case slash != (e.Kind == external.KindDir):
-		return nil, refuse("a directory's key, and no other, ends in /")
-	case e.Size.Int < 0:
-		return nil, refuse(fmt.Sprintf("size %d", e.Size.Int))
-	case link && e.LinkTarget.Str == "":
-		return nil, refuse("no link_target")
-	case !link && e.LinkTarget.Set:
-		return nil, refuse("has a link_target")
-	}
-	if e.Kind == external.KindHardlink {
-		e.Size = external.Value{Set: true} // its bytes are its target's
+	n.kept.Add(1)
+	switch d.Kind {
+	case external.KindSymlink:
+		n.symlinks.Add(1)
+	case external.KindHardlink:
+		n.hardlinks.Add(1)
+		d.Size = external.Value{Set: true} // its bytes are its target's
 	}
 	return r, nil
 }

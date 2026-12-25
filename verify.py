@@ -18,8 +18,8 @@ import os
 import sys
 
 from dataset_schema import (schema_id, VERCEL_CURRENT, S3_CURRENT, S3_VERSIONS, GCS_CURRENT,
-                            GCS_VERSIONS, AZURE_CURRENT, AZURE_VERSIONS, VERSION_IDS, GCS_COLUMNS, AZURE_COLUMNS,
-                            sql_string, EXTERNAL)
+                            GCS_VERSIONS, AZURE_CURRENT, AZURE_VERSIONS, HDFS, EXTERNAL, VERSION_IDS, GCS_COLUMNS, AZURE_COLUMNS,
+                            sql_string)
 
 
 # Physical type, repetition and logical annotation for every declared GCS
@@ -132,7 +132,7 @@ def main(out, reference=None):
     s3 = sid in (S3_CURRENT, S3_VERSIONS)
     check(m.get("key") == {"column": "key", "unique": not groups}, f"key declaration {m.get('key')} (unique unless the schema repeats keys)")
     source_kinds = {VERCEL_CURRENT: "vercel", S3_CURRENT: "s3", S3_VERSIONS: "s3", GCS_CURRENT: "gcs",
-                    GCS_VERSIONS: "gcs", AZURE_CURRENT: "azure", AZURE_VERSIONS: "azure", EXTERNAL: "external"}
+                    GCS_VERSIONS: "gcs", AZURE_CURRENT: "azure", AZURE_VERSIONS: "azure", HDFS: "hdfs", EXTERNAL: "external"}
     check(ext.get("source", {}).get("kind") == source_kinds.get(sid, "local"),
           "source kind agrees with schema id")
     report = "run.json"

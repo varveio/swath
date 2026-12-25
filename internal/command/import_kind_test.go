@@ -112,20 +112,28 @@ func TestImportKindUsage(t *testing.T) {
 		{"s3-metadata", []string{"gs://logs"}, "gs://logs"},
 		{"s3-metadata", []string{src, "--s3-profile", "p"}, "--s3-profile"},
 		{"s3-metadata", []string{src, "--snapshot", "latest"}, `--snapshot "latest"`},
-		{"s3-metadata", []string{src, "--mode", "range"}, "--mode"}, // s3-inventory's
+		{"s3-metadata", []string{src, "--mode", "range"}, "--mode"}, // the inventories'
 		{"gcs-insights", []string{"bq://my-project.my_insights"}, "--bucket NAME is required"},
 		{"gcs-insights", []string{"my-project.my_insights", "--bucket", "logs"}, "want bq://PROJECT.DATASET"},
 		{"gcs-insights", []string{"bq://my-project.my_insights", "--bucket", "logs", "--max-bytes-billed", "0"}, "--max-bytes-billed"},
-		{"gcs-insights", []string{"bq://my-project.my_insights", "--bucket", "logs", "--duckdb", "d"}, "--duckdb"}, // s3-inventory's
+		{"gcs-insights", []string{"bq://my-project.my_insights", "--bucket", "logs", "--mode", "range"}, "--mode"}, // the inventories'
 		{"gcs-inventory", []string{"s3://reports/x_manifest.json"}, "want a local path or gs://BUCKET/PATH"},
 		{"gcs-inventory", []string{"gs://reports"}, "want gs://BUCKET/PATH"},
 		{"gcs-inventory", []string{"x_manifest.json", "--gcs-credentials-file", "f"}, "--gcs-credentials-file is for a gs:// MANIFEST"},
+		{"gcs-inventory", []string{"x_manifest.json", "--mode", "bogus"}, `--mode "bogus"`},
+		{"gcs-inventory", []string{"x_manifest.json", "--mode", "stream", "--seed-from", src}, "--seed-from"},
 		{"gcs-inventory", []string{"gs://reports/x_manifest.json", "--all-versions"}, "--all-versions"}, // gcs-insights'
+		{"hdfs-fsimage", []string{hdfsImage}, "--hdfs-nameservice NAME is required"},
+		{"hdfs-fsimage", []string{hdfsImage, "--hdfs-nameservice", "ns1/data"}, `--hdfs-nameservice "ns1/data"`},
+		{"hdfs-fsimage", []string{"hdfs://ns1/", "--hdfs-nameservice", "ns1"}, "want a local path"},
+		{"hdfs-fsimage", []string{hdfsImage, "--hdfs-nameservice", "ns1", "--prefix", "data"}, "ends in /"},
+		{"hdfs-fsimage", []string{hdfsImage, "--hdfs-nameservice", "ns1", "--scratch", "s", "--mode", "range"}, "--mode"}, // the inventories'
 		{"listing", []string{"l.parquet"}, "--source-uri is required"},
 		{"listing", []string{"https://example.org/l.parquet", "--source-uri", "https://example.org/"}, "want a local path"},
 		{"listing", []string{"l.parquet", "--source-uri", "example.org"}, "want an address with a scheme"},
 		{"listing", []string{"l.parquet", "--source-uri", "https://user:secret@example.org/"}, "without credentials"},
 		{"listing", []string{"l.parquet", "--source-uri", "s3://logs/"}, "swath lists this itself"},
+		{"listing", []string{"l.parquet", "--source-uri", "https://example.org/", "--mode", "bogus"}, `--mode "bogus"`},
 		{"listing", []string{"l.parquet", "--source-uri", "https://example.org/", "--listed-at", "yesterday"}, "want a time in RFC 3339"},
 	} {
 		out := filepath.Join(t.TempDir(), "ds")
@@ -166,7 +174,6 @@ func helpSections(help string) (titles []string, flags map[string][]string) {
 // options of a bucket -o in Output store after it, then Performance and
 // Reporting.
 func TestImportHelpGroups(t *testing.T) {
-	titles := map[string]string{"s3-inventory": "S3 Inventory", "s3-metadata": "S3 Metadata", "gcs-insights": "GCS Storage Insights", "gcs-inventory": "GCS inventory report", "listing": "Listing"}
 	check := func(args []string, own string) {
 		t.Helper()
 		var b bytes.Buffer
@@ -196,7 +203,7 @@ func TestImportHelpGroups(t *testing.T) {
 	}
 	check([]string{"import", "--help"}, "")
 	for _, k := range importKinds {
-		check([]string{"import", k.Name, "--help"}, titles[k.Name])
+		check([]string{"import", k.Name, "--help"}, k.Help.Group)
 	}
 }
 

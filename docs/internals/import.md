@@ -1,0 +1,115 @@
+# Import
+
+How `swath import` turns a store's own record of its keys into a dataset. What a user sees is in
+[swath import](../commands/swath-import.md); the packages are in [architecture.md](architecture.md#packages).
+
+## The pipeline
+
+Every kind takes the same five steps. A kind writes the first and describes its rows for the second; the rest is shared.
+
+| Step | What happens | Owner |
+|---|---|---|
+| Discover | The kind checks its SOURCE and flags, asks whether the destination can be written, and finds its input: a report's manifest and files, a table's snapshot, a finished query. What it can refuse here leaves nothing at a new output. | `importer.Kind`, `Destination.Preflight` |
+| Read in order | Rows are read, checked one by one and encoded into parts as they come. A report in a bucket is copied to the scratch directory piece by piece, each while it is read. | `sorted.Files`, `sorted.Reader`, `Encoder.Encode`, `importer.Fetcher` |
+| Sort when needed | Rows the ordered pass cannot put in order, or that arrive in none, are sorted by key range with the `duckdb` command line. | `Encoder.Convert`, `Encoder.ByRange`, `importer.Duck` |
+| Publish | The parts are encoded into the output's workspace, or uploaded as they are encoded; then the manifest is committed, `cuts.txt` written and what is not the dataset's removed. | `importer.Publish` |
+| Account | Rows are reconciled before the commit, and the report says what was read, made and how long it took. | `importer.Result`, `sorted.Conversion` |
+
+A run that fails before the commit leaves no dataset; a malformed row can only be found by reading it, after the output
+is made. The reconciliation is in layers. A run's parts hold the rows its `Order` handed on; the rows sorted and read
+back by range are equal, and so are those routed when there are splitters; and each kind but `s3-inventory`, whose manifest gives no row count, compares the rows
+written with those it read or was promised.
+
+## The ordered pass
+
+`Encoder.Convert` starts here, with `--mode auto` or `stream` (`stream.go`). Nothing is trusted to be sorted: the kind's
+`Order` checks every row.
+
+1. **Plan.** Files whose key ranges overlap by their Parquet footers (`Files.ReadFooters`) form a group. Without footers
+   (CSV, ORC), or with one that has no key statistics, every file is a group of its own.
+2. **Encode.** Each group is merged into one run with parts of its own, and the groups are encoded at once. This is why
+   sorted input is not read by a single thread: no split points are needed in advance, because the runs are laid end to
+   end by their first keys afterwards (`Place`).
+3. **Repair disorder.** A group whose rows come out of order is read again and sorted in memory.
+4. **Repair overlap.** Files of runs that overlap after all, or share a key, are read again as one group.
+
+| Constant (`sorted`) | Value | Bounds |
+|---|---|---|
+| `maxMerge` | 102 (`DuckBudget` / 40 MiB) | the files merged into one run, and those open at once |
+| `repairRows` | 5,000,000 | the rows sorted in memory, for one group at a time |
+| `DuckBudget` | 4 GiB | the memory the range sorts running at once share; past its share a `duckdb` process spills |
+| `MaxRanges` | 256 | the target number of key ranges: one for each 256 MiB of input, at least 16. The splitters found can give fewer |
+
+A BigQuery result is already one sorted stream. `gcs-insights` hands it to `Encoder.Encode` alone: its pages are fetched
+in parallel and encoded in order, and a row out of order fails the import. `hdfs-fsimage` makes one: its image is in no
+key order, so it builds an index of the whole namespace in memory, sorts each directory in it, and encodes a walk of the
+index. Memory bounds the namespace it can import, and nothing falls back.
+
+## The fallback
+
+An `importer.FallbackError` ends the ordered pass when a connected group of more than `maxMerge` files overlap or touch,
+by their footers or once encoded, or when a group out of order has more than `repairRows` rows. With `--mode auto`,
+`Convert` drops the runs it made, records the reason in the report's `fallback_reason` and sorts by range. With `stream`
+the import fails, and only its error names the limit. `mode_used` has the way taken.
+
+Nothing else falls back: a malformed row, a key or version listed twice, a file copied from a bucket
+that changed or does not match the size or MD5 its manifest gives, and a cancellation fail the import, as sorting would
+not mend them. The files of a local S3 Inventory report are read without a check of their size or MD5.
+
+`Encoder.ByRange` cuts the keys at splitters, from a sample or from a prior dataset's cuts (`--seed-from`). When there
+are splitters, one pass routes every row to its range's files; with none, the source is sorted as one range. Up to four
+`duckdb` processes sort the ranges, each encoded as it lands. All order is on the key's bytes (`importer.KeyBytes`). A
+sorted range found out of order is an invariant error, never repaired.
+
+## The kinds
+
+| Kind | Input | Entry point | Sorts by range when | Its own code |
+|---|---|---|---|---|
+| `s3-inventory` | a report's CSV, Parquet or ORC files | `Convert` | the pass falls back, or `--mode range` | manifest, CSV and Parquet readers, ORC through `duckdb`, SQL, the order of a key's versions |
+| `gcs-inventory` | a report's Parquet shards | `Convert`, through `gcsobject.Reader` | as above | manifest |
+| `gcs-insights` | a query's result | `Encode` | never | the BigQuery client, the queries, the reader of result pages |
+| `gcs-insights --staging` | the Parquet files BigQuery exports | `Convert`, through `gcsobject.Reader` | the pass falls back | the export and its removal |
+| `hdfs-fsimage` | a NameNode image | `Encode` | never | the image decoder (`fsimage`), the index and its walk, its schema |
+| `s3-metadata` | a snapshot of an Iceberg table | `ByRange` | always | the table's lookup and snapshot, SQL, which row of a key is current |
+| `listing` | another tool's Parquet files, local | `Convert` | the pass falls back, or `--mode range` | which columns are the schema's, extra or left out, and the rules of a path and a kind |
+
+The directory of an export is listed again after its files are deleted, for one BigQuery finishes late, at most
+`removals` deletions.
+
+`s3-metadata` has no ordered pass. The table is in no key order, so its files overlap, and its rows are only right once
+the snapshot's deletes are applied, which `duckdb`'s `iceberg` extension does. To give it one, the kind would need a
+reader of the table as sorted inputs (`Files.Open`), deletes applied, and an `Order` that arranges a key's rows itself,
+where today `duckdb` sorts them by `sequence_number`. It could then call `Convert`, with its present `Source` as the
+fallback.
+
+## Adding a kind of file
+
+A kind is one package, `internal/importer/KIND`; `gcsinventory` is the smallest. It supplies:
+
+1. **A `Kind`**: name, help, URL schemes, `Origin` for `swath show`, and `Define`, which adds its flags to the shared
+   ones. `sorted.DefineMode`, `DefineSeedFrom` and `DefineDuckDB` are the flags of the ordering.
+2. **The manifest**, read into `[]importer.File`. `sorted.NewFiles` makes the `Files`, with the `Fetcher` when they are in
+   a bucket.
+3. **A row reader**, `Files.Open`. For Parquet it is `sorted.OpenParquet` with a setter for each column; call
+   `ReadFooters` first.
+4. **An `Order`**: `sorted.Ascending` when each key has one row. Else it checks the keys ascend (`importer.OrderError` when not, which is what is repaired), arranges or
+   reduces a key's rows, and hands them on.
+5. **A `sorted.Source`** for the range sort: the SELECT of the same rows, how a key's rows are sorted, and the reader of
+   the sorted files.
+6. **A `Produce`** that calls `Encoder.Convert`, reconciles its counts and describes the dataset with `importer.Meta`; run
+   it with `Result.Publish`.
+
+For objects of Cloud Storage, `gcsobject.Reader` supplies 3 and 5, and the kind sets `Encoder.Order` to
+`gcsobject.Checked` for 4. An input that is one sorted stream needs only a `Reader` and an `Order`, and calls `Encode`.
+
+Outside the package:
+
+- the entry in `importKinds` (`internal/command/import.go`);
+- the `Origin` constant in `reader/metadata.go`, which is the kind's name;
+- its page, `docs/commands/swath-import-KIND.md`, with its row in `docs/manual-pages.tsv` and its fixture in
+  `docs/examples/testdata/pages/commands/`, and a test of its examples in `internal/command/import_docs_test.go`; its
+  rows and example in [swath import](../commands/swath-import.md), here, in
+  [architecture.md](architecture.md#packages) and under `origin` in
+  [the metadata reference](../format/swath-metadata.md);
+- the generated completions and option lists (`UPDATE=1 go test ./internal/command -run 'TestDocs|TestCompletion'`);
+- a SOURCE for it in `TestImportKinds` (`internal/command/import_test.go`).

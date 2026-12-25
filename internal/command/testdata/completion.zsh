@@ -82,6 +82,7 @@ _swath_list() {
         '--s3-compat=[the S3-compatible store the bucket is on]:value:(auto s3 r2 b2)' \
         '--s3-listing=[list by key ranges (range) or folder by folder (tree)]:value:(auto range tree)' \
         '--s3-fetch-owner[fill owner_id and owner_display_name]' \
+        '--vercel-token-env=[variable that holds the store'\''s token]:NAME: ' \
         '(-h --help)'{-h,--help}'[print help]' \
         '1:source:_swath_source'
 }
@@ -154,6 +155,7 @@ _swath_du() {
         '--s3-compat=[the S3-compatible store the bucket is on]:value:(auto s3 r2 b2)' \
         '--s3-listing=[list by key ranges (range) or folder by folder (tree)]:value:(auto range tree)' \
         '--s3-fetch-owner[fill owner_id and owner_display_name]' \
+        '--vercel-token-env=[variable that holds the store'\''s token]:NAME: ' \
         '(-h --help)'{-h,--help}'[print help]' \
         '1:source:_swath_source'
 }
@@ -250,6 +252,7 @@ _swath_diag_list() {
         '--s3-compat=[the S3-compatible store the bucket is on]:value:(auto s3 r2 b2)' \
         '--s3-listing=[list by key ranges (range) or folder by folder (tree)]:value:(auto range tree)' \
         '--s3-fetch-owner[fill owner_id and owner_display_name]' \
+        '--vercel-token-env=[variable that holds the store'\''s token]:NAME: ' \
         '(-h --help)'{-h,--help}'[print help]' \
         '1:source:_swath_source'
 }
@@ -322,6 +325,7 @@ _swath_diag_count() {
         '--s3-compat=[the S3-compatible store the bucket is on]:value:(auto s3 r2 b2)' \
         '--s3-listing=[list by key ranges (range) or folder by folder (tree)]:value:(auto range tree)' \
         '--s3-fetch-owner[fill owner_id and owner_display_name]' \
+        '--vercel-token-env=[variable that holds the store'\''s token]:NAME: ' \
         '(-h --help)'{-h,--help}'[print help]' \
         '1:source:_swath_source'
 }
@@ -367,6 +371,7 @@ _swath_resume() {
         '--s3-credentials-file=[read this shared credentials file in place of ~/.aws/credentials]:FILE:_files' \
         '--s3-bearer-token-command=[a shell command printing a bearer token, sent instead of SigV4]:COMMAND: ' \
         '--s3-bearer-token-refresh-interval=[run --s3-bearer-token-command again after this long]:DURATION: ' \
+        '--vercel-token-env=[variable that holds the store'\''s token]:NAME: ' \
         '--spill-compress[undo a recorded --no-spill-compress]' \
         '--no-spill-plain[undo a recorded --spill-plain]' \
         '--no-anonymous[undo a recorded --anonymous]' \
@@ -397,7 +402,7 @@ _swath_import_s3-inventory() {
         '--all-versions[every version and delete marker (s3-versions/v1), not the current objects]' \
         '--anonymous[read an s3:// SOURCE unsigned (a public bucket)]' \
         '--color=[color progress, closing lines, the help and du'\''s view]:value:(auto always never)' \
-        '--duckdb=[the duckdb command line (1.5 or later) the range and ORC paths run]:COMMAND: ' \
+        '--duckdb=[the duckdb command line (1.5 or later) that sorts by range]:COMMAND: ' \
         '--endpoint-url=[an S3-compatible endpoint for an s3:// SOURCE (path-style)]:URL: ' \
         '--log-format=[stderr as text, or json: one JSON object per line]:value:(text json)' \
         '--mode=[how rows are put in order: auto streams, and sorts by range when it must]:value:(auto stream range)' \
@@ -415,9 +420,9 @@ _swath_import_s3-inventory() {
         '--s3-profile=[the shared config profile: its credentials, region and endpoint]:NAME: ' \
         '--s3-region=[the region of an s3:// SOURCE'\''s bucket]:NAME: ' \
         '--scratch=[where temporary files go (default: in the output'\''s workspace, or the system'\''s for a bucket -o)]:DIR:_files -/' \
-        '--seed-from=[the range mode'\''s key ranges from a dataset of the bucket (its cuts.txt), not a sample]:PATH:_files' \
+        '--seed-from=[a previous dataset of the bucket, whose key distribution sets the range sort'\''s key ranges]:PATH:_files' \
         '(-v --verbose)'{-v,--verbose}'[a start line, progress records; -vv, -vvv: the request log]' \
-        '(-j --workers)'{-j+,--workers=}'[goroutines reading, sorting and encoding at once (default: one per CPU)]:N: ' \
+        '(-j --workers)'{-j+,--workers=}'[goroutines reading files, sorting and encoding at once (default: one per CPU)]:N: ' \
         '(-h --help)'{-h,--help}'[print help]' \
         '1:source:_swath_import_s3-inventory_source'
 }
@@ -430,7 +435,7 @@ _swath_import_s3-metadata() {
     _arguments \
         '--all-versions[every version and delete marker (s3-versions/v1), not the current objects]' \
         '--color=[color progress, closing lines, the help and du'\''s view]:value:(auto always never)' \
-        '--duckdb=[the duckdb command line that reads and sorts the table]:COMMAND: ' \
+        '--duckdb=[the duckdb command line (1.5 or later) that sorts by range]:COMMAND: ' \
         '--log-format=[stderr as text, or json: one JSON object per line]:value:(text json)' \
         '(-o --output)'{-o+,--output=}'[the dataset: a local DIR, or a bucket prefix (s3://, gs://, az://)]:PATH:_files' \
         '--output-azure-sas-token=[a shared access signature for an Azure -o]:TOKEN: ' \
@@ -446,10 +451,10 @@ _swath_import_s3-metadata() {
         '--s3-profile=[the shared config profile: its credentials, region and endpoint]:NAME: ' \
         '--s3-region=[the region of an s3:// SOURCE'\''s bucket]:NAME: ' \
         '--scratch=[where temporary files go (default: in the output'\''s workspace, or the system'\''s for a bucket -o)]:DIR:_files -/' \
-        '--seed-from=[the key ranges from a dataset of the bucket (its cuts.txt), not a sample]:PATH:_files' \
+        '--seed-from=[a previous dataset of the bucket, whose key distribution sets the range sort'\''s key ranges]:PATH:_files' \
         '--snapshot=[the table'\''s snapshot to read (default: the current one)]:ID: ' \
         '(-v --verbose)'{-v,--verbose}'[a start line, progress records; -vv, -vvv: the request log]' \
-        '(-j --workers)'{-j+,--workers=}'[goroutines reading, sorting and encoding at once (default: one per CPU)]:N: ' \
+        '(-j --workers)'{-j+,--workers=}'[goroutines reading files, sorting and encoding at once (default: one per CPU)]:N: ' \
         '(-h --help)'{-h,--help}'[print help]' \
         '1:source:_swath_import_s3-metadata_source'
 }
@@ -464,6 +469,7 @@ _swath_import_gcs-insights() {
         '--billing-project=[run the BigQuery jobs in this project, which pays (default: SOURCE'\''s)]:NAME: ' \
         '--bucket=[the bucket to import (required)]:NAME: ' \
         '--color=[color progress, closing lines, the help and du'\''s view]:value:(auto always never)' \
+        '--duckdb=[the duckdb command line (1.5 or later) that sorts by range]:COMMAND: ' \
         '--endpoint-url=[the BigQuery API'\''s base URL, in place of Google'\''s]:URL: ' \
         '--gcs-credentials-file=[a service-account or authorized-user JSON file (default: ADC)]:FILE:_files' \
         '--location=[the dataset'\''s BigQuery location (default: BigQuery finds it)]:NAME: ' \
@@ -481,8 +487,9 @@ _swath_import_gcs-insights() {
         '(-q --quiet)'{-q,--quiet}'[no warnings, no automatic progress or closing lines (-qq: no errors)]' \
         '--report=[write the import'\''s JSON report to FILE (- for stdout)]:FILE:_files' \
         '--scratch=[where temporary files go (default: in the output'\''s workspace, or the system'\''s for a bucket -o)]:DIR:_files -/' \
+        '--staging=[have BigQuery export the rows as Parquet files under this prefix, and import those: for large buckets]:gs\://BUCKET/PREFIX: ' \
         '(-v --verbose)'{-v,--verbose}'[a start line, progress records; -vv, -vvv: the request log]' \
-        '(-j --workers)'{-j+,--workers=}'[goroutines reading, sorting and encoding at once (default: one per CPU)]:N: ' \
+        '(-j --workers)'{-j+,--workers=}'[goroutines reading files, sorting and encoding at once (default: one per CPU)]:N: ' \
         '(-h --help)'{-h,--help}'[print help]' \
         '1:source:_swath_import_gcs-insights_source'
 }
@@ -494,8 +501,34 @@ _swath_import_gcs-inventory_source() {
 _swath_import_gcs-inventory() {
     _arguments \
         '--color=[color progress, closing lines, the help and du'\''s view]:value:(auto always never)' \
-        '--duckdb=[the duckdb command line that sorts a report too large to merge]:COMMAND: ' \
+        '--duckdb=[the duckdb command line (1.5 or later) that sorts by range]:COMMAND: ' \
         '--gcs-credentials-file=[a service-account or authorized-user JSON file (default: ADC)]:FILE:_files' \
+        '--log-format=[stderr as text, or json: one JSON object per line]:value:(text json)' \
+        '--mode=[how rows are put in order: auto streams, and sorts by range when it must]:value:(auto stream range)' \
+        '(-o --output)'{-o+,--output=}'[the dataset: a local DIR, or a bucket prefix (s3://, gs://, az://)]:PATH:_files' \
+        '--output-azure-sas-token=[a shared access signature for an Azure -o]:TOKEN: ' \
+        '--output-endpoint-url=[the endpoint of a bucket -o (default: the provider'\''s)]:URL: ' \
+        '--output-gcs-credentials-file=[credentials for a GCS -o (default: Application Default Credentials)]:FILE:_files' \
+        '--output-s3-profile=[the shared config profile an S3 -o takes credentials (and region) from]:NAME: ' \
+        '--output-s3-region=[the region of an S3 -o]:NAME: ' \
+        '--overwrite[replace a previous dataset in a local -o]' \
+        '--part-size=[the encoded size a part is cut at]:SIZE: ' \
+        '--prefix=[only the keys under PREFIX (default: everything the source holds)]:PREFIX: ' \
+        '(-q --quiet)'{-q,--quiet}'[no warnings, no automatic progress or closing lines (-qq: no errors)]' \
+        '--report=[write the import'\''s JSON report to FILE (- for stdout)]:FILE:_files' \
+        '--scratch=[where temporary files go (default: in the output'\''s workspace, or the system'\''s for a bucket -o)]:DIR:_files -/' \
+        '--seed-from=[a previous dataset of the bucket, whose key distribution sets the range sort'\''s key ranges]:PATH:_files' \
+        '(-v --verbose)'{-v,--verbose}'[a start line, progress records; -vv, -vvv: the request log]' \
+        '(-j --workers)'{-j+,--workers=}'[goroutines reading files, sorting and encoding at once (default: one per CPU)]:N: ' \
+        '(-h --help)'{-h,--help}'[print help]' \
+        '1:source:_swath_import_gcs-inventory_source'
+}
+
+_swath_import_hdfs-fsimage() {
+    _arguments \
+        '--color=[color progress, closing lines, the help and du'\''s view]:value:(auto always never)' \
+        '--hdfs-nameservice=[the namespace'\''s name, for the dataset'\''s source, hdfs://NAME (required)]:NAME: ' \
+        '--hdfs-version-file=[the VERSION file beside the image, whose cluster and block pool IDs the manifest records]:FILE:_files' \
         '--log-format=[stderr as text, or json: one JSON object per line]:value:(text json)' \
         '(-o --output)'{-o+,--output=}'[the dataset: a local DIR, or a bucket prefix (s3://, gs://, az://)]:PATH:_files' \
         '--output-azure-sas-token=[a shared access signature for an Azure -o]:TOKEN: ' \
@@ -510,17 +543,18 @@ _swath_import_gcs-inventory() {
         '--report=[write the import'\''s JSON report to FILE (- for stdout)]:FILE:_files' \
         '--scratch=[where temporary files go (default: in the output'\''s workspace, or the system'\''s for a bucket -o)]:DIR:_files -/' \
         '(-v --verbose)'{-v,--verbose}'[a start line, progress records; -vv, -vvv: the request log]' \
-        '(-j --workers)'{-j+,--workers=}'[goroutines reading, sorting and encoding at once (default: one per CPU)]:N: ' \
+        '(-j --workers)'{-j+,--workers=}'[goroutines reading files, sorting and encoding at once (default: one per CPU)]:N: ' \
         '(-h --help)'{-h,--help}'[print help]' \
-        '1:source:_swath_import_gcs-inventory_source'
+        '1:file:_files'
 }
 
 _swath_import_listing() {
     _arguments \
         '--color=[color progress, closing lines, the help and du'\''s view]:value:(auto always never)' \
-        '--duckdb=[the duckdb command line that sorts a listing too large to sort in memory]:COMMAND: ' \
+        '--duckdb=[the duckdb command line (1.5 or later) that sorts by range]:COMMAND: ' \
         '--listed-at=[when the source was listed, in RFC 3339 (default: not recorded)]:TIME: ' \
         '--log-format=[stderr as text, or json: one JSON object per line]:value:(text json)' \
+        '--mode=[how rows are put in order: auto streams, and sorts by range when it must]:value:(auto stream range)' \
         '(-o --output)'{-o+,--output=}'[the dataset: a local DIR, or a bucket prefix (s3://, gs://, az://)]:PATH:_files' \
         '--output-azure-sas-token=[a shared access signature for an Azure -o]:TOKEN: ' \
         '--output-endpoint-url=[the endpoint of a bucket -o (default: the provider'\''s)]:URL: ' \
@@ -536,7 +570,7 @@ _swath_import_listing() {
         '--scratch=[where temporary files go (default: in the output'\''s workspace, or the system'\''s for a bucket -o)]:DIR:_files -/' \
         '--source-uri=[what was listed, which the manifest records (required)]:URI: ' \
         '(-v --verbose)'{-v,--verbose}'[a start line, progress records; -vv, -vvv: the request log]' \
-        '(-j --workers)'{-j+,--workers=}'[goroutines reading, sorting and encoding at once (default: one per CPU)]:N: ' \
+        '(-j --workers)'{-j+,--workers=}'[goroutines reading files, sorting and encoding at once (default: one per CPU)]:N: ' \
         '(-h --help)'{-h,--help}'[print help]' \
         '1:file:_files'
 }
@@ -559,13 +593,14 @@ _swath_import() {
     typeset -A opt_args
     _arguments -C \
         '(-h --help)'{-h,--help}'[print help]' \
-        '1:command:(s3-inventory s3-metadata gcs-insights gcs-inventory listing)' \
+        '1:command:(s3-inventory s3-metadata gcs-insights gcs-inventory hdfs-fsimage listing)' \
         '*::arg:->args'
     case $line[1] in
     s3-inventory) _swath_import_s3-inventory;;
     s3-metadata) _swath_import_s3-metadata;;
     gcs-insights) _swath_import_gcs-insights;;
     gcs-inventory) _swath_import_gcs-inventory;;
+    hdfs-fsimage) _swath_import_hdfs-fsimage;;
     listing) _swath_import_listing;;
     esac
 }

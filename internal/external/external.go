@@ -58,7 +58,8 @@ const linkMax = 4096
 
 // Schema is swath/external-entries/v1 without extra columns.
 var Schema = schema.Bind(reader.ExternalV1, schema.Schema[Entry]{
-	Info: schema.Info{Name: "swath_listing", Containers: schema.Match{Column: "kind", Value: KindDir}},
+	Info: schema.Info{Name: "swath_listing", Containers: schema.Match{Column: "kind", Value: KindDir},
+		Links: schema.Match{Column: "kind", Value: KindSymlink}},
 	Columns: []schema.Column[Entry]{
 		{Int: func(e *Entry) (int64, bool) { return e.Size.Int, e.Size.Set }},
 		{Int: func(e *Entry) (int64, bool) { return e.Modified.Int, e.Modified.Set }},

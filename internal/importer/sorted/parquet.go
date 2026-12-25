@@ -4,18 +4,18 @@
 package sorted
 
 import (
-	"cmp"
+	"context"
 	"errors"
 	"fmt"
 	"io"
 	"math"
 	"os"
-	"strings"
 	"time"
 
 	"github.com/parquet-go/parquet-go"
 	"github.com/parquet-go/parquet-go/deprecated"
 	"github.com/parquet-go/parquet-go/format"
+	"golang.org/x/sync/errgroup"
 
 	"github.com/varveio/swath/internal/importer"
 	"github.com/varveio/swath/internal/schema"
@@ -271,42 +271,11 @@ func int96Micros(i deprecated.Int96) (int64, error) {
 	return day*dayMicros + us, nil
 }
 
-// SameColumns refuses Parquet files whose columns are not the first one's:
-// duckdb reads files together as it reads the first, a value of another type
-// cast.
-func SameColumns(paths []string) error {
-	var first map[string]string // each column's type
-	for i, path := range paths {
-		f, pf, err := openParquet(path)
-		if err != nil {
-			return err
-		}
-		_ = f.Close()
-		types := map[string]string{}
-		for _, c := range pf.Schema().Columns() {
-			leaf, _ := pf.Schema().Lookup(c...)
-			types[strings.Join(c, ".")] = leaf.Node.Type().String()
-		}
-		if i == 0 {
-			first = types
-		}
-		for name, t := range first {
-			if types[name] != t {
-				return fmt.Errorf("%s: column %s is %s, and %s in %s", path, name, cmp.Or(types[name], "missing"), t, paths[0])
-			}
-		}
-		if len(types) > len(first) {
-			return fmt.Errorf("%s: %d columns, and %d in %s", path, len(types), len(first), paths[0])
-		}
-	}
-	return nil
-}
-
-// Column is a top-level column of a Parquet file; Leaf is nil for one that
+// Column is a top-level column of a Parquet file; Type is nil for one that
 // is nested or repeated, which no row of a dataset holds.
 type Column struct {
 	Name string
-	Leaf *parquet.LeafColumn
+	Type parquet.Type
 }
 
 // Columns are the columns of the Parquet file at path, in its order.
@@ -319,12 +288,38 @@ func Columns(path string) ([]Column, error) {
 	var out []Column
 	for _, field := range pf.Schema().Fields() {
 		c := Column{Name: field.Name()}
-		if leaf, ok := pf.Schema().Lookup(c.Name); ok && field.Leaf() && leaf.MaxRepetitionLevel == 0 {
-			c.Leaf = &leaf
+		if field.Leaf() && !field.Repeated() {
+			c.Type = field.Type()
 		}
 		out = append(out, c)
 	}
 	return out, nil
+}
+
+// SameColumns refuses Parquet files whose columns, those read, are not of the
+// first one's types: duckdb reads files together as it reads the first, a
+// value of another type cast.
+func SameColumns(paths, columns []string) error {
+	first := make([]string, len(columns)) // their types
+	for i, path := range paths {
+		f, pf, err := openParquet(path)
+		if err != nil {
+			return err
+		}
+		_ = f.Close()
+		for c, name := range columns {
+			typ := "missing"
+			if leaf, ok := pf.Schema().Lookup(name); ok {
+				typ = leaf.Node.Type().String()
+			}
+			if i == 0 {
+				first[c] = typ
+			} else if typ != first[c] {
+				return fmt.Errorf("%s: column %s is %s, and %s in %s", path, name, typ, first[c], paths[0])
+			}
+		}
+	}
+	return nil
 }
 
 // Footer is what a Parquet file's footer says of its rows, before any is
@@ -336,13 +331,55 @@ type Footer struct {
 	Known    bool
 }
 
-// ReadFooter reads the footer of the file at path, for column key.
-func ReadFooter(path, key string) (f Footer, err error) {
-	file, pf, err := openParquet(path)
-	if err != nil {
-		return f, err
+// footers is how many footers are read at once: each is a request or two.
+const footers = 32
+
+// ReadFooters reads the footers of a report's files, for column key: of
+// those from copies, in the bucket.
+func ReadFooters(ctx context.Context, from *importer.Fetcher, files []importer.File, key string) ([]Footer, error) {
+	out := make([]Footer, len(files))
+	g, ctx := errgroup.WithContext(ctx)
+	g.SetLimit(footers)
+	for i := range files {
+		g.Go(func() (err error) {
+			if ctx.Err() != nil {
+				return context.Cause(ctx)
+			}
+			name := files[i].Path
+			if name == "" {
+				obj, err := from.Open(ctx, i)
+				if err != nil {
+					return err
+				}
+				defer obj.Close()
+				out[i], err = readFooter(obj.WithContext(ctx), obj.Size(), files[i].Key, key)
+				return err
+			}
+			f, err := os.Open(name)
+			if err != nil {
+				return err
+			}
+			defer f.Close()
+			st, err := f.Stat()
+			if err != nil {
+				return err
+			}
+			out[i], err = readFooter(f, st.Size(), name, key)
+			return err
+		})
 	}
-	defer file.Close()
+	return out, g.Wait()
+}
+
+// readFooter reads the footer of the file name, size bytes at r, by one read
+// unless it is a long one: the start of the file is checked when it is opened
+// for its rows.
+func readFooter(r io.ReaderAt, size int64, name, key string) (f Footer, err error) {
+	pf, err := parquet.OpenFile(r, size, parquet.SkipMagicBytes(true), parquet.SkipPageIndex(true), parquet.SkipBloomFilters(true),
+		parquet.OptimisticRead(true), parquet.ReadBufferSize(64<<10))
+	if err != nil {
+		return f, fmt.Errorf("%s: %w", name, err)
+	}
 	f.Rows = pf.NumRows()
 	leaf, ok := pf.Schema().Lookup(key)
 	if !ok {

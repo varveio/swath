@@ -9,14 +9,18 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 
 	"github.com/parquet-go/parquet-go"
 
 	"github.com/varveio/swath/internal/importer"
+	"github.com/varveio/swath/internal/importer/importertest"
 	"github.com/varveio/swath/internal/schema"
+	"github.com/varveio/swath/objfile"
 )
 
 // from is a test's payload: the file its row was read from.
@@ -33,7 +37,7 @@ var fromSchema = schema.Schema[from]{
 
 // newEncoder is an encoder of rows in key order, a key's as they come.
 func newEncoder(t *testing.T) *Encoder[from] {
-	return &Encoder[from]{Work: t.TempDir(), Schema: &fromSchema, PartSize: 1 << 20, Order: func(emit func([]row) error) Order[from] {
+	return &Encoder[from]{Out: importer.Output{Dir: t.TempDir()}, Schema: &fromSchema, PartSize: 1 << 20, Order: func(emit func([]row) error) Order[from] {
 		last := ""
 		return Order[from]{Flush: func() error { return nil }, Add: func(rows []row) error {
 			for _, r := range rows {
@@ -99,6 +103,7 @@ func TestStream(t *testing.T) {
 		"overlapping, not known":    {files: []string{"a c e", "b c d", "x"}, want: "a:0 b:1 c:0 c:1 d:1 e:0 | x:2", stats: StreamStats{Files: 3, Runs: 2, Clusters: 1, MergedRuns: 2, FooterOverlaps: unread}},
 		"overlapping in pairs":      {files: []string{"a c", "x", "b", "y"}, spans: []string{"ac", "xy", "bb", "yy"}, want: "a:0 b:2 c:0 | x:1 y:3", stats: StreamStats{Files: 4, Runs: 2, Clusters: 2, MergedRuns: 4, FooterOverlaps: 4}},
 		"spans that are wrong":      {files: []string{"a c", "b d", "e g", "f h"}, spans: []string{"ac", "bd", "ee", "ff"}, want: "a:0 b:1 c:0 d:1 | e:2 f:3 g:2 h:3", stats: StreamStats{Files: 4, Runs: 2, Clusters: 2, MergedRuns: 4, FooterOverlaps: 2}},
+		"wrong after a merge":       {files: []string{"a c", "b d", "d e"}, spans: []string{"ac", "bd", "ee"}, want: "a:0 b:1 c:0 d:1 d:2 e:2", stats: StreamStats{Files: 3, Runs: 1, Clusters: 2, MergedRuns: 5, FooterOverlaps: 2}},
 		"spans wider than kept":     {files: []string{" a ", "  b", " "}, spans: []string{"az", "az", "az"}, want: "a:0 b:1", stats: StreamStats{Files: 3, Runs: 1, Clusters: 1, MergedRuns: 3, FooterOverlaps: 3}},
 		"one not sorted":            {files: []string{"b a", "c"}, want: "a:0 b:0 | c:1", stats: StreamStats{Files: 2, Runs: 2, SortedInMemory: 1, FooterOverlaps: unread}},
 		"one of several, unsorted":  {files: []string{"a e", "d b", "c f"}, spans: []string{"ae", "bd", "cf"}, want: "a:0 b:1 c:2 d:1 e:0 f:2", stats: StreamStats{Files: 3, Runs: 1, SortedInMemory: 3, Clusters: 1, MergedRuns: 3, FooterOverlaps: 3}},
@@ -112,25 +117,29 @@ func TestStream(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			var open atomic.Int64
 			times := make([]atomic.Int64, len(c.files))
-			files := Files[from]{Workers: 2, Open: func(_ context.Context, i int) (Input[from], error) {
+			fetch, copies := remote(t, c.files)
+			files := Files[from]{Files: copies, Workers: 2, From: fetch, Open: func(_ context.Context, i int) (Input[from], error) {
 				if open.Add(1) > maxMerge {
 					t.Error("too many files open")
 				}
 				if times[i].Add(1) > 4 { // merged, then sorted; alone, then with those it overlaps
 					t.Errorf("file %d read %d times", i, times[i].Load())
 				}
-				return &input{file: i, keys: strings.Split(c.files[i], " "), open: &open}, nil
+				b, err := os.ReadFile(copies[i].Path)
+				return &input{file: i, keys: strings.Split(string(b), " "), open: &open}, err
 			}}
-			for i := range c.files {
-				files.Names = append(files.Names, fmt.Sprintf("f%d", i))
-			}
-			if c.spans != nil {
-				files.Span = func(i int) (lo, hi string, ok bool) { return c.spans[i][:1], c.spans[i][1:], true }
+			for _, s := range c.spans {
+				files.Footers = append(files.Footers, Footer{Min: s[:1], Max: s[1:], Known: true})
 			}
 			e := newEncoder(t)
 			runs, st, err := e.byStream(context.Background(), files)
 			if n := open.Load(); n != 0 {
 				t.Errorf("%d files left open", n)
+			}
+			for _, f := range copies {
+				if f.Path != "" {
+					t.Errorf("%s: its copy is left at %s", f.Key, f.Path)
+				}
 			}
 			if c.err != "" {
 				if c.stats != (StreamStats{}) && *st != c.stats {
@@ -140,7 +149,7 @@ func TestStream(t *testing.T) {
 				if err == nil || !strings.Contains(err.Error(), c.err) || errors.As(err, &fb) != strings.HasPrefix(name, "too many") {
 					t.Errorf("%v, want %q", err, c.err)
 				}
-				if left, err := os.ReadDir(e.Work); err != nil || len(left) != 0 {
+				if left, err := os.ReadDir(e.Out.Dir); err != nil || len(left) != 0 {
 					t.Errorf("left behind: %v, %v", left, err)
 				}
 				return
@@ -151,13 +160,104 @@ func TestStream(t *testing.T) {
 			if *st != c.stats {
 				t.Errorf("%+v, want %+v", *st, c.stats)
 			}
-			if left, err := os.ReadDir(e.Work); err != nil || len(left) != len(runs) {
+			if left, err := os.ReadDir(e.Out.Dir); err != nil || len(left) != len(runs) {
 				t.Errorf("%d runs, in %v (%v)", len(runs), left, err)
 			}
 			if got := readRuns(t, runs); got != c.want {
 				t.Errorf("%s, want %s", got, c.want)
 			}
 		})
+	}
+}
+
+// remote is a Fetcher of files of the contents given, and the files.
+func remote(t *testing.T, contents []string) (*importer.Fetcher, []importer.File) {
+	t.Helper()
+	bucket, files := importertest.Bucket{}, make([]importer.File, len(contents))
+	for i, c := range contents {
+		files[i].Key = fmt.Sprintf("f%d", i)
+		bucket[files[i].Key] = []byte(c)
+	}
+	f, err := importer.NewFetcher("gs://reports", bucket, files, t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return f, files
+}
+
+// gate is a bucket whose opens are counted, and held until it is opened.
+type gate struct {
+	importertest.Bucket
+	opens atomic.Int64
+	open  chan struct{}
+}
+
+func (g *gate) Open(ctx context.Context, name string) (objfile.Object, error) {
+	g.opens.Add(1)
+	<-g.open
+	return g.Bucket.Open(ctx, name)
+}
+
+// TestCopiesMerged: files to merge are copied at once.
+func TestCopiesMerged(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		g := &gate{Bucket: importertest.Bucket{"f0": []byte("a c"), "f1": []byte("b d")}, open: make(chan struct{})}
+		copies := []importer.File{{Key: "f0"}, {Key: "f1"}}
+		fetch, err := importer.NewFetcher("gs://reports", g, copies, t.TempDir())
+		if err != nil {
+			t.Fatal(err)
+		}
+		var open atomic.Int64
+		files := Files[from]{Files: copies, Workers: 1, From: fetch, Open: func(_ context.Context, i int) (Input[from], error) {
+			b, err := os.ReadFile(copies[i].Path)
+			open.Add(1)
+			return &input{file: i, keys: strings.Split(string(b), " "), open: &open}, err
+		}, Footers: []Footer{{Min: "a", Max: "c", Known: true}, {Min: "b", Max: "d", Known: true}}}
+		go func() {
+			synctest.Wait()
+			if n := g.opens.Load(); n != 2 {
+				t.Errorf("%d files copied at once, want 2", n)
+			}
+			close(g.open)
+		}()
+		runs, _, err := newEncoder(t).byStream(t.Context(), files)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := readRuns(t, runs); got != "a:0 b:1 c:0 d:1" {
+			t.Error(got)
+		}
+	})
+}
+
+// TestCopies: of files that do not overlap, only those read are on disk.
+func TestCopies(t *testing.T) {
+	contents := make([]string, 20)
+	for i := range contents {
+		contents[i] = string(rune('a' + i))
+	}
+	fetch, copies := remote(t, contents)
+	var open atomic.Int64
+	files := Files[from]{Files: copies, Workers: 2, From: fetch, Open: func(_ context.Context, i int) (Input[from], error) {
+		left, err := os.ReadDir(filepath.Dir(copies[i].Path))
+		if len(left) > 2 {
+			t.Errorf("%d copies, two files read at once", len(left))
+		}
+		open.Add(1)
+		return &input{file: i, keys: contents[i : i+1], open: &open}, err
+	}}
+	runs, _, err := newEncoder(t).byStream(t.Context(), files)
+	if err != nil || len(runs) != len(contents) {
+		t.Errorf("%d runs, %v; want 20", len(runs), err)
+	}
+	files.Open = func(context.Context, int) (Input[from], error) { return nil, errRead }
+	if _, _, err := newEncoder(t).byStream(t.Context(), files); !errors.Is(err, errRead) {
+		t.Error(err)
+	}
+	for _, f := range copies {
+		if f.Path != "" {
+			t.Errorf("%s could not be read: its copy is left", f.Key)
+		}
 	}
 }
 
@@ -198,46 +298,100 @@ func readRuns(t *testing.T, runs []*Run) string {
 	return strings.Join(out, " | ")
 }
 
-// TestStreamCanceled: a conversion stops with its cause before it reads on,
-// also while no row is kept, and closes its files.
-func TestStreamCanceled(t *testing.T) {
-	for i := range 40 { // a read past the cancellation is a race's
-		n := i%2 + 1
-		cause := errors.New("stop")
-		ctx, cancel := context.WithCancelCause(context.Background())
-		var open, reads atomic.Int64
-		files := Files[from]{Names: []string{"f0", "f1"}[:n], Workers: 2, Open: func(context.Context, int) (Input[from], error) {
-			open.Add(1)
-			return &canceling{input{open: &open}, cancel, cause, &reads}, nil
-		}, Span: func(int) (lo, hi string, ok bool) { return "a", "b", true }}
-		e := newEncoder(t)
-		if _, _, err := e.byStream(ctx, files); !errors.Is(err, cause) || open.Load() != 0 || reads.Load() > int64(n) {
-			t.Errorf("%d files: %v, %d open, read %d times; want %v", n, err, open.Load(), reads.Load(), cause)
-		}
-	}
-}
-
-// canceling is an endless file without a row to keep, whose first Read
-// cancels the conversion.
-type canceling struct {
+// held is an input each of whose reads waits to be let go.
+type held struct {
 	input
-	cancel context.CancelCauseFunc
-	cause  error
-	reads  *atomic.Int64
+	hold func()
 }
 
-func (c *canceling) Read() ([]row, error) {
-	c.cancel(c.cause)
-	if c.reads.Add(1) > 1000 {
-		return nil, errRead
+func (h *held) Read() ([]row, error) { h.hold(); return h.input.Read() }
+
+// TestReadsBounded: Workers files are opened or read at once, whether merged,
+// alone or again to be sorted; and as many of one merge.
+func TestReadsBounded(t *testing.T) {
+	const abc = "a a a b b b c c c"
+	for name, tc := range map[string]struct {
+		keys         []string
+		runs, sorted int
+	}{
+		// The merge starts when d ends, while the last file is read, and then
+		// read again.
+		"every way": {[]string{abc, abc, abc, "d", "f g h i e"}, 3, 1},
+		"one merge": {[]string{abc, abc, abc}, 1, 0},
+	} {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				var open, opens, reads atomic.Int64
+				letGo := make(chan struct{})
+				hold := func(n *atomic.Int64) { n.Add(1); <-letGo }
+				files := Files[from]{Files: make([]importer.File, len(tc.keys)), Workers: 2, Open: func(_ context.Context, i int) (Input[from], error) {
+					hold(&opens)
+					open.Add(1)
+					return &held{input{file: i, keys: strings.Fields(tc.keys[i]), open: &open}, func() { hold(&reads) }}, nil
+				}, Footers: []Footer{
+					{Min: "a", Max: "c", Known: true}, {Min: "a", Max: "c", Known: true}, {Min: "a", Max: "c", Known: true},
+					{Min: "d", Max: "d", Known: true}, {Min: "e", Max: "i", Known: true},
+				}[:len(tc.keys)]}
+				var st *StreamStats
+				var err error
+				e := newEncoder(t)
+				go func() { _, st, err = e.byStream(t.Context(), files) }()
+				// Until nothing waits, let all go that wait once no more can come.
+				var most, mostReads int64
+				for synctest.Wait(); opens.Load()+reads.Load() > 0; synctest.Wait() {
+					r := reads.Swap(0)
+					n := opens.Swap(0) + r
+					most, mostReads = max(most, n), max(mostReads, r)
+					for range n {
+						letGo <- struct{}{}
+					}
+				}
+				if err != nil || st == nil || st.Runs != tc.runs || st.SortedInMemory != tc.sorted || most != 2 || mostReads != 2 {
+					t.Errorf("%+v, %d files opened or read at once, %d read, %v; want %d runs, 2 and 2", st, most, mostReads, err, tc.runs)
+				}
+			})
+		})
 	}
-	return nil, nil
+}
+
+// TestStreamCanceled: a conversion canceled while every file is being read
+// stops with its cause before it reads on, though the reads have kept no
+// row, and closes its files; one file read alone, and two merged.
+func TestStreamCanceled(t *testing.T) {
+	for n := 1; n <= 2; n++ {
+		t.Run(fmt.Sprintf("%d files", n), func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				cause := errors.New("stop")
+				ctx, cancel := context.WithCancelCause(t.Context())
+				var open, reads atomic.Int64
+				letGo := make(chan struct{})
+				files := Files[from]{Files: []importer.File{{Key: "f0"}, {Key: "f1"}}[:n], Workers: 2, Open: func(_ context.Context, i int) (Input[from], error) {
+					open.Add(1)
+					return &held{input{file: i, keys: []string{"", "!"}, open: &open}, func() { reads.Add(1); <-letGo }}, nil
+				}, Footers: []Footer{{Min: "a", Max: "b", Known: true}, {Min: "a", Max: "b", Known: true}}[:n]}
+				var err error
+				e := newEncoder(t)
+				go func() { _, _, err = e.byStream(ctx, files) }()
+				synctest.Wait()
+				if got := reads.Load(); got != int64(n) {
+					t.Errorf("%d reads held, want %d", got, n)
+				}
+				cancel(cause)
+				synctest.Wait()
+				close(letGo)
+				synctest.Wait()
+				if !errors.Is(err, cause) || open.Load() != 0 || reads.Load() != int64(n) {
+					t.Errorf("%v, %d open, read %d times; want %v, 0 and %d", err, open.Load(), reads.Load(), cause, n)
+				}
+			})
+		})
+	}
 }
 
 // TestSortBounded: rows out of order past what is sorted in memory end the
 // stream path.
 func TestSortBounded(t *testing.T) {
-	files := Files[from]{Names: []string{"f0"}, Workers: 1, Open: func(context.Context, int) (Input[from], error) {
+	files := Files[from]{Files: []importer.File{{Key: "f0"}}, Workers: 1, Open: func(context.Context, int) (Input[from], error) {
 		return &descending{rows: make([]row, 1<<20)}, nil
 	}}
 	_, _, err := newEncoder(t).byStream(t.Context(), files)

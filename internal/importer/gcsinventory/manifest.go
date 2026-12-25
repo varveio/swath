@@ -16,7 +16,7 @@ import (
 	"github.com/varveio/swath/internal/importer"
 	"github.com/varveio/swath/internal/importer/gcsobject"
 	"github.com/varveio/swath/internal/registry"
-	"github.com/varveio/swath/objfile/remote"
+	"github.com/varveio/swath/objfile"
 )
 
 const scheme = "gs://"
@@ -95,12 +95,12 @@ func parseManifest(b []byte, name string) (*inventory, error) {
 // load reads the manifest src names: a local one, whose shards are beside
 // it, found by their names' last element, or an object of bucket, at root,
 // which has its shards too.
-func load(ctx context.Context, src, root string, bucket *remote.Store) (*inventory, error) {
+func load(ctx context.Context, src, root string, bucket objfile.Opener) (*inventory, error) {
 	var b []byte
 	var err error
 	if bucket != nil {
 		key := strings.TrimPrefix(src, root+"/")
-		b, _, err = bucket.ReadObject(ctx, key, importer.MaxManifestBytes)
+		b, _, err = objfile.ReadObject(ctx, bucket, key, importer.MaxManifestBytes)
 	} else if src, err = filepath.Abs(src); err == nil {
 		b, err = importer.ReadManifest(src)
 	}
@@ -111,8 +111,17 @@ func load(ctx context.Context, src, root string, bucket *remote.Store) (*invento
 	if err != nil {
 		return nil, err
 	}
+	seen := map[string]bool{}
 	for i := range inv.shards {
 		f := &inv.shards[i]
+		at := f.Key
+		if bucket == nil {
+			at = filepath.Base(at)
+		}
+		if seen[at] { // in place of another, whose rows would be missed
+			return nil, fmt.Errorf("manifest %s: it names the shard %s twice", src, registry.RedactPlace(f.Key))
+		}
+		seen[at] = true
 		if bucket != nil {
 			var ok bool
 			if f.Key, ok = strings.CutPrefix(f.Key, root+"/"); !ok {
@@ -120,10 +129,15 @@ func load(ctx context.Context, src, root string, bucket *remote.Store) (*invento
 			}
 			continue
 		}
-		f.Path = filepath.Join(filepath.Dir(src), filepath.Base(f.Key))
+		// Errors and progress name the local file, not its URI, which may
+		// hold user information.
+		f.Key, f.Path = at, filepath.Join(filepath.Dir(src), at)
 		fi, err := os.Stat(f.Path)
 		if err != nil {
 			return nil, fmt.Errorf("manifest %s: a shard is not beside it: %w", src, err)
+		}
+		if !fi.Mode().IsRegular() { // a directory, or a pipe that never opens
+			return nil, fmt.Errorf("manifest %s: its shard %s is not a regular file", src, f.Path)
 		}
 		f.Size = fi.Size()
 	}

@@ -38,7 +38,6 @@ import (
 	"github.com/varveio/swath/internal/inventory"
 	"github.com/varveio/swath/internal/source/s3/client"
 	"github.com/varveio/swath/internal/source/s3/s3test"
-	"github.com/varveio/swath/objfile"
 	"github.com/varveio/swath/objfile/s3/s3fake"
 	"github.com/varveio/swath/reader"
 	"github.com/varveio/swath/reader/listing"
@@ -259,7 +258,7 @@ func TestCSVKeys(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			src := writeInventory(t, t.TempDir(), currentCols, c.lines)
-			out, _, err := importInto(t, src, Options{Mode: ModeStream})
+			out, _, err := importInto(t, src, Options{Mode: sorted.ModeStream})
 			var oe *importer.OrderError
 			if _, isOrder := c.want.(*importer.OrderError); isOrder && !errors.As(err, &oe) || !isOrder && !errors.Is(err, c.want) {
 				t.Fatalf("err %v, want %v", err, c.want)
@@ -364,7 +363,7 @@ func TestImportCurrent(t *testing.T) {
 	if want := []string{"is_multipart_uploaded", "replication_status", "encryption_status", "object_lock_retain_until_date"}; !slices.Equal(rep.ExtraColumns, want) {
 		t.Fatalf("extra columns %q, want %q", rep.ExtraColumns, want)
 	}
-	if rep.SchemaID != string(reader.S3ObjectsV1) || rep.Rows != 2 || rep.ModeUsed != ModeStream || rep.Cuts != "written" {
+	if rep.SchemaID != string(reader.S3ObjectsV1) || rep.Rows != 2 || rep.ModeUsed != sorted.ModeStream || rep.Cuts != "written" {
 		t.Fatalf("report %+v", rep)
 	}
 	m := readManifest(t, out)
@@ -523,7 +522,7 @@ func TestImportVersions(t *testing.T) {
 func TestStreamRepair(t *testing.T) {
 	t.Run("a file out of order", func(t *testing.T) {
 		src := writeInventory(t, t.TempDir(), currentCols, []string{cur("a", 1), cur("b", 1)}, []string{cur("d", 1), cur("c", 1), cur("e", 1)})
-		out, rep, err := importInto(t, src, Options{Mode: ModeStream})
+		out, rep, err := importInto(t, src, Options{Mode: sorted.ModeStream})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -536,7 +535,7 @@ func TestStreamRepair(t *testing.T) {
 	})
 	t.Run("files overlapping at a seam", func(t *testing.T) {
 		src := writeInventory(t, t.TempDir(), currentCols, []string{cur("a", 1), cur("c", 1), cur("e", 1)}, []string{cur("d", 1), cur("f", 1)}, []string{cur("x", 1)})
-		out, rep, err := importInto(t, src, Options{Mode: ModeStream})
+		out, rep, err := importInto(t, src, Options{Mode: sorted.ModeStream})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -551,7 +550,7 @@ func TestStreamRepair(t *testing.T) {
 		src := writeInventory(t, t.TempDir(), versionsCols,
 			[]string{ver("a", "1", true, false, 1, 1), ver("k", "old", false, false, 1, 1)},
 			[]string{ver("k", "new", true, false, 2, 2), ver("z", "1", true, false, 1, 1)})
-		out, rep, err := importInto(t, src, Options{Mode: ModeStream, AllVersions: true})
+		out, rep, err := importInto(t, src, Options{Mode: sorted.ModeStream, AllVersions: true})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -569,7 +568,7 @@ func TestStreamRepair(t *testing.T) {
 	t.Run("a key in two files, current objects", func(t *testing.T) {
 		src := writeInventory(t, t.TempDir(), currentCols, []string{cur("a", 1), cur("k", 1)}, []string{cur("k", 2), cur("z", 1)})
 		var oe *importer.OrderError
-		if _, _, err := importInto(t, src, Options{Mode: ModeStream}); !errors.As(err, &oe) || !oe.Repeat {
+		if _, _, err := importInto(t, src, Options{Mode: sorted.ModeStream}); !errors.As(err, &oe) || !oe.Repeat {
 			t.Fatalf("err %v, want a repeated key", err)
 		}
 	})
@@ -596,13 +595,13 @@ func TestStreamWidespread(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := keysOf(scan(t, out)); rep.ModeUsed != ModeStream || rep.Stream.MergedRuns != 10 || !slices.Equal(got, keys) {
+	if got := keysOf(scan(t, out)); rep.ModeUsed != sorted.ModeStream || rep.Stream.MergedRuns != 10 || !slices.Equal(got, keys) {
 		t.Fatalf("%s, %+v: %d keys, want %d in order", rep.ModeUsed, rep.Stream, len(got), len(keys))
 	}
 
 	src, keys = interleaved(t, 103, 3)
 	var fb *importer.FallbackError
-	out, _, err = importInto(t, src, Options{Mode: ModeStream})
+	out, _, err = importInto(t, src, Options{Mode: sorted.ModeStream})
 	if !errors.As(err, &fb) {
 		t.Fatalf("stream: %v, want a importer.FallbackError", err)
 	}
@@ -614,7 +613,7 @@ func TestStreamWidespread(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if rep.ModeUsed != ModeRange || rep.Fallback == "" || rep.Range == nil || rep.Range.Splitters == 0 || rep.Range.Ranges != rep.Range.Splitters+1 {
+	if rep.ModeUsed != sorted.ModeRange || rep.Fallback == "" || rep.Range == nil || rep.Range.Splitters == 0 || rep.Range.Ranges != rep.Range.Splitters+1 {
 		t.Fatalf("report %+v", rep)
 	}
 	if got := keysOf(scan(t, out)); !slices.Equal(got, keys) {
@@ -651,7 +650,7 @@ func TestModes(t *testing.T) {
 	}
 	for _, versions := range []bool{false, true} {
 		var want []string
-		for _, mode := range []string{ModeAuto, ModeRange} {
+		for _, mode := range []string{sorted.ModeAuto, sorted.ModeRange} {
 			out, rep, err := importInto(t, src, Options{Mode: mode, DuckDB: bin, AllVersions: versions})
 			if err != nil {
 				t.Fatalf("%s (versions %v): %v", mode, versions, err)
@@ -675,14 +674,14 @@ func TestModes(t *testing.T) {
 func TestSeedFrom(t *testing.T) {
 	bin := importertest.DuckDB(t)
 	src, keys := interleaved(t, 3, 2000)
-	first, rep, err := importInto(t, src, Options{Mode: ModeStream, Common: importer.Common{PartSize: 4 << 10}})
+	first, rep, err := importInto(t, src, Options{Mode: sorted.ModeStream, Common: importer.Common{PartSize: 4 << 10}})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if rep.Cuts != "written" {
 		t.Fatalf("cuts %s", rep.Cuts)
 	}
-	out, rep, err := importInto(t, src, Options{Mode: ModeRange, DuckDB: bin, SeedFrom: first})
+	out, rep, err := importInto(t, src, Options{Mode: sorted.ModeRange, DuckDB: bin, SeedFrom: first})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -706,7 +705,7 @@ func TestSortOverlapsEncoding(t *testing.T) {
 	bin := importertest.DuckDB(t)
 	src, keys := interleaved(t, 3, 2000)
 	scratch := t.TempDir()
-	encoded := make(chan struct{}, maxRanges)
+	encoded := make(chan struct{}, sorted.MaxRanges)
 	var sorts int // the sorts started, one after another (one sort job)
 	var problems []string
 	defer faults.Set(func(p string) error {
@@ -734,7 +733,7 @@ func TestSortOverlapsEncoding(t *testing.T) {
 		}
 		return nil
 	})()
-	out, rep, err := importInto(t, src, Options{Mode: ModeRange, DuckDB: bin, Common: importer.Common{Destination: importer.Destination{Scratch: scratch}, Workers: 2}})
+	out, rep, err := importInto(t, src, Options{Mode: sorted.ModeRange, DuckDB: bin, Common: importer.Common{Destination: importer.Destination{Scratch: scratch}, Workers: 2}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1075,7 +1074,10 @@ func TestS3Endpoint(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			t.Setenv("AWS_ENDPOINT_URL", c.env)
 			asked.Store("")
-			_, _, err := load(t.Context(), "s3://inv/m/", c.o)
+			bucket, err := openBucket(t.Context(), "inv", c.o)
+			if err == nil {
+				_, err = load(t.Context(), "s3://inv/m/", "s3://inv", bucket)
+			}
 			if err == nil || !strings.Contains(err.Error(), c.err) || strings.Contains(err.Error(), "hunter2") {
 				t.Fatalf("%v, want %q", err, c.err)
 			}
@@ -1090,48 +1092,10 @@ func TestS3Endpoint(t *testing.T) {
 	}
 }
 
-// heldOpener holds each Open until release is closed, then fails it.
-type heldOpener struct {
-	objfile.Opener
-	opened  chan struct{}
-	release chan struct{}
-}
-
-func (h heldOpener) Open(context.Context, string) (objfile.Object, error) {
-	h.opened <- struct{}{}
-	<-h.release
-	return nil, errors.New("gone")
-}
-
-// TestStageBounded: staging runs at most its parallel files at once, and
-// as many goroutines, however many files the report lists.
-func TestStageBounded(t *testing.T) {
-	const files, parallel = 1000, 4
-	inv := &Inventory{Files: make([]File, files)}
-	for i := range inv.Files {
-		inv.Files[i].Key = fmt.Sprintf("inv/data/f%04d.csv.gz", i)
-	}
-	h := heldOpener{opened: make(chan struct{}, files), release: make(chan struct{})}
-	before := runtime.NumGoroutine()
-	done := make(chan error, 1)
-	go func() { done <- importer.Stage(context.Background(), "s3://inv", h, inv.Files, t.TempDir(), parallel) }()
-	for range parallel {
-		<-h.opened
-	}
-	n := runtime.NumGoroutine() - before
-	close(h.release)
-	if err := <-done; err == nil {
-		t.Fatal("staging succeeded; every Open failed")
-	}
-	if n > parallel+8 {
-		t.Fatalf("%d goroutines while %d files stage; want about %d", n, parallel, parallel)
-	}
-}
-
 // TestLocalNames: a data file's local name is its key's last element on
 // every platform: a key whose last element holds a Windows separator and
-// .. (S3 allows both) neither finds a file outside the manifest's
-// directory nor stages one outside the staging directory.
+// .. (S3 allows both) finds no file outside the manifest's directory
+// (TestFetch: nor is one copied outside the copies').
 func TestLocalNames(t *testing.T) {
 	base := t.TempDir()
 	dir := filepath.Join(base, "report")
@@ -1146,16 +1110,42 @@ func TestLocalNames(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "manifest.json"), m, 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if inv, _, err := load(context.Background(), dir, SourceOptions{}); err == nil {
+	if inv, err := load(context.Background(), dir, "", nil); err == nil {
 		t.Fatalf("load read %s for %s", inv.Files[0].Path, key)
 	}
-	staged := t.TempDir()
-	inv := &Inventory{Files: []File{{Key: key}}}
-	h := heldOpener{opened: make(chan struct{}, 1), release: make(chan struct{})}
-	close(h.release)
-	_ = importer.Stage(context.Background(), "s3://inv", h, inv.Files, staged, 1)
-	if filepath.Dir(inv.Files[0].Path) != staged {
-		t.Fatalf("%s stages to %s, outside %s", key, inv.Files[0].Path, staged)
+}
+
+// TestFileNamedTwice: files are found beside a local manifest by their keys'
+// last element: two of one are refused, also where the keys differ, and where
+// two names are of one file, as they are where case is not told apart.
+func TestFileNamedTwice(t *testing.T) {
+	src := writeInventory(t, t.TempDir(), currentCols, []string{cur("a", 1)}, []string{cur("b", 2)})
+	p := filepath.Join(src, "manifest.json")
+	b, err := os.ReadFile(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, dir := range []string{"cfg/data/", "cfg/2/data/"} {
+		m := strings.Replace(string(b), "cfg/data/f001", dir+"f000", 1)
+		if err := os.WriteFile(p, []byte(m), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := load(context.Background(), src, "", nil); err == nil || !strings.Contains(err.Error(), "it names the data file f000.csv.gz twice") {
+			t.Errorf("%s: %v", dir, err)
+		}
+	}
+	if err := os.WriteFile(p, b, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := load(context.Background(), src, "", nil); err != nil {
+		t.Fatalf("two files: %v", err)
+	}
+	second := filepath.Join(src, "data", "f001.csv.gz")
+	if err := errors.Join(os.Remove(second), os.Link(filepath.Join(src, "data", "f000.csv.gz"), second)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := load(context.Background(), src, "", nil); err == nil || !strings.Contains(err.Error(), "it names the data file f001.csv.gz twice") {
+		t.Errorf("one file by two names: %v", err)
 	}
 }
 
@@ -1174,8 +1164,8 @@ func TestEmptyInventory(t *testing.T) {
 				t.Fatal(err)
 			}
 			want := mode
-			if mode == ModeAuto {
-				want = ModeStream
+			if mode == sorted.ModeAuto {
+				want = sorted.ModeStream
 			}
 			if rep.Rows != 0 || rep.Parts != 0 || rep.Files != 0 || rep.ModeUsed != want || rep.DuckDB != nil || rep.Cuts != "not written: no rows" {
 				t.Fatalf("report %+v", rep)

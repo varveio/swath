@@ -60,7 +60,7 @@ func shards() [][]inventorytest.Row {
 func run(t *testing.T, source string, o Options) (string, *Report, error) {
 	t.Helper()
 	o.Source, o.DuckDB = source, "no-duckdb"
-	if o.mode == sorted.ModeRange {
+	if o.Mode == sorted.ModeRange {
 		o.DuckDB = importertest.DuckDB(t)
 	}
 	o.Out = cmp.Or(o.Out, filepath.Join(t.TempDir(), "out"))
@@ -83,7 +83,7 @@ func eachMode(t *testing.T, f func(t *testing.T, mode string)) {
 
 func testImport(t *testing.T, mode string) {
 	manifest := inventorytest.Local(t, inventorytest.Report(t, nil, shards()...))
-	dir, rep, err := run(t, manifest, Options{mode: mode})
+	dir, rep, err := run(t, manifest, Options{Mode: mode})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -154,7 +154,7 @@ func testImportPrefix(t *testing.T, mode string) {
 	report[1] = append(report[1], other)
 	manifest := inventorytest.Local(t, inventorytest.Report(t, nil, report...))
 	for prefix, want := range map[string][]string{"logs/": {"logs/hello"}, "a": {"a", privateUse, emoji}, "none": nil} {
-		dir, rep, err := run(t, manifest, Options{Common: importer.Common{Prefix: prefix}, mode: mode})
+		dir, rep, err := run(t, manifest, Options{Common: importer.Common{Prefix: prefix}, Mode: mode})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -172,8 +172,8 @@ func testImportPrefix(t *testing.T, mode string) {
 	}
 }
 
-// TestImportRemote: a manifest in a bucket, its shards staged from there
-// and removed after; one whose shards are in another bucket is refused, as
+// TestImportRemote: a manifest in a bucket, its shards copied from there
+// and removed after, all of them before duckdb sorts them; one whose shards are in another bucket is refused, as
 // is one whose shard is gone.
 func TestImportRemote(t *testing.T) {
 	serve := func(t *testing.T, files map[string][]byte) {
@@ -187,14 +187,18 @@ func TestImportRemote(t *testing.T) {
 	}
 	const source = "gs://" + inventorytest.Dest + "/" + inventorytest.Manifest
 	serve(t, inventorytest.Report(t, nil, shards()...))
-	scratch := t.TempDir()
-	dir, rep, err := run(t, source, Options{Common: importer.Common{Destination: importer.Destination{Scratch: scratch}}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	importertest.SameRows(t, importertest.Scan(t, dir, nil), []string{"a", privateUse, emoji, "b", "logs/hello"})
-	if left, err := os.ReadDir(scratch); err != nil || len(left) != 0 || rep.InputBytes == 0 {
-		t.Errorf("left in scratch %v (%v), %d input bytes", left, err, rep.InputBytes)
+	for _, mode := range []string{sorted.ModeStream, sorted.ModeRange} {
+		t.Run(mode, func(t *testing.T) {
+			scratch := t.TempDir()
+			dir, rep, err := run(t, source, Options{Common: importer.Common{Destination: importer.Destination{Scratch: scratch}}, Mode: mode})
+			if err != nil {
+				t.Fatal(err)
+			}
+			importertest.SameRows(t, importertest.Scan(t, dir, nil), []string{"a", privateUse, emoji, "b", "logs/hello"})
+			if left, err := os.ReadDir(scratch); err != nil || len(left) != 0 || rep.InputBytes == 0 {
+				t.Errorf("left in scratch %v (%v), %d input bytes", left, err, rep.InputBytes)
+			}
+		})
 	}
 
 	files := inventorytest.Report(t, nil, shards()...)
@@ -209,6 +213,24 @@ func TestImportRemote(t *testing.T) {
 	serve(t, files)
 	if _, _, err := run(t, source, Options{}); err == nil || !strings.Contains(err.Error(), "_1.parquet") {
 		t.Errorf("a missing shard: %v", err)
+	}
+}
+
+// TestCorruptFooter: a local report with a shard that is no Parquet file is
+// refused, its report still saying the bytes of all the shards.
+func TestCorruptFooter(t *testing.T) {
+	files, want := inventorytest.Report(t, nil, shards()...), int64(0)
+	for name, b := range files {
+		if !strings.HasSuffix(name, ".parquet") {
+			continue
+		}
+		want += int64(len(b))
+		if strings.HasSuffix(name, "_1.parquet") {
+			copy(b[len(b)-4:], "none")
+		}
+	}
+	if _, rep, err := run(t, inventorytest.Local(t, files), Options{}); err == nil || !strings.Contains(err.Error(), "_1.parquet") || rep.InputBytes != want {
+		t.Errorf("%v, %d input bytes, want %d", err, rep.InputBytes, want)
 	}
 }
 
@@ -241,7 +263,7 @@ func testImportRefused(t *testing.T, mode string) {
 			want: "recordsProcessed is 2, the report's files have 1 rows"},
 	} {
 		t.Run(name, func(t *testing.T) {
-			dir, _, err := run(t, inventorytest.Local(t, inventorytest.Report(t, c.edit, c.rows[:1], c.rows[1:])), Options{mode: mode})
+			dir, _, err := run(t, inventorytest.Local(t, inventorytest.Report(t, c.edit, c.rows[:1], c.rows[1:])), Options{Mode: mode})
 			if err == nil || !strings.Contains(err.Error(), c.want) {
 				t.Errorf("%v, want %q", err, c.want)
 			}
@@ -290,6 +312,17 @@ func TestManifestRefused(t *testing.T) {
 			}
 		})
 	}
+	t.Run("shard named twice", func(t *testing.T) {
+		for _, dir := range []string{"", "elsewhere/"} { // shards are found beside the manifest by their last element
+			files := inventorytest.Report(t, func(m, _ map[string]any) {
+				names := m["reportNames"].([]string)
+				names[0] = strings.Replace(names[1], "logs/", dir+"logs/", 1)
+			}, shards()[1][:1], shards()[1][1:2])
+			if _, err := load(context.Background(), inventorytest.Local(t, files), "", nil); err == nil || !strings.Contains(err.Error(), "it names the shard ") {
+				t.Errorf("%q: %v", dir, err)
+			}
+		}
+	})
 	t.Run("missing shard", func(t *testing.T) {
 		files := inventorytest.Report(t, nil, shards()...)
 		delete(files, inventorytest.Dir+"6b1f_2026-12-01T01:51_1.parquet")
@@ -297,6 +330,66 @@ func TestManifestRefused(t *testing.T) {
 			t.Errorf("%v", err)
 		}
 	})
+}
+
+// TestShardNotRegular: a local shard that is a link, or no file at all, is
+// refused before it is opened.
+func TestShardNotRegular(t *testing.T) {
+	manifest := inventorytest.Local(t, inventorytest.Report(t, nil, shards()...))
+	found, err := filepath.Glob(filepath.Join(filepath.Dir(manifest), "*_1.parquet"))
+	if err != nil || len(found) != 1 {
+		t.Fatal(found, err)
+	}
+	if err := errors.Join(os.Remove(found[0]), os.Mkdir(found[0], 0o755)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := load(context.Background(), manifest, "", nil); err == nil || !strings.Contains(err.Error(), "_1.parquet is not a regular file") {
+		t.Errorf("%v", err)
+	}
+}
+
+// TestLocalNames: errors and progress name a local report's shards by their
+// files, not by the manifest's URIs, which may hold user information.
+func TestLocalNames(t *testing.T) {
+	secret := func(m, _ map[string]any) {
+		names := m["reportNames"].([]string)
+		for i := range names {
+			names[i] = strings.Replace(names[i], "gs://", "gs://user:secret@", 1)
+		}
+	}
+	unsorted := shards()
+	slices.Reverse(unsorted[1])
+	var log strings.Builder
+	if _, _, err := run(t, inventorytest.Local(t, inventorytest.Report(t, secret, unsorted...)),
+		Options{Common: importer.Common{Log: func(s string) { log.WriteString(s + "\n") }}}); err != nil {
+		t.Fatal(err)
+	}
+	bad := shards()
+	bad[1][0].Bucket = new("other")
+	_, _, err := run(t, inventorytest.Local(t, inventorytest.Report(t, secret, bad...)), Options{})
+	if err == nil {
+		t.Fatal("a row of another bucket was imported")
+	}
+	for what, got := range map[string]string{"progress": log.String(), "error": err.Error()} {
+		if !strings.Contains(got, ".parquet") || strings.Contains(got, "secret") {
+			t.Errorf("%s: %s", what, got)
+		}
+	}
+}
+
+// TestUpdatedAtEpoch: an updated of the epoch itself is a time, not a
+// missing one.
+func TestUpdatedAtEpoch(t *testing.T) { eachMode(t, testUpdatedAtEpoch) }
+
+func testUpdatedAtEpoch(t *testing.T, mode string) {
+	o := inventorytest.Object("a", 1)
+	o.Updated = new(time.Unix(0, 0).UTC())
+	dir, _, err := run(t, inventorytest.Local(t, inventorytest.Report(t, nil, []inventorytest.Row{o})), Options{Mode: mode})
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, _ := gcsobject.NewSchema(false, nil)
+	importertest.SameRows(t, importertest.Scan(t, dir, s.Specs()[1:3]), []string{"a size=5 last_modified=1970-01-01T00:00:00Z"})
 }
 
 // TestUnsortedShard: shards that are not sorted are read again and put in
@@ -329,11 +422,33 @@ func testKeyColumn(t *testing.T, mode string) {
 		t.Fatal(err)
 	}
 	files[inventorytest.Dir+"6b1f_2026-12-01T01:51_0.parquet"] = b.Bytes()
-	dir, _, err := run(t, inventorytest.Local(t, files), Options{mode: mode})
+	dir, _, err := run(t, inventorytest.Local(t, files), Options{Mode: mode})
 	if err != nil {
 		t.Fatal(err)
 	}
 	importertest.SameRows(t, importertest.Scan(t, dir, nil), []string{"a"})
+}
+
+// TestSeedFrom: a dataset of the bucket gives the range path its key ranges;
+// one of another bucket is refused.
+func TestSeedFrom(t *testing.T) {
+	manifest := inventorytest.Local(t, inventorytest.Report(t, nil, shards()...))
+	prior, first, err := run(t, manifest, Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir, rep, err := run(t, manifest, Options{Mode: sorted.ModeRange, SeedFrom: prior})
+	if err != nil {
+		t.Fatal(err)
+	}
+	importertest.SameRows(t, importertest.Scan(t, dir, nil), []string{"a", privateUse, emoji, "b", "logs/hello"})
+	if rep.Range.SplitterSource != sorted.SplitterSeed || rep.ModeRequested != sorted.ModeRange || rep.Fallback != "" || first.ModeRequested != sorted.ModeAuto {
+		t.Errorf("%+v, %+v; the first: %+v", rep.Conversion, rep.Range, first)
+	}
+	files := inventorytest.Report(t, func(_, config map[string]any) { config["storageFilters"] = map[string]any{"bucket": "media"} }, nil)
+	if _, _, err := run(t, inventorytest.Local(t, files), Options{Mode: sorted.ModeRange, SeedFrom: prior}); err == nil || !strings.Contains(err.Error(), "--seed-from") {
+		t.Errorf("another bucket's: %v", err)
+	}
 }
 
 // TestColumnsRefused: a shard without a column the manifest declares, or with
@@ -346,9 +461,9 @@ func testColumnsRefused(t *testing.T, mode string) {
 		node parquet.Node // nil: no such column
 		want string
 	}{
-		gcsobject.TimeDeleted: {want: "no timeDeleted column, which the manifest declares"},
-		"bucket":              {want: "no bucket column, which the manifest declares"},
-		"etag":                {want: "no etag column, which the manifest declares"},
+		gcsobject.TimeDeleted: {want: "no timeDeleted column"},
+		"bucket":              {want: "no bucket column"},
+		"etag":                {want: "no etag column"},
 		"size":                {parquet.Optional(parquet.Decimal(2, 10, parquet.Int64Type)), "column size: type DECIMAL(10,2) is not an integer"},
 	} {
 		g := parquet.Group{}
@@ -364,7 +479,7 @@ func testColumnsRefused(t *testing.T, mode string) {
 		}
 		files := inventorytest.Report(t, nil, nil, shards()[1]) // which lists the last first
 		files[inventorytest.Dir+"6b1f_2026-12-01T01:51_0.parquet"] = b.Bytes()
-		dir, _, err := run(t, inventorytest.Local(t, files), Options{mode: mode})
+		dir, _, err := run(t, inventorytest.Local(t, files), Options{Mode: mode})
 		if mode == sorted.ModeRange { // which reads the shards together
 			c.want = "_0.parquet: column " + field + " is "
 		}
@@ -391,7 +506,7 @@ func testNegativeSize(t *testing.T, mode string) {
 	}
 	files := inventorytest.Report(t, nil, shards()[1][:1])
 	files[inventorytest.Dir+"6b1f_2026-12-01T01:51_0.parquet"] = b.Bytes()
-	dir, _, err := run(t, inventorytest.Local(t, files), Options{mode: mode})
+	dir, _, err := run(t, inventorytest.Local(t, files), Options{Mode: mode})
 	if err == nil || !strings.Contains(err.Error(), `object "bad": size -1`) || dataset.Committed(dir) {
 		t.Error(err)
 	}

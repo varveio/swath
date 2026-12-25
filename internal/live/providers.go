@@ -20,9 +20,10 @@ type Options struct {
 	MaxRequests int
 	RequestRate float64
 
-	S3    S3Options
-	GCS   GCSOptions
-	Azure AzureOptions
+	S3     S3Options
+	GCS    GCSOptions
+	Azure  AzureOptions
+	Vercel VercelOptions
 }
 
 // S3Options are source.S3Options.
@@ -46,6 +47,11 @@ type GCSOptions struct {
 type AzureOptions struct {
 	RefuseHNS  bool
 	AssumeFlat bool
+}
+
+// VercelOptions are source.VercelOptions.
+type VercelOptions struct {
+	TokenEnv string
 }
 
 // Opener opens the location an address names after its scheme's "://":

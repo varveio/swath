@@ -12,6 +12,8 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"time"
+	"unicode/utf8"
 
 	"github.com/spf13/pflag"
 
@@ -41,6 +43,10 @@ type Kind struct {
 	// imports source with those flags and the shared ones. A flag without
 	// a help group is shown in the kind's (Help.Group).
 	Define func(f *pflag.FlagSet) RunFunc
+	// Origin words the origin an import recorded, for swath show: what the
+	// dataset was made from, up to the time that dates it, zero if none
+	// does. What it cannot read of raw it leaves out.
+	Origin func(raw json.RawMessage) (what string, at time.Time)
 }
 
 // RunFunc imports source with a kind's own flags and the shared ones, c.
@@ -154,7 +160,7 @@ func DefineCommon(f *pflag.FlagSet, c *Common, prefix string) {
 
 	g = cli.GroupPerformance
 	cli.Define(f, cli.Flag{Name: "workers", Short: "j", Value: cli.Count(&c.Workers, 1), Metavar: "N", Group: g,
-		Usage: "goroutines reading, sorting and encoding at once (default: one per CPU)"})
+		Usage: "goroutines reading files, sorting and encoding at once (default: one per CPU)"})
 	cli.Define(f, cli.Flag{Name: "part-size", Value: Size(&c.PartSize), Metavar: "SIZE", Default: strconv.Itoa(parquetout.DefaultPartSize>>20) + "MiB", Group: g,
 		Usage: "the encoded size a part is cut at"})
 	cli.Define(f, cli.Flag{Name: "scratch", Value: cli.Text(&c.Scratch), Metavar: "DIR", Group: g,
@@ -183,14 +189,16 @@ func (c *Common) Resolve() error {
 }
 
 // Complete refuses what no kind can run with, and sets what c leaves to the
-// import: the workers, the part size, and the uploads at once.
+// import: the workers and the part size.
 func (c *Common) Complete() error {
 	if c.Workers < 0 || c.PartSize < 0 {
 		return errors.New("--workers and --part-size cannot be negative")
 	}
+	if !utf8.ValidString(c.Prefix) {
+		return errors.New("--prefix: not UTF-8, as every key is")
+	}
 	c.Workers = cmp.Or(c.Workers, runtime.GOMAXPROCS(0))
 	c.PartSize = cmp.Or(c.PartSize, parquetout.DefaultPartSize)
-	c.Uploads = min(8, c.Workers)
 	return nil
 }
 

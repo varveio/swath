@@ -53,10 +53,6 @@ func (r rec) columns(id reader.SchemaID) map[string]any {
 	}
 	put("size", r.size != nil, deref(r.size))
 	put("last_modified", r.modified != nil, deref(r.modified))
-	if id == reader.ExternalV1 {
-		m["kind"] = r.kind
-		return m
-	}
 	if id != reader.LocalV1 {
 		put("storage_class", r.class != nil, deref(r.class))
 		return m
@@ -158,8 +154,6 @@ func extension(id reader.SchemaID) map[string]any {
 		source = map[string]any{"kind": "azure", "uri": "az://acct/b", "container": "b"}
 	case reader.LocalV1:
 		source = map[string]any{"kind": "local", "uri": "/data"}
-	case reader.ExternalV1:
-		source = map[string]any{"kind": "external", "uri": "https://example.org/pub/"}
 	}
 	return map[string]any{
 		"version":      reader.MetadataVersion,

@@ -42,6 +42,22 @@ defer src.Close()
 
 Use `s3://BUCKET`, `gs://BUCKET`, `az://ACCOUNT/CONTAINER` or `vercel://store_ID`, optionally with one trailing slash. Supply the key prefix in each request. An unknown scheme, extra path component, missing name, NUL, query, fragment or user information in the authority returns `listing.ErrInvalidRequest`. A known provider missing from the build returns `listing.ErrUnsupported` and names the import to add. A local directory uses [a handle your program owns](local-directories.md).
 
+### Take the options from a person or a file
+
+A program whose users choose the store need not know each provider. `source.Protocols` describes those it links: the parts of an address, and each option’s name, type, help and class. `source.DecodeOptions` turns option values given as text into `source.Options`, for the protocol whose address has the `Scheme` you give (`s3`, `gs`, `az` or `vercel`):
+
+<!-- example: options -->
+```go
+opts, err := source.DecodeOptions("s3", map[string]string{"region": "eu-west-1", "profile": "archive"})
+if err != nil {
+	panic(err)
+}
+```
+
+A refused option is a `*source.OptionError` that names it. Decoding reads no file, environment variable or network, so `Open` can still refuse the result. An `Anonymous` read and the request limits are your program’s to set.
+
+Check each option’s `Class` before you take its value from someone else. `ClassPlain` is a fact about the store. `ClassEndpoint` chooses a host that your machine sends signed requests to, and `ClassCredentialRef` names credentials it holds. Take a `ClassLocal` option, or one whose class you do not know, only from whoever runs the machine. An option with `Destination` can change the host that requests go to, also when it is plain: an S3 `region` selects another of AWS’s. An option with `Costs` can move the charges for requests to your account, or to the project it names.
+
 ## 3. Check the destination
 
 Before opening, `source.RequestURL` resolves the scheme, host and port with the same provider registrations and endpoint settings, without retrieving credentials or sending a request. For Azure it resolves the Blob service endpoint.

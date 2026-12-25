@@ -100,8 +100,9 @@ func (inv *Inventory) Close() error {
 }
 
 // Open returns the inventory of d. It reads nothing. A dataset of versions
-// is refused with listing.ErrUnsupported, as is one whose manifest records
-// no scope; a manifest whose key is not the schema's unique key column is
+// is refused with listing.ErrUnsupported, as are one of an HDFS namespace,
+// whose directories and symlinks no Entry would tell from its files, and one
+// whose manifest records no scope; a manifest whose key is not the schema's unique key column is
 // listing.ErrInvalidPage, with the *reader.SemanticError wrapped.
 func Open(d *reader.Dataset) (*Inventory, error) {
 	m := d.Metadata()
@@ -109,11 +110,14 @@ func Open(d *reader.Dataset) (*Inventory, error) {
 	if !ok {
 		return nil, fmt.Errorf("%w: schema id %q is not one swath writes", listing.ErrUnsupported, m.SchemaID)
 	}
-	if spec.ID == reader.ExternalV1 { // its directories would read as objects
-		return nil, fmt.Errorf("%w: %s, a listing another tool made, has no view yet", listing.ErrUnsupported, spec.ID)
-	}
 	if !spec.UniqueKeys {
 		return nil, fmt.Errorf("%w: %s lists versions, whose keys repeat", listing.ErrUnsupported, spec.ID)
+	}
+	if spec.ID == reader.HDFSEntriesV1 {
+		return nil, fmt.Errorf("%w: %s, an HDFS namespace", listing.ErrUnsupported, spec.ID)
+	}
+	if spec.ID == reader.ExternalV1 { // its directories would read as objects
+		return nil, fmt.Errorf("%w: %s, a listing another tool made", listing.ErrUnsupported, spec.ID)
 	}
 	if key := m.Manifest.Key; key.Column != spec.Key.Name || !key.Unique {
 		return nil, fmt.Errorf("%w: %w", listing.ErrInvalidPage, &reader.SemanticError{Kind: reader.KindSchema, Column: key.Column,

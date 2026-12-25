@@ -22,6 +22,7 @@ const (
 	AzureVersionsV1  SchemaID = "swath/azure-versions/v1"   // Azure Blob versions, snapshots and soft-deleted blobs (--all-versions)
 	VercelObjectsV1  SchemaID = "swath/vercel-objects/v1"   // Vercel Blob current objects
 	LocalV1          SchemaID = "swath/local-entries/v1"    // a filesystem tree
+	HDFSEntriesV1    SchemaID = "swath/hdfs-entries/v1"     // an HDFS namespace
 	ExternalV1       SchemaID = "swath/external-entries/v1" // a tree of a source swath does not list, from another tool's listing
 )
 
@@ -124,6 +125,11 @@ func SchemaIDs() []SchemaID {
 // maxObjectKeyBytes is the longest S3 key and Cloud Storage object name;
 // maxBlobNameBytes the longest Azure blob name (1,024 UTF-16 code units).
 const maxObjectKeyBytes, maxBlobNameBytes = 1024, 3072
+
+// maxHDFSKeyBytes is the longest key of an HDFS entry swath writes. HDFS
+// creates no path over 24,000 bytes, but the rename of a directory can
+// leave longer ones below it.
+const maxHDFSKeyBytes = 64 << 10
 
 var (
 	textKey   = ColumnSpec{Name: "key", Type: TypeString, Required: true}
@@ -238,6 +244,22 @@ var schemas = map[SchemaID]SchemaSpec{
 		{Name: "metadata_changed_at", Type: TypeTimestampMicros},
 		{Name: "accessed_at", Type: TypeTimestampMicros},
 		{Name: "created_at", Type: TypeTimestampMicros},
+		{Name: "link_target", Type: TypeBinary},
+	}},
+	// Names are bytes; size is a file's logical length, null for a
+	// directory; replication is null where HDFS has none (directories,
+	// symlinks, erasure-coded files); inode is the HDFS file ID.
+	HDFSEntriesV1: {ID: HDFSEntriesV1, Key: binaryKey, UniqueKeys: true, MaxKeyBytes: maxHDFSKeyBytes, Columns: []ColumnSpec{
+		{Name: "size", Type: TypeInt64},
+		{Name: "last_modified", Type: TypeTimestampMicros, Required: true},
+		{Name: "kind", Type: TypeString, Required: true},
+		{Name: "mode", Type: TypeUint32, Required: true},
+		{Name: "owner", Type: TypeString},
+		{Name: "group", Type: TypeString},
+		{Name: "replication", Type: TypeUint32},
+		{Name: "block_count", Type: TypeInt64},
+		{Name: "accessed_at", Type: TypeTimestampMicros},
+		{Name: "inode", Type: TypeUint64, Required: true},
 		{Name: "link_target", Type: TypeBinary},
 	}},
 	// Names are bytes. Every value but the kind is the listing's word, null

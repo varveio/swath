@@ -9,7 +9,7 @@ import (
 )
 
 func TestSchema(t *testing.T) {
-	for _, id := range []SchemaID{S3ObjectsV1, S3VersionsV1, GCSObjectsV1, GCSGenerationsV1, AzureObjectsV1, AzureVersionsV1, VercelObjectsV1, LocalV1, ExternalV1} {
+	for _, id := range []SchemaID{S3ObjectsV1, S3VersionsV1, GCSObjectsV1, GCSGenerationsV1, AzureObjectsV1, AzureVersionsV1, VercelObjectsV1, LocalV1, HDFSEntriesV1, ExternalV1} {
 		s, ok := Schema(id)
 		if !ok || s.ID != id || s.Key.Name != "key" || !s.Key.Required || len(s.Columns) == 0 {
 			t.Fatalf("%s: %+v, %v", id, s, ok)
@@ -32,6 +32,11 @@ func TestSchema(t *testing.T) {
 	local, _ := Schema(LocalV1)
 	if local.Key.Type != TypeBinary || local.MaxKeyBytes != 0 {
 		t.Errorf("local key %+v, max %d", local.Key, local.MaxKeyBytes)
+	}
+	hdfs, _ := Schema(HDFSEntriesV1)
+	if hdfs.Key.Type != TypeBinary || hdfs.MaxKeyBytes != 65536 || !slices.Equal(hdfs.ColumnNames(), []string{"size", "last_modified", "kind", "mode", "owner", "group",
+		"replication", "block_count", "accessed_at", "inode", "link_target"}) {
+		t.Errorf("hdfs %+v", hdfs)
 	}
 	az, _ := Schema(AzureObjectsV1)
 	if az.Key.Type != TypeString || az.MaxKeyBytes != 3072 || len(az.Columns) != 24 {
@@ -91,7 +96,7 @@ func TestVersionSpecs(t *testing.T) {
 		GCSGenerationsV1: {ID: "generation", Latest: "is_latest"},
 		AzureVersionsV1:  {ID: "version_id", Latest: "is_latest"},
 	}
-	for _, id := range []SchemaID{S3ObjectsV1, S3VersionsV1, GCSObjectsV1, GCSGenerationsV1, AzureObjectsV1, AzureVersionsV1, VercelObjectsV1, LocalV1, ExternalV1} {
+	for _, id := range []SchemaID{S3ObjectsV1, S3VersionsV1, GCSObjectsV1, GCSGenerationsV1, AzureObjectsV1, AzureVersionsV1, VercelObjectsV1, LocalV1, HDFSEntriesV1, ExternalV1} {
 		s, _ := Schema(id)
 		if s.Versions != want[id] {
 			t.Errorf("%s: versions %+v, want %+v", id, s.Versions, want[id])

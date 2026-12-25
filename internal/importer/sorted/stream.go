@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -18,6 +19,7 @@ import (
 
 	"github.com/varveio/swath/internal/importer"
 	"github.com/varveio/swath/internal/schema"
+	"github.com/varveio/swath/objfile"
 )
 
 // The stream path takes a report's files as they are. No report promises an
@@ -43,17 +45,45 @@ type Input[P any] interface {
 	io.Closer
 }
 
-// Files are the files of a kind's stream path.
+// Files are a report's files, and how the stream path reads them.
 type Files[P any] struct {
-	Names []string // what an error calls each
+	Files []importer.File
+	Bytes int64             // theirs, as the kind's report has it
+	From  *importer.Fetcher // copies them from a bucket; nil: they are local
 	// Open opens file i; a file is read again when its rows must be put in
 	// order, never twice at once.
-	Open func(ctx context.Context, i int) (Input[P], error)
-	// Span is a range that holds file i's keys, false when it is not known;
-	// nil: no file's is.
-	Span    func(i int) (lo, hi string, ok bool)
+	Open    func(ctx context.Context, i int) (Input[P], error)
+	Footers []Footer // of each, for its keys; nil: not read
 	Workers int
-	Log     func(string) // nil: none
+	Log     func(string)                                      // nil: none
+	Scratch string                                            // the range path's files
+	Duck    func(ctx context.Context) (*importer.Duck, error) // finds the range path's duckdb
+}
+
+// NewFiles are files, in the bucket at root as importer.NewFetcher has them, to
+// convert as c says, with scratch for what is not the dataset's and duckdb the
+// command. Their Open, and Footers, are the kind's to set.
+func NewFiles[P any](root string, bucket objfile.Opener, files []importer.File, c importer.Common, scratch, duckdb string) (Files[P], error) {
+	from, err := importer.NewFetcher(root, bucket, files, filepath.Join(scratch, "copies"))
+	return Files[P]{Files: files, Bytes: importer.TotalBytes(files), From: from, Workers: c.Workers, Log: c.Log, Scratch: scratch,
+		Duck: func(ctx context.Context) (*importer.Duck, error) {
+			d, err := importer.FindDuckDB(ctx, duckdb)
+			if err != nil {
+				return nil, err
+			}
+			d.Temp = filepath.Join(scratch, "duckdb")
+			return d, nil
+		}}, err
+}
+
+// ReadFooters reads the footers of Parquet files, for their column key, into
+// f, and returns how many rows they have.
+func (f *Files[P]) ReadFooters(ctx context.Context, key string) (rows int64, err error) {
+	f.Footers, err = ReadFooters(ctx, f.From, f.Files, key)
+	for i := range f.Footers {
+		rows += f.Footers[i].Rows
+	}
+	return rows, err
 }
 
 // StreamStats account the stream path.
@@ -66,7 +96,7 @@ type StreamStats struct {
 	SortedInMemory int `json:"sorted_in_memory"`
 	Clusters       int `json:"clusters_merged"`
 	MergedRuns     int `json:"runs_merged"`
-	// FooterOverlaps is the files whose key statistics (Files.Span) overlap
+	// FooterOverlaps is the files whose key statistics (Files.Footers) overlap
 	// another's, read before any row; -1 when they are not known.
 	FooterOverlaps int `json:"footer_overlaps"`
 }
@@ -76,21 +106,22 @@ type stream[P any] struct {
 	*Encoder[P]
 	files  Files[P]
 	open   *semaphore.Weighted // files, maxMerge
+	reads  *semaphore.Weighted // at once, Workers
 	memory sync.Mutex          // one group's rows sorted in memory at a time
 }
 
 // byStream converts files into runs by the stream path. It leaves no run
 // when it fails: the range path then sorts in the same work directory.
 func (e *Encoder[P]) byStream(ctx context.Context, files Files[P]) (runs []*Run, st *StreamStats, err error) {
-	s := &stream[P]{Encoder: e, files: files, open: semaphore.NewWeighted(maxMerge)}
-	st = &StreamStats{Files: len(files.Names), FooterOverlaps: -1}
+	s := &stream[P]{Encoder: e, files: files, open: semaphore.NewWeighted(maxMerge), reads: semaphore.NewWeighted(int64(files.Workers))}
+	st = &StreamStats{Files: len(files.Files), FooterOverlaps: -1}
 	defer func() {
 		if err != nil {
 			remove(runs)
 			runs = nil
 		}
 	}()
-	groups, err := s.plan(ctx, st)
+	groups, err := s.plan(st)
 	if err != nil {
 		return nil, st, err
 	}
@@ -108,8 +139,9 @@ func (e *Encoder[P]) byStream(ctx context.Context, files Files[P]) (runs []*Run,
 			if len(files) > maxMerge {
 				return runs, st, &importer.FallbackError{Reason: fmt.Sprintf("%d files overlap one another (at most %d are merged)", len(files), maxMerge)}
 			}
+			slices.Sort(files) // as plan's
 			groups = append(groups, files)
-			st.MergedRuns += len(c)
+			st.MergedRuns += len(files)
 		}
 		st.Clusters += len(clusters)
 		for _, c := range clusters {
@@ -137,24 +169,20 @@ func (e *Encoder[P]) byStream(ctx context.Context, files Files[P]) (runs []*Run,
 
 // plan is the files in the groups they are first read in: those whose spans
 // overlap together, and any other alone.
-func (s *stream[P]) plan(ctx context.Context, st *StreamStats) ([][]int, error) {
-	groups := make([][]int, len(s.files.Names))
+func (s *stream[P]) plan(st *StreamStats) ([][]int, error) {
+	groups := make([][]int, len(s.files.Files))
 	for i := range groups {
 		groups[i] = []int{i}
 	}
-	if s.files.Span == nil {
+	if s.files.Footers == nil {
 		return groups, nil
 	}
 	spans := make([]*Run, len(groups))
-	for i := range spans {
-		if ctx.Err() != nil {
-			return nil, context.Cause(ctx)
-		}
-		lo, hi, ok := s.files.Span(i)
-		if !ok {
+	for i, f := range s.files.Footers {
+		if !f.Known {
 			return groups, nil
 		}
-		spans[i] = &Run{Min: lo, Max: hi, files: groups[i]}
+		spans[i] = &Run{Min: f.Min, Max: f.Max, files: groups[i]}
 	}
 	SortByKey(spans)
 	clusters := overlapping(spans)
@@ -171,6 +199,7 @@ func (s *stream[P]) plan(ctx context.Context, st *StreamStats) ([][]int, error) 
 			files = append(files, spans[i].files...)
 			groups[spans[i].files[0]] = nil
 		}
+		slices.Sort(files) // one key's rows are read in the files' order
 		groups = append(groups, files)
 	}
 	st.Clusters, st.MergedRuns = len(clusters), st.FooterOverlaps
@@ -221,7 +250,7 @@ func (s *stream[P]) encode(ctx context.Context, groups [][]int) ([]*Run, error) 
 
 // names is what an error calls files.
 func (s *stream[P]) names(files []int) string {
-	name := s.files.Names[files[0]]
+	name := s.files.Files[files[0]].Key
 	if len(files) > 1 {
 		name += fmt.Sprintf(" and %d files merged with it", len(files)-1)
 	}
@@ -229,13 +258,18 @@ func (s *stream[P]) names(files []int) string {
 }
 
 // encodeGroup merges files into a run, or, when their rows are found out of
-// order, sorts them in memory.
+// order, sorts them in memory. The files' copies are there until it returns.
 func (s *stream[P]) encodeGroup(ctx context.Context, files []int, encoders int) (*Run, error) {
 	n := int64(len(files))
 	if err := s.open.Acquire(ctx, n); err != nil {
 		return nil, context.Cause(ctx)
 	}
 	defer s.open.Release(n)
+	done, err := s.files.From.Fetch(ctx, files)
+	if err != nil {
+		return nil, err
+	}
+	defer done()
 	r, err := s.encodeMerged(ctx, files, encoders)
 	var oe *importer.OrderError
 	if !errors.As(err, &oe) || oe.Repeat {
@@ -256,6 +290,34 @@ func (s *stream[P]) encodeGroup(ctx context.Context, files []int, encoders int) 
 	return r, err
 }
 
+// openFile opens file i, which counts as one of s.reads, as each of its
+// reads does.
+func (s *stream[P]) openFile(ctx context.Context, i int) (Input[P], error) {
+	if err := s.reads.Acquire(ctx, 1); err != nil {
+		return nil, context.Cause(ctx)
+	}
+	defer s.reads.Release(1)
+	rd, err := s.files.Open(ctx, i)
+	if err != nil {
+		return nil, err
+	}
+	return &limited[P]{rd, ctx, s.reads}, nil
+}
+
+type limited[P any] struct {
+	Input[P]
+	ctx   context.Context
+	reads *semaphore.Weighted
+}
+
+func (l *limited[P]) Read() ([]schema.Row[P], error) {
+	if err := l.reads.Acquire(l.ctx, 1); err != nil {
+		return nil, context.Cause(l.ctx)
+	}
+	defer l.reads.Release(1)
+	return l.Input.Read()
+}
+
 func (s *stream[P]) encodeMerged(ctx context.Context, files []int, encoders int) (r *Run, err error) {
 	m := &merge[P]{}
 	defer func() {
@@ -265,7 +327,7 @@ func (s *stream[P]) encodeMerged(ctx context.Context, files []int, encoders int)
 		}
 	}()
 	for _, i := range files {
-		rd, err := s.files.Open(ctx, i)
+		rd, err := s.openFile(ctx, i)
 		if err != nil {
 			return nil, err
 		}
@@ -281,7 +343,7 @@ func (s *stream[P]) encodeMerged(ctx context.Context, files []int, encoders int)
 func (s *stream[P]) sort(ctx context.Context, files []int) (*rowsReader[P], error) {
 	var all []schema.Row[P]
 	for _, i := range files {
-		rd, err := s.files.Open(ctx, i)
+		rd, err := s.openFile(ctx, i)
 		if err != nil {
 			return nil, err
 		}
@@ -306,7 +368,7 @@ func (s *stream[P]) sort(ctx context.Context, files []int) (*rowsReader[P], erro
 	return &rowsReader[P]{all}, nil
 }
 
-// remove removes runs' files.
+// remove removes runs' files (importer.Publish, those uploaded).
 func remove(runs []*Run) {
 	for _, r := range runs {
 		if r != nil {

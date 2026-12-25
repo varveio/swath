@@ -47,6 +47,7 @@ Command and output reference	G	published	leaf	commands/swath-import-s3-inventory
 Command and output reference	G	published	leaf	commands/swath-import-s3-metadata.md
 Command and output reference	G	published	leaf	commands/swath-import-gcs-insights.md
 Command and output reference	G	published	leaf	commands/swath-import-gcs-inventory.md
+Command and output reference	G	published	leaf	commands/swath-import-hdfs-fsimage.md
 Command and output reference	G	published	leaf	commands/swath-import-listing.md
 Command and output reference	G	published	leaf	commands/swath-completion.md
 Command and output reference	R	published	leaf	reference/text-rows.md

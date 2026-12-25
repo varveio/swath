@@ -11,7 +11,8 @@
 // 64 KiB error bodies, the original body closed); a 200 must decode to the
 // resource asked for (kind storage#objects, storage#object or
 // storage#bucket) without an error member, so an empty, null or error body
-// is never read as an empty final page. Redirects are never followed.
+// is never read as an empty final page. Redirects are never followed, nor
+// are those of a token exchange that uses the supplied HTTP client.
 // Every attempt, retries included, is reported to the objfile.Observer its
 // context carries, if any.
 //
@@ -186,7 +187,7 @@ func newClient(ctx context.Context, cfg Config, finder credentialFinder, pool []
 	// exchanges use the metadata SDK's background context, HTTP timeout
 	// and retry policy.
 	life := context.WithValue(context.WithoutCancel(ctx), oauth2.HTTPClient,
-		&http.Client{Transport: pool[0].Transport, Timeout: cfg.RequestTimeout})
+		&http.Client{Transport: pool[0].Transport, CheckRedirect: pool[0].CheckRedirect, Timeout: cfg.RequestTimeout})
 	if !cfg.Anonymous {
 		if c.ts, err = findTokens(life, cfg.CredentialsFile, readScope, finder); err != nil {
 			return nil, err

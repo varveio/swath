@@ -9,9 +9,11 @@
 //
 // BigQuery sorts: its order of a STRING is that of its UTF-8 bytes, a
 // dataset's key order. The rows are streamed from the query's result into
-// the dataset's parts, their order checked and never repaired. A query is
-// billed by the bytes of the columns it reads, so the import names each
-// column it needs, and caps what it may be billed.
+// the dataset's parts, their order checked and never repaired, or, with
+// Options.Staging, converted from the files BigQuery exports it to, as an
+// inventory report's are. A query is billed by the bytes of the columns it
+// reads, so the import names each column it needs, and caps what it may be
+// billed.
 package gcsinsights
 
 import (
@@ -22,13 +24,11 @@ import (
 	"regexp"
 	"strings"
 	"time"
-	"unicode/utf8"
 
 	"github.com/varveio/swath/internal/dataset"
 	"github.com/varveio/swath/internal/importer"
 	"github.com/varveio/swath/internal/importer/gcsobject"
 	"github.com/varveio/swath/internal/importer/sorted"
-	"github.com/varveio/swath/internal/jsontime"
 	"github.com/varveio/swath/internal/registry"
 	"github.com/varveio/swath/internal/schema"
 	"github.com/varveio/swath/internal/source/objhttp"
@@ -50,8 +50,12 @@ type Options struct {
 	MaxBytesBilled  int64  // of all the import's queries; 0: DefaultMaxBytesBilled
 	CredentialsFile string // "": Application Default Credentials
 	Endpoint        string // "": DefaultEndpoint
+	Staging         string // gs://BUCKET[/PREFIX] to export the rows under; "": they are read from the query's result
+	DuckDB          string // the duckdb command (default "duckdb" on PATH), of an export sorted by range
 
-	retry objhttp.Retry // zero values take the defaults; tests shorten the waits
+	storage  string        // an emulator's URL, for Staging, "": Google; tests give one
+	retry    objhttp.Retry // zero values take the defaults; tests shorten the waits
+	pageRows int64         // 0 takes the default; tests shorten the pages
 }
 
 func (opt *Options) endpoint() string {
@@ -83,10 +87,16 @@ type Report struct {
 	Queries        []*QueryReport `json:"queries"`
 	Attempts       int64          `json:"attempts"` // requests sent to BigQuery
 	Retries        int64          `json:"retries"`
+	QuotaThrottles int64          `json:"quota_throttles"` // attempts refused for the project's quota on reading results, retried (after quotaWait) or not
 	Counts         Counts         `json:"counts"`
-	Output         string         `json:"output"`
-	importer.Published
-	Timings importer.Timings `json:"timings"` // stage_ms: until the first page of the rows
+	// Staging is where the rows were exported to, and StagingLeft that files
+	// there could not be deleted, or may yet be written.
+	Staging            string `json:"staging,omitempty"`
+	StagingLeft        bool   `json:"staging_left,omitempty"`
+	Files              int    `json:"files,omitempty"` // exported, as input_bytes
+	InputBytes         int64  `json:"input_bytes,omitempty"`
+	*sorted.Conversion        // of the export's files
+	importer.Result           // its stage_ms: until the rows were sorted
 }
 
 // Counts account for the bucket's rows in the snapshot. The skipped rows
@@ -106,35 +116,33 @@ type job struct {
 	rep     *Report
 	bq      *bq
 	schema  *schema.Schema[Object]
-	started time.Time
-	// Set before the output is made: the rows to import, and the finished
-	// query of them, nil when there are none.
+	staging *staging // nil: the rows are read from the query's result
+	// Set before the output is made: how many rows to import, and the
+	// finished query of them, nil when there are none.
 	want int64
 	rows *result
 }
 
 // Run imports opt.Bucket's rows of opt.Source into opt.Out. The report
 // accounts as far as the import got, also when it fails.
-func Run(ctx context.Context, opt Options) (*Report, error) {
-	start := time.Now()
+func Run(ctx context.Context, opt Options) (_ *Report, err error) {
 	opt.MaxBytesBilled = cmp.Or(opt.MaxBytesBilled, DefaultMaxBytesBilled)
 	sch, extra := gcsobject.NewSchema(opt.AllVersions, columns)
-	rep := &Report{Source: registry.RedactPlace(opt.Source), Bucket: opt.Bucket, Output: registry.RedactPlace(opt.Out),
-		SchemaID: sch.ID, ExtraColumns: extra, Dropped: dropped, MaxBytesBilled: opt.MaxBytesBilled, Queries: []*QueryReport{},
-		Timings: importer.Timings{StartedAt: jsontime.Of(start)}}
-	defer func() { rep.Timings.WallMs = time.Since(start).Milliseconds() }()
+	rep := &Report{Source: registry.RedactPlace(opt.Source), Bucket: opt.Bucket,
+		SchemaID: sch.ID, ExtraColumns: extra, Dropped: dropped, MaxBytesBilled: opt.MaxBytesBilled, Queries: []*QueryReport{}}
+	defer rep.Start(opt.Destination)()
 	id, err := opt.check()
 	if err != nil {
 		return rep, importer.UsageError{Err: err}
 	}
 	rep.Dataset, rep.BillingProject = id, cmp.Or(opt.BillingProject, id.Project)
-	im := &job{opt: opt, rep: rep, schema: sch, started: start}
-	if im.bq, err = openBQ(ctx, &opt, rep.BillingProject); err != nil {
+	im := &job{opt: opt, rep: rep, schema: sch}
+	if im.bq, err = openBQ(ctx, &opt, rep.BillingProject, im.log); err != nil {
 		return rep, err
 	}
 	defer func() {
 		n := im.bq.tally.Load()
-		rep.Attempts, rep.Retries = n.Attempts, n.Retries
+		rep.Attempts, rep.Retries, rep.QuotaThrottles = n.Attempts, n.Retries, im.bq.quotaThrottles.Load()
 	}()
 	// A destination that cannot be written is refused before anything is
 	// billed, and what BigQuery refuses is before Publish makes the output:
@@ -142,15 +150,26 @@ func Run(ctx context.Context, opt Options) (*Report, error) {
 	if err := opt.Preflight(ctx, sch.ID); err != nil {
 		return rep, err
 	}
+	if opt.Staging != "" {
+		if im.staging, err = openStaging(ctx, &opt); err != nil {
+			return rep, err
+		}
+		rep.Staging = im.staging.at.String()
+		defer func() {
+			uerr := im.unstage(ctx)
+			if errors.Is(err, errStillRunning) {
+				rep.StagingLeft = true
+				uerr = errors.Join(uerr, fmt.Errorf("once the job has ended, delete what it wrote under %s", rep.Staging))
+			}
+			if err != nil { // a dataset made stands: Summary says what is left
+				err = errors.Join(err, uerr)
+			}
+		}()
+	}
 	if err := im.ask(ctx); err != nil {
 		return rep, err
 	}
-	pub, err := importer.Publish(ctx, opt.Destination, sch.ID, im.produce)
-	if err != nil {
-		return rep, err
-	}
-	rep.Published, rep.Timings.PublishMs = pub, pub.PublishMs
-	return rep, nil
+	return rep, rep.Publish(ctx, opt.Destination, sch.ID, im.produce)
 }
 
 const scheme = "bq://"
@@ -189,10 +208,13 @@ func (opt *Options) check() (DatasetID, error) {
 		return id, fmt.Errorf("--billing-project %q: want a project ID", opt.BillingProject)
 	case opt.Location != "" && !location.MatchString(opt.Location):
 		return id, fmt.Errorf("--location %q: want a BigQuery location, such as US or europe-west1", opt.Location)
-	case !utf8.ValidString(opt.Prefix):
-		return id, errors.New("--prefix: not UTF-8, as every object name is")
 	case opt.MaxBytesBilled < 0:
 		return id, errors.New("--max-bytes-billed cannot be negative")
+	}
+	if opt.Staging != "" {
+		if _, err := parseStaging(opt.Staging); err != nil {
+			return id, fmt.Errorf("--staging: %w", err)
+		}
 	}
 	if err := opt.Complete(); err != nil {
 		return id, err
@@ -232,27 +254,54 @@ func (im *job) ask(ctx context.Context) error {
 		return nil
 	}
 	cols := selected(im.opt.AllVersions)
-	res, err := im.query(ctx, "objects", objectsSQL(im.rep.Dataset, im.opt.Bucket, im.opt.Prefix, s.snapshot, im.opt.AllVersions, cols), names(cols))
-	im.rep.Timings.StageMs = time.Since(im.started).Milliseconds()
+	st, answer := objectsSQL(im.rep.Dataset, im.opt.Bucket, im.opt.Prefix, s.snapshot, im.opt.AllVersions, cols), names(cols)
+	if im.staging != nil {
+		im.log("BigQuery exports them to files under %s, which swath deletes afterward", im.rep.Staging)
+		st, answer = exported(st, im.rep.Staging), nil
+	}
+	res, err := im.query(ctx, "objects", st, answer)
+	im.rep.Staged()
 	if err != nil {
 		return err
 	}
 	im.rep.JobID = res.rep.JobID
-	if res.total != im.want {
-		return fmt.Errorf("the snapshot of %s has %d rows of bucket %s to read, and had %d a moment before: %w", im.rep.SnapshotTime, res.total, im.opt.Bucket, im.want, errChanged)
+	if im.staging == nil { // an export's files say how many they have
+		if err := im.unchanged(res.total); err != nil {
+			return err
+		}
 	}
 	im.log("job %s sorted the rows, %s billed", res.rep.JobID, textout.Size(im.rep.BytesBilled))
 	im.rows = res
 	return nil
 }
 
+// unchanged refuses a result of other than the rows the survey counted.
+func (im *job) unchanged(rows int64) error {
+	if rows != im.want {
+		return fmt.Errorf("the snapshot of %s has %d rows of bucket %s to read, and had %d a moment before: %w", im.rep.SnapshotTime, rows, im.opt.Bucket, im.want, errChanged)
+	}
+	return nil
+}
+
 // produce is the import's importer.Produce, of the rows asked for.
-func (im *job) produce(ctx context.Context, work, _ string) ([]dataset.Part, dataset.Meta, error) {
+func (im *job) produce(ctx context.Context, out importer.Output, scratch string) ([]dataset.Part, dataset.Meta, error) {
 	var parts []dataset.Part
 	if im.rows != nil {
+		t := time.Now()
+		defer func() { im.rep.Timings.ConvertMs = time.Since(t).Milliseconds() }()
+		enc := &sorted.Encoder[Object]{Out: out, Schema: im.schema, PartSize: im.opt.PartSize, Order: gcsobject.Checked}
 		var err error
-		if parts, err = im.convert(ctx, work); err != nil {
+		if im.staging != nil {
+			parts, err = im.convertExport(ctx, enc, scratch)
+		} else {
+			parts, err = im.convert(ctx, enc)
+		}
+		if err != nil {
 			return nil, dataset.Meta{}, err
+		}
+		n := sorted.Rows(parts)
+		if im.rep.Counts.RowsEmitted = n; n != im.want {
+			return nil, dataset.Meta{}, &dataset.InvariantError{Reason: fmt.Sprintf("%d rows of the snapshot, %d emitted", im.want, n)}
 		}
 	}
 	meta, err := im.meta(parts)
@@ -260,27 +309,23 @@ func (im *job) produce(ctx context.Context, work, _ string) ([]dataset.Part, dat
 }
 
 // convert streams the query's rows into parts.
-func (im *job) convert(ctx context.Context, work string) ([]dataset.Part, error) {
-	res := im.rows
-	t := time.Now()
+func (im *job) convert(ctx context.Context, enc *sorted.Encoder[Object]) ([]dataset.Part, error) {
 	n := &im.rep.Counts
-	defer func() {
-		im.rep.Timings.ConvertMs = time.Since(t).Milliseconds()
-		n.RowsRead = res.rep.RowsRead
-	}()
-	enc := &sorted.Encoder[Object]{Work: work, Schema: im.schema, PartSize: im.opt.PartSize,
-		Order: func(emit func([]Row) error) sorted.Order[Object] {
-			return gcsobject.Checked(func(rows []Row) error {
-				n.RowsEmitted += int64(len(rows))
-				return emit(rows)
-			})
-		}}
-	run, err := enc.Encode(ctx, &pages{ctx: ctx, res: res, cols: selected(im.opt.AllVersions), bucket: im.opt.Bucket}, im.opt.Workers)
+	defer func() { n.RowsRead = im.rows.rep.RowsRead }()
+	enc.Order = func(emit func([]Row) error) sorted.Order[Object] {
+		return gcsobject.Checked(func(rows []Row) error {
+			n.RowsEmitted += int64(len(rows))
+			return emit(rows)
+		})
+	}
+	ctx, cancel := context.WithCancelCause(ctx)
+	defer cancel(nil)
+	enc.Fail = cancel // a part that fails ends the requests for the rows after it
+	rows := newPages(ctx, im.rows, selected(im.opt.AllVersions), im.opt.Bucket)
+	defer rows.close()
+	run, err := enc.Encode(ctx, rows, im.opt.Workers)
 	if err != nil {
 		return nil, err
-	}
-	if n.RowsEmitted != im.want {
-		return nil, &dataset.InvariantError{Reason: fmt.Sprintf("%d rows of the snapshot, %d emitted", im.want, n.RowsEmitted)}
 	}
 	return sorted.Place([]*sorted.Run{run})
 }

@@ -290,7 +290,7 @@ type RootDirectory struct {
 
 // SourceInfo is what was listed.
 type SourceInfo struct {
-	Kind      *string `json:"kind"`      // "s3", "gcs", "azure", "vercel", "local"
+	Kind      *string `json:"kind"`      // "s3", "gcs", "azure", "vercel", "local", "hdfs", "external"
 	URI       *string `json:"uri"`       // s3://bucket/prefix, gs://…, az://account/container/…, or the absolute root path
 	Container *string `json:"container"` // the bucket or container name; absent for a filesystem
 }
@@ -504,7 +504,7 @@ func ParseMetadata(m seekparquet.Metadata) (Metadata, error) {
 
 // OriginKind is the kind of what the dataset was imported from:
 // OriginS3Inventory, OriginS3Metadata, OriginGCSInsights, OriginGCSInventory,
-// OriginListing or a kind this reader does not know.
+// OriginHDFSImage, OriginListing or a kind this reader does not know.
 // Empty for a dataset a listing made, and for an origin without a kind.
 func (m Metadata) OriginKind() string {
 	var o struct {
@@ -523,6 +523,7 @@ const (
 	OriginS3Metadata   = "s3-metadata"
 	OriginGCSInsights  = "gcs-insights"
 	OriginGCSInventory = "gcs-inventory"
+	OriginHDFSImage    = "hdfs-fsimage"
 	OriginListing      = "listing"
 )
 

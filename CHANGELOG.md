@@ -7,10 +7,20 @@ Notable changes per release. The human summary of the current release is in the
 
 ### Added
 
+- `--vercel-token-env NAME` (`swath list`, `du` and `resume`), `source.Options.Vercel.TokenEnv` and `source/vercel.Options.TokenEnv`
+  name the variable that holds a Vercel Blob store's token, so that one environment can hold several stores' tokens. The name
+  is `PREFIX_READ_WRITE_TOKEN`, as Vercel gives it; no other variable is read.
 - `command.ListOptions.Connection` (experimental) takes the `source.Options` a program gives `source.Open`, so that one
   value reaches the same store in a live read and in a listing. A listing that could not keep to it is refused
   (`command.ErrUsage`), as for S3 without an `Endpoint` while `AWS_ENDPOINT_URL_S3`, `AWS_ENDPOINT_URL` or the profile's
   `endpoint_url` is set, which a listing reads and `source.Open` does not.
+- `source.Protocols` and `source.DecodeOptions` (experimental) let a program offer every object store Swath reads without
+  code for each: the first describes the linked providers' addresses and options (name, type, help,
+  how sensitive a value is, and whether it can move requests to another host), the second turns option values given as
+  text into `source.Options`. An option's name is the command's flag without a provider's prefix, with underscores:
+  `region` for `--s3-region`.
+- `listing.SummaryOptions.Workers` (experimental) bounds the workers of an inventory's `Summarize`, each of which decodes
+  its own pages, as `listing.WalkRequest.Workers` bounds a walk's. Zero is one for each processor, as before.
 - `source.Options` gains what only listings had: a requester-pays, FIPS or dual-stack S3 bucket, an Azure account taken
   for flat, and `CABundle`, each also in its provider's own `Options`.
 - `--s3-credentials-file FILE` (`swath list`, `du` and `resume`) reads another shared credentials file, as
@@ -37,7 +47,9 @@ Notable changes per release. The human summary of the current release is in the
   checks the patch and its files as untrusted input (`refresh.ErrInvalidPatch`): its ranges and their places, the
   listing's filters, every part read in full and the new manifest within `ApplyPatchRequest.Limits`, before any part is
   installed, so that a refused patch leaves no file. It records each range's window within
-  `ApplyPatchRequest.NotBefore` and `NotAfter`, by its own clock. `Prepare` is the two halves run in one process.
+  `ApplyPatchRequest.NotBefore` and `NotAfter`, by its own clock. The patch's files are read from a directory
+  (`ApplyPatchRequest.PatchDir`) or through a `seekparquet.Source` (`PatchFiles`), for a caller that holds them open and
+  must not have them opened again by path. `Prepare` is the two halves run in one process.
   `refresh.CheckPatchBase` refuses, before anything is read, a base snapshot `ApplyPatch` would refuse every patch of.
 - `reader.RefreshedRange.Check` refuses, on its own, a refreshed range a manifest may not record.
 - `swath list --no-sort` (`command.ListOptions.NoSort`; and `swath diag list --no-sort`) writes text rows as the listing hands them on, in no
@@ -72,13 +84,28 @@ Notable changes per release. The human summary of the current release is in the
 - `swath import gcs-insights` (experimental) converts one bucket's rows of a Google Cloud Storage Insights dataset, read
   from its linked BigQuery dataset (`bq://PROJECT.DATASET`, with `--bucket`), into a dataset of the bucket's live objects,
   or with `--all-versions` of its live and noncurrent generations, without listing the bucket. BigQuery bills the bytes
-  its queries scan; `--max-bytes-billed` (20 GiB) caps them. The manifest's `origin` records the snapshot
+  its queries scan; `--max-bytes-billed` (20 GiB) caps them. It reads up to 64 pages of the result at once, whatever
+  `--workers` is, and waits out the project's quota on reading results. For a bucket too large for BigQuery to return sorted,
+  `--staging gs://BUCKET/PREFIX` has BigQuery export the rows as files there, which are imported and then deleted;
+  `--duckdb` names the command that sorts those that cannot be merged. The manifest's `origin` records the snapshot
   (`reader.OriginGCSInsights`).
 - `swath import gcs-inventory` (experimental) converts a Google Cloud Storage inventory report, its manifest local or at
   `gs://BUCKET/PATH`, into a dataset of the bucket's live objects, without listing the bucket and without BigQuery. The
-  report must be in Parquet. Its shards are merged as they are read; one of more than about 100 shards needs the
-  `duckdb` command line. The manifest records the report's snapshot as `source_time` and under `origin`
-  (`reader.OriginGCSInventory`), and `consistency` `eventual`. Noncurrent generations are counted and left out.
+  report must be in Parquet. Its shards are merged as they are read; more than 102 that overlap, or more than 5 million
+  rows in a group with one out of order, need the `duckdb` command line (1.5 or later); `--mode`, `--seed-from` and
+  `--duckdb` are `s3-inventory`'s. The manifest records the report's snapshot as `source_time` and under `origin`
+  (`reader.OriginGCSInventory`), and `consistency` `eventual`. Noncurrent generations are counted and left out. Unless
+  `duckdb` sorts the report, a shard in a bucket is copied to disk only while it is read, as is a file of an `s3://`
+  report.
+- `swath import hdfs-fsimage` (experimental) converts an HDFS NameNode image (an fsimage file, as
+  `hdfs dfsadmin -fetchImage` saves it) into a dataset of the namespace's files, directories and symlinks, without
+  contacting the cluster. The schema is new: `swath/hdfs-entries/v1` (`reader.HDFSEntriesV1`, `reader.DecodeHDFSEntry`).
+  `--hdfs-nameservice` names the source, `hdfs://NAME`; `--hdfs-version-file` checks the image against the NameNode's
+  VERSION file and records its cluster and block pool. The import indexes the whole namespace in memory, some 350 bytes
+  for each inode. The manifest's `origin` (`reader.OriginHDFSImage`) records the image's last transaction, and there is
+  no `source_time`: an image states none. `swath du --from-dataset` and `reader/view` do not read the schema yet.
+- `swath import` to a bucket uploads each part as it is encoded, as `swath list` does, and keeps none on disk.
+  The `--report` file counts the uploads it could not delete (`orphans_left`) or prove its own (`orphans_unproven`).
 - `swath import listing` (experimental) converts a listing another tool made, in Parquet, of a source Swath does not list.
   Its datasets have a new schema, `swath/external-entries/v1`: a path and a kind, with a size, time and link target where
   known, and the listing's other columns kept as typed extra columns that the manifest names. `swath show` and
@@ -97,6 +124,7 @@ Notable changes per release. The human summary of the current release is in the
 
 ### Fixed
 
+- An endpoint URL with a port and no host name (`https://:9000`) is refused as a bad `--endpoint-url`, before any request.
 - A listing no longer fails when the store lets it list the bucket and denies one folder in it, as an S3 bucket policy
   can. At its start a run asks for a few folders ahead of time, to share out the work; a denied one ended the run
   with `access_denied`. It is now skipped there (`seed.refused_folders`), and its keys are listed with the rest of

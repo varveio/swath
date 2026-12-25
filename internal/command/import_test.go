@@ -187,6 +187,15 @@ func TestImportRedacted(t *testing.T) {
 	}
 }
 
+// kindNames are the kinds' command words, in their help's order.
+func kindNames() []string {
+	var names []string
+	for _, k := range importKinds {
+		names = append(names, k.Name)
+	}
+	return names
+}
+
 // TestImportKindRequired: swath import takes its kind first, as a word of
 // its own. None, an unknown word, a flag in its place and the form
 // without a kind (swath import SOURCE) are usage errors that name the
@@ -195,15 +204,18 @@ func TestImportKindRequired(t *testing.T) {
 	captureStderr(t)
 	src := csvInventory(t, `"bkt","a","1","2026-11-30T10:00:00.000Z"`)
 	out := filepath.Join(t.TempDir(), "ds")
+	names := kindNames()
+	last := len(names) - 1
+	kinds := strings.Join(names[:last], ", ") + " or " + names[last]
 	for _, c := range []struct {
 		args []string
 		want string
 	}{
-		{[]string{"import"}, "swath import takes a kind: s3-inventory, s3-metadata, gcs-insights, gcs-inventory or listing"},
-		{[]string{"import", "-o", out, "s3-inventory", src}, "swath import takes a kind: s3-inventory, s3-metadata, gcs-insights, gcs-inventory or listing"},
-		{[]string{"import", "s3_inventory", src, "-o", out}, `unknown kind "s3_inventory": swath import takes s3-inventory, s3-metadata, gcs-insights, gcs-inventory or listing`},
-		{[]string{"import", src, "-o", out}, fmt.Sprintf("unknown kind %q: swath import takes s3-inventory, s3-metadata, gcs-insights, gcs-inventory or listing", src)},
-		{[]string{"import", "s3://user:secret@bkt/manifest.json", "-o", out}, "swath import takes s3-inventory, s3-metadata, gcs-insights, gcs-inventory or listing"},
+		{[]string{"import"}, "swath import takes a kind: " + kinds},
+		{[]string{"import", "-o", out, "s3-inventory", src}, "swath import takes a kind: " + kinds},
+		{[]string{"import", "s3_inventory", src, "-o", out}, `unknown kind "s3_inventory": swath import takes ` + kinds},
+		{[]string{"import", src, "-o", out}, fmt.Sprintf("unknown kind %q: swath import takes %s", src, kinds)},
+		{[]string{"import", "s3://user:secret@bkt/manifest.json", "-o", out}, "swath import takes " + kinds},
 	} {
 		err := dispatch(context.Background(), c.args, &bytes.Buffer{})
 		var u usageError
@@ -298,6 +310,13 @@ func TestImportHelp(t *testing.T) {
 		var o termOptions
 		o.registerGlobal(f)
 	})
+	kinds, width := "\nKinds:\n", 0
+	for _, name := range kindNames() {
+		width = max(width, len(name))
+	}
+	for _, k := range importKinds {
+		kinds += fmt.Sprintf("  %-*s  %s\n", width, k.Name, k.Summary)
+	}
 	for _, args := range [][]string{{"import", "--help"}, {"import", "-h"}, {"help", "import"}} {
 		var out bytes.Buffer
 		if err := dispatch(context.Background(), args, &out); err != nil && !errors.Is(err, pflag.ErrHelp) {
@@ -307,7 +326,7 @@ func TestImportHelp(t *testing.T) {
 		if !strings.HasPrefix(h, "Usage: swath import KIND SOURCE -o OUT [OPTIONS]\n") {
 			t.Errorf("%q: usage\n%s", args, h)
 		}
-		if !strings.Contains(h, "\nKinds:\n  s3-inventory   an AWS S3 Inventory report (CSV, Parquet or ORC)\n  s3-metadata    an AWS S3 Metadata live inventory table\n  gcs-insights   a bucket in a GCS Storage Insights dataset (experimental)\n  gcs-inventory  a GCS inventory report in Parquet (experimental)\n  listing        a listing in Parquet of a source swath does not list (experimental)\n") {
+		if !strings.Contains(h, kinds) {
 			t.Errorf("%q: the kinds are not listed\n%s", args, h)
 		}
 		if got := slices.Sorted(slices.Values(helpFlags(h))); !slices.Equal(got, shared) {
@@ -336,23 +355,18 @@ func TestImportHelp(t *testing.T) {
 	}
 }
 
-// TestImportKinds pins the kinds, in their help's order, and that each
-// kind's Name is the origin kind its import records, in the manifest and
-// the report: one spelling for the command word and the dataset.
+// TestImportKinds pins reader's origin kinds, and that each kind's Name is
+// the origin kind its import records, in the manifest and the report: one
+// spelling for the command word and the dataset.
 func TestImportKinds(t *testing.T) {
-	var names []string
-	for _, k := range importKinds {
-		names = append(names, k.Name)
-	}
-	if want := []string{"s3-inventory", "s3-metadata", "gcs-insights", "gcs-inventory", "listing"}; !slices.Equal(names, want) {
-		t.Fatalf("kinds %q, want %q", names, want)
-	}
-	if reader.OriginS3Inventory != "s3-inventory" || reader.OriginS3Metadata != "s3-metadata" || reader.OriginGCSInsights != "gcs-insights" || reader.OriginGCSInventory != "gcs-inventory" || reader.OriginListing != "listing" {
-		t.Fatalf("reader's origin kinds %q, %q, %q, %q, %q", reader.OriginS3Inventory, reader.OriginS3Metadata, reader.OriginGCSInsights, reader.OriginGCSInventory, reader.OriginListing)
+	if reader.OriginS3Inventory != "s3-inventory" || reader.OriginS3Metadata != "s3-metadata" || reader.OriginGCSInsights != "gcs-insights" || reader.OriginGCSInventory != "gcs-inventory" ||
+		reader.OriginHDFSImage != "hdfs-fsimage" || reader.OriginListing != "listing" {
+		t.Fatalf("reader's origin kinds %q, %q, %q, %q, %q, %q", reader.OriginS3Inventory, reader.OriginS3Metadata, reader.OriginGCSInsights, reader.OriginGCSInventory, reader.OriginHDFSImage, reader.OriginListing)
 	}
 	captureStderr(t)
 	sources := map[string][]string{
 		"s3-inventory": {csvInventory(t, `"bkt","a","1","2026-11-30T10:00:00.000Z"`)},
+		"hdfs-fsimage": {hdfsImage, "--hdfs-nameservice", "ns"},
 	}
 	check := func(t *testing.T, k importer.Kind) {
 		switch k.Name {

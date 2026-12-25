@@ -50,7 +50,7 @@ var (
 )
 
 // OpenLive builds the client of store (store_ID) as Open does, the token
-// checked first, and lists nothing. It reads opt's token, timeout, trust,
+// checked first, and lists nothing. It reads opt's token or its variable, timeout, trust,
 // admission, HTTPClient and Workers (the client's pool), and its folder
 // bounds for each walk; not a supplied Client or its page size. Its errors match a class of
 // package listing (objhttp.ListingClass): a store ID of the wrong form is

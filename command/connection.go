@@ -81,6 +81,7 @@ func connectionArgs(ctx context.Context, opts *ListOptions) ([]string, error) {
 		on("azure-assume-flat", c.Azure.AssumeFlat)
 		on("anonymous", c.Anonymous)
 	case "vercel":
+		text("vercel-token-env", c.Vercel.TokenEnv)
 	default:
 		return nil, errors.New("Connection: the source is not an s3://, gs://, az:// or vercel:// address")
 	}

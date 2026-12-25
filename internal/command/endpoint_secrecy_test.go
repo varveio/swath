@@ -335,14 +335,14 @@ func TestSecrecyRunOutputs(t *testing.T) {
 // TestSecretValuesNeverEchoed: a credential in a value that can carry
 // one, a SOURCE's SAS or userinfo and each flag the table marks
 // (cli.Flag.Shown: --azure-sas-token, --s3-bearer-token-command,
-// --endpoint-url, a URL given to -o), in every spelling (--name=V,
+// --endpoint-url, --vercel-token-env, a URL given to -o), in every spelling (--name=V,
 // --name V, -xV, -x V), is nowhere: not in the recorded command (what the
 // journal records), and not when the run gets as far as using it and
 // fails: not on stderr (text or JSON events), stdout, the report or
 // error.json.
 func TestSecretValuesNeverEchoed(t *testing.T) {
 	const value = "https://user:TESTSECRET@acct.blob.core.windows.net/c?sv=1&sig=TESTSECRET"
-	roots := map[string]string{"s3": "s3://bkt", "gs": "gs://bkt", "az": "az://acct/c"}
+	roots := map[string]string{"s3": "s3://bkt", "gs": "gs://bkt", "az": "az://acct/c", "vercel": "vercel://store_test"}
 	type run struct {
 		flag, root string
 		args       []string

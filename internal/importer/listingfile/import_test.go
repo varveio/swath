@@ -8,6 +8,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"slices"
@@ -22,7 +23,9 @@ import (
 	"github.com/varveio/swath/internal/importer"
 	"github.com/varveio/swath/internal/importer/importertest"
 	"github.com/varveio/swath/internal/importer/sorted"
+	"github.com/varveio/swath/internal/inventory"
 	"github.com/varveio/swath/internal/schema"
+	"github.com/varveio/swath/objfile/s3/s3fake"
 	"github.com/varveio/swath/reader"
 )
 
@@ -79,7 +82,7 @@ func write[T any](t *testing.T, path string, rows ...T) string {
 func run(t *testing.T, source string, o Options) (string, *Report, error) {
 	t.Helper()
 	o.Source, o.DuckDB, o.URI = source, "no-duckdb", cmp.Or(o.URI, uri)
-	if o.mode == sorted.ModeRange {
+	if o.Mode == sorted.ModeRange {
 		o.DuckDB = importertest.DuckDB(t)
 	}
 	o.Out = filepath.Join(t.TempDir(), "out")
@@ -99,7 +102,7 @@ func eachMode(t *testing.T, test func(t *testing.T, mode string)) {
 // say what was made of the listing.
 func TestImport(t *testing.T) {
 	eachMode(t, func(t *testing.T, mode string) {
-		out, rep, err := run(t, write(t, filepath.Join(t.TempDir(), "l.parquet"), entries()...), Options{mode: mode, ListedAt: "2026-12-02T01:00:00+01:00"})
+		out, rep, err := run(t, write(t, filepath.Join(t.TempDir(), "l.parquet"), entries()...), Options{Mode: mode, ListedAt: "2026-12-02T01:00:00+01:00"})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -125,7 +128,7 @@ func TestImport(t *testing.T) {
 		if want := []string{"score", "tags", "names"}; !slices.Equal(rep.Dropped, want) {
 			t.Errorf("dropped columns %q, want %q", rep.Dropped, want)
 		}
-		if rep.RowsRead != 6 || rep.Rows != 6 || rep.ModeUsed != mode {
+		if want := (Counts{RowsRead: 6, RowsEmitted: 6, Symlinks: 1, Hardlinks: 1}); rep.Counts != want || rep.Rows != 6 || rep.InputBytes == 0 || rep.ModeUsed != mode {
 			t.Errorf("report %+v", rep)
 		}
 		m := manifest(t, out)
@@ -192,15 +195,48 @@ func TestDirectory(t *testing.T) {
 		if err := os.WriteFile(filepath.Join(dir, "README"), []byte("not a listing"), 0o644); err != nil {
 			t.Fatal(err)
 		}
-		out, rep, err := run(t, dir, Options{mode: mode, Common: importer.Common{Prefix: "a/"}})
+		out, rep, err := run(t, dir, Options{Mode: mode, Common: importer.Common{Prefix: "a/"}})
 		if err != nil {
 			t.Fatal(err)
 		}
 		importertest.SameRows(t, importertest.Scan(t, out, nil), []string{"a/1", "a/2", "a/3"})
-		if m := manifest(t, out); rep.Files != 2 || rep.RowsRead != 4 || m.Source.URI != uri+"a/" || m.Scope.Prefix != "a/" {
+		if m := manifest(t, out); rep.Files != 2 || rep.Counts != (Counts{RowsRead: 4, RowsEmitted: 3}) || m.Source.URI != uri+"a/" || m.Scope.Prefix != "a/" {
 			t.Errorf("report %+v, source %+v, scope %+v", rep, m.Source, m.Scope)
 		}
 	})
+}
+
+// TestToBucket: a listing is imported into a bucket, whose manifest names
+// the parts uploaded.
+func TestToBucket(t *testing.T) {
+	t.Setenv("AWS_ACCESS_KEY_ID", "test")
+	t.Setenv("AWS_SECRET_ACCESS_KEY", "test")
+	t.Setenv("AWS_CONFIG_FILE", filepath.Join(t.TempDir(), "none"))
+	t.Setenv("AWS_SHARED_CREDENTIALS_FILE", filepath.Join(t.TempDir(), "none"))
+	dst := s3fake.New("out")
+	srv := httptest.NewServer(dst)
+	defer srv.Close()
+	rep, err := Run(t.Context(), Options{Source: write(t, filepath.Join(t.TempDir(), "l.parquet"), entries()...), URI: uri, Common: importer.Common{
+		Destination: importer.Destination{Out: "s3://out/ds", Remote: &inventory.RemoteOutput{Location: "s3://out/ds", Endpoint: srv.URL, Region: "us-east-1"}}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	o, ok := dst.Get("ds/" + dataset.ManifestName)
+	if !ok {
+		t.Fatalf("no manifest among %q", dst.Names())
+	}
+	m := new(dataset.Manifest)
+	if err := json.Unmarshal(o.Data, m); err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range m.Parts {
+		if _, ok := dst.Get("ds/" + p.Path); !ok {
+			t.Errorf("no part %s among %q", p.Path, dst.Names())
+		}
+	}
+	if m.SchemaID != string(reader.ExternalV1) || m.Totals().Rows != 6 || rep.Rows != 6 || rep.Output != "s3://out/ds" {
+		t.Errorf("manifest %+v, report %+v", m, rep)
+	}
 }
 
 // TestRowsRefused: a row that is no entry of a tree fails the import, which
@@ -231,7 +267,7 @@ func TestRowsRefused(t *testing.T) {
 				if mode == sorted.ModeRange && strings.Contains(name, "UTF-8") {
 					t.Skip("duckdb refuses the file itself")
 				}
-				out, _, err := run(t, write(t, filepath.Join(t.TempDir(), "l.parquet"), c.rows...), Options{mode: mode})
+				out, _, err := run(t, write(t, filepath.Join(t.TempDir(), "l.parquet"), c.rows...), Options{Mode: mode})
 				if err == nil || !strings.Contains(err.Error(), c.want) || !errors.Is(err, importer.ErrMalformed) {
 					t.Errorf("error %v, want %q", err, c.want)
 				}
@@ -241,6 +277,20 @@ func TestRowsRefused(t *testing.T) {
 			})
 		})
 	}
+}
+
+// TestNullKey: a row without a key is refused in either mode: SQL does not
+// drop it.
+func TestNullKey(t *testing.T) {
+	type nullable struct {
+		Key *string `parquet:"key"`
+	}
+	source := write(t, filepath.Join(t.TempDir(), "l.parquet"), nullable{new("a/b")}, nullable{})
+	eachMode(t, func(t *testing.T, mode string) {
+		if _, _, err := run(t, source, Options{Mode: mode, Common: importer.Common{Prefix: "a/"}}); !errors.Is(err, importer.ErrMalformed) || !strings.Contains(err.Error(), "empty") {
+			t.Errorf("error %v, want an empty key refused", err)
+		}
+	})
 }
 
 // TestColumnsRefused: a file whose columns cannot be a listing's is refused
@@ -265,7 +315,7 @@ func TestColumnsRefused(t *testing.T) {
 		write(t, filepath.Join(dir, "nokey.parquet"), noKey{"a"}):      "no key column",
 		write(t, filepath.Join(dir, "cased.parquet"), cased{"a", 1}):   "column Size differs only in case from size",
 		write(t, filepath.Join(dir, "typed.parquet"), typed{"a", "1"}): "column size: type STRING is not an integer",
-		mixed:       "2 columns, and 1 in",
+		mixed:       "column size is STRING, and missing in ",
 		t.TempDir(): "no .parquet file",
 	} {
 		if _, _, err := run(t, path, Options{}); err == nil || !strings.Contains(err.Error(), want) {

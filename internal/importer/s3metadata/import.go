@@ -27,7 +27,6 @@ import (
 	"github.com/varveio/swath/internal/dataset"
 	"github.com/varveio/swath/internal/importer"
 	"github.com/varveio/swath/internal/importer/sorted"
-	"github.com/varveio/swath/internal/jsontime"
 	"github.com/varveio/swath/internal/registry"
 	"github.com/varveio/swath/internal/schema"
 	"github.com/varveio/swath/internal/source"
@@ -59,9 +58,7 @@ type Report struct {
 	Counts       Counts               `json:"counts"`
 	Range        *sorted.RangeStats   `json:"range,omitempty"`
 	DuckDB       *importer.DuckDBInfo `json:"duckdb,omitempty"`
-	Output       string               `json:"output"`
-	importer.Published
-	Timings importer.Timings `json:"timings"`
+	importer.Result
 }
 
 // TableID names the table read, in the report and the manifest's origin.
@@ -115,10 +112,8 @@ func openSource(ctx context.Context, opt Options) (*table, error) {
 
 // run is Run with the table open finds.
 func run(ctx context.Context, opt Options, open func(context.Context, Options) (*table, error)) (*Report, error) {
-	start := time.Now()
-	rep := &Report{Source: registry.RedactPlace(opt.Source), Output: registry.RedactPlace(opt.Out), ExtraColumns: []string{}, Dropped: []string{},
-		Timings: importer.Timings{StartedAt: jsontime.Of(start)}}
-	defer func() { rep.Timings.WallMs = time.Since(start).Milliseconds() }()
+	rep := &Report{Source: registry.RedactPlace(opt.Source), ExtraColumns: []string{}, Dropped: []string{}}
+	defer rep.Start(opt.Destination)()
 	want, err := opt.check()
 	if err != nil {
 		return rep, importer.UsageError{Err: err}
@@ -135,12 +130,7 @@ func run(ctx context.Context, opt Options, open func(context.Context, Options) (
 	if err := im.pin(ctx, want); err != nil {
 		return rep, err
 	}
-	pub, err := importer.Publish(ctx, opt.Destination, im.schema.ID, im.produce)
-	if err != nil {
-		return rep, err
-	}
-	rep.Published, rep.Timings.PublishMs = pub, pub.PublishMs
-	return rep, nil
+	return rep, rep.Publish(ctx, opt.Destination, im.schema.ID, im.produce)
 }
 
 // check refuses options no import can run with, and a SOURCE of a form
@@ -187,7 +177,7 @@ func (im *job) pin(ctx context.Context, want int64) error {
 		return err
 	}
 	im.duck = d
-	im.rep.DuckDB = &importer.DuckDBInfo{Path: d.Path, Version: d.Version}
+	im.rep.DuckDB = &d.DuckDBInfo
 	d.Setup = importer.NoInstall
 	if err := d.Require(ctx, "an S3 Metadata table", t.extensions...); err != nil {
 		return err
@@ -224,14 +214,11 @@ func (im *job) from() string {
 }
 
 // produce is the import's importer.Produce.
-func (im *job) produce(ctx context.Context, work, scratch string) ([]dataset.Part, dataset.Meta, error) {
+func (im *job) produce(ctx context.Context, out importer.Output, scratch string) ([]dataset.Part, dataset.Meta, error) {
 	var parts []dataset.Part
 	if im.pinned != nil { // else an empty table, an empty dataset
-		runs, err := im.convert(ctx, work, scratch)
-		if err != nil {
-			return nil, dataset.Meta{}, err
-		}
-		if parts, err = sorted.Place(runs); err != nil {
+		var err error
+		if parts, err = im.convert(ctx, out, scratch); err != nil {
 			return nil, dataset.Meta{}, err
 		}
 	}
@@ -240,12 +227,12 @@ func (im *job) produce(ctx context.Context, work, scratch string) ([]dataset.Par
 }
 
 // convert sorts the snapshot's rows by range and reduces them to the
-// dataset's.
-func (im *job) convert(ctx context.Context, work, scratch string) ([]*sorted.Run, error) {
+// dataset's, as its parts.
+func (im *job) convert(ctx context.Context, out importer.Output, scratch string) ([]dataset.Part, error) {
 	t := time.Now()
 	defer func() { im.rep.Timings.ConvertMs = time.Since(t).Milliseconds() }()
 	im.duck.Temp = filepath.Join(scratch, "duckdb")
-	enc := &sorted.Encoder[Object]{Work: work, Schema: im.schema, PartSize: im.opt.PartSize,
+	enc := &sorted.Encoder[Object]{Out: out, Schema: im.schema, PartSize: im.opt.PartSize,
 		Order: func(emit func([]Row) error) sorted.Order[Object] {
 			r := &reducer{versions: im.opt.AllVersions, emit: emit, total: &im.total}
 			return sorted.Order[Object]{Add: r.add, Flush: r.flush}
@@ -270,13 +257,11 @@ func (im *job) convert(ctx context.Context, work, scratch string) ([]*sorted.Run
 	if err != nil {
 		return nil, err
 	}
-	var written int64
-	for _, r := range runs {
-		for _, p := range r.Parts {
-			written += p.Rows
-		}
+	parts, err := sorted.Place(runs)
+	if err != nil {
+		return nil, err
 	}
-	return runs, im.rep.Counts.check(im.opt.AllVersions, st.RowsRead, written)
+	return parts, im.rep.Counts.check(im.opt.AllVersions, st.RowsRead, sorted.Rows(parts))
 }
 
 // meta is the manifest's description of the dataset: the bucket (or the

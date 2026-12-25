@@ -147,8 +147,8 @@ func TestRegisteredObjectProjections(t *testing.T) {
 		reader.LocalV1:         {local: true, columns: []string{"size", "last_modified", "kind", "nlink", "inode", "dev", "allocated_bytes", "link_target"}, modified: 1, class: -1},
 	}
 	for _, id := range reader.SchemaIDs() {
-		if id == reader.ExternalV1 {
-			continue // Open refuses it (TestOpenExternal)
+		if id == reader.HDFSEntriesV1 || id == reader.ExternalV1 {
+			continue // Open refuses it: TestOpenRefuses
 		}
 		spec, _ := reader.Schema(id)
 		expected, ok := want[id]

@@ -34,14 +34,15 @@ columns are found by name, in any order:
 | `size` | integer | unknown |
 | `last_modified` | timestamp | unknown |
 | `kind` | string: `file`, `dir`, `symlink`, `hardlink` or `other` | `dir` for a key that ends in `/`, else `file` |
-| `link_target` | string or binary | refused for a `symlink` or `hardlink`; any other kind must have none |
+| `link_target` | string or binary, at most 4,096 bytes | refused for a `symlink` or `hardlink`; any other kind must have none |
 
-A key is a path relative to the source: `/` between names, none in front, no empty, `.` or `..` name, and UTF-8. A
-directory's key ends in `/` and no other does. Directories need no rows: a dataset without them has the same files.
+**Keys must be UTF-8**, though the schema can hold any bytes: a listing with a name in another encoding is refused, so
+convert or leave out such names first. A key is a path relative to the source: `/` between names, none in front, and no
+empty, `.` or `..` name. A directory's key ends in `/` and no other does. Directories need no rows: a dataset without them has the same files.
 
-Any other column is an **extra column**, kept under its own name when it holds strings, binary, integers, timestamps or
-booleans. A column of another type (a float, a decimal, a list) is left out, and the `--report` file names it in
-`dropped_columns`.
+Any other column is an **extra column**, kept under its own name when it holds strings, binary, integers, timestamps
+or booleans. A column of another type (a float, a decimal, a
+list) is left out, and the `--report` file names it in `dropped_columns`: cast it to a string or an integer to keep it.
 
 DuckDB can make such a file from anything it reads, here a CSV with a path, a size and a checksum:
 
@@ -54,7 +55,8 @@ duckdb -c "COPY (SELECT path AS key, bytes AS size, sha256 FROM 'mirror.csv') TO
 
 A `hardlink` row is another name of a file that has its own row: `link_target` is that row's key, and the import
 records its `size` as 0, as a tar archive does. So a sum of `size` counts the bytes once. A total of a directory that
-holds only the link does not include them. The import does not check that the target has a row.
+holds only the link does not include them. The import does not check that the target has a row. The `--report` file
+counts the links it kept, `symlinks` and `hardlinks` under `counts`.
 
 ## How current the dataset is
 
@@ -64,15 +66,16 @@ that is missing may exist. `--partial` records a listing known to lack entries, 
 
 ## Ordering
 
-Rows need not be in order. Up to 5 million rows are sorted in memory; more are sorted in key ranges by the `duckdb`
-command line (`--duckdb`, 1.5 or later), which spills to `--scratch`. Files already in key order are merged as they are
-read and need neither. The `--report` file says which way was taken (`mode_used`, `stream` or `range`) and why
-(`fallback_reason`).
+Rows need not be in order. Files in key order are encoded as they are read. A file out of order is sorted in memory when
+it, with any files whose keys overlap its own, has at most 5 million rows; more are sorted by the `duckdb` command line,
+which spills to `--scratch`. [`swath import`](swath-import.md#ordering) has the limits, `--mode` and what the `--report`
+file says of the way taken.
 
 ## What the dataset does not do
 
 [`refresh`](../resume-and-refresh.md) and the Go inventory view (`reader/view`) refuse it: the first reads the source
-again, which Swath cannot, and the second does not yet know this schema.
+again, which Swath cannot, and the second does not yet know this schema. `swath du --from-dataset` totals the whole of
+it, by directory with `-d`, and takes no SOURCE below `--source-uri`'s address.
 
 A key that repeats, or a row that breaks a rule above, fails the import, which then leaves no dataset.
 
@@ -125,7 +128,12 @@ A key that repeats, or a row that breaks a rule above, fails the import, which t
 ### Performance
 
 - <a id="option-duckdb"></a>[`--duckdb COMMAND`](#option-duckdb)\
-  the duckdb command line that sorts a listing too large to sort in memory (default `duckdb`)
+  the duckdb command line (1.5 or later) that sorts by range (default `duckdb`)
+
+- <a id="option-mode"></a>[`--mode auto|stream|range`](#option-mode)\
+  how rows are put in order: auto streams, and sorts by range when it must (default `auto`)
+
+  stream reads the files in parallel and repairs disorder (files that overlap are merged, files out of order sorted in memory); it fails where there is too much of either, which auto then sorts by range. range sorts with duckdb in key ranges.
 
 - <a id="option-part-size"></a>[`--part-size SIZE`](#option-part-size)\
   the encoded size a part is cut at (default `64MiB`)
@@ -134,7 +142,7 @@ A key that repeats, or a row that breaks a rule above, fails the import, which t
   where temporary files go (default: in the output's workspace, or the system's for a bucket -o)
 
 - <a id="option-workers"></a>[`-j, --workers N`](#option-workers)\
-  goroutines reading, sorting and encoding at once (default: one per CPU)
+  goroutines reading files, sorting and encoding at once (default: one per CPU)
 
 ### Reporting
 

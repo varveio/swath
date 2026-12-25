@@ -16,9 +16,8 @@ swath import s3-metadata SOURCE -o OUT [OPTIONS]
 S3 Metadata can keep a live inventory table of a bucket: an Apache Iceberg table, managed by AWS, with a row for
 every object version and delete marker, updated as the bucket changes. `swath import s3-metadata` reads one
 snapshot of that table and writes the dataset a listing of the bucket would: the current objects (schema
-`swath/s3-objects/v1`), or with `--all-versions` every version and delete marker (`swath/s3-versions/v1`),
-sorted by key, in parts, with a `cuts.txt` that `swath list --seed-from` takes. The output and the options every
-kind shares are described with [`swath import`](swath-import.md).
+`swath/s3-objects/v1`), or with `--all-versions` every version and delete marker (`swath/s3-versions/v1`).
+The output and the options every kind shares are described with [`swath import`](swath-import.md).
 
 ## How current the dataset is
 
@@ -44,8 +43,8 @@ goes while it is read, fails the import, which never reads a later one in its pl
 
 ## Credentials and DuckDB
 
-The `duckdb` command line (`--duckdb`) reads and sorts the table, with its `iceberg` extension, and for
-`s3://BUCKET` its `httpfs` and `aws` extensions too; `s3://BUCKET` needs DuckDB 2.0 or later. Swath does not
+The `duckdb` command line (`--duckdb`) reads the table. A local copy needs DuckDB 1.5 or later with its
+`iceberg` extension; `s3://BUCKET` needs 2.0 or later, and the `httpfs` and `aws` extensions too. Swath does not
 install the extensions; the import fails naming the one that is missing:
 
 <!-- import-extensions:begin -->
@@ -54,7 +53,7 @@ duckdb -c "INSTALL iceberg; INSTALL httpfs; INSTALL aws"
 ```
 <!-- import-extensions:end -->
 
-The credentials are those of `--s3-profile` or the AWS SDK's chain, as `swath list` takes them. `duckdb` is
+For `s3://BUCKET` the credentials are those of `--s3-profile` or the AWS SDK's chain, as `swath list` takes them. `duckdb` is
 given them in its environment, never on its command line, afresh for each of its runs; one run cannot outlast
 the credentials it began with. They need `s3:GetBucketMetadataTableConfiguration` on the bucket, and read access
 to the table in S3 Tables.
@@ -71,7 +70,6 @@ to the table in S3 Tables.
   them. The owner and checksum-type columns are null: the table has no such fields.
 - Object tags, user metadata and any column Swath does not know are dropped, and named in the report's
   `dropped_columns`.
-- `--prefix PREFIX` keeps only the keys that start with PREFIX, and the manifest records it as the scope.
 - A row without a sequence number, two rows of a key with the same one or, with `--all-versions`, with the same
   version ID, a row of another bucket, an empty key or one over 1,024 bytes fails the import. So does a row the
   snapshot has without its fields, which AWS can write for a version that was gone before it was described: a
@@ -82,9 +80,8 @@ to the table in S3 Tables.
 
 ## Ordering
 
-The table is in no order. Its rows are routed into key ranges, from a sample or from a previous dataset's
-`cuts.txt` (`--seed-from`), and each range is sorted with `duckdb` by the key's bytes. The number of ranges is
-chosen from the snapshot's size. `--scratch` holds the rows on their way to the parts, and what `duckdb` spills.
+The table is in no order, so its rows are always [sorted by key range with `duckdb`](swath-import.md#ordering), and there
+is no `--mode`.
 
 ## Options
 
@@ -144,7 +141,9 @@ chosen from the snapshot's size. `--scratch` holds the rows on their way to the 
 ### Performance
 
 - <a id="option-duckdb"></a>[`--duckdb COMMAND`](#option-duckdb)\
-  the duckdb command line that reads and sorts the table (default `duckdb`)
+  the duckdb command line (1.5 or later) that sorts by range (default `duckdb`)
+
+  It also reads the table, with its iceberg extension; s3://BUCKET needs 2.0 or later, with httpfs and aws too.
 
 - <a id="option-part-size"></a>[`--part-size SIZE`](#option-part-size)\
   the encoded size a part is cut at (default `64MiB`)
@@ -153,10 +152,12 @@ chosen from the snapshot's size. `--scratch` holds the rows on their way to the 
   where temporary files go (default: in the output's workspace, or the system's for a bucket -o)
 
 - <a id="option-seed-from"></a>[`--seed-from PATH`](#option-seed-from)\
-  the key ranges from a dataset of the bucket (its cuts.txt), not a sample
+  a previous dataset of the bucket, whose key distribution sets the range sort's key ranges
+
+  It is read from the dataset's cuts.txt, or from its key page index when that file is missing or refused. Without --seed-from, swath samples the input.
 
 - <a id="option-workers"></a>[`-j, --workers N`](#option-workers)\
-  goroutines reading, sorting and encoding at once (default: one per CPU)
+  goroutines reading files, sorting and encoding at once (default: one per CPU)
 
 ### Reporting
 

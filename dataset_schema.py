@@ -11,6 +11,7 @@ AZURE_CURRENT = "swath/azure-objects/v1"
 AZURE_VERSIONS = "swath/azure-versions/v1"
 VERCEL_CURRENT = "swath/vercel-objects/v1"
 LOCAL = "swath/local-entries/v1"
+HDFS = "swath/hdfs-entries/v1"
 EXTERNAL = "swath/external-entries/v1"
 S3_COLUMNS = ["key", "size", "last_modified", "etag", "storage_class", "owner_id",
               "owner_display_name", "checksum_algorithm", "checksum_type"]
@@ -32,7 +33,7 @@ COLUMNS = {
                                      "remaining_retention_days"],
 }
 VERSION_IDS = {S3_VERSIONS, GCS_VERSIONS, AZURE_VERSIONS}
-SUPPORTED = set(COLUMNS) | {LOCAL, EXTERNAL, "swath/canonical"}
+SUPPORTED = set(COLUMNS) | {LOCAL, HDFS, EXTERNAL, "swath/canonical"}
 
 
 def schema_id(manifest):

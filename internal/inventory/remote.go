@@ -745,29 +745,31 @@ func (a *attempt) finalizeRemote(parts []dataset.Part, rep *Report) error {
 	// retained parts' key page index never takes the aftermath's time.
 	ctx, cancel = context.WithTimeout(a.ctx, orDefault(rs.cfg.FinalizeTimeout, DefaultFinalizeTimeout))
 	defer cancel()
-	a.writeCuts(ctx, parts, rs.pageEnds, func(ctx context.Context, b []byte) error {
+	a.writeCuts(ctx, parts, remotePageEnds(rs.d), func(ctx context.Context, b []byte) error {
 		_, err := rs.d.Writer.PutIfAbsent(ctx, dataset.CutsName, b)
 		return err
 	})
 	return nil
 }
 
-// pageEnds are a retained remote part's page ends, from the key page index
-// of the object version its record names.
-func (rs *remoteState) pageEnds(ctx context.Context, p dataset.Part) ([]dataset.PageEnd, error) {
-	obj, err := rs.d.Opener.OpenSized(ctx, p.Path, p.Bytes)
-	if err != nil {
-		return nil, objfile.RedactError(err)
+// remotePageEnds reads the page ends of a part in rem, from the key page
+// index of the object version its record names.
+func remotePageEnds(rem *dataset.Remote) func(context.Context, dataset.Part) ([]dataset.PageEnd, error) {
+	return func(ctx context.Context, p dataset.Part) ([]dataset.PageEnd, error) {
+		obj, err := rem.Opener.OpenSized(ctx, p.Path, p.Bytes)
+		if err != nil {
+			return nil, objfile.RedactError(err)
+		}
+		defer obj.Close()
+		pages, err := seekparquet.InspectKeyPages(obj.WithContext(ctx), p.Bytes, dataset.KeyColumn)
+		if err != nil {
+			return nil, objfile.RedactError(err)
+		}
+		if p.Identity != "" && obj.Identity() != p.Identity {
+			return nil, fmt.Errorf("%s is version %s, its record %s", p.Path, obj.Identity(), p.Identity)
+		}
+		return parquetout.PageEnds(pages, p.Rows)
 	}
-	defer obj.Close()
-	pages, err := seekparquet.InspectKeyPages(obj.WithContext(ctx), p.Bytes, dataset.KeyColumn)
-	if err != nil {
-		return nil, objfile.RedactError(err)
-	}
-	if p.Identity != "" && obj.Identity() != p.Identity {
-		return nil, fmt.Errorf("%s is version %s, its record %s", p.Path, obj.Identity(), p.Identity)
-	}
-	return parquetout.PageEnds(pages, p.Rows)
 }
 
 // failRemote cleans a failed remote run's uploads when nothing can resume

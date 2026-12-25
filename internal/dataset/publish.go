@@ -366,7 +366,7 @@ type SourceTime struct {
 
 // Source is what was listed.
 type Source struct {
-	Kind      string `json:"kind"`                // "s3", "gcs", "azure", "local"
+	Kind      string `json:"kind"`                // "s3", "gcs", "azure", "vercel", "local", "hdfs", "external"
 	URI       string `json:"uri"`                 // s3://bucket/prefix, or the absolute root path
 	Container string `json:"container,omitempty"` // the bucket
 }
