@@ -240,19 +240,24 @@ func TestCreateOnly(t *testing.T) {
 	}
 	t.Run("race", func(t *testing.T) {
 		x := newFixture(t, false, nil, s3.WriteOptions{})
-		var once atomic.Bool
-		x.f.SetFault(func(op, name string, after bool) int {
-			if op == s3fake.OpChunk && after && once.CompareAndSwap(false, true) {
-				go x.f.Put(name, []byte("theirs")) // the fake's lock is held: put after this answer
-			}
-			return 0
-		})
-		if _, err := upload(t, x.w, "obj", objfiletest.Data(3*part, 1)); !errors.Is(err, objfile.ErrExists) {
+		u, err := x.w.NewWriter(context.Background(), "obj", objfile.CreateOnly)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := u.Write(objfiletest.Data(3*part, 1)); err != nil {
+			t.Fatal(err)
+		}
+		if x.f.Count(s3fake.OpChunk) == 0 {
+			t.Fatal("nothing sent before Close")
+		}
+		x.f.Put("obj", []byte("theirs"))
+		if err := u.Close(); !errors.Is(err, objfile.ErrExists) {
 			t.Fatalf("upload that lost a race: %v, want ErrExists", err)
 		}
 		if o, _ := x.f.Get("obj"); string(o.Data) != "theirs" || len(x.f.Uploads()) != 0 {
 			t.Fatalf("the racing object was replaced, or the upload is open: %v", x.f.Uploads())
 		}
+		_ = u.Abort()
 	})
 }
 

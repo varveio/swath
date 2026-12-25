@@ -69,16 +69,13 @@ HDFS is a source only. [Write to a local directory or a bucket](README.md).
 
 ## Resume
 
-An interrupted dataset run keeps its published parts. Resume starts at the directory you named,
-skips directories wholly before the last saved key and rereads those on the path to it. It keeps
-the run's NameNode addresses, and reads the user or the token from the environment again.
+[Resume an interrupted run](../resume-and-refresh.md#resume-an-interrupted-run) as for any
+source. It starts at the directory you named, keeps the run's NameNode addresses, and reads the
+user or the token from the environment again.
 
 A directory that refused an earlier attempt and that resume skips stays unread, even if you may
 read it by now: the dataset is still `partial`. With many such directories a
 resumed run only counts them, one perhaps twice.
-
-If the walk already reached the end and saved its last part, resume commits without
-listing again. See [Resume an interrupted run](../resume-and-refresh.md#resume-an-interrupted-run).
 
 ## Limits and known differences
 
