@@ -13,12 +13,12 @@
 package s3inventory
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -30,6 +30,7 @@ import (
 	"github.com/varveio/swath/internal/registry"
 	"github.com/varveio/swath/internal/schema"
 	"github.com/varveio/swath/internal/source"
+	"github.com/varveio/swath/objfile"
 	"github.com/varveio/swath/reader"
 )
 
@@ -64,10 +65,7 @@ type Report struct {
 	Dropped        []string `json:"dropped_columns"`
 	ModeRequested  string   `json:"mode_requested"`
 	sorted.Conversion
-	DuckDB *importer.DuckDBInfo `json:"duckdb,omitempty"`
-	Output string               `json:"output"`
-	importer.Published
-	Timings importer.Timings `json:"timings"`
+	importer.Result
 }
 
 // job is one import's state.
@@ -76,8 +74,9 @@ type job struct {
 	inv     *Inventory
 	rules   rules
 	schema  *schema.Schema[Object]
-	enc     *sorted.Encoder[Object]
-	scratch string // copied, spooled and temporary files
+	root    string         // s3://BUCKET, an s3:// Source's
+	bucket  objfile.Opener // at root; nil: a local Source
+	scratch string         // copied, spooled and temporary files
 	duck    *importer.Duck
 	duckMu  sync.Mutex
 	rep     *Report
@@ -90,14 +89,11 @@ var errNoVersions = errors.New("--all-versions needs an inventory of all version
 // Run imports opt.Source into opt.Out. The report accounts as far as the
 // import got, also when it fails.
 func Run(ctx context.Context, opt Options) (*Report, error) {
-	start := time.Now()
-	if opt.Mode == "" {
-		opt.Mode = sorted.ModeAuto
-	}
-	rep := &Report{Source: registry.RedactPlace(opt.Source), ModeRequested: opt.Mode, Output: registry.RedactPlace(opt.Out),
-		Timings: importer.Timings{StartedAt: jsontime.Of(start)}}
-	defer func() { rep.Timings.WallMs = time.Since(start).Milliseconds() }()
-	if err := opt.check(); err != nil {
+	opt.Mode = cmp.Or(opt.Mode, sorted.ModeAuto)
+	rep := &Report{Source: registry.RedactPlace(opt.Source), ModeRequested: opt.Mode}
+	defer rep.Start(opt.Destination)()
+	bucket, err := opt.check()
+	if err != nil {
 		return rep, importer.UsageError{Err: err}
 	}
 	base := objectsSchema
@@ -107,13 +103,16 @@ func Run(ctx context.Context, opt Options) (*Report, error) {
 	if err := opt.Preflight(ctx, base.ID); err != nil {
 		return rep, err
 	}
-	if !importer.IsS3(opt.Source) {
-		if _, err := os.Stat(opt.Source); err != nil {
-			return rep, fmt.Errorf("SOURCE: %w", err)
-		}
-	}
 	im := &job{opt: opt, rep: rep}
-	inv, rs, err := load(ctx, opt.Source, opt.Read)
+	if bucket != "" {
+		im.root = scheme + bucket
+		if im.bucket, err = openBucket(ctx, bucket, opt.Read); err != nil {
+			return rep, err
+		}
+	} else if _, err := os.Stat(opt.Source); err != nil {
+		return rep, fmt.Errorf("SOURCE: %w", err)
+	}
+	inv, err := load(ctx, opt.Source, im.root, im.bucket)
 	if err != nil {
 		return rep, err
 	}
@@ -122,7 +121,7 @@ func Run(ctx context.Context, opt Options) (*Report, error) {
 	rep.Format = inv.Format
 	rep.Bucket = inv.Bucket
 	rep.Files = len(inv.Files)
-	rep.InputBytes = inv.Bytes()
+	rep.InputBytes = importer.TotalBytes(inv.Files)
 	if !inv.Created.IsZero() {
 		rep.InventoryTaken = inv.Created.Format(time.RFC3339Nano)
 	}
@@ -137,46 +136,35 @@ func Run(ctx context.Context, opt Options) (*Report, error) {
 	for _, c := range im.schema.Columns[len(base.Columns):] {
 		rep.ExtraColumns = append(rep.ExtraColumns, c.Name)
 	}
-	pub, err := importer.Publish(ctx, opt.Destination, im.schema.ID, func(ctx context.Context, out importer.Output, scratch string) ([]dataset.Part, dataset.Meta, error) {
-		im.scratch = scratch
-		im.enc = &sorted.Encoder[Object]{Out: out, Schema: im.schema, PartSize: opt.PartSize, Order: im.newOrder}
-		parts, err := im.convert(ctx, rs)
-		if err != nil {
-			return nil, dataset.Meta{}, err
-		}
-		meta, err := im.meta(parts)
-		return parts, meta, err
-	})
-	rep.Published, rep.Timings.PublishMs = pub, pub.PublishMs
-	return rep, err
+	return rep, rep.Publish(ctx, opt.Destination, im.schema.ID, im.produce)
 }
 
 // check refuses options no import can run with, and a SOURCE of a form
-// the kind does not read, before anything is read.
-func (opt *Options) check() error {
+// the kind does not read, before anything is read; it returns an s3://
+// Source's bucket, "" for a local one.
+func (opt *Options) check() (bucket string, err error) {
 	if err := opt.Complete(); err != nil {
-		return err
+		return "", err
+	}
+	if err := sorted.CheckMode(opt.Mode, opt.SeedFrom); err != nil {
+		return "", err
 	}
 	switch {
-	case !slices.Contains(sorted.Modes, opt.Mode):
-		return fmt.Errorf("--mode %q: want one of %s", opt.Mode, strings.Join(sorted.Modes, ", "))
-	case opt.SeedFrom != "" && opt.Mode == sorted.ModeStream:
-		return fmt.Errorf("--seed-from: --mode %s does not route by range", opt.Mode)
 	case opt.Read.Anonymous && opt.Read.Profile != "":
-		return source.AnonymousConflict("--s3-profile")
+		return "", source.AnonymousConflict("--s3-profile")
 	case importer.IsS3(opt.Source):
-		_, _, err := importer.SplitURI(opt.Source)
-		return err
+		bucket, _, err := importer.SplitURI(opt.Source)
+		return bucket, err
 	case strings.Contains(opt.Source, "://"):
-		return fmt.Errorf("SOURCE %s: want a local path or s3://BUCKET/PATH", registry.RedactPlace(opt.Source))
+		return "", fmt.Errorf("SOURCE %s: want a local path or s3://BUCKET/PATH", registry.RedactPlace(opt.Source))
 	case opt.Read != SourceOptions{}:
-		return errors.New("--anonymous, --s3-region, --s3-profile and --endpoint-url are for an s3:// SOURCE")
+		return "", errors.New("--anonymous, --s3-region, --s3-profile and --endpoint-url are for an s3:// SOURCE")
 	}
-	return nil
+	return "", nil
 }
 
-// duckdb finds the duckdb command line once, safe for concurrent callers
-// (e.g. parallel ORC workers in stream mode).
+// duckdb finds the duckdb command line that reads ORC once, safe for
+// concurrent callers (the parallel workers of the stream mode).
 func (im *job) duckdb(ctx context.Context) (*importer.Duck, error) {
 	im.duckMu.Lock()
 	defer im.duckMu.Unlock()
@@ -188,13 +176,11 @@ func (im *job) duckdb(ctx context.Context) (*importer.Duck, error) {
 		return nil, err
 	}
 	d.Temp = filepath.Join(im.scratch, "duckdb")
-	if im.inv.Format == FormatORC {
-		if err := d.CheckORC(ctx); err != nil {
-			return nil, err
-		}
+	if err := d.CheckORC(ctx); err != nil {
+		return nil, err
 	}
 	im.duck = d
-	im.rep.DuckDB = &importer.DuckDBInfo{Path: d.Path, Version: d.Version}
+	im.rep.DuckDB = &d.DuckDBInfo
 	return d, nil
 }
 
@@ -202,7 +188,7 @@ func (im *job) duckdb(ctx context.Context) (*importer.Duck, error) {
 // prefix it holds) as the source, complete for its scope, without listing
 // times (no listing made it), its origin, and the time the report states.
 func (im *job) meta(parts []dataset.Part) (dataset.Meta, error) {
-	m, err := importer.Meta(dataset.Source{Kind: "s3", URI: "s3://" + im.inv.Bucket, Container: im.inv.Bucket}, im.opt.Prefix, im.schema.Info, parts, struct {
+	m, err := importer.Meta(dataset.Source{Kind: "s3", URI: scheme + im.inv.Bucket, Container: im.inv.Bucket}, im.opt.Prefix, im.schema.Info, parts, struct {
 		Kind     string `json:"kind"`
 		Format   string `json:"format"`
 		Manifest string `json:"manifest"`
@@ -216,21 +202,34 @@ func (im *job) meta(parts []dataset.Part) (dataset.Meta, error) {
 	return m, err
 }
 
-// convert puts the inventory's rows, its files copied from rs unless it is
-// nil, in order as the dataset's parts.
-func (im *job) convert(ctx context.Context, rs *remoteSource) ([]dataset.Part, error) {
-	t := time.Now()
-	var from *importer.Fetcher
-	if rs != nil {
-		var err error
-		if from, err = importer.NewFetcher("s3://"+rs.bucket, rs.opener, im.inv.Files, filepath.Join(im.scratch, "copies")); err != nil {
-			return nil, err
-		}
+// produce is the import's importer.Produce.
+func (im *job) produce(ctx context.Context, out importer.Output, scratch string) ([]dataset.Part, dataset.Meta, error) {
+	im.scratch = scratch
+	parts, err := im.convert(ctx, out)
+	if err != nil {
+		return nil, dataset.Meta{}, err
 	}
-	defer func() { im.rep.Timings.Convert(t, from) }()
-	files, err := im.files(ctx, from)
+	meta, err := im.meta(parts)
+	return parts, meta, err
+}
+
+// convert puts the inventory's rows in order as the dataset's parts.
+func (im *job) convert(ctx context.Context, out importer.Output) ([]dataset.Part, error) {
+	start := time.Now()
+	files, err := sorted.NewFiles[Object](im.root, im.bucket, im.inv.Files, im.opt.Common, im.scratch, im.opt.DuckDB)
 	if err != nil {
 		return nil, err
 	}
-	return im.enc.Convert(ctx, im.opt.Mode, files, im.source, &im.rep.Conversion)
+	defer im.rep.Timings.Convert(start, files.From)
+	files.Open = im.openInput
+	if im.inv.Format == FormatORC {
+		files.Duck = im.duckdb
+	}
+	if im.inv.Format == FormatParquet && im.opt.Mode != sorted.ModeRange {
+		if _, err := files.ReadFooters(ctx, "key"); err != nil {
+			return nil, err
+		}
+	}
+	enc := &sorted.Encoder[Object]{Out: out, Schema: im.schema, PartSize: im.opt.PartSize, Order: im.newOrder}
+	return enc.Convert(ctx, im.opt.Mode, files, im.source, &im.rep.Conversion)
 }

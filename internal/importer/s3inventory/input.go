@@ -16,15 +16,6 @@ import (
 	"github.com/varveio/swath/internal/importer/sorted"
 )
 
-// files are the inventory's files, as the stream path reads them.
-func (im *job) files(ctx context.Context, from *importer.Fetcher) (fs sorted.Files[Object], err error) {
-	fs = sorted.Files[Object]{Files: im.inv.Files, From: from, Open: im.openInput, Workers: im.opt.Workers, Log: im.opt.Log}
-	if im.inv.Format == FormatParquet && im.opt.Mode != sorted.ModeRange {
-		fs.Footers, err = sorted.ReadFooters(ctx, from, im.inv.Files, "key")
-	}
-	return fs, err
-}
-
 // openInput opens input file i: CSV and Parquet natively, ORC through
 // duckdb (written in its order to a staged Parquet file, its row count
 // checked on reading back).

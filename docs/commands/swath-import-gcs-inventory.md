@@ -16,8 +16,7 @@ swath import gcs-inventory MANIFEST -o OUT [OPTIONS]
 A Storage Insights inventory report configuration has Cloud Storage write a bucket's object metadata, daily or
 weekly, as Parquet files (the report's shards) and a manifest that names them. `swath import gcs-inventory` reads
 one such report and writes the dataset a listing of the bucket would: the live objects (schema
-`swath/gcs-objects/v1`), sorted by key, with a `cuts.txt` that `swath list --seed-from` takes. It does not use
-BigQuery. The output and the options every kind shares are described with [`swath import`](swath-import.md).
+`swath/gcs-objects/v1`). It does not use BigQuery. The output and the options every kind shares are described with [`swath import`](swath-import.md).
 
 ## How current the dataset is
 
@@ -39,7 +38,8 @@ It refuses the older form with names such as `records_processed`. It also refuse
 report for Parquet.
 
 The report must have the metadata fields `bucket`, `name`, `size`, `updated`, `generation` and `timeDeleted`; the
-import fails naming the one that is missing. A column of any other field the report lacks is null.
+import fails naming the one that is missing. For any other field the report lacks, a column of the listing schema is
+null and an extra column, such as `custom_time`, is [absent](#what-the-dataset-holds).
 
 ## Credentials
 
@@ -49,15 +49,9 @@ the bucket the report is of.
 
 ## Ordering
 
-A shard is normally in key order and holds up to about a million rows, with names from the whole bucket. The import
-merges the shards as it reads them and checks the order of every row. Two kinds of report need the `duckdb` command line
-(`--duckdb`, 1.5 or later), which sorts them in key ranges and spills to `--scratch`:
-
-- one with more than 102 shards that overlap, which is about 100 million objects;
-- one with a shard out of order, unless the shards it is merged with hold 5 million rows or fewer. Those are sorted in
-  memory.
-
-The `--report` file says which way was taken (`mode_used`, `stream` or `range`) and why (`fallback_reason`).
+Each shard is normally in key order and holds up to about a million rows, usually with names from the whole bucket. Such
+shards overlap and are all [merged](swath-import.md#ordering). By estimate, a report of more than 100 million objects whose
+shards span the bucket has too many to merge and needs `duckdb`.
 
 ## What the dataset holds
 
@@ -70,7 +64,6 @@ The `--report` file says which way was taken (`mode_used`, `stream` or `range`) 
 - A row with a `timeDeleted` is a noncurrent generation. It is left out, and counted in the `--report` file. There
   is no `--all-versions`: it has not been verified that a report on a bucket with object versioning lists every
   noncurrent generation.
-- `--prefix PREFIX` keeps only the names that start with PREFIX, and the manifest records it as the scope.
 - A row without a name, or a number of rows or shards other than the manifest's, fails the import. So does a row of
   another bucket, a live one without a size, generation or update time, or a second live one of a name; with
   `--prefix`, only the rows under it are checked for these.
@@ -118,13 +111,23 @@ The `--report` file says which way was taken (`mode_used`, `stream` or `range`) 
 ### Performance
 
 - <a id="option-duckdb"></a>[`--duckdb COMMAND`](#option-duckdb)\
-  the duckdb command line that sorts a report too large to merge (default `duckdb`)
+  the duckdb command line (1.5 or later) that sorts by range (default `duckdb`)
+
+- <a id="option-mode"></a>[`--mode auto|stream|range`](#option-mode)\
+  how rows are put in order: auto streams, and sorts by range when it must (default `auto`)
+
+  stream reads the files in parallel and repairs disorder (files that overlap are merged, files out of order sorted in memory); it fails where there is too much of either, which auto then sorts by range. range sorts with duckdb in key ranges.
 
 - <a id="option-part-size"></a>[`--part-size SIZE`](#option-part-size)\
   the encoded size a part is cut at (default `64MiB`)
 
 - <a id="option-scratch"></a>[`--scratch DIR`](#option-scratch)\
   where temporary files go (default: in the output's workspace, or the system's for a bucket -o)
+
+- <a id="option-seed-from"></a>[`--seed-from PATH`](#option-seed-from)\
+  a previous dataset of the bucket, whose key distribution sets the range sort's key ranges
+
+  It is read from the dataset's cuts.txt, or from its key page index when that file is missing or refused. Without --seed-from, swath samples the input.
 
 - <a id="option-workers"></a>[`-j, --workers N`](#option-workers)\
   goroutines reading files, sorting and encoding at once (default: one per CPU)
@@ -149,7 +152,8 @@ swath list gs://logs --seed-from logs-inventory -o logs-listing
 ```
 <!-- import-bucket:end -->
 
-A copy of the report's directory, with a JSON account of the import:
+A copy of the report's directory, with a JSON account of the import. A real manifest keeps its own name,
+`<id>_<time>_manifest.json`; `report_manifest.json` stands in for it here:
 
 <!-- import-local:begin -->
 ```sh

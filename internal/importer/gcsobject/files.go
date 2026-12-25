@@ -16,58 +16,38 @@ import (
 	"github.com/varveio/swath/internal/dataset"
 	"github.com/varveio/swath/internal/importer"
 	"github.com/varveio/swath/internal/importer/sorted"
+	"github.com/varveio/swath/internal/source"
 )
 
-// Files are Parquet files of one bucket's objects, with a column for the
+// Reader reads Parquet files of one bucket's objects, with a column for the
 // bucket and one for each of Fields.
-type Files struct {
-	Files  []importer.File
-	From   *importer.Fetcher // copies them from a bucket; nil: they are local
+type Reader struct {
 	Bucket string
 	Fields []Field
 	Prefix string // of the names kept; the other rows are not counted
 	// Versions keeps the noncurrent generations too. A name's rows are then
 	// in order in a file, and from one to the next.
 	Versions bool
-	Workers  int
-	Log      func(string)
-
-	footers []sorted.Footer
+	SeedFrom string // a prior dataset of Bucket, for the range path; "": none
 }
 
 // tally counts the rows read of Prefix's names.
 type tally struct{ kept, noncurrent atomic.Int64 }
 
-// ReadFooters reads the files' footers, and returns how many rows they have.
-func (f *Files) ReadFooters(ctx context.Context) (rows int64, err error) {
-	f.footers, err = sorted.ReadFooters(ctx, f.From, f.Files, "name")
-	for i := range f.footers {
-		rows += f.footers[i].Rows
-	}
-	return rows, err
-}
-
 // Convert puts the files' rows in key order, by mode, as the dataset's
 // parts (sorted.Encoder.Convert), and returns how many it kept, and passed
-// over as noncurrent, as far as it read them when it fails. source is the same rows as SQL, but for its Open.
-func (f *Files) Convert(ctx context.Context, enc *sorted.Encoder[Object], mode string, source func(context.Context) (sorted.Source[Object], error), c *sorted.Conversion) (parts []dataset.Part, kept, noncurrent int64, err error) {
-	counts := make([]tally, len(f.Files)) // of each file's last reading
-	files := sorted.Files[Object]{
-		Files: f.Files,
-		From:  f.From,
-		Open: func(_ context.Context, i int) (sorted.Input[Object], error) {
-			counts[i] = tally{}
-			return f.open(f.Files[i].Path, "name", &counts[i])
-		},
-		Footers: f.footers,
-		Workers: f.Workers,
-		Log:     f.Log,
+// over as noncurrent, as far as it read them when it fails. files are Encoder.Convert's, but for their Open.
+func (r *Reader) Convert(ctx context.Context, enc *sorted.Encoder[Object], mode string, files sorted.Files[Object], c *sorted.Conversion) (parts []dataset.Part, kept, noncurrent int64, err error) {
+	counts := make([]tally, len(files.Files)) // of each file's last reading
+	files.Open = func(_ context.Context, i int) (sorted.Input[Object], error) {
+		counts[i] = tally{}
+		return r.open(files.Files[i].Path, "name", &counts[i])
 	}
-	parts, err = enc.Convert(ctx, mode, files, func(ctx context.Context) (sorted.Source[Object], error) {
+	parts, err = enc.Convert(ctx, mode, files, func(paths []string) (sorted.Source[Object], error) {
 		counts = make([]tally, 1) // of the rows sorted, in place of the files'
-		src, err := source(ctx)
-		src.Open = func(path string) (sorted.File[Object], error) { return f.open(path, "key", &counts[0]) }
-		return src, err
+		src := r.source(paths)
+		src.Open = func(path string) (sorted.File[Object], error) { return r.open(path, "key", &counts[0]) }
+		return src, nil
 	}, c)
 	for i := range counts {
 		kept += counts[i].kept.Load()
@@ -76,14 +56,36 @@ func (f *Files) Convert(ctx context.Context, enc *sorted.Encoder[Object], mode s
 	if err != nil {
 		return nil, kept, noncurrent, err
 	}
-	var written int64
-	for _, p := range parts {
-		written += p.Rows
-	}
-	if written != kept {
+	if written := sorted.Rows(parts); written != kept {
 		err = &dataset.InvariantError{Reason: fmt.Sprintf("%d rows to import, %d written", kept, written)}
 	}
 	return parts, kept, noncurrent, err
+}
+
+// source is the files at paths as the range path sorts them: Prefix's rows, as
+// the files have them, with the name, which a null must not take from the
+// sort, as key.
+func (r *Reader) source(paths []string) sorted.Source[Object] {
+	exprs, columns := []string{"coalesce(name, '') AS key", "bucket"}, []string{"bucket"}
+	for _, f := range r.Fields {
+		columns = append(columns, f.Name)
+		if f.Name != "name" {
+			exprs = append(exprs, importer.Ident(f.Name))
+		}
+	}
+	src := sorted.Source[Object]{
+		Select:   "SELECT " + strings.Join(exprs, ", ") + " FROM " + importer.ReadParquet(paths),
+		Columns:  columns,
+		SeedFrom: r.SeedFrom,
+		Seed:     source.Locator{Kind: "gcs", Root: "gs://" + r.Bucket, Container: r.Bucket},
+	}
+	if r.Prefix != "" {
+		src.Select += " WHERE coalesce(name, '') = '' OR " + importer.UnderPrefix("name", r.Prefix)
+	}
+	if r.Versions {
+		src.Within = []string{"generation"}
+	}
+	return src
 }
 
 // entry is a file's row as read: the object, its bucket, which of the
@@ -96,17 +98,17 @@ type entry struct {
 }
 
 // open opens a file of the rows, counted in n, with the names in column key:
-// one of Files, or one duckdb sorted. A file without a column of a field is
+// one of a report's, or one duckdb sorted. A file without a column of a field is
 // refused, not read as nulls.
-func (f *Files) open(path, key string, n *tally) (sorted.File[Object], error) {
-	fields := f.Fields
+func (r *Reader) open(path, key string, n *tally) (sorted.File[Object], error) {
+	fields := r.Fields
 	var deleted, must, columns uint64
 	var bucket bool
 	for i, c := range fields {
 		switch {
 		case c.Need:
 			must |= 1 << i
-		case c.Name == TimeDeleted && !f.Versions:
+		case c.Name == TimeDeleted && !r.Versions:
 			deleted = 1 << i
 		}
 	}
@@ -132,7 +134,7 @@ func (f *Files) open(path, key string, n *tally) (sorted.File[Object], error) {
 		refuse := func(format string, a ...any) error {
 			return fmt.Errorf("%w: object %.64q: "+format, append([]any{importer.ErrMalformed, o.Key}, a...)...)
 		}
-		if o.Key != "" && !strings.HasPrefix(o.Key, f.Prefix) { // as a source selects
+		if o.Key != "" && !strings.HasPrefix(o.Key, r.Prefix) { // as a source selects
 			return nil, nil
 		}
 		if err := importer.CheckKey(o.Key); err != nil {
@@ -140,8 +142,8 @@ func (f *Files) open(path, key string, n *tally) (sorted.File[Object], error) {
 		}
 		lacks := must &^ e.has
 		switch {
-		case string(e.bucket) != f.Bucket:
-			return nil, refuse("of bucket %q, not %q", e.bucket, f.Bucket)
+		case string(e.bucket) != r.Bucket:
+			return nil, refuse("of bucket %q, not %q", e.bucket, r.Bucket)
 		case e.has&deleted != 0:
 			n.noncurrent.Add(1)
 			return nil, nil

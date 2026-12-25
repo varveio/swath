@@ -84,16 +84,19 @@ Notable changes per release. The human summary of the current release is in the
 - `swath import gcs-insights` (experimental) converts one bucket's rows of a Google Cloud Storage Insights dataset, read
   from its linked BigQuery dataset (`bq://PROJECT.DATASET`, with `--bucket`), into a dataset of the bucket's live objects,
   or with `--all-versions` of its live and noncurrent generations, without listing the bucket. BigQuery bills the bytes
-  its queries scan; `--max-bytes-billed` (20 GiB) caps them. For a bucket too large for BigQuery to return sorted,
-  `--staging gs://BUCKET/PREFIX` has BigQuery export the rows as files there, which are imported and then deleted.
-  The manifest's `origin` records the snapshot (`reader.OriginGCSInsights`).
+  its queries scan; `--max-bytes-billed` (20 GiB) caps them. It reads up to 64 pages of the result at once, whatever
+  `--workers` is, and waits out the project's quota on reading results. For a bucket too large for BigQuery to return sorted,
+  `--staging gs://BUCKET/PREFIX` has BigQuery export the rows as files there, which are imported and then deleted;
+  `--duckdb` names the command that sorts those that cannot be merged. The manifest's `origin` records the snapshot
+  (`reader.OriginGCSInsights`).
 - `swath import gcs-inventory` (experimental) converts a Google Cloud Storage inventory report, its manifest local or at
   `gs://BUCKET/PATH`, into a dataset of the bucket's live objects, without listing the bucket and without BigQuery. The
   report must be in Parquet. Its shards are merged as they are read; more than 102 that overlap, or more than 5 million
-  rows in a group with one out of order, need the `duckdb` command line (1.5 or later). The manifest records the
-  report's snapshot as `source_time` and under `origin` (`reader.OriginGCSInventory`), and `consistency` `eventual`.
-  Noncurrent generations are counted and left out. Unless `duckdb` sorts the report, a shard in a bucket is
-  copied to disk only while it is read, as is a file of an `s3://` report.
+  rows in a group with one out of order, need the `duckdb` command line (1.5 or later); `--mode`, `--seed-from` and
+  `--duckdb` are `s3-inventory`'s. The manifest records the report's snapshot as `source_time` and under `origin`
+  (`reader.OriginGCSInventory`), and `consistency` `eventual`. Noncurrent generations are counted and left out. Unless
+  `duckdb` sorts the report, a shard in a bucket is copied to disk only while it is read, as is a file of an `s3://`
+  report.
 - `swath import` to a bucket uploads each part as it is encoded, as `swath list` does, and keeps none on disk.
   The `--report` file counts the uploads it could not delete (`orphans_left`) or prove its own (`orphans_unproven`).
 

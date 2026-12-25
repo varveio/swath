@@ -1074,7 +1074,10 @@ func TestS3Endpoint(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			t.Setenv("AWS_ENDPOINT_URL", c.env)
 			asked.Store("")
-			_, _, err := load(t.Context(), "s3://inv/m/", c.o)
+			bucket, err := openBucket(t.Context(), "inv", c.o)
+			if err == nil {
+				_, err = load(t.Context(), "s3://inv/m/", "s3://inv", bucket)
+			}
 			if err == nil || !strings.Contains(err.Error(), c.err) || strings.Contains(err.Error(), "hunter2") {
 				t.Fatalf("%v, want %q", err, c.err)
 			}
@@ -1107,8 +1110,42 @@ func TestLocalNames(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "manifest.json"), m, 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if inv, _, err := load(context.Background(), dir, SourceOptions{}); err == nil {
+	if inv, err := load(context.Background(), dir, "", nil); err == nil {
 		t.Fatalf("load read %s for %s", inv.Files[0].Path, key)
+	}
+}
+
+// TestFileNamedTwice: files are found beside a local manifest by their keys'
+// last element: two of one are refused, also where the keys differ, and where
+// two names are of one file, as they are where case is not told apart.
+func TestFileNamedTwice(t *testing.T) {
+	src := writeInventory(t, t.TempDir(), currentCols, []string{cur("a", 1)}, []string{cur("b", 2)})
+	p := filepath.Join(src, "manifest.json")
+	b, err := os.ReadFile(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, dir := range []string{"cfg/data/", "cfg/2/data/"} {
+		m := strings.Replace(string(b), "cfg/data/f001", dir+"f000", 1)
+		if err := os.WriteFile(p, []byte(m), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := load(context.Background(), src, "", nil); err == nil || !strings.Contains(err.Error(), "it names the data file f000.csv.gz twice") {
+			t.Errorf("%s: %v", dir, err)
+		}
+	}
+	if err := os.WriteFile(p, b, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := load(context.Background(), src, "", nil); err != nil {
+		t.Fatalf("two files: %v", err)
+	}
+	second := filepath.Join(src, "data", "f001.csv.gz")
+	if err := errors.Join(os.Remove(second), os.Link(filepath.Join(src, "data", "f000.csv.gz"), second)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := load(context.Background(), src, "", nil); err == nil || !strings.Contains(err.Error(), "it names the data file f001.csv.gz twice") {
+		t.Errorf("one file by two names: %v", err)
 	}
 }
 

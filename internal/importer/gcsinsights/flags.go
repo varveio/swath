@@ -5,12 +5,15 @@ package gcsinsights
 
 import (
 	"context"
+	"encoding/json"
 	"strconv"
+	"time"
 
 	"github.com/spf13/pflag"
 
 	"github.com/varveio/swath/internal/cli"
 	"github.com/varveio/swath/internal/importer"
+	"github.com/varveio/swath/internal/importer/sorted"
 	"github.com/varveio/swath/internal/textout"
 	"github.com/varveio/swath/reader"
 )
@@ -38,6 +41,19 @@ var Kind = importer.Kind{
 		},
 	},
 	Define: define,
+	Origin: origin,
+}
+
+// origin dates a dataset by its snapshot's time.
+func origin(raw json.RawMessage) (string, time.Time) {
+	var o struct {
+		At time.Time `json:"snapshot_time"`
+	}
+	_ = json.Unmarshal(raw, &o)
+	if o.At.IsZero() {
+		return "a GCS Storage Insights dataset", o.At
+	}
+	return "a GCS Storage Insights dataset, snapshot of", o.At
 }
 
 func define(f *pflag.FlagSet) importer.RunFunc {
@@ -62,6 +78,7 @@ func define(f *pflag.FlagSet) importer.RunFunc {
 		Usage: "a service-account or authorized-user JSON file (default: ADC)", Long: "Without it, Application Default Credentials."})
 	cli.Define(f, cli.Flag{Name: "endpoint-url", Familiar: []string{"endpoint"}, Shown: cli.ShownURL, Value: cli.Text(&o.Endpoint), Metavar: "URL",
 		Usage: "the BigQuery API's base URL, in place of Google's", Long: "Such as a private endpoint's: https://HOST/bigquery/v2/. It is sent the credentials' token."})
+	sorted.DefineDuckDB(f, &o.DuckDB, "With --staging, for exported files that cannot be merged.")
 	return func(ctx context.Context, source string, c importer.Common) (importer.Report, error) {
 		o.Source, o.Common = source, c
 		return Run(ctx, o)

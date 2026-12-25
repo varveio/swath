@@ -227,6 +227,10 @@ func (p *pages) page(read []tableRow, start, n int64) (pg page) {
 	pg.rows = make([]Row, 0, n)
 	for {
 		pg.rowsRead += int64(len(read))
+		if got, left := int64(len(read)), n-int64(len(pg.rows)); got > left { // the next page's, which is asked for too
+			pg.err = fmt.Errorf("the rows from %d on of job %s: BigQuery answered %d, asked for %d", start+n-left, p.res.job.JobID, got, left)
+			return pg
+		}
 		for _, r := range read {
 			row, err := parse(r, p.cols, p.bucket)
 			if err != nil {
@@ -236,7 +240,7 @@ func (p *pages) page(read []tableRow, start, n int64) (pg page) {
 			pg.rows = append(pg.rows, row)
 		}
 		got := int64(len(pg.rows))
-		if got >= n { // more would not be the rows counted, nor in order
+		if got == n {
 			return pg
 		}
 		if read, pg.err = p.res.from(p.ctx, start+got, n-got); pg.err != nil {

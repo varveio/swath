@@ -12,6 +12,7 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"github.com/spf13/pflag"
@@ -42,6 +43,10 @@ type Kind struct {
 	// imports source with those flags and the shared ones. A flag without
 	// a help group is shown in the kind's (Help.Group).
 	Define func(f *pflag.FlagSet) RunFunc
+	// Origin words the origin an import recorded, for swath show: what the
+	// dataset was made from, up to the time that dates it, zero if none
+	// does. What it cannot read of raw it leaves out.
+	Origin func(raw json.RawMessage) (what string, at time.Time)
 }
 
 // RunFunc imports source with a kind's own flags and the shared ones, c.

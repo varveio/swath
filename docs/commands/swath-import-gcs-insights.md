@@ -17,8 +17,8 @@ With Storage Intelligence, Cloud Storage can keep a Storage Insights dataset: sn
 buckets' objects, read through a linked BigQuery dataset. `swath import gcs-insights` queries the latest snapshot
 of one bucket and writes the dataset a listing of the bucket would: the live objects (schema
 `swath/gcs-objects/v1`), or with `--all-versions` live and noncurrent generations
-(`swath/gcs-generations/v1`), sorted by key, with a `cuts.txt` that `swath list --seed-from` takes. The output and
-the options every kind shares are described with [`swath import`](swath-import.md).
+(`swath/gcs-generations/v1`). The output and the options every kind shares are described with
+[`swath import`](swath-import.md).
 
 ## How current the dataset is
 
@@ -57,8 +57,7 @@ The jobs run in SOURCE's project unless `--billing-project` names another.
 ## Large buckets
 
 BigQuery refuses to return a sorted result past a size it sets (`responseTooLarge`), and returns a large one slowly.
-With `--staging gs://BUCKET/PREFIX` it instead exports the sorted rows as Parquet files, which `swath` imports as it does a
-[GCS inventory report](swath-import-gcs-inventory.md)'s:
+With `--staging gs://BUCKET/PREFIX` it instead exports the sorted rows as Parquet files, which `swath` imports:
 
 <!-- import-staging:begin -->
 ```sh
@@ -75,8 +74,14 @@ swath import gcs-insights bq://my-project.my_insights --bucket logs --staging gs
   It does not see a file written later still: the lifecycle rule covers that too.
 - The bucket must be in the BigQuery dataset's location. The credentials need to create, get, list and delete its objects,
   as Storage Object Admin can.
-- With `--all-versions`, more than 102 files in a row that split a name's generations between them fail the import: use
-  `--prefix`, or leave `--staging` out.
+
+## Ordering
+
+BigQuery sorts the rows. Read from the query's result they are one stream: its order is checked, a row out of order
+fails the import, and `duckdb` is not used. The files of `--staging` are
+[put in order as a report's are](swath-import.md#ordering), as with `--mode auto`. They come in key order, so only
+`--all-versions` can need `duckdb`: when more files than can be merged form a chain, each sharing some name's
+generations with the next.
 
 ## What the dataset holds
 
@@ -90,15 +95,12 @@ swath import gcs-insights bq://my-project.my_insights --bucket logs --staging gs
   generations too.
 - Object metadata, contexts and the view's other columns are not read. The report names them in
   `dropped_columns`.
-- `--prefix PREFIX` keeps only the names that start with PREFIX, and the manifest records it as the scope.
 - A row without a name, a generation, a size or an update time, a malformed checksum, two live generations of a
-  name, two snapshot times or a row of another bucket fail the import. So do rows out of order in the query's result;
-  those of exported files are converted as an [inventory report's](swath-import-gcs-inventory.md#ordering) are, without
-  `duckdb`.
+  name, two snapshot times or a row of another bucket fail the import.
 
 ## Limits
 
-- BigQuery sorts the rows, and can refuse to for a very large bucket (`resourcesExceeded`). Import by `--prefix`, or
+- BigQuery can refuse to sort the rows of a very large bucket (`resourcesExceeded`). Import by `--prefix`, or
   list the bucket.
 - Without `--staging`, the sorted rows are read up to 5,000 to a request, 64 requests at once, whatever `--workers` is. A bucket of 5.8
   million objects took
@@ -186,6 +188,11 @@ swath import gcs-insights bq://my-project.my_insights --bucket logs --staging gs
   the region of an S3 -o
 
 ### Performance
+
+- <a id="option-duckdb"></a>[`--duckdb COMMAND`](#option-duckdb)\
+  the duckdb command line (1.5 or later) that sorts by range (default `duckdb`)
+
+  With --staging, for exported files that cannot be merged.
 
 - <a id="option-part-size"></a>[`--part-size SIZE`](#option-part-size)\
   the encoded size a part is cut at (default `64MiB`)

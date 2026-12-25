@@ -743,7 +743,7 @@ func TestReadBounded(t *testing.T) {
 	}
 	r := &rules{bucket: testBucket, prefix: "p/"}
 	for _, src := range []string{writeInventory(t, t.TempDir(), currentCols, lines), writeParquetInventory(t, t.TempDir(), keys)} {
-		inv, _, err := load(context.Background(), src, SourceOptions{})
+		inv, err := load(context.Background(), src, "", nil)
 		if err != nil {
 			t.Fatal(err)
 		}

@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -18,6 +19,7 @@ import (
 
 	"github.com/varveio/swath/internal/importer"
 	"github.com/varveio/swath/internal/schema"
+	"github.com/varveio/swath/objfile"
 )
 
 // The stream path takes a report's files as they are. No report promises an
@@ -43,16 +45,45 @@ type Input[P any] interface {
 	io.Closer
 }
 
-// Files are the files of a kind's stream path.
+// Files are a report's files, and how the stream path reads them.
 type Files[P any] struct {
 	Files []importer.File
+	Bytes int64             // theirs, as the kind's report has it
 	From  *importer.Fetcher // copies them from a bucket; nil: they are local
 	// Open opens file i; a file is read again when its rows must be put in
 	// order, never twice at once.
 	Open    func(ctx context.Context, i int) (Input[P], error)
 	Footers []Footer // of each, for its keys; nil: not read
 	Workers int
-	Log     func(string) // nil: none
+	Log     func(string)                                      // nil: none
+	Scratch string                                            // the range path's files
+	Duck    func(ctx context.Context) (*importer.Duck, error) // finds the range path's duckdb
+}
+
+// NewFiles are files, in the bucket at root as importer.NewFetcher has them, to
+// convert as c says, with scratch for what is not the dataset's and duckdb the
+// command. Their Open, and Footers, are the kind's to set.
+func NewFiles[P any](root string, bucket objfile.Opener, files []importer.File, c importer.Common, scratch, duckdb string) (Files[P], error) {
+	from, err := importer.NewFetcher(root, bucket, files, filepath.Join(scratch, "copies"))
+	return Files[P]{Files: files, Bytes: importer.TotalBytes(files), From: from, Workers: c.Workers, Log: c.Log, Scratch: scratch,
+		Duck: func(ctx context.Context) (*importer.Duck, error) {
+			d, err := importer.FindDuckDB(ctx, duckdb)
+			if err != nil {
+				return nil, err
+			}
+			d.Temp = filepath.Join(scratch, "duckdb")
+			return d, nil
+		}}, err
+}
+
+// ReadFooters reads the footers of Parquet files, for their column key, into
+// f, and returns how many rows they have.
+func (f *Files[P]) ReadFooters(ctx context.Context, key string) (rows int64, err error) {
+	f.Footers, err = ReadFooters(ctx, f.From, f.Files, key)
+	for i := range f.Footers {
+		rows += f.Footers[i].Rows
+	}
+	return rows, err
 }
 
 // StreamStats account the stream path.

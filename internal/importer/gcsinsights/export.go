@@ -8,7 +8,6 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
-	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -161,28 +160,27 @@ func (im *job) convertExport(ctx context.Context, enc *sorted.Encoder[Object], s
 	if err != nil {
 		return nil, err
 	}
-	files := gcsobject.Files{Bucket: im.opt.Bucket, Fields: selected(im.opt.AllVersions)[1:], Prefix: im.opt.Prefix, Versions: im.opt.AllVersions, Workers: im.opt.Workers, Log: im.opt.Log}
-	for _, o := range objects {
-		files.Files = append(files.Files, importer.File{Key: strings.TrimPrefix(o.Name, s.at.Prefix), Size: o.Size})
+	list := make([]importer.File, len(objects))
+	for i, o := range objects {
+		list[i] = importer.File{Key: strings.TrimPrefix(o.Name, s.at.Prefix), Size: o.Size}
 	}
-	if files.From, err = importer.NewFetcher(strings.TrimSuffix(s.at.String(), "/"), s.store, files.Files, filepath.Join(scratch, "copies")); err != nil {
-		return nil, err
-	}
-	rows, err := files.ReadFooters(ctx)
+	files, err := sorted.NewFiles[Object](strings.TrimSuffix(s.at.String(), "/"), s.store, list, im.opt.Common, scratch, im.opt.DuckDB)
 	if err != nil {
 		return nil, err
 	}
-	if err := im.unchanged(rows); err != nil {
+	im.rep.Files = len(list)
+	promised, err := files.ReadFooters(ctx, "name")
+	if err != nil {
+		return nil, err
+	}
+	files.Bytes = importer.TotalBytes(list) // a listing may leave a size out
+	im.rep.InputBytes = files.Bytes
+	if err := im.unchanged(promised); err != nil {
 		return nil, err
 	}
 	im.rep.Conversion = &sorted.Conversion{}
-	// The rows are in order from one file to the next: there is nothing to
-	// sort by range.
-	parts, kept, noncurrent, err := files.Convert(ctx, enc, sorted.ModeStream, nil, im.rep.Conversion)
+	rows := gcsobject.Reader{Bucket: im.opt.Bucket, Fields: selected(im.opt.AllVersions)[1:], Prefix: im.opt.Prefix, Versions: im.opt.AllVersions}
+	parts, kept, noncurrent, err := rows.Convert(ctx, enc, sorted.ModeAuto, files, im.rep.Conversion)
 	n.RowsRead = kept + noncurrent
-	if err != nil {
-		return nil, err
-	}
-	n.RowsEmitted = kept
-	return parts, nil
+	return parts, err
 }

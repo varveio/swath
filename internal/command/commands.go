@@ -629,42 +629,22 @@ func writeSummary(w io.Writer, name string, m *dataset.Manifest, width int, verb
 	label(w, "storage", fmt.Sprintf("%s %s, %s of Parquet (%sschema %s%s)", count(parts), plural(parts, "part", "parts"), textout.Size(t.Bytes), format, m.SchemaID, escapeControl(written)))
 }
 
-// originText is what an imported dataset was made from, dated as well as
-// its origin allows: an S3 Inventory report by when S3 began it, an S3
-// Metadata table by when AWS committed the snapshot read, a Storage
-// Insights dataset or a GCS inventory report by its snapshot's time.
+// originText is what an imported dataset was made from, as the kind that
+// imported it words it.
 func originText(raw json.RawMessage) string {
 	var o struct {
-		Kind      string    `json:"kind"`
-		Created   time.Time `json:"creation_timestamp"`
-		Snapshot  string    `json:"snapshot_id"`
-		Committed time.Time `json:"snapshot_committed_at"`
-		Taken     time.Time `json:"snapshot_time"`
+		Kind string `json:"kind"`
 	}
-	_ = json.Unmarshal(raw, &o) // what is unreadable is left out
-	switch o.Kind {
-	case reader.OriginS3Inventory:
-		if o.Created.IsZero() {
-			return "an S3 Inventory report"
-		}
-		return "an S3 Inventory report begun " + localTime(o.Created)
-	case reader.OriginS3Metadata:
-		if o.Snapshot == "" || o.Committed.IsZero() {
-			return "an S3 Metadata inventory table"
-		}
-		return "an S3 Metadata inventory table, snapshot " + escapeControl(o.Snapshot) + " committed " + localTime(o.Committed)
-	case reader.OriginGCSInsights:
-		if o.Taken.IsZero() {
-			return "a GCS Storage Insights dataset"
-		}
-		return "a GCS Storage Insights dataset, snapshot of " + localTime(o.Taken)
-	case reader.OriginGCSInventory:
-		if o.Taken.IsZero() {
-			return "a GCS inventory report"
-		}
-		return "a GCS inventory report, snapshot of " + localTime(o.Taken)
+	_ = json.Unmarshal(raw, &o)
+	k, err := importKind(o.Kind)
+	if err != nil {
+		return "a source of kind " + strconv.Quote(o.Kind)
 	}
-	return "a source of kind " + strconv.Quote(o.Kind)
+	what, at := k.Origin(raw)
+	if what = escapeControl(what); at.IsZero() {
+		return what
+	}
+	return what + " " + localTime(at)
 }
 
 // labelWidth is the room a summary's labels take: the longest, contents,

@@ -226,7 +226,9 @@ func (c *bq) query(ctx context.Context, st statement, columns []string, rep *Que
 	}
 	rep.BytesProcessed, rep.BytesBilled, rep.CacheHit = s.TotalBytesProcessed, *s.TotalBytesBilled, s.CacheHit
 	c.billed += *s.TotalBytesBilled
-	rep.PagesRead = 1
+	if !st.export {
+		rep.PagesRead = 1
+	}
 	return r, checkColumns(schema, columns)
 }
 

@@ -189,6 +189,18 @@ func TestNoRows(t *testing.T) {
 	}
 }
 
+// TestMoreRows: an answer of more rows than asked for has the next page's too.
+func TestMoreRows(t *testing.T) {
+	row := strings.TrimSuffix(strings.TrimPrefix(oneRow("k"), `{"rows":[`), `]}`)
+	p := testPages(t, 3, func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, `{"rows":[`+row+`,`+row+`]}`) })
+	if _, err := p.Read(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := p.Read(); err == nil || !strings.Contains(err.Error(), "the rows from 1 on") || !strings.Contains(err.Error(), "answered 2, asked for 1") {
+		t.Error(err)
+	}
+}
+
 // TestCount: a count without its rows, or rows without their count, is not a
 // bucket without objects, and a count with rows after it not one snapshot;
 // whether the query's own answer says so or a later one does.

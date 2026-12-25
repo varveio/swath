@@ -20,7 +20,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"path/filepath"
 	"strings"
 	"time"
 
@@ -30,6 +29,8 @@ import (
 	"github.com/varveio/swath/internal/importer/sorted"
 	"github.com/varveio/swath/internal/jsontime"
 	"github.com/varveio/swath/internal/registry"
+	"github.com/varveio/swath/internal/schema"
+	"github.com/varveio/swath/objfile"
 	"github.com/varveio/swath/objfile/remote"
 	"github.com/varveio/swath/reader"
 )
@@ -46,28 +47,26 @@ type Options struct {
 	importer.Common
 	Source          string // the manifest: a local path or gs://BUCKET/KEY
 	CredentialsFile string // of a gs:// Source; "": Application Default Credentials
-	DuckDB          string // the duckdb command (default "duckdb" on PATH), of a report sorted by range
-
-	mode string // sorted.ModeAuto when "": tests choose
+	Mode            string // sorted.ModeAuto when ""
+	SeedFrom        string // a prior dataset of the bucket: the range path's splitters
+	DuckDB          string // the duckdb command (default "duckdb" on PATH)
 }
 
 // Report is an import's account, the --report file. Places are redacted
 // (registry.RedactPlace).
 type Report struct {
-	Source       string   `json:"source"`
-	Bucket       string   `json:"bucket"`
-	SnapshotTime string   `json:"snapshot_time,omitempty"` // RFC 3339, UTC
-	Files        int      `json:"files"`
-	InputBytes   int64    `json:"input_bytes"`
-	SchemaID     string   `json:"schema_id"`
-	ExtraColumns []string `json:"extra_columns"`
-	Dropped      []string `json:"dropped_columns"`
-	Counts       Counts   `json:"counts"`
+	Source        string   `json:"source"`
+	Bucket        string   `json:"bucket"`
+	SnapshotTime  string   `json:"snapshot_time,omitempty"` // RFC 3339, UTC
+	Files         int      `json:"files"`
+	InputBytes    int64    `json:"input_bytes"`
+	SchemaID      string   `json:"schema_id"`
+	ExtraColumns  []string `json:"extra_columns"`
+	Dropped       []string `json:"dropped_columns"`
+	Counts        Counts   `json:"counts"`
+	ModeRequested string   `json:"mode_requested"`
 	sorted.Conversion
-	DuckDB *importer.DuckDBInfo `json:"duckdb,omitempty"`
-	Output string               `json:"output"`
-	importer.Published
-	Timings importer.Timings `json:"timings"`
+	importer.Result
 }
 
 // Counts account for the report's rows.
@@ -82,17 +81,18 @@ type job struct {
 	opt    Options
 	rep    *Report
 	inv    *inventory
-	root   string        // gs://BUCKET, a gs:// Source's
-	bucket *remote.Store // at root; nil: a local Source
+	schema *schema.Schema[Object]
+	root   string         // gs://BUCKET, a gs:// Source's
+	bucket objfile.Opener // at root; nil: a local Source
 }
 
 // Run imports opt.Source into opt.Out. The report accounts as far as the
 // import got, also when it fails.
 func Run(ctx context.Context, opt Options) (*Report, error) {
-	start := time.Now()
-	rep := &Report{Source: registry.RedactPlace(opt.Source), Output: registry.RedactPlace(opt.Out), SchemaID: string(reader.GCSObjectsV1),
-		ExtraColumns: []string{}, Dropped: []string{}, Timings: importer.Timings{StartedAt: jsontime.Of(start)}}
-	defer func() { rep.Timings.WallMs = time.Since(start).Milliseconds() }()
+	opt.Mode = cmp.Or(opt.Mode, sorted.ModeAuto)
+	rep := &Report{Source: registry.RedactPlace(opt.Source), ModeRequested: opt.Mode, SchemaID: string(reader.GCSObjectsV1),
+		ExtraColumns: []string{}, Dropped: []string{}}
+	defer rep.Start(opt.Destination)()
 	bucket, err := opt.check()
 	if err != nil {
 		return rep, importer.UsageError{Err: err}
@@ -103,25 +103,28 @@ func Run(ctx context.Context, opt Options) (*Report, error) {
 	im := &job{opt: opt, rep: rep}
 	if bucket != "" {
 		im.root = scheme + bucket
-		if im.bucket, err = remote.OpenWith(ctx, im.root, remote.Options{CredentialsFile: opt.CredentialsFile}); err != nil {
+		store, err := remote.OpenWith(ctx, im.root, remote.Options{CredentialsFile: opt.CredentialsFile})
+		if err != nil {
 			return rep, err
 		}
-		defer im.bucket.Close()
+		defer store.Close()
+		im.bucket = store
 	}
 	if im.inv, err = load(ctx, opt.Source, im.root, im.bucket); err != nil {
 		return rep, err
 	}
 	rep.Bucket, rep.SnapshotTime = im.inv.bucket, im.inv.taken.Format(time.RFC3339Nano)
 	rep.Files, rep.Dropped = len(im.inv.shards), im.inv.dropped
-	pub, err := importer.Publish(ctx, opt.Destination, rep.SchemaID, im.produce)
-	rep.Published, rep.Timings.PublishMs = pub, pub.PublishMs
-	return rep, err
+	return rep, rep.Publish(ctx, opt.Destination, rep.SchemaID, im.produce)
 }
 
 // check refuses options no import can run with, before anything is read; it
 // returns a gs:// Source's bucket, "" for a local one.
 func (opt *Options) check() (bucket string, err error) {
 	if err := opt.Complete(); err != nil {
+		return "", err
+	}
+	if err := sorted.CheckMode(opt.Mode, opt.SeedFrom); err != nil {
 		return "", err
 	}
 	switch {
@@ -141,40 +144,51 @@ func (opt *Options) check() (bucket string, err error) {
 
 // produce is the import's importer.Produce.
 func (im *job) produce(ctx context.Context, out importer.Output, scratch string) ([]dataset.Part, dataset.Meta, error) {
-	inv, rep, n := im.inv, im.rep, &im.rep.Counts
-	t := time.Now()
-	files := gcsobject.Files{Files: inv.shards, Bucket: inv.bucket, Fields: inv.fields, Prefix: im.opt.Prefix, Workers: im.opt.Workers, Log: im.opt.Log}
-	if im.bucket != nil {
-		var err error
-		if files.From, err = importer.NewFetcher(im.root, im.bucket, inv.shards, filepath.Join(scratch, "copies")); err != nil {
-			return nil, dataset.Meta{}, err
-		}
-	}
-	defer func() { rep.Timings.Convert(t, files.From) }()
-	var err error
-	n.RowsRead, err = files.ReadFooters(ctx)
-	for i := range inv.shards { // one in a bucket has its size once opened
-		rep.InputBytes += inv.shards[i].Size
-	}
+	parts, err := im.convert(ctx, out, scratch)
 	if err != nil {
 		return nil, dataset.Meta{}, err
+	}
+	meta, err := im.meta(parts)
+	return parts, meta, err
+}
+
+// convert puts the report's rows in order as the dataset's parts.
+func (im *job) convert(ctx context.Context, out importer.Output, scratch string) ([]dataset.Part, error) {
+	start := time.Now()
+	inv, rep, n := im.inv, im.rep, &im.rep.Counts
+	files, err := sorted.NewFiles[Object](im.root, im.bucket, inv.shards, im.opt.Common, scratch, im.opt.DuckDB)
+	if err != nil {
+		return nil, err
+	}
+	defer rep.Timings.Convert(start, files.From)
+	n.RowsRead, err = files.ReadFooters(ctx, "name")
+	files.Bytes = importer.TotalBytes(inv.shards) // the manifest gives no sizes: one in a bucket has its own once opened
+	rep.InputBytes = files.Bytes
+	if err != nil {
+		return nil, err
 	}
 	if n.RowsRead != inv.rows {
-		return nil, dataset.Meta{}, fmt.Errorf("manifest %s: recordsProcessed is %d, the report's files have %d rows", inv.manifest, inv.rows, n.RowsRead)
+		return nil, fmt.Errorf("manifest %s: recordsProcessed is %d, the report's files have %d rows", inv.manifest, inv.rows, n.RowsRead)
 	}
-	sch, extra := gcsobject.NewSchema(false, inv.fields)
-	rep.ExtraColumns = extra
-	enc := &sorted.Encoder[Object]{Out: out, Schema: sch, PartSize: im.opt.PartSize, Order: gcsobject.Checked}
-	parts, kept, noncurrent, err := files.Convert(ctx, enc, cmp.Or(im.opt.mode, sorted.ModeAuto),
-		func(ctx context.Context) (sorted.Source[Object], error) { return im.source(ctx, scratch) }, &rep.Conversion)
+	im.schema, rep.ExtraColumns = gcsobject.NewSchema(false, inv.fields)
+	enc := &sorted.Encoder[Object]{Out: out, Schema: im.schema, PartSize: im.opt.PartSize, Order: gcsobject.Checked}
+	rows := gcsobject.Reader{Bucket: inv.bucket, Fields: inv.fields, Prefix: im.opt.Prefix, SeedFrom: im.opt.SeedFrom}
+	parts, kept, noncurrent, err := rows.Convert(ctx, enc, im.opt.Mode, files, &rep.Conversion)
 	if err != nil {
-		return nil, dataset.Meta{}, err
+		return nil, err
 	}
 	n.RowsEmitted, n.NoncurrentSkipped = kept, noncurrent
 	if im.opt.Prefix == "" && n.RowsEmitted+n.NoncurrentSkipped != n.RowsRead {
-		return nil, dataset.Meta{}, &dataset.InvariantError{Reason: fmt.Sprintf("%d rows in the report, %d noncurrent, %d to import", n.RowsRead, n.NoncurrentSkipped, n.RowsEmitted)}
+		return nil, &dataset.InvariantError{Reason: fmt.Sprintf("%d rows in the report, %d noncurrent, %d to import", n.RowsRead, n.NoncurrentSkipped, n.RowsEmitted)}
 	}
-	m, err := importer.Meta(dataset.Source{Kind: "gcs", URI: scheme + inv.bucket, Container: inv.bucket}, im.opt.Prefix, sch.Info, parts, struct {
+	return parts, nil
+}
+
+// meta is the manifest's description of the dataset: the bucket (or the
+// prefix it holds) as the source, its origin, and the report's snapshot.
+func (im *job) meta(parts []dataset.Part) (dataset.Meta, error) {
+	inv, rep := im.inv, im.rep
+	m, err := importer.Meta(dataset.Source{Kind: "gcs", URI: scheme + inv.bucket, Container: inv.bucket}, im.opt.Prefix, im.schema.Info, parts, struct {
 		Kind         string `json:"kind"`
 		Manifest     string `json:"manifest"`
 		SnapshotTime string `json:"snapshot_time"`
@@ -182,44 +196,5 @@ func (im *job) produce(ctx context.Context, out importer.Output, scratch string)
 	}{Name, inv.manifest, rep.SnapshotTime, rep.Files})
 	m.Coverage.Consistency = reader.ConsistencyEventual
 	m.SourceTime = &dataset.SourceTime{Basis: reader.SourceTimeReport, At: jsontime.Of(inv.taken)}
-	return parts, m, err
-}
-
-// source is the report as the range path sorts it: --prefix's rows, as the
-// shards have them, with the name, which a null must not take from the sort,
-// as key. They are checked as the shards' are (gcsobject.Files).
-func (im *job) source(ctx context.Context, scratch string) (src sorted.Source[Object], err error) {
-	d, err := importer.FindDuckDB(ctx, im.opt.DuckDB)
-	if err != nil {
-		return src, err
-	}
-	d.Temp = filepath.Join(scratch, "duckdb")
-	im.rep.DuckDB = &importer.DuckDBInfo{Path: d.Path, Version: d.Version}
-	exprs, paths := []string{"coalesce(name, '') AS key", "bucket"}, make([]string, len(im.inv.shards))
-	columns := []string{"bucket"}
-	for _, f := range im.inv.fields {
-		columns = append(columns, f.Name)
-		if f.Name != "name" {
-			exprs = append(exprs, importer.Ident(f.Name))
-		}
-	}
-	for i, f := range im.inv.shards {
-		paths[i] = f.Path
-	}
-	if err := sorted.SameColumns(paths, columns); err != nil {
-		return src, err
-	}
-	// DuckDB would read a column, bucket among them, from a NAME=VALUE
-	// directory on a path.
-	sel := "SELECT " + strings.Join(exprs, ", ") + " FROM read_parquet(" + importer.List(paths) + ", hive_partitioning=false)"
-	if p := im.opt.Prefix; p != "" {
-		sel += " WHERE coalesce(name, '') = '' OR " + importer.UnderPrefix("name", p)
-	}
-	return sorted.Source[Object]{
-		Duck:    d,
-		Select:  sel,
-		Bytes:   im.rep.InputBytes,
-		Workers: im.opt.Workers,
-		Scratch: scratch,
-	}, nil
+	return m, err
 }

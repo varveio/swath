@@ -16,12 +16,14 @@
 package importer
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"time"
 	"unicode/utf8"
 
 	"github.com/varveio/swath/internal/jsontime"
+	"github.com/varveio/swath/internal/registry"
 	"github.com/varveio/swath/internal/source"
 )
 
@@ -106,8 +108,8 @@ func SeedSplitters(cuts []source.Cut, n int) []string {
 
 // DuckDBInfo is the duckdb command line an import ran.
 type DuckDBInfo struct {
-	Path    string `json:"path"`
-	Version string `json:"version"`
+	Path    string `json:"path"`    // the command found
+	Version string `json:"version"` // as --version prints it: v1.5.2
 }
 
 // Convert sets the time since start as converting, but for what from took to
@@ -117,6 +119,33 @@ func (t *Timings) Convert(start time.Time, from *Fetcher) {
 		t.StageMs = from.StageMs
 	}
 	t.ConvertMs = time.Since(start).Milliseconds() - t.StageMs
+}
+
+// Result is how every kind's report ends: the dataset made, and the time it
+// took.
+type Result struct {
+	Output string `json:"output"` // redacted (registry.RedactPlace)
+	Published
+	Timings Timings `json:"timings"`
+
+	start time.Time
+}
+
+// Start begins the account of an import into d; end is for its return.
+func (r *Result) Start(d Destination) (end func()) {
+	r.start = time.Now()
+	r.Output, r.Timings.StartedAt = registry.RedactPlace(d.Out), jsontime.Of(r.start)
+	return func() { r.Timings.WallMs = time.Since(r.start).Milliseconds() }
+}
+
+// Staged ends staging, which began with the import.
+func (r *Result) Staged() { r.Timings.StageMs = time.Since(r.start).Milliseconds() }
+
+// Publish is the package's, accounted for also when it fails.
+func (r *Result) Publish(ctx context.Context, d Destination, schemaID string, produce Produce) (err error) {
+	r.Published, err = Publish(ctx, d, schemaID, produce)
+	r.Timings.PublishMs = r.PublishMs
+	return err
 }
 
 // Timings are an import's phases, in milliseconds.

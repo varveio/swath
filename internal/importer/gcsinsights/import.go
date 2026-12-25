@@ -29,7 +29,6 @@ import (
 	"github.com/varveio/swath/internal/importer"
 	"github.com/varveio/swath/internal/importer/gcsobject"
 	"github.com/varveio/swath/internal/importer/sorted"
-	"github.com/varveio/swath/internal/jsontime"
 	"github.com/varveio/swath/internal/registry"
 	"github.com/varveio/swath/internal/schema"
 	"github.com/varveio/swath/internal/source/objhttp"
@@ -52,6 +51,7 @@ type Options struct {
 	CredentialsFile string // "": Application Default Credentials
 	Endpoint        string // "": DefaultEndpoint
 	Staging         string // gs://BUCKET[/PREFIX] to export the rows under; "": they are read from the query's result
+	DuckDB          string // the duckdb command (default "duckdb" on PATH), of an export sorted by range
 
 	storage  string        // an emulator's URL, for Staging, "": Google; tests give one
 	retry    objhttp.Retry // zero values take the defaults; tests shorten the waits
@@ -93,10 +93,10 @@ type Report struct {
 	// there could not be deleted, or may yet be written.
 	Staging            string `json:"staging,omitempty"`
 	StagingLeft        bool   `json:"staging_left,omitempty"`
+	Files              int    `json:"files,omitempty"` // exported, as input_bytes
+	InputBytes         int64  `json:"input_bytes,omitempty"`
 	*sorted.Conversion        // of the export's files
-	Output             string `json:"output"`
-	importer.Published
-	Timings importer.Timings `json:"timings"` // stage_ms: until the rows were sorted
+	importer.Result           // its stage_ms: until the rows were sorted
 }
 
 // Counts account for the bucket's rows in the snapshot. The skipped rows
@@ -116,7 +116,6 @@ type job struct {
 	rep     *Report
 	bq      *bq
 	schema  *schema.Schema[Object]
-	started time.Time
 	staging *staging // nil: the rows are read from the query's result
 	// Set before the output is made: how many rows to import, and the
 	// finished query of them, nil when there are none.
@@ -127,19 +126,17 @@ type job struct {
 // Run imports opt.Bucket's rows of opt.Source into opt.Out. The report
 // accounts as far as the import got, also when it fails.
 func Run(ctx context.Context, opt Options) (_ *Report, err error) {
-	start := time.Now()
 	opt.MaxBytesBilled = cmp.Or(opt.MaxBytesBilled, DefaultMaxBytesBilled)
 	sch, extra := gcsobject.NewSchema(opt.AllVersions, columns)
-	rep := &Report{Source: registry.RedactPlace(opt.Source), Bucket: opt.Bucket, Output: registry.RedactPlace(opt.Out),
-		SchemaID: sch.ID, ExtraColumns: extra, Dropped: dropped, MaxBytesBilled: opt.MaxBytesBilled, Queries: []*QueryReport{},
-		Timings: importer.Timings{StartedAt: jsontime.Of(start)}}
-	defer func() { rep.Timings.WallMs = time.Since(start).Milliseconds() }()
+	rep := &Report{Source: registry.RedactPlace(opt.Source), Bucket: opt.Bucket,
+		SchemaID: sch.ID, ExtraColumns: extra, Dropped: dropped, MaxBytesBilled: opt.MaxBytesBilled, Queries: []*QueryReport{}}
+	defer rep.Start(opt.Destination)()
 	id, err := opt.check()
 	if err != nil {
 		return rep, importer.UsageError{Err: err}
 	}
 	rep.Dataset, rep.BillingProject = id, cmp.Or(opt.BillingProject, id.Project)
-	im := &job{opt: opt, rep: rep, schema: sch, started: start}
+	im := &job{opt: opt, rep: rep, schema: sch}
 	if im.bq, err = openBQ(ctx, &opt, rep.BillingProject, im.log); err != nil {
 		return rep, err
 	}
@@ -172,9 +169,7 @@ func Run(ctx context.Context, opt Options) (_ *Report, err error) {
 	if err := im.ask(ctx); err != nil {
 		return rep, err
 	}
-	pub, err := importer.Publish(ctx, opt.Destination, sch.ID, im.produce)
-	rep.Published, rep.Timings.PublishMs = pub, pub.PublishMs
-	return rep, err
+	return rep, rep.Publish(ctx, opt.Destination, sch.ID, im.produce)
 }
 
 const scheme = "bq://"
@@ -265,7 +260,7 @@ func (im *job) ask(ctx context.Context) error {
 		st, answer = exported(st, im.rep.Staging), nil
 	}
 	res, err := im.query(ctx, "objects", st, answer)
-	im.rep.Timings.StageMs = time.Since(im.started).Milliseconds()
+	im.rep.Staged()
 	if err != nil {
 		return err
 	}
@@ -304,7 +299,8 @@ func (im *job) produce(ctx context.Context, out importer.Output, scratch string)
 		if err != nil {
 			return nil, dataset.Meta{}, err
 		}
-		if n := im.rep.Counts.RowsEmitted; n != im.want {
+		n := sorted.Rows(parts)
+		if im.rep.Counts.RowsEmitted = n; n != im.want {
 			return nil, dataset.Meta{}, &dataset.InvariantError{Reason: fmt.Sprintf("%d rows of the snapshot, %d emitted", im.want, n)}
 		}
 	}

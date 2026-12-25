@@ -16,8 +16,8 @@ swath import s3-inventory SOURCE -o OUT [OPTIONS]
 S3 Inventory writes a bucket's objects, daily or weekly, as CSV, Parquet or ORC files under a `manifest.json`.
 `swath import s3-inventory` reads that report and writes the dataset a listing of the bucket would: the current
 objects (schema `swath/s3-objects/v1`), or with `--all-versions` every version and delete marker
-(`swath/s3-versions/v1`), sorted by key, in parts, with a `cuts.txt` that `swath list --seed-from` takes. The
-output and the options every kind shares are described with [`swath import`](swath-import.md).
+(`swath/s3-versions/v1`). The output and the options every kind shares are described with
+[`swath import`](swath-import.md).
 
 ## Source
 
@@ -40,9 +40,8 @@ that check the schema ignore them. Its other columns are dropped and named in th
   either mode, an empty `IsLatest` or `IsDeleteMarker` in a report that has the field fails the import, as
   does a Parquet or ORC file without a field its manifest names, or with a field of another type (a size
   that is not an integer, a flag that is not a boolean). A column the manifest does not name is not read.
-- `--prefix PREFIX` keeps only the keys that start with PREFIX, in every mode, and the manifest records it as
-  the scope. A report configured with a prefix filter holds only its keys, but its `manifest.json` does not
-  say so: give the filter as `--prefix` for the dataset to record it.
+- A report configured with a prefix filter holds only its keys, but its `manifest.json` does not say so: give the
+  filter as `--prefix` for the dataset to record it as its scope.
 - Every entry is checked, also one a current-objects import or `--prefix` leaves out, in every mode. A size
   cannot be negative. A CSV report's values must be as S3 writes them: a size in digits within a 64-bit
   integer, a valid time in RFC 3339 with its offset (at most 23:59), a flag `true` or `false`. A CSV record
@@ -60,18 +59,9 @@ that check the schema ignore them. Its other columns are dropped and named in th
 
 ## Ordering
 
-The rows are put in key order in one of two ways (`--mode`):
-
-- **`stream`** reads the files in parallel, encodes them as it reads, and checks the order of every row. Files whose
-  key ranges overlap are merged, at most 102 of them. Files out of order are sorted in memory, at most 5 million rows
-  merged together. Past either limit the stream mode fails.
-- **`range`** routes the rows into key ranges, from a sample or from a previous dataset's `cuts.txt` (`--seed-from`),
-  and sorts each with the `duckdb` command line (1.5 or later). The import chooses the number of ranges from the
-  report's size.
-
-The default, `auto`, streams, and sorts by range past either limit; anything else wrong with the report fails the
-import. `--seed-from` is for `auto` and `range`. ORC reports are read through `duckdb` in every mode, with its `orc`
-extension (`INSTALL orc FROM community`).
+S3 promises no order for a report's files, but each is usually sorted, and
+[`swath import` puts the rest in order](swath-import.md#ordering). An ORC report is read through `duckdb` in every
+`--mode`, with its `orc` extension (`INSTALL orc FROM community`).
 
 ## Options
 
@@ -134,7 +124,9 @@ extension (`INSTALL orc FROM community`).
 ### Performance
 
 - <a id="option-duckdb"></a>[`--duckdb COMMAND`](#option-duckdb)\
-  the duckdb command line (1.5 or later) the range and ORC paths run (default `duckdb`)
+  the duckdb command line (1.5 or later) that sorts by range (default `duckdb`)
+
+  It also reads ORC, with its orc extension.
 
 - <a id="option-mode"></a>[`--mode auto|stream|range`](#option-mode)\
   how rows are put in order: auto streams, and sorts by range when it must (default `auto`)
@@ -148,7 +140,9 @@ extension (`INSTALL orc FROM community`).
   where temporary files go (default: in the output's workspace, or the system's for a bucket -o)
 
 - <a id="option-seed-from"></a>[`--seed-from PATH`](#option-seed-from)\
-  the range mode's key ranges from a dataset of the bucket (its cuts.txt), not a sample
+  a previous dataset of the bucket, whose key distribution sets the range sort's key ranges
+
+  It is read from the dataset's cuts.txt, or from its key page index when that file is missing or refused. Without --seed-from, swath samples the input.
 
 - <a id="option-workers"></a>[`-j, --workers N`](#option-workers)\
   goroutines reading files, sorting and encoding at once (default: one per CPU)

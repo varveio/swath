@@ -5,11 +5,14 @@ package s3metadata
 
 import (
 	"context"
+	"encoding/json"
+	"time"
 
 	"github.com/spf13/pflag"
 
 	"github.com/varveio/swath/internal/cli"
 	"github.com/varveio/swath/internal/importer"
+	"github.com/varveio/swath/internal/importer/sorted"
 	"github.com/varveio/swath/reader"
 )
 
@@ -27,7 +30,7 @@ var Kind = importer.Kind{
 		About:   "Convert a bucket's AWS S3 Metadata live inventory table into a sorted Parquet dataset of the bucket, as a listing writes it, without listing the bucket. SOURCE is s3://BUCKET, or a local copy of the table's directory; OUT a dataset directory or a bucket prefix.",
 		Detail: "One snapshot of the table becomes the bucket's current objects (s3-objects/v1), or every version with --all-versions (s3-versions/v1), " +
 			"with the table's own fields (encryption, multipart, sequence number) as extra columns. " +
-			"The duckdb command line reads the table, with its iceberg extension (and httpfs and aws for s3://BUCKET), and sorts it in key ranges. " +
+			"The table is in no order: the duckdb command line reads and sorts it. " +
 			"The table follows the bucket, usually within an hour; the manifest records the snapshot, not a listing time.",
 		Prefix: "A key prefix (logs/): the dataset holds the table's keys that start with it, and the manifest records it as the scope. The rows of other keys are not checked.",
 		Examples: []string{
@@ -37,6 +40,20 @@ var Kind = importer.Kind{
 		},
 	},
 	Define: define,
+	Origin: origin,
+}
+
+// origin dates a table by when AWS committed the snapshot read.
+func origin(raw json.RawMessage) (string, time.Time) {
+	var o struct {
+		ID string    `json:"snapshot_id"`
+		At time.Time `json:"snapshot_committed_at"`
+	}
+	_ = json.Unmarshal(raw, &o)
+	if o.ID == "" || o.At.IsZero() {
+		return "an S3 Metadata inventory table", time.Time{}
+	}
+	return "an S3 Metadata inventory table, snapshot " + o.ID + " committed", o.At
 }
 
 func define(f *pflag.FlagSet) importer.RunFunc {
@@ -51,12 +68,8 @@ func define(f *pflag.FlagSet) importer.RunFunc {
 		Usage: "the region of an s3:// SOURCE's bucket", Long: cli.S3RegionLong})
 	cli.Define(f, cli.Flag{Name: "s3-profile", Familiar: []string{"profile"}, Value: cli.Text(&o.Profile), Metavar: "NAME",
 		Usage: cli.S3ProfileUsage, Long: cli.S3ProfileLong})
-
-	g := cli.GroupPerformance
-	cli.Define(f, cli.Flag{Name: "seed-from", Value: cli.Text(&o.SeedFrom), Metavar: "PATH", Group: g,
-		Usage: "the key ranges from a dataset of the bucket (its cuts.txt), not a sample"})
-	cli.Define(f, cli.Flag{Name: "duckdb", Value: cli.Text(&o.DuckDB), Metavar: "COMMAND", Default: "duckdb", Group: g,
-		Usage: "the duckdb command line that reads and sorts the table"})
+	sorted.DefineSeedFrom(f, &o.SeedFrom)
+	sorted.DefineDuckDB(f, &o.DuckDB, "It also reads the table, with its iceberg extension; s3://BUCKET needs 2.0 or later, with httpfs and aws too.")
 	return func(ctx context.Context, source string, c importer.Common) (importer.Report, error) {
 		o.Source, o.Common = source, c
 		return Run(ctx, o)
