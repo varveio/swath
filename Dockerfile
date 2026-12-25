@@ -29,11 +29,11 @@
 # DuckDB adds about 270 MB. A listing needs neither. The duckdb stage, which the release runs as it
 # is, downloads the command line and the extensions `swath import` loads for TARGETARCH, each
 # checked against its SHA-256 in scripts/ci/fetch-duckdb.sh, and runs none of them. They are in
-# /opt/duckdb, not in a home directory, because the image is also run with --user: swath has duckdb
-# load the extensions in the directory beside it.
+# /opt/duckdb, not in a home directory, because the image is also run with --user:
+# SWATH_DUCKDB_EXTENSION_DIR has swath load them from there.
 #
-# No runtime stage has a RUN, so a multi-architecture build emulates nothing. All run as 65532:65532, distroless's `nonroot` user, and the binary is owned by
-# root and not writable by it. In the lister images that user has a passwd entry and a home
+# No runtime stage has a RUN, so a multi-architecture build emulates nothing. All run as
+# 65532:65532, distroless's `nonroot` user, and the binary is owned by root and not writable by it. In the lister images that user has a passwd entry and a home
 # directory (/home/nonroot), so credential files mounted under ~ (~/.aws, ~/.config/gcloud,
 # ~/.azure) are found the same way as on a host. The replay runtime is `scratch`: the server
 # speaks plain HTTP (no CA certificates), formats every time in UTC (no zone data) and needs no
@@ -99,7 +99,7 @@ COPY --from=build --chmod=0444 /out/swath-THIRD_PARTY_NOTICES /licenses/THIRD_PA
 COPY --from=duckdb /duckdb/duckdb /opt/duckdb/duckdb
 COPY --from=duckdb /duckdb/extensions /opt/duckdb/extensions
 COPY --chmod=0444 scripts/ci/duckdb-notices.txt /licenses/DUCKDB_NOTICES
-ENV PATH=/opt/duckdb:$PATH
+ENV PATH=/opt/duckdb:$PATH SWATH_DUCKDB_EXTENSION_DIR=/opt/duckdb/extensions
 USER 65532:65532
 WORKDIR /opt/swath
 ENTRYPOINT ["/opt/swath/swath"]

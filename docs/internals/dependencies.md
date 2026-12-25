@@ -38,13 +38,13 @@ Metadata tables ([import.md](import.md)). The archives and the `swath` image do 
 later, or runs the `swath-import` image, which holds DuckDB for its architecture with the extensions the kinds load:
 `iceberg`, the `avro` it loads, `httpfs` and `aws` from DuckDB's repository, and `orc` from the community repository.
 `scripts/ci/fetch-duckdb.sh` names the version and pins each file by SHA-256
-([raising DuckDB](../../RELEASING.md#raising-duckdb)). The files are in `/opt/duckdb`: `FindDuckDB` has `duckdb` look for
-extensions in a directory named `extensions` beside it before the user's home, because an image run with `--user` has no
-home directory to find them in.
+([raising DuckDB](../../RELEASING.md#raising-duckdb)). The files are in `/opt/duckdb`, and the image sets
+`SWATH_DUCKDB_EXTENSION_DIR` to the extensions' directory there, because an image run with `--user` has no home directory
+to find them in.
 
 Their licenses, and those of the libraries built into them, are in the image's `/licenses/DUCKDB_NOTICES`, which is
-`scripts/ci/duckdb-notices.txt`, written by `duckdb-notices.sh` from each source at its pinned commit. DuckDB and its
-four extensions are MIT. The repository of `orc` has no license file; its description in DuckDB's community repository
+`scripts/ci/duckdb-notices.txt`, written by `duckdb-notices.sh` from each source at a pinned commit, and for the crates of `orc`
+from the packages its `Cargo.lock` pins at such a commit. DuckDB and its four extensions are MIT. The repository of `orc` has no license file; its description in DuckDB's community repository
 says MIT, and the library it is built on, `orc-rust`, is Apache-2.0.
 
 ### The import image is not scanned
