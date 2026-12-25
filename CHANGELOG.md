@@ -151,10 +151,12 @@ Notable changes per release. The human summary of the current release is in the
 
 - On Linux, a listing of a file system that gives no entry types stops as soon as it is cancelled in a large directory.
   It went on to stat every entry of the directory first.
-- A GCS or Azure Blob error no longer shows the page token or marker: a 400's, also where the service repeats the request
-  in its message, and that of a request that got no answer. The request's query is shown as the request log shows it. That log now shows Azure's `startFrom`.
-- A library walk or page of an Azure Blob source fails as unavailable when the listing probe that establishes the namespace
-  spends its retries. It asked again until its context ended.
+- The text of a GCS or Azure Blob error no longer shows the page token or marker the request continued from: not in the
+  request's query, which a 400 shows as the request log does, not where the service's message repeats it, and not in the
+  URL of a request that got no answer. The request log now shows Azure's `startFrom`.
+- A library walk or page of an Azure Blob source fails as unavailable by default when the listing probe that establishes
+  the namespace spends its retries. It asked again until its context ended, as a walk with
+  `listing.WalkRequest.RequeueExhausted` still does.
 - When `--s3-bearer-token-command` fails, the error and the run report give its exit status only. They quoted its stderr,
   which holds the token where a shell traces its commands. Run the command yourself to see its message.
 - `--overwrite` (`swath list` and `swath import`) refuses a dataset of another schema (exit 2) and names both schemas. It
