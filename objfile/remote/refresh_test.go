@@ -4,7 +4,6 @@
 package remote
 
 import (
-	"context"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -13,6 +12,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -31,22 +31,23 @@ func TestOpenDestinationS3RefreshesAhead(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Setenv("AWS_CONFIG_FILE", cfg)
+	// The client is in a synctest bubble, whose time the test tells the STS
+	// here outside it (now), and keeps no connection, whose reads would never
+	// be idle to the bubble.
 	var calls atomic.Int32
-	sts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	var now atomic.Pointer[time.Time]
+	sts := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		i := calls.Add(1)
-		exp := time.Now().Add(4 * time.Second).UTC().Format(time.RFC3339Nano)
+		exp := now.Load().Add(4 * time.Second).UTC().Format(time.RFC3339Nano)
 		fmt.Fprintf(w, `<AssumeRoleWithWebIdentityResponse><AssumeRoleWithWebIdentityResult><Credentials>
 <AccessKeyId>AKWEB%d</AccessKeyId><SecretAccessKey>s</SecretAccessKey><SessionToken>t</SessionToken><Expiration>%s</Expiration>
 </Credentials></AssumeRoleWithWebIdentityResult></AssumeRoleWithWebIdentityResponse>`, i, exp)
 	}))
+	sts.Config.SetKeepAlivesEnabled(false)
+	sts.Start()
 	t.Cleanup(sts.Close)
 	t.Setenv("AWS_ENDPOINT_URL_STS", sts.URL)
 	_, url, auth := s3Destination(t)
-	d, err := OpenDestination(context.Background(), "s3://bkt/ds", Options{Endpoint: url, Profile: "dst", Region: "us-east-1"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer d.Close()
 	signed := func(key string) bool {
 		found := false
 		auth.Range(func(k, _ any) bool {
@@ -55,17 +56,30 @@ func TestOpenDestinationS3RefreshesAhead(t *testing.T) {
 		})
 		return found
 	}
-	if _, err := d.Writer().PutIfAbsent(context.Background(), "a", []byte("a")); err != nil {
-		t.Fatal(err)
-	}
-	if !signed("AKWEB1") || signed("AKWEB2") {
-		t.Fatal("the first write was not signed with the first credentials")
-	}
-	time.Sleep(3200 * time.Millisecond)
-	if _, err := d.Writer().PutIfAbsent(context.Background(), "b", []byte("b")); err != nil {
-		t.Fatal(err)
-	}
-	if !signed("AKWEB2") || calls.Load() != 2 {
-		t.Fatalf("after 3 seconds: %d STS calls, AKWEB2 signed %v", calls.Load(), signed("AKWEB2"))
-	}
+	synctest.Test(t, func(t *testing.T) {
+		d, err := OpenDestination(t.Context(), "s3://bkt/ds", Options{Endpoint: url, Profile: "dst", Region: "us-east-1"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer d.Close()
+		put := func(name string) {
+			t.Helper()
+			at := time.Now()
+			now.Store(&at)
+			if _, err := d.Writer().PutIfAbsent(t.Context(), name, []byte(name)); err != nil {
+				t.Fatal(err)
+			}
+		}
+		put("a")
+		time.Sleep(3*time.Second - 1)
+		put("b")
+		if !signed("AKWEB1") || calls.Load() != 1 {
+			t.Fatalf("before 3 seconds: %d STS calls, AKWEB1 signed %v", calls.Load(), signed("AKWEB1"))
+		}
+		time.Sleep(1)
+		put("c")
+		if !signed("AKWEB2") || calls.Load() != 2 {
+			t.Fatalf("after 3 seconds: %d STS calls, AKWEB2 signed %v", calls.Load(), signed("AKWEB2"))
+		}
+	})
 }
