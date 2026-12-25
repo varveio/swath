@@ -286,6 +286,24 @@ func TestRowsRefused(t *testing.T) {
 	}
 }
 
+// TestRefusedOutsidePrefix: a value too long fails a row --prefix takes, and
+// no other, in either mode.
+func TestRefusedOutsidePrefix(t *testing.T) {
+	long := new(strings.Repeat("a", maxValue+1))
+	source := write(t, filepath.Join(t.TempDir(), "l.parquet"), entry{Key: "a/x", Owner: long}, entry{Key: "b/y"},
+		entry{Key: "c/" + strings.Repeat("a", 64<<10)})
+	eachMode(t, func(t *testing.T, mode string) {
+		if _, rep, err := run(t, source, Options{Mode: mode, Common: importer.Common{Prefix: "b/"}}); err != nil || rep.Rows != 1 {
+			t.Errorf("rows outside --prefix: %v, %d rows", err, rep.Rows)
+		}
+		for prefix, want := range map[string]string{"a/": "column owner: 1048577 bytes", "c/": "column key: 65538 bytes"} {
+			if _, _, err := run(t, source, Options{Mode: mode, Common: importer.Common{Prefix: prefix}}); !errors.Is(err, importer.ErrMalformed) || !strings.Contains(err.Error(), want) {
+				t.Errorf("--prefix %s: %v, want %q", prefix, err, want)
+			}
+		}
+	})
+}
+
 // TestNullKey: a row without a key is refused in either mode: SQL does not
 // drop it.
 func TestNullKey(t *testing.T) {

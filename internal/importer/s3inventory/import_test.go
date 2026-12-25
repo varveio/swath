@@ -36,6 +36,7 @@ import (
 	"github.com/varveio/swath/internal/importer/importertest"
 	"github.com/varveio/swath/internal/importer/sorted"
 	"github.com/varveio/swath/internal/inventory"
+	"github.com/varveio/swath/internal/schema"
 	"github.com/varveio/swath/internal/source/s3/client"
 	"github.com/varveio/swath/internal/source/s3/s3test"
 	"github.com/varveio/swath/objfile/s3/s3fake"
@@ -278,20 +279,21 @@ func TestCSVKeys(t *testing.T) {
 func TestOrderer(t *testing.T) {
 	collect := func(versions bool, rows ...Row) ([]Row, error) {
 		var got []Row
-		o := orderer{versions: versions, emit: func(r []Row) error { got = append(got, r...); return nil }}
+		im := &job{schema: &schema.Schema[Object]{Info: schema.Info{Groups: versions}}}
+		o := im.newOrder(func(r []Row) error { got = append(got, r...); return nil })
 		for _, r := range rows {
-			if err := o.add([]Row{r}); err != nil {
+			if err := o.Add([]Row{r}); err != nil {
 				return got, err
 			}
 		}
-		return got, o.flush()
+		return got, o.Flush()
 	}
 	k := func(key string) Row { return Row{Key: key} }
 	v := func(key, id string, latest bool, mtime int64) Row {
 		return Row{Key: key, Data: Object{VersionID: id, IsLatest: latest, Mtime: mtime, HasMtime: true}}
 	}
 	var oe *importer.OrderError
-	if _, err := collect(false, k("a"), k("b"), k("b")); !errors.As(err, &oe) || !oe.Repeat {
+	if _, err := collect(false, k("a"), k("b"), k("b")); !errors.As(err, &oe) || !oe.Repeat || !errors.Is(err, importer.ErrMalformed) {
 		t.Fatalf("current, a repeated key: %v", err)
 	}
 	if _, err := collect(false, k("b"), k("a")); !errors.As(err, &oe) || oe.Repeat {

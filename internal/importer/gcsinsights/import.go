@@ -327,7 +327,7 @@ func (im *job) convert(ctx context.Context, enc *sorted.Encoder[Object]) ([]data
 	if err != nil {
 		return nil, err
 	}
-	return sorted.Place([]*sorted.Run{run})
+	return run.Parts, nil
 }
 
 // meta is the manifest's description of the dataset: the bucket (or the

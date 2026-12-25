@@ -547,7 +547,7 @@ func TestDuplicateVersionApart(t *testing.T) {
 	}
 	many = append(many, v("v1", 1))
 	for name, rows := range map[string][]Row{"few": few, "many": many} {
-		o := orderer{versions: true, emit: func([]Row) error { return nil }}
+		o := orderer{emit: func([]Row) error { return nil }}
 		err := o.add(rows)
 		if err == nil {
 			err = o.flush()
