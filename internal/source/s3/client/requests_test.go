@@ -125,7 +125,9 @@ func TestRequestURLs(t *testing.T) {
 
 // TestRequestOptions: each listing input swath sets reaches its query
 // parameter, encoding-type=url on every request (the scanner decodes the
-// keys once), and an unset input is absent.
+// keys once), and an unset input is absent, but for the prefix: it is sent
+// empty, on a first and a continuing request, because a policy that allows
+// a listing by a condition on s3:prefix refuses a request without it.
 func TestRequestOptions(t *testing.T) {
 	s3test.NoCredentials(t)
 	rec := &recorder{}
@@ -139,11 +141,12 @@ func TestRequestOptions(t *testing.T) {
 	}{
 		{list: &ListInput{Bucket: "bkt", Prefix: "p/", StartAfter: "p/a b", MaxKeys: 7, FetchOwner: true},
 			want: url.Values{"list-type": {"2"}, "encoding-type": {"url"}, "prefix": {"p/"}, "start-after": {"p/a b"}, "max-keys": {"7"}, "fetch-owner": {"true"}}},
+		{list: &ListInput{Bucket: "bkt"}, want: url.Values{"list-type": {"2"}, "encoding-type": {"url"}, "prefix": {""}}},
 		{list: &ListInput{Bucket: "bkt", ContinuationToken: "1/tok+==", Delimiter: "/"},
-			want: url.Values{"list-type": {"2"}, "encoding-type": {"url"}, "continuation-token": {"1/tok+=="}, "delimiter": {"/"}}},
-		{versions: &VersionsInput{Bucket: "bkt"}, want: url.Values{"versions": {""}, "encoding-type": {"url"}}},
+			want: url.Values{"list-type": {"2"}, "encoding-type": {"url"}, "prefix": {""}, "continuation-token": {"1/tok+=="}, "delimiter": {"/"}}},
+		{versions: &VersionsInput{Bucket: "bkt"}, want: url.Values{"versions": {""}, "encoding-type": {"url"}, "prefix": {""}}},
 		{versions: &VersionsInput{Bucket: "bkt", KeyMarker: "k%", VersionIDMarker: "null"},
-			want: url.Values{"versions": {""}, "encoding-type": {"url"}, "key-marker": {"k%"}, "version-id-marker": {"null"}}},
+			want: url.Values{"versions": {""}, "encoding-type": {"url"}, "prefix": {""}, "key-marker": {"k%"}, "version-id-marker": {"null"}}},
 		{versions: &VersionsInput{Bucket: "bkt", Prefix: "p/" + key, Delimiter: "/", KeyMarker: key, VersionIDMarker: "null", MaxKeys: 7},
 			want: url.Values{"versions": {""}, "encoding-type": {"url"}, "prefix": {"p/" + key}, "delimiter": {"/"}, "key-marker": {key}, "version-id-marker": {"null"}, "max-keys": {"7"}}},
 	} {

@@ -417,9 +417,9 @@ func FuzzParseVersions(f *testing.F) {
 }
 
 // TestListObjectVersionsRequest: the request carries versions,
-// encoding-type=url and its markers, read back exactly by the server;
-// max-keys is left to the server default unless set; version-id-marker is
-// refused without a key marker.
+// encoding-type=url, its prefix, sent empty too, and its markers, read back
+// exactly by the server; max-keys is left to the server default unless set;
+// version-id-marker is refused without a key marker.
 func TestListObjectVersionsRequest(t *testing.T) {
 	var raw atomic.Value
 	page := capture(t, "null-pair")
@@ -432,7 +432,7 @@ func TestListObjectVersionsRequest(t *testing.T) {
 		in   VersionsInput
 		want url.Values
 	}{
-		{VersionsInput{Bucket: "b"}, url.Values{"versions": {""}, "encoding-type": {"url"}}},
+		{VersionsInput{Bucket: "b"}, url.Values{"versions": {""}, "encoding-type": {"url"}, "prefix": {""}}},
 		{VersionsInput{Bucket: "b", Prefix: "p/" + key, Delimiter: "/", KeyMarker: key, VersionIDMarker: "null", MaxKeys: 7},
 			url.Values{"versions": {""}, "encoding-type": {"url"}, "prefix": {"p/" + key}, "delimiter": {"/"},
 				"key-marker": {key}, "version-id-marker": {"null"}, "max-keys": {"7"}}},

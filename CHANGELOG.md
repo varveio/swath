@@ -121,6 +121,9 @@ Notable changes per release. The human summary of the current release is in the
 
 ### Fixed
 
+- An S3 listing sends its `prefix` parameter also when it is empty, for current objects and versions alike. A bucket
+  whose policy allows listing by a condition on `s3:prefix` refuses a request without the parameter, so listing such a
+  bucket from its root failed with `AccessDenied` although the caller was allowed to.
 - An endpoint URL with a port and no host name (`https://:9000`) is refused as a bad `--endpoint-url`, before any request.
 - A listing no longer fails when the store lets it list the bucket and denies one folder in it, as an S3 bucket policy
   can. At its start a run asks for a few folders ahead of time, to share out the work; a denied one ended the run
