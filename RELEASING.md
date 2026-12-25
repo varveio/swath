@@ -225,8 +225,8 @@ The steps for `v0.6.0-rc.1`; for another candidate, substitute its version.
    repository ([Container tags](#container-tags)), then confirm the three images pull
    anonymously and name the tag:
    `docker --config "$(mktemp -d)" run --pull=always --rm ghcr.io/varveio/swath:0.6.0-rc.1 --version` (no saved
-   login, no local copy) and the same for
-   `ghcr.io/varveio/swath-replay:0.6.0-rc.1` and `ghcr.io/varveio/swath-import:0.6.0-rc.1`.
+   login, no local copy) and the same for `ghcr.io/varveio/swath-replay` and `ghcr.io/varveio/swath-import` at the
+   candidate's version. The import image is published from the first candidate after 0.6.0 on.
 
 If a step fails, fix it through a pull request and cut `v0.6.0-rc.2`, retitling the notes;
 do not repair the published candidate by hand.
@@ -367,7 +367,7 @@ its pin on `main` and release the next version: a tag already pushed keeps the o
 1. Set the version in `fetch-duckdb.sh`, download each address it builds for `amd64` and `arm64`, and
    replace the pins with their `sha256sum`.
 2. Raise the DuckDB that `ci.yml`, `release.yml` and `acceptance.yml` install to the same version.
-3. Set the extensions' commits and the libraries' versions in `scripts/ci/duckdb-notices.sh` and rewrite
+3. Set the commits of DuckDB, the extensions and the libraries in `scripts/ci/duckdb-notices.sh` and rewrite
    the notices the image holds: `scripts/ci/duckdb-notices.sh > scripts/ci/duckdb-notices.txt`. A rebuilt
    extension's new pin needs this step and the next too.
 4. Build the image (`docker build --target swath-import -t swath-import:dev .`) and run
@@ -384,7 +384,7 @@ every published instruction, which is why the filename is frozen.
 The image signatures are stored in the Sigstore bundle format, which cosign reads from v3:
 cosign 2.x verifies the `SHA256SUMS` bundle but reports no signatures on the images.
 
-Set `TAG`, `SWATH_IMAGE`, `REPLAY_IMAGE` and, for a release after 0.6.0, `IMPORT_IMAGE` first: paste the
+Set `TAG`, `SWATH_IMAGE`, `REPLAY_IMAGE` and, for a candidate or release after 0.6.0, `IMPORT_IMAGE` first: paste the
 assignments under **Release build** at the end of the release's notes.
 
 ```sh

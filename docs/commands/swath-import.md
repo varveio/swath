@@ -74,8 +74,9 @@ Each kind takes those of these flags it has a use for:
   Swath samples the input. An import that does not sort by range ignores it, and `--mode stream` refuses it.
 - `--duckdb` names the command, version 1.5 or later. Releases after 0.6.0 have an
   [image for imports](../guide/run-the-container.md#1-choose-the-image) with DuckDB and every extension the kinds need;
-  the `swath` image has neither. DuckDB's extensions are loaded from a directory named `extensions` beside the command if it holds them, laid
-  out as DuckDB's own (`extensions/v2.0.0/linux_amd64/`), and otherwise from your home directory, where `INSTALL` puts them.
+  the `swath` image has neither. DuckDB's extensions are loaded from your home directory, where `INSTALL` puts them, or
+  from the directory the environment variable `SWATH_DUCKDB_EXTENSION_DIR` names, laid out alike
+  (`v2.0.0/linux_amd64/`).
 
 For a kind that has both ways, the `--report` file says which was taken (`mode_used`, `stream` or `range`) and, when
 `auto` had to sort, why (`fallback_reason`).

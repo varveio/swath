@@ -6,8 +6,8 @@
 #
 #   smoke-import-image.sh <image-ref> [work-directory]
 #
-# As an arbitrary user without a home, it loads each DuckDB extension the image holds, whose notices
-# must be for that build of it, then imports the repository's copy of an S3 Metadata table, which
+# As an arbitrary user without a home, on a read-only root with a writable /tmp, it loads each DuckDB
+# extension the image holds, whose notices in the image must be for that build of it, then imports the repository's copy of an S3 Metadata table, which
 # swath reads and sorts with duckdb.
 # The rows are counted with the image's own duckdb, so the host needs only docker and jq, on either
 # architecture. No network is needed.
@@ -19,16 +19,17 @@ if [[ $# -lt 1 || $# -gt 2 ]]; then
 fi
 
 image=$1
-workdir=${2:-importsmoke}
+parent=${2:-${TMPDIR:-/tmp}}
 testdata=$(dirname "$0")/../../internal/importer/s3metadata/testdata
 
 command -v jq >/dev/null || { echo "smoke requires the jq CLI on PATH" >&2; exit 2; }
 
-# A new directory: what the container writes in it belongs to its user, not to this one.
-mkdir "$workdir"
+# A new directory in work-directory (default: the temporary directory): what the container writes in
+# it belongs to its user, not to this one, who may not be able to remove it.
+mkdir -p "$parent"
+workdir=$(mktemp -d "$(cd "$parent" && pwd)/import-smoke.XXXXXX")
 chmod 777 "$workdir"
-workdir=$(cd "$workdir" && pwd)
-run=(docker run --rm --network none --user 12345:12345)
+run=(docker run --rm --network none --read-only --tmpfs /tmp --user 12345:12345)
 
 echo "smoking $image"
 extensions=$("${run[@]}" --entrypoint duckdb "$image" -bail -noheader -list -c "
@@ -37,10 +38,19 @@ extensions=$("${run[@]}" --entrypoint duckdb "$image" -bail -noheader -list -c "
   LOAD avro; LOAD aws; LOAD httpfs; LOAD iceberg; LOAD orc;
   SELECT extension_name, extension_version FROM duckdb_extensions() WHERE loaded;")
 echo "$extensions"
-# An extension's version is its commit, which the notices in the image name.
+# An extension's version is the start of its commit, and that of one built into duckdb is duckdb's:
+# the notices name each source with it.
+container=$(docker create "$image")
+trap 'docker rm "$container" >/dev/null' EXIT
+docker cp -q "$container:/licenses/DUCKDB_NOTICES" "$workdir/DUCKDB_NOTICES"
 while IFS='|' read -r name version; do
-  grep -qF -- "$version" "$(dirname "$0")/duckdb-notices.txt" ||
-    { echo "smoke failed: duckdb-notices.txt is not for $name $version: run duckdb-notices.sh" >&2; exit 1; }
+  case $name in
+    avro | aws | httpfs | iceberg) source=duckdb/duckdb-$name ;;
+    orc) source=alitrack/duckdb_orc ;;
+    *) source=duckdb/duckdb ;;
+  esac
+  grep -qF -- "$source $version" "$workdir/DUCKDB_NOTICES" ||
+    { echo "smoke failed: the image's DUCKDB_NOTICES are not for $source $version: run duckdb-notices.sh" >&2; exit 1; }
 done <<<"$extensions"
 
 tar -xzf "$testdata/versioned.tar.gz" -C "$workdir"
