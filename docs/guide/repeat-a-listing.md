@@ -24,7 +24,7 @@ stderr> swath: --seed-from inventory: unusable prior: the prior was taken under 
 
 Check the endpoint and region yourself. For Azure, check the account too. The dataset records the account but the comparison uses the container.
 
-A filesystem, an Azure hierarchical namespace, Vercel Blob and an S3 folder walk (the default on Cloudflare R2) refuse a seed (exit 2). Omit it. For a local source the refusal ends with `the local source does not list in key ranges`. A folder walk can still resume its own interrupted run. A source-side distribution supplied as a standalone cut file carries no identity. For a prior in a bucket, copy its own `cuts.txt` to a local path. [Cut-file checks and limits](../reference/cut-file.md)
+A filesystem, an Azure hierarchical namespace, Vercel Blob, HDFS and an S3 folder walk (the default on Cloudflare R2) refuse a seed (exit 2). Omit it. For a local source the refusal is `--seed-from applies to Azure Blob and GCS and S3 sources, not to Local sources`. A folder walk can still resume its own interrupted run. A source-side distribution supplied as a standalone cut file carries no identity. For a prior in a bucket, copy its own `cuts.txt` to a local path. [Cut-file checks and limits](../reference/cut-file.md)
 
 ## 2. List into a fresh directory
 

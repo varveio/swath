@@ -68,37 +68,49 @@ authenticated; secrets are operational without being listed). The S3 factory, fo
 registry.Register(registry.Factory{
 	EncoderBytes: parquetout.EncoderBytes(&s3.Schema), Schemas: []schema.Info{s3.Schema.Info, s3.VersionsSchema.Info}, Classify: objhttp.Label,
 	Scheme: "s3", KeyPrefix: s3.KeyPrefix, WithPrefix: s3.WithPrefix, Suggest: s3Suggest,
-	Flags: s3Flags, Shared: []*registry.FlagGroup{StoreGroup, EngineGroup}, Defaults: s3Defaults, Open: openS3,
+	Flags: s3Flags, Shared: engineStoreGroups, Defaults: s3Defaults, Open: openS3,
 	Secrets:     []registry.Secret{{Flag: "s3-bearer-token-command"}},
 	Operational: []string{"s3-profile", "s3-credentials-file", "s3-bearer-token-refresh-interval"},
 	Title:       "S3", Example: "s3://bucket/logs/", Usage: "s3://bucket[/prefix]"})
 ```
+
+<a id="shared-flag-groups"></a>
 
 **Shared flag groups.** Flags several providers take alike are a `registry.FlagGroup` the providers name in
 `Shared`: the command registers each group once (`registry.Groups`, in the order the factories by scheme first
 name them), passes its value to every provider that names it (`registry.SharedValues`, keyed by the group's
 address, so two groups never alias by name; a provider reads it with `registry.Shared[T]`, which panics on a group
 it did not name or a value of another type: a programming error, not a dropped flag), and records each of its flags as
-owned by those providers, so it is accepted for any of their roots and refused for any other (a local tree).
+owned by those providers. A flag given for a root whose provider does not own it is a usage error, whatever its
+value, so a provider names exactly the groups whose flags it takes and refuses no other's by hand.
 A group declares its own `Operational` flags and `URLs` (flags whose value a recorded command line
-redacts when it carries user information, `registry.RedactArgv`) once, not per provider. Two groups exist.
-The store group (`cli.StoreGroup`, value `*source.Store`), named by S3, GCS, Azure Blob and Vercel Blob (which refuses
-`--endpoint-url` and `--anonymous`), supplies `--endpoint-url`
-(the provider's own service replaced; part of each provider's resume identity, `endpoint` with its canonical
-route), `--request-timeout` and `--anonymous` (the only way a request goes unauthenticated); the
-last two are operational.
+redacts when it carries user information, `registry.RedactArgv`) once, not per provider. The groups
+(`internal/cli/groups.go`):
 
-The range engine's group (`cli.EngineGroup`, value `*keyrange.Common`) holds a `keyrange.Policy`,
-an `objhttp.Admission` and version-mode selection. It registers the policy comparisons and
-slow start only when `diag` is true; the ordinary help shows the supported controls. The generated CLI
+| Group | Value | Flags (*diagnostic*) | Named by |
+|---|---|---|---|
+| `StoreGroup` | `source.Store` | `--endpoint-url` (the provider's own service replaced; part of each provider's resume identity, `endpoint` with its canonical route), `--anonymous` (the only way a request goes unauthenticated) | S3, GCS, Azure Blob |
+| `TransportGroup` | `source.Transport` | `--request-timeout`, `--ca-bundle`, `--no-verify-ssl` | those, Vercel Blob, HDFS |
+| `AdmissionGroup` | `objhttp.Admission` | `--request-rate`, `--no-adaptive-limit`, *`--adaptive-limit-slow-start`* | those, Vercel Blob, HDFS |
+| `EngineGroup` | `keyrange.Common` | `--all-versions`, *the policy comparisons, `--trace`, `--seed-from-tile-pages`, `--seed-from-window-rows`* | S3, GCS, Azure Blob |
+| `PageSizeGroup` | `int` | *`--page-size`* | those, Vercel Blob |
+
+All but `--endpoint-url` of the first three are operational. A diagnostic flag is registered only when `diag` is
+true; the ordinary help shows the supported controls. A store on the range engine names all five
+(`engineStoreGroups`) and reads them as `engineStore.values`, which puts the admission and the page size into the
+engine's `keyrange.Common`. `--seed-from` is the command's own flag, and it is owned by the providers that name
+`EngineGroup`. A provider on the engine that lists another way in some mode (S3's folder walk, an Azure
+hierarchical namespace) owns the engine's flags and refuses in its own package those the mode cannot serve.
+
+The generated CLI
 help ([commands/](../commands/swath.md)) owns option syntax and defaults. A provider's own flags keep its prefix (`--gcs-credentials-file`, `--azure-sas-token`; S3's
 are unprefixed, the Java tool's names). Each factory's `Open` reads the group values, with the provider's own
 flags and the environment variables they stand for, into the provider's typed options (`s3Flagged.options`,
 `gcsFlagged.options`, ...), refusing the combinations that conflict. A test
 or a benchmark registers one provider with its groups on a flag set of its own (`Factory.RegisterFlags`).
 The flags are written in package `cli`'s flag table (`cli.Flag`, `cli.Define` and its values: `cli.Switch`,
-`cli.Text`, ...), which also holds the two groups; `internal/source`, `keyrange` and the providers keep only
-the plain configuration the flags fill (`source.Store`, `keyrange.Common`, each provider's `Options`) and import
+`cli.Text`, ...), which also holds the groups; `internal/source`, `keyrange` and the providers keep only
+the plain configuration the flags fill (`source.Store`, `source.Transport`, `keyrange.Common`, each provider's `Options`) and import
 no flag package.
 
 The command imports no provider: it imports `internal/cli`, whose `init` registers them, and passes the options
@@ -230,13 +242,13 @@ the library registers a scheme `source.Open` does not take, or when an allowlist
 | `source/deps_test.go` | The package's import checks: none of the command, and of the cloud SDKs only its own. |
 | `docs/library.md` | The provider's section, and what of it is not in the library yet. |
 
-Shared help in `internal/cli/groups.go` (the store's and the range engine's groups) contains provider examples;
+Shared help in `internal/cli/groups.go` contains provider examples;
 updating them is an optional wording change. Documentation and generated help blocks also need review.
 No command branch or pipeline import of the provider is needed.
 
 The three object stores compose `keyrange.Engine` and `Registered`, [`objhttp` client plumbing](clients.md),
 and the [schema bindings](parquet-output.md#schemas) and [payload codec helpers](ordering.md#payload-delta-codec);
-their registrations compose `cli.StoreGroup` and `cli.EngineGroup`. Explicit provider ownership remains important:
+their registrations name the same [flag groups](#shared-flag-groups). Explicit provider ownership remains important:
 credential selection and warnings, endpoint grammar and identity, namespace admission, accepted bounds,
 wire request and row mapping, status/code precedence, decoding checks, report shape, pool-size probes and
 pricing. The shared helpers do not choose these policies.

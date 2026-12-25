@@ -57,7 +57,8 @@ destination answers.
 ## What exit 2 protects
 
 Usage errors include an unknown scheme, a malformed source (`s3://` without a bucket or `az://ACCOUNT`
-without a container) and values outside the option’s range, such as `--sort-buffer` below 128 KiB.
+without a container), an option of another
+source (`--anonymous` or `--seed-from` for Vercel Blob) and values outside the option’s range, such as `--sort-buffer` below 128 KiB.
 
 Swath refuses a nonempty output without `--overwrite`, overwrite of a stranger’s directory, a new run over
 interrupted work, an output equal to or above the local source, and replacement inside it. An existing
@@ -65,7 +66,7 @@ remote dataset or a destination overlapping the listed source also gives exit 2.
 [Match the output refusal](../troubleshooting.md#the-output-directory-is-refused).
 
 Other refusals include an S3 directory bucket, a B2 dataset destination, a hierarchical Azure prefix that
-names no directory, and options a folder walk, Vercel Blob or an Azure hierarchical listing cannot serve (versions,
+names no directory, and options an S3 folder walk or an Azure hierarchical listing cannot serve (versions,
 seeding or key ranges). Switching identity on resume preserves the journal and parts and can record a new
 `error.json` with class `refused` and `resumable` true. An initial output refusal, no interrupted run, or
 an option fixed for the run leaves the destination alone.
