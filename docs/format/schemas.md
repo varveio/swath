@@ -22,6 +22,7 @@ key's encoding and uniqueness, and the meaning of a row.
 | `swath/vercel-objects/v1` | a current Vercel Blob object | UTF-8 | yes | no schema bound |
 | `swath/local-entries/v1` | a filesystem entry below the root, directories included | arbitrary bytes (unannotated `BYTE_ARRAY`) | yes | none |
 | `swath/hdfs-entries/v1` | an HDFS file, directory or symlink below the namespace root ([a live listing](../sources/hdfs.md) or [`swath import hdfs-fsimage`](../commands/swath-import-hdfs-fsimage.md)) | arbitrary bytes | yes | 65,536 bytes |
+| `swath/external-entries/v1` | an entry of a source Swath does not list, from a listing another tool made ([`swath import listing`](../commands/swath-import-listing.md)) | arbitrary bytes; the import takes UTF-8 alone | yes | 65,536 bytes |
 
 Each `key` is required. Other columns are nullable unless marked required. Every part must contain
 every declared column as a top-level, non-repeated field. Look up columns by name and ignore unknown
@@ -184,3 +185,22 @@ The rows do not say how much space the files take on DataNodes.
 
 `swath du --from-dataset` totals either's dataset. Swath's Go inventory view (`reader/view`) does not read this schema yet.
 Read the parts with the [reader package](../../reader/README.md) or with SQL.
+
+## External entries
+
+**`swath/external-entries/v1`** stores one row per entry of a listing another tool made
+([`swath import listing`](../commands/swath-import-listing.md)). Swath did not read the source, so the columns say what
+that tool did, and are not what a filesystem reported.
+
+| Column | Type | Meaning |
+|---|---|---|
+| `key` | binary, required | the path relative to the source's address, `source.uri` without the `scope.prefix` that a dataset of a prefix has at its end, so the prefix starts every key; `/`-separated with no leading `/`; a directory's ends in `/` |
+| `size` | int64 | bytes, null when unknown; 0 for a `hardlink`, whose bytes its target's row counts. Exclude `kind = 'dir'` when totaling file bytes |
+| `last_modified` | timestamp | the time the source gives the entry, null when unknown |
+| `kind` | STRING, required | `file`, `dir`, `symlink`, `hardlink` (another name of a file that has its own row) or `other` |
+| `link_target` | binary | of a `symlink`, the target as the source has it; of a `hardlink`, the key of the file it names; else null |
+
+A directory may have no row. A part can have more columns, those the listing had beyond these. The manifest's
+`origin.extra_columns` lists each with its `name` and `type`: `string`, `binary`, `int64`, `timestamp` or `bool`, the
+types above; a date the listing had is a `timestamp`. Two datasets of this schema can have different extra columns, and
+a column of the same name can mean something else.

@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"io"
 
-	"github.com/varveio/swath/internal/importer"
 	"github.com/varveio/swath/internal/importer/hdfsfsimage/fsimage"
 	"github.com/varveio/swath/internal/importer/sorted"
 	"github.com/varveio/swath/internal/schema"
@@ -115,22 +114,4 @@ func (w *walk) entry(n *node) hdfs.Entry {
 		w.unnamed++
 	}
 	return e
-}
-
-// ascending hands the rows on as they come, having checked that every key
-// is past the last.
-func ascending(emit func([]row) error) sorted.Order[hdfs.Entry] {
-	last := "" // no key is empty
-	return sorted.Order[hdfs.Entry]{
-		Add: func(rows []row) error {
-			for i := range rows {
-				if k := rows[i].Key; k <= last {
-					return &importer.OrderError{Prev: last, Key: k, Repeat: k == last}
-				}
-				last = rows[i].Key
-			}
-			return emit(rows)
-		},
-		Flush: func() error { return nil },
-	}
 }

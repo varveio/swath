@@ -1,0 +1,9 @@
+schema_id swath/external-entries/v1
+message swath_listing
+key_unique true
+max_key_bytes 65536
+column key BYTE_ARRAY required delta
+column size INT64 INT(64,true) optional max_bytes 0 accessor int
+column last_modified INT64 TIMESTAMP(MICROS,UTC) optional max_bytes 0 accessor int
+column kind BYTE_ARRAY STRING required max_bytes 0 accessor str
+column link_target BYTE_ARRAY optional max_bytes 4096 accessor str

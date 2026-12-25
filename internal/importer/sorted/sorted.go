@@ -51,6 +51,24 @@ type Order[P any] struct {
 	Flush func() error
 }
 
+// Ascending is the Order of rows each of a key of its own: it hands the
+// batches on as they come, having checked that every key is past the last.
+func Ascending[P any](emit func([]schema.Row[P]) error) Order[P] {
+	last := "" // no key is empty
+	return Order[P]{
+		Add: func(rows []schema.Row[P]) error {
+			for i := range rows {
+				if k := rows[i].Key; k <= last {
+					return fmt.Errorf("%w: %w", importer.ErrMalformed, &importer.OrderError{Prev: last, Key: k, Repeat: k == last})
+				}
+				last = rows[i].Key
+			}
+			return emit(rows)
+		},
+		Flush: func() error { return nil },
+	}
+}
+
 // Batch gathers the rows an Order hands on into batches of BatchRows.
 type Batch[P any] struct{ rows []schema.Row[P] }
 

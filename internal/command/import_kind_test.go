@@ -128,6 +128,13 @@ func TestImportKindUsage(t *testing.T) {
 		{"hdfs-fsimage", []string{"hdfs://ns1/", "--hdfs-nameservice", "ns1"}, "want a local path"},
 		{"hdfs-fsimage", []string{hdfsImage, "--hdfs-nameservice", "ns1", "--prefix", "data"}, "ends in /"},
 		{"hdfs-fsimage", []string{hdfsImage, "--hdfs-nameservice", "ns1", "--scratch", "s", "--mode", "range"}, "--mode"}, // the inventories'
+		{"listing", []string{"l.parquet"}, "--source-uri is required"},
+		{"listing", []string{"https://example.org/l.parquet", "--source-uri", "https://example.org/"}, "want a local path"},
+		{"listing", []string{"l.parquet", "--source-uri", "example.org"}, "want an address with a scheme"},
+		{"listing", []string{"l.parquet", "--source-uri", "https://user:secret@example.org/"}, "without credentials"},
+		{"listing", []string{"l.parquet", "--source-uri", "s3://logs/"}, "swath lists this itself"},
+		{"listing", []string{"l.parquet", "--source-uri", "https://example.org/", "--mode", "bogus"}, `--mode "bogus"`},
+		{"listing", []string{"l.parquet", "--source-uri", "https://example.org/", "--listed-at", "yesterday"}, "want a time in RFC 3339"},
 	} {
 		out := filepath.Join(t.TempDir(), "ds")
 		report := filepath.Join(t.TempDir(), "r.json")

@@ -1,0 +1,293 @@
+// Copyright 2026 Varve Systems Ltd
+// SPDX-License-Identifier: Apache-2.0
+
+// Package listingfile converts a listing another tool made, in Parquet, of a
+// source Swath has no provider for, into a Swath dataset
+// (swath/external-entries/v1). The columns named as the schema's are its;
+// the others are kept as extra columns, by the names and types they have.
+package listingfile
+
+import (
+	"cmp"
+	"context"
+	"errors"
+	"fmt"
+	"net/url"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/varveio/swath/internal/dataset"
+	"github.com/varveio/swath/internal/external"
+	"github.com/varveio/swath/internal/importer"
+	"github.com/varveio/swath/internal/importer/sorted"
+	"github.com/varveio/swath/internal/jsontime"
+	"github.com/varveio/swath/internal/registry"
+	"github.com/varveio/swath/internal/schema"
+	"github.com/varveio/swath/reader"
+)
+
+// StopPartial is the coverage.stop_reason of a dataset whose listing is
+// known to lack entries of its source (--partial).
+const StopPartial = "source_partial"
+
+// Options configure an import: the shared ones (importer.Common) and the
+// kind's own.
+type Options struct {
+	importer.Common
+	Source   string // a Parquet file, or a directory of them
+	URI      string // what was listed: the manifest's source.uri
+	ListedAt string // RFC 3339; "": not known
+	Partial  bool   // the listing is known to lack entries
+	Mode     string // sorted.ModeAuto when ""
+	DuckDB   string // the duckdb command (default "duckdb" on PATH)
+}
+
+// Report is an import's account, the --report file. Places are redacted
+// (registry.RedactPlace).
+type Report struct {
+	Source        string     `json:"source"`
+	SourceURI     string     `json:"source_uri"`
+	ListedAt      *time.Time `json:"listed_at,omitempty"`
+	Files         int        `json:"files"`
+	InputBytes    int64      `json:"input_bytes"`
+	SchemaID      string     `json:"schema_id"`
+	ExtraColumns  []string   `json:"extra_columns"`
+	Dropped       []string   `json:"dropped_columns"`
+	Counts        Counts     `json:"counts"`
+	ModeRequested string     `json:"mode_requested"`
+	sorted.Conversion
+	importer.Result
+}
+
+// Counts account for the listing's rows.
+type Counts struct {
+	RowsRead    int64 `json:"rows_read"` // --prefix aside
+	RowsEmitted int64 `json:"rows_emitted"`
+	Symlinks    int64 `json:"symlinks"` // of the rows emitted
+	Hardlinks   int64 `json:"hardlinks"`
+}
+
+// job is one import's state.
+type job struct {
+	opt   Options
+	rep   *Report
+	files []importer.File
+	cols  columns
+}
+
+// Run imports opt.Source into opt.Out. The report accounts as far as the
+// import got, also when it fails.
+func Run(ctx context.Context, opt Options) (*Report, error) {
+	opt.Mode = cmp.Or(opt.Mode, sorted.ModeAuto)
+	rep := &Report{Source: registry.RedactPlace(opt.Source), SourceURI: registry.RedactPlace(opt.URI), SchemaID: string(reader.ExternalV1),
+		ModeRequested: opt.Mode, ExtraColumns: []string{}, Dropped: []string{}}
+	defer rep.Start(opt.Destination)()
+	var err error
+	if rep.ListedAt, err = opt.check(); err != nil {
+		return rep, importer.UsageError{Err: err}
+	}
+	if err := opt.Preflight(ctx, rep.SchemaID); err != nil {
+		return rep, err
+	}
+	im := &job{opt: opt, rep: rep}
+	paths, err := find(opt.Source)
+	if err != nil {
+		return rep, err
+	}
+	for _, path := range paths {
+		if strings.ContainsAny(path, "*?[") {
+			return rep, importer.UsageError{Err: fmt.Errorf("FILE %s: duckdb reads *, ? and [ in a path as a pattern; rename it", path)}
+		}
+		fi, err := os.Stat(path)
+		if err != nil {
+			return rep, err
+		}
+		im.files = append(im.files, importer.File{Key: path, Size: fi.Size(), Path: path})
+	}
+	rep.Files, rep.InputBytes = len(im.files), importer.TotalBytes(im.files)
+	if im.cols, err = readColumns(paths); err != nil {
+		return rep, err
+	}
+	for _, c := range im.cols.extra {
+		rep.ExtraColumns = append(rep.ExtraColumns, c.Name)
+	}
+	rep.Dropped = append(rep.Dropped, im.cols.dropped...)
+	if opt.Log != nil {
+		for _, name := range rep.Dropped {
+			why := "type"
+			if slices.Contains(im.cols.unnamed, name) {
+				why = "name"
+			}
+			opt.Log(fmt.Sprintf("left out column %.64q: its %s is one a dataset does not hold", name, why))
+		}
+	}
+	return rep, rep.Publish(ctx, opt.Destination, rep.SchemaID, im.produce)
+}
+
+// check refuses options no import can run with, before anything is read; it
+// returns the time of ListedAt, nil without one.
+func (opt *Options) check() (*time.Time, error) {
+	if err := opt.Complete(); err != nil {
+		return nil, err
+	}
+	if err := sorted.CheckMode(opt.Mode, ""); err != nil {
+		return nil, err
+	}
+	if strings.Contains(opt.Source, "://") {
+		return nil, fmt.Errorf("FILE %s: want a local path", registry.RedactPlace(opt.Source))
+	}
+	if opt.URI == "" {
+		return nil, errors.New("--source-uri is required: what was listed, such as https://example.org/pub/")
+	}
+	u, err := url.Parse(opt.URI)
+	switch {
+	case err != nil || u.Scheme == "":
+		return nil, fmt.Errorf("--source-uri %s: want an address with a scheme, such as https://example.org/pub/", registry.RedactPlace(opt.URI))
+	case u.User != nil || u.RawQuery != "" || u.Fragment != "":
+		return nil, errors.New("--source-uri: want an address without credentials, a query or a fragment: the manifest records it")
+	}
+	if _, err := registry.Lookup(opt.URI); err == nil {
+		return nil, fmt.Errorf("--source-uri %s: swath lists this itself (swath list)", registry.RedactPlace(opt.URI))
+	}
+	if opt.ListedAt == "" {
+		return nil, nil
+	}
+	at, err := time.Parse(time.RFC3339, opt.ListedAt)
+	if err != nil {
+		return nil, fmt.Errorf("--listed-at %q: want a time in RFC 3339, such as 2026-12-01T00:00:00Z", opt.ListedAt)
+	}
+	at = at.UTC()
+	return &at, nil
+}
+
+// find is the Parquet file at path, or those in the directory there, by
+// name.
+func find(path string) ([]string, error) {
+	fi, err := os.Stat(path)
+	if err != nil {
+		return nil, err
+	}
+	if !fi.IsDir() {
+		return []string{path}, nil
+	}
+	entries, err := os.ReadDir(path)
+	if err != nil {
+		return nil, err
+	}
+	var out []string
+	for _, e := range entries {
+		if !e.IsDir() && strings.HasSuffix(e.Name(), ".parquet") {
+			out = append(out, filepath.Join(path, e.Name()))
+		}
+	}
+	if len(out) == 0 {
+		return nil, fmt.Errorf("%s: no .parquet file in the directory", path)
+	}
+	return out, nil
+}
+
+// produce is the import's importer.Produce.
+func (im *job) produce(ctx context.Context, out importer.Output, scratch string) ([]dataset.Part, dataset.Meta, error) {
+	sch := external.NewSchema(im.cols.extra)
+	parts, err := im.convert(ctx, &sorted.Encoder[external.Entry]{Out: out, Schema: sch, PartSize: im.opt.PartSize, Order: sorted.Ascending[external.Entry]}, scratch)
+	if err != nil {
+		return nil, dataset.Meta{}, err
+	}
+	meta, err := im.meta(sch.Info, parts)
+	return parts, meta, err
+}
+
+// convert puts the listing's rows in order as the dataset's parts.
+func (im *job) convert(ctx context.Context, enc *sorted.Encoder[external.Entry], scratch string) ([]dataset.Part, error) {
+	start := time.Now()
+	rep, n := im.rep, &im.rep.Counts
+	files, err := sorted.NewFiles[external.Entry]("", nil, im.files, im.opt.Common, scratch, im.opt.DuckDB)
+	if err != nil {
+		return nil, err
+	}
+	defer rep.Timings.Convert(start, files.From)
+	if n.RowsRead, err = files.ReadFooters(ctx, "key"); err != nil {
+		return nil, err
+	}
+	counts := make([]tally, len(im.files)) // of each file's last reading
+	files.Open = func(_ context.Context, i int) (sorted.Input[external.Entry], error) {
+		counts[i] = tally{}
+		return im.open(im.files[i].Path, &counts[i])
+	}
+	parts, err := enc.Convert(ctx, im.opt.Mode, files, func(paths []string) (sorted.Source[external.Entry], error) {
+		counts = make([]tally, 1) // of the rows sorted, in place of the files'
+		return sorted.Source[external.Entry]{Select: im.query(paths),
+			Open: func(path string) (sorted.File[external.Entry], error) { return im.open(path, &counts[0]) }}, nil
+	}, &rep.Conversion)
+	if err != nil {
+		return nil, err
+	}
+	var kept int64
+	for i := range counts {
+		kept += counts[i].kept.Load()
+		n.Symlinks += counts[i].symlinks.Load()
+		n.Hardlinks += counts[i].hardlinks.Load()
+	}
+	n.RowsEmitted = sorted.Rows(parts)
+	if n.RowsEmitted != kept || im.opt.Prefix == "" && kept != n.RowsRead {
+		return nil, &dataset.InvariantError{Reason: fmt.Sprintf("%d rows in the listing, %d to import, %d written", n.RowsRead, kept, n.RowsEmitted)}
+	}
+	return parts, nil
+}
+
+// query is the files at paths as the range path sorts them: --prefix's rows,
+// the key a VARCHAR whatever it was. A null key, which must not take the row
+// from the sort, is "": check, which reads the rows back, refuses it.
+func (im *job) query(paths []string) string {
+	key := "coalesce(key::VARCHAR, '')"
+	if !im.cols.text { // a cast would escape the bytes
+		key = "CASE WHEN key IS NULL THEN '' ELSE coalesce(try(decode(key)), " + importer.Refuse("'key ' || left(hex(key), 64) || ' (hex): not UTF-8'") + ") END"
+	}
+	exprs := []string{key + " AS key"}
+	for _, name := range im.cols.read {
+		if name != "key" {
+			exprs = append(exprs, importer.Ident(name))
+		}
+	}
+	q := "SELECT " + strings.Join(exprs, ", ") + " FROM " + importer.ReadParquet(paths)
+	if p := im.opt.Prefix; p != "" {
+		q = "SELECT * FROM (" + q + ") WHERE key = '' OR " + importer.UnderPrefix("key", p)
+	}
+	return q
+}
+
+// extraColumn is an extra column as the manifest's origin names it.
+type extraColumn struct {
+	Name string `json:"name"`
+	Type string `json:"type"`
+}
+
+// meta is the manifest's description of the dataset: what was listed (or the
+// prefix of it the dataset holds) as the source, its origin, and what the
+// command line says of the listing's time and coverage.
+func (im *job) meta(info schema.Info, parts []dataset.Part) (dataset.Meta, error) {
+	extra := make([]extraColumn, len(im.cols.extra))
+	for i, c := range im.cols.extra {
+		extra[i] = extraColumn{c.Name, extraTypes[c.Type].name}
+	}
+	uri := im.opt.URI
+	if im.opt.Prefix != "" {
+		uri = strings.TrimSuffix(uri, "/") // Meta adds one
+	}
+	m, err := importer.Meta(dataset.Source{Kind: external.SourceKind, URI: uri}, im.opt.Prefix, info, parts, struct {
+		Kind  string        `json:"kind"`
+		Files int           `json:"source_files"`
+		Extra []extraColumn `json:"extra_columns"`
+	}{Name, im.rep.Files, extra})
+	m.Coverage.Consistency = reader.ConsistencyEventual
+	if im.opt.Partial {
+		m.Coverage.Complete, m.Coverage.StopReason = false, StopPartial
+	}
+	if im.rep.ListedAt != nil {
+		m.SourceTime = &dataset.SourceTime{Basis: reader.SourceTimeStated, At: jsontime.Of(*im.rep.ListedAt)}
+	}
+	return m, err
+}

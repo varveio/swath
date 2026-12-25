@@ -21,6 +21,7 @@ import (
 
 	"github.com/varveio/swath/internal/cli"
 	"github.com/varveio/swath/internal/dataset"
+	"github.com/varveio/swath/internal/external"
 	"github.com/varveio/swath/internal/filter"
 	"github.com/varveio/swath/internal/inventory"
 	"github.com/varveio/swath/internal/journal"
@@ -561,6 +562,8 @@ func writeSummary(w io.Writer, name string, m *dataset.Manifest, width int, verb
 			whole = "tree"
 		case "azure":
 			whole = "container"
+		case external.SourceKind:
+			whole = "source"
 		}
 		if m.SchemaID == string(reader.HDFSEntriesV1) {
 			whole = "namespace"

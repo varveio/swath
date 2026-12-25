@@ -104,8 +104,8 @@ type Metadata struct {
 // SourceTime is the time a dataset no listing made describes. It is not
 // when Swath read anything, so it is never a listing's time.
 type SourceTime struct {
-	// Basis says who states At: SourceTimeReport, or a basis this reader
-	// does not know. Nil when the manifest does not say.
+	// Basis says who states At: SourceTimeReport, SourceTimeStated or a
+	// basis this reader does not know. Nil when the manifest does not say.
 	Basis *SourceTimeBasis `json:"basis"`
 	// At is the time stated; nil when the manifest does not state it, as
 	// for a source that gives no single time.
@@ -119,6 +119,10 @@ type SourceTimeBasis string
 // SourceTimeReport is the basis of a time the store's own report states,
 // such as the creation time of an S3 Inventory report.
 const SourceTimeReport SourceTimeBasis = "report"
+
+// SourceTimeStated is the basis of a time the person who imported a listing
+// stated, which nothing Swath read confirms (swath import listing).
+const SourceTimeStated SourceTimeBasis = "stated"
 
 // Consistency is what the source of a dataset no listing made promises of
 // its rows. A reader takes a value it does not know for
@@ -286,7 +290,7 @@ type RootDirectory struct {
 
 // SourceInfo is what was listed.
 type SourceInfo struct {
-	Kind      *string `json:"kind"`      // "s3", "gcs", "azure", "vercel", "local", "hdfs"
+	Kind      *string `json:"kind"`      // "s3", "gcs", "azure", "vercel", "local", "hdfs", "external"
 	URI       *string `json:"uri"`       // s3://bucket/prefix, gs://…, az://account/container/…, or the absolute root path
 	Container *string `json:"container"` // the bucket or container name; absent for a filesystem
 }
@@ -500,7 +504,7 @@ func ParseMetadata(m seekparquet.Metadata) (Metadata, error) {
 
 // OriginKind is the kind of what the dataset was imported from:
 // OriginS3Inventory, OriginS3Metadata, OriginGCSInsights, OriginGCSInventory,
-// OriginHDFSImage or a kind this reader does not know.
+// OriginHDFSImage, OriginListing or a kind this reader does not know.
 // Empty for a dataset a listing made, and for an origin without a kind.
 func (m Metadata) OriginKind() string {
 	var o struct {
@@ -520,6 +524,7 @@ const (
 	OriginGCSInsights  = "gcs-insights"
 	OriginGCSInventory = "gcs-inventory"
 	OriginHDFSImage    = "hdfs-fsimage"
+	OriginListing      = "listing"
 )
 
 // checkRefreshed refuses refreshed ranges a reader cannot date answers

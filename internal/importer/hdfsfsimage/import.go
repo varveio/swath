@@ -234,7 +234,7 @@ func (im *job) decode(ctx context.Context, r io.ReaderAt, size int64, version *v
 // produce is the import's importer.Produce.
 func (im *job) produce(ctx context.Context, out importer.Output, _ string) ([]dataset.Part, dataset.Meta, error) {
 	start, n := time.Now(), &im.rep.Counts
-	enc := &sorted.Encoder[hdfs.Entry]{Out: out, Schema: &hdfs.Schema, PartSize: im.opt.PartSize, Order: ascending}
+	enc := &sorted.Encoder[hdfs.Entry]{Out: out, Schema: &hdfs.Schema, PartSize: im.opt.PartSize, Order: sorted.Ascending[hdfs.Entry]}
 	run, err := enc.Encode(ctx, im.rows, im.opt.Workers)
 	im.rep.Timings.ConvertMs, n.Unnamed = time.Since(start).Milliseconds(), im.rows.unnamed
 	if err != nil {

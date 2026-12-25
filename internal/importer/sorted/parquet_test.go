@@ -97,7 +97,7 @@ func TestSameColumns(t *testing.T) {
 	}
 }
 
-// TestTimeRange: a millisecond time, or an INT96 one, past int64
+// TestTimeRange: a millisecond time, a date or an INT96 time past int64
 // microseconds is refused, not wrapped; a time before or after 1970 is
 // read exactly, a nanosecond one to the microsecond at or before it.
 func TestTimeRange(t *testing.T) {
@@ -122,6 +122,20 @@ func TestTimeRange(t *testing.T) {
 	for n, want := range map[int64]int64{-1500: -2, -1: -1, -1000: -1, 1999: 1, math.MaxInt64: math.MaxInt64 / 1000, math.MinInt64: math.MinInt64/1000 - 1} {
 		if got, err := ns(parquet.Int64Value(n)); err != nil || got != want {
 			t.Errorf("%d ns: %d, %v; want %d", n, got, err, want)
+		}
+	}
+	days, err := Int64s(parquet.Date().Type(), Time, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for n, want := range map[int32]int64{0: 0, 20788: 1_796_083_200_000_000, -1: -86_400_000_000, 106751991: 106751991 * 86_400_000_000} {
+		if got, err := days(parquet.Int32Value(n)); err != nil || got != want {
+			t.Errorf("day %d: %d, %v; want %d", n, got, err, want)
+		}
+	}
+	for _, n := range []int32{106751992, -106751992, math.MaxInt32} { // the last duckdb's infinity
+		if got, err := days(parquet.Int32Value(n)); !errors.Is(err, importer.ErrMalformed) {
+			t.Errorf("day %d: %d, %v; want importer.ErrMalformed", n, got, err)
 		}
 	}
 	int96 := func(julianDay uint32, nanos uint64) deprecated.Int96 {

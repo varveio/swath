@@ -25,6 +25,7 @@ import (
 
 	"github.com/varveio/swath/internal/bind"
 	"github.com/varveio/swath/internal/dataset"
+	"github.com/varveio/swath/internal/external"
 	"github.com/varveio/swath/internal/filter"
 	"github.com/varveio/swath/internal/order"
 	"github.com/varveio/swath/internal/parquetout"
@@ -161,9 +162,13 @@ func Alias(root string) (f Factory, scheme string, ok bool) {
 
 // SchemaInfo is the producer's declaration of schema id (Factory.Schemas):
 // what a reader of its datasets interprets the rows by besides the reader
-// module's spec (the storage-class column, the containers' rows). False
-// when no registered provider writes id.
+// module's spec (the storage-class column, the containers' rows). An
+// external listing's rows have no provider. False when no registered
+// provider writes id.
 func SchemaInfo(id string) (schema.Info, bool) {
+	if id == external.Schema.ID {
+		return external.Schema.Info, true
+	}
 	for _, f := range Factories() {
 		for _, s := range f.Schemas {
 			if s.ID == id {

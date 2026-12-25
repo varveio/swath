@@ -169,6 +169,18 @@ type HDFSEntry struct {
 	LinkTarget   *[]byte
 }
 
+// ExternalEntry is a swath/external-entries/v1 row: one entry of a tree
+// that another tool listed. Key is the path's bytes; every field but Kind is
+// nil where the listing did not say. The dataset's extra columns, which its
+// origin names, are not decoded.
+type ExternalEntry struct {
+	Position
+	Size         *int64 // 0 for a hardlink: its bytes are LinkTarget's
+	LastModified *time.Time
+	Kind         string  // file, dir, symlink, hardlink or other
+	LinkTarget   *[]byte // a symlink's target as written, or the key a hardlink shares bytes with
+}
+
 // The decoders read a row of a range or listing that projected the
 // schema's columns (SchemaSpec.ColumnNames). A column the row does not
 // carry, a part lacking a column, or a value of another type is a SemanticError of KindSchema; a null in a required
@@ -259,6 +271,14 @@ func DecodeHDFSEntry(row seekparquet.Row) (HDFSEntry, error) {
 		Kind: string(d.required("kind").Bytes()), Mode: d.required("mode").Uint32(), Owner: d.string("owner"), Group: d.string("group"),
 		Replication: d.uint32("replication"), BlockCount: d.int64("block_count"), AccessedAt: d.time("accessed_at"),
 		Inode: d.required("inode").Uint64(), LinkTarget: d.bytes("link_target")}
+	return e, d.err
+}
+
+// DecodeExternalEntry decodes a swath/external-entries/v1 row.
+func DecodeExternalEntry(row seekparquet.Row) (ExternalEntry, error) {
+	d := decoder{spec: schemas[ExternalV1], row: &row}
+	e := ExternalEntry{Position: d.position(), Size: d.int64("size"), LastModified: d.time("last_modified"),
+		Kind: string(d.required("kind").Bytes()), LinkTarget: d.bytes("link_target")}
 	return e, d.err
 }
 

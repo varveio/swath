@@ -360,8 +360,8 @@ func TestImportHelp(t *testing.T) {
 // spelling for the command word and the dataset.
 func TestImportKinds(t *testing.T) {
 	if reader.OriginS3Inventory != "s3-inventory" || reader.OriginS3Metadata != "s3-metadata" || reader.OriginGCSInsights != "gcs-insights" || reader.OriginGCSInventory != "gcs-inventory" ||
-		reader.OriginHDFSImage != "hdfs-fsimage" {
-		t.Fatalf("reader's origin kinds %q, %q, %q, %q, %q", reader.OriginS3Inventory, reader.OriginS3Metadata, reader.OriginGCSInsights, reader.OriginGCSInventory, reader.OriginHDFSImage)
+		reader.OriginHDFSImage != "hdfs-fsimage" || reader.OriginListing != "listing" {
+		t.Fatalf("reader's origin kinds %q, %q, %q, %q, %q, %q", reader.OriginS3Inventory, reader.OriginS3Metadata, reader.OriginGCSInsights, reader.OriginGCSInventory, reader.OriginHDFSImage, reader.OriginListing)
 	}
 	captureStderr(t)
 	sources := map[string][]string{
@@ -377,6 +377,8 @@ func TestImportKinds(t *testing.T) {
 			sources[k.Name] = insightsArgs(insightsServer(t, "a", "b"))
 		case "gcs-inventory":
 			sources[k.Name] = []string{inventorytest.Local(t, gcsInventory(t, "a", "b")), "--duckdb", importertest.DuckDB(t)}
+		case "listing":
+			sources[k.Name] = []string{listingFile(t, filepath.Join(t.TempDir(), "l.parquet")), "--source-uri", "https://example.org/pub/"}
 		}
 		out := filepath.Join(t.TempDir(), "ds")
 		var stdout bytes.Buffer

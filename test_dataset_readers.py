@@ -31,6 +31,7 @@ class WholeRows(unittest.TestCase):
                 schema_id({"schema_id": sid})
         self.assertEqual(schema_id({"schema_id": "swath/local-entries/v1"}), "swath/local-entries/v1")
         self.assertEqual(schema_id({"schema_id": "swath/hdfs-entries/v1"}), "swath/hdfs-entries/v1")
+        self.assertEqual(schema_id({"schema_id": "swath/external-entries/v1"}), "swath/external-entries/v1")
 
     def test_sequences_multiplicity_metadata_and_nulls(self):
         self.assertEqual({f["schema_id"] for f in fixtures()}, VERSION_IDS)

@@ -552,6 +552,33 @@ _swath_import_hdfs-fsimage() {
         '1:file:_files'
 }
 
+_swath_import_listing() {
+    _arguments \
+        '--color=[color progress, closing lines, the help and du'\''s view]:value:(auto always never)' \
+        '--duckdb=[the duckdb command line (1.5 or later) that sorts by range]:COMMAND: ' \
+        '--listed-at=[when the source was listed, in RFC 3339 (default: not recorded)]:TIME: ' \
+        '--log-format=[stderr as text, or json: one JSON object per line]:value:(text json)' \
+        '--mode=[how rows are put in order: auto streams, and sorts by range when it must]:value:(auto stream range)' \
+        '(-o --output)'{-o+,--output=}'[the dataset: a local DIR, or a bucket prefix (s3://, gs://, az://)]:PATH:_files' \
+        '--output-azure-sas-token=[a shared access signature for an Azure -o]:TOKEN: ' \
+        '--output-endpoint-url=[the endpoint of a bucket -o (default: the provider'\''s)]:URL: ' \
+        '--output-gcs-credentials-file=[credentials for a GCS -o (default: Application Default Credentials)]:FILE:_files' \
+        '--output-s3-profile=[the shared config profile an S3 -o takes credentials (and region) from]:NAME: ' \
+        '--output-s3-region=[the region of an S3 -o]:NAME: ' \
+        '--overwrite[replace a previous dataset in a local -o]' \
+        '--part-size=[the encoded size a part is cut at]:SIZE: ' \
+        '--partial[record that the listing is known to lack entries of the source]' \
+        '--prefix=[only the keys under PREFIX (default: everything the source holds)]:PREFIX: ' \
+        '(-q --quiet)'{-q,--quiet}'[no warnings, no automatic progress or closing lines (-qq: no errors)]' \
+        '--report=[write the import'\''s JSON report to FILE (- for stdout)]:FILE:_files' \
+        '--scratch=[where temporary files go (default: in the output'\''s workspace, or the system'\''s for a bucket -o)]:DIR:_files -/' \
+        '--source-uri=[what was listed, which the manifest records (required)]:URI: ' \
+        '(-v --verbose)'{-v,--verbose}'[a start line, progress records; -vv, -vvv: the request log]' \
+        '(-j --workers)'{-j+,--workers=}'[goroutines reading files, sorting and encoding at once (default: one per CPU)]:N: ' \
+        '(-h --help)'{-h,--help}'[print help]' \
+        '1:file:_files'
+}
+
 _swath_diag() {
     local context state state_descr line
     typeset -A opt_args
@@ -570,7 +597,7 @@ _swath_import() {
     typeset -A opt_args
     _arguments -C \
         '(-h --help)'{-h,--help}'[print help]' \
-        '1:command:(s3-inventory s3-metadata gcs-insights gcs-inventory hdfs-fsimage)' \
+        '1:command:(s3-inventory s3-metadata gcs-insights gcs-inventory hdfs-fsimage listing)' \
         '*::arg:->args'
     case $line[1] in
     s3-inventory) _swath_import_s3-inventory;;
@@ -578,6 +605,7 @@ _swath_import() {
     gcs-insights) _swath_import_gcs-insights;;
     gcs-inventory) _swath_import_gcs-inventory;;
     hdfs-fsimage) _swath_import_hdfs-fsimage;;
+    listing) _swath_import_listing;;
     esac
 }
 

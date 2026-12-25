@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/varveio/swath/internal/external"
 	"github.com/varveio/swath/internal/schema"
 	"github.com/varveio/swath/internal/source/gcs"
 	"github.com/varveio/swath/internal/source/hdfs"
@@ -64,6 +65,7 @@ func TestProducerSchemasGolden(t *testing.T) {
 		"local":           describeSchema(&localfs.Schema),
 		"vercel-objects":  describeSchema(&vercel.Schema),
 		"hdfs-entries":    describeSchema(&hdfs.Schema),
+		"external":        describeSchema(&external.Schema),
 	} {
 		golden := filepath.Join("testdata", "producer-schema-"+name+".golden")
 		if os.Getenv("UPDATE") != "" {

@@ -113,6 +113,11 @@ Notable changes per release. The human summary of the current release is in the
   no `source_time`: an image states none. `reader/view` does not read the schema yet.
 - `swath import` to a bucket uploads each part as it is encoded, as `swath list` does, and keeps none on disk.
   The `--report` file counts the uploads it could not delete (`orphans_left`) or prove its own (`orphans_unproven`).
+- `swath import listing` (experimental) converts a listing another tool made, in Parquet, of a source Swath does not list.
+  Its datasets have a new schema, `swath/external-entries/v1`: a path and a kind, with a size, time and link target where
+  known, and the listing's other columns kept as typed extra columns that the manifest names. `swath show` and
+  `swath du --from-dataset` read them; `reader/view` and refresh refuse them. In Go, `reader.ExternalV1` and
+  `reader.DecodeExternalEntry`.
 
 ### Changed
 

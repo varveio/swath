@@ -17,6 +17,7 @@ import (
 	"golang.org/x/term"
 
 	"github.com/varveio/swath/internal/cli"
+	"github.com/varveio/swath/internal/importer/listingfile"
 	"github.com/varveio/swath/internal/inventory"
 	"github.com/varveio/swath/internal/source"
 	"github.com/varveio/swath/internal/textout"
@@ -306,10 +307,10 @@ func frame(parts []string, width int, p palette) string {
 // object store's are rows (versions and delete markers).
 type nouns struct{ row, rows, rate string }
 
-// treeSchema reports whether the rows of schema id are a filesystem's
-// entries, directories among them.
+// treeSchema reports whether the rows of schema id are a tree's entries,
+// directories among them.
 func treeSchema(id string) bool {
-	return id == string(reader.LocalV1) || id == string(reader.HDFSEntriesV1)
+	return id == string(reader.LocalV1) || id == string(reader.HDFSEntriesV1) || id == string(reader.ExternalV1)
 }
 
 func rowNouns(tree, versions bool) nouns {
@@ -657,6 +658,8 @@ func coverageVerdict(complete bool, stopReason string, unreadable int64) string 
 		return "partial: the reader closed the output"
 	case "", source.StopEndOfScope:
 		return "partial: the listing did not reach the end of its scope"
+	case listingfile.StopPartial:
+		return "partial: imported as lacking entries of the source"
 	}
 	return "partial: the listing stopped early (" + stopReason + ")"
 }
