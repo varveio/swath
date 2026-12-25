@@ -263,3 +263,19 @@ func TestErrorPageThenValidPage(t *testing.T) {
 		t.Fatalf("counters %+v", got)
 	}
 }
+
+// TestBadRequestHidesPageToken: the text of a 400 shows what the listing
+// asked for and not the page token it continues from, as the request log
+// does.
+func TestBadRequestHidesPageToken(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(jsonError(400, 400, "invalid")))
+	defer srv.Close()
+	c, err := New(t.Context(), Config{Endpoint: srv.URL + "/storage/v1/", Anonymous: true, Retry: objhttp.Retry{MaxAttempts: 1}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = c.List(t.Context(), &ListInput{Bucket: "b", Prefix: "p/", PageToken: "CURSOR", MaxResults: 7})
+	if err == nil || strings.Contains(err.Error(), "CURSOR") || !strings.Contains(err.Error(), "maxResults=7&") || !strings.Contains(err.Error(), "prefix=p%2F") {
+		t.Fatalf("%v, want the prefix and the page size without the page token", err)
+	}
+}

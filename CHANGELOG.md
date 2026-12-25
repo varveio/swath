@@ -149,6 +149,8 @@ Notable changes per release. The human summary of the current release is in the
 
 ### Fixed
 
+- A GCS or Azure Blob 400 no longer shows the page token or marker in its error, which shows the request's query as the
+  request log does. That log now shows Azure's `startFrom`.
 - A library walk or page of an Azure Blob source fails as unavailable when the listing probe that establishes the namespace
   spends its retries. It asked again until its context ended.
 - When `--s3-bearer-token-command` fails, the error and the run report give its exit status only. They quoted its stderr,

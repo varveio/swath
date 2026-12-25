@@ -120,7 +120,7 @@ type Error struct {
 	Status  int
 	Reason  string // the first error's reason (notFound, forbidden, rateLimitExceeded, ...)
 	Message string
-	Query   string // the request's query, on a 400
+	Query   string // the request's query, on a 400; Error shows it redacted (objhttp.ShownQuery)
 }
 
 func (e *Error) Error() string {
@@ -132,7 +132,7 @@ func (e *Error) Error() string {
 		s += ": " + e.Message
 	}
 	if e.Query != "" {
-		s += " (request ?" + e.Query + ")"
+		s += " (request ?" + objhttp.ShownQuery(e.Query) + ")"
 	}
 	return s
 }

@@ -290,3 +290,18 @@ func TestRetryAfterCapped(t *testing.T) {
 		}
 	}
 }
+
+// TestBadRequestHidesMarker: the text of a 400 shows what the listing asked
+// for and not the marker it continues from, as the request log does.
+func TestBadRequestHidesMarker(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		echoError(w, nil, http.StatusBadRequest, "InvalidQueryParameterValue")
+	}))
+	defer srv.Close()
+	c := newTestClient(t, Config{Endpoint: srv.URL, SAS: testSAS, Retry: objhttp.Retry{MaxAttempts: 1}})
+	_, err := c.List(t.Context(), &ListInput{Container: "c", Prefix: "p/", StartFrom: "p/s", Marker: "CURSOR", MaxResults: 7})
+	const want = "(request ?comp=list&[redacted]&maxresults=7&prefix=p%2F&restype=container&startFrom=p%2Fs)"
+	if err == nil || strings.Contains(err.Error(), "CURSOR") || !strings.Contains(err.Error(), want) {
+		t.Fatalf("%v, want %s", err, want)
+	}
+}
