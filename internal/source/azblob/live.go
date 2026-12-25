@@ -13,7 +13,6 @@ import (
 	"slices"
 	"strings"
 	"sync/atomic"
-	"time"
 
 	"github.com/Azure/azure-sdk-for-go/sdk/storage/azblob/bloberror"
 
@@ -372,7 +371,7 @@ func children(prefix []byte, items []client.Item, hns bool) (entries []listing.E
 			dirs, blob = true, true
 			e = listing.Entry{Key: []byte(it.Name + "/"), Kind: listing.KindPrefix}
 		default:
-			entries = append(entries, object([]byte(it.Name), it.Size, it.LastModified, it.AccessTier))
+			entries = append(entries, live.Object([]byte(it.Name), it.Size, it.LastModified, it.AccessTier))
 			continue
 		}
 
@@ -402,39 +401,17 @@ func directory(it *client.Item) bool {
 	return client.Directory(m)
 }
 
-// object is an object's entry: its size, its last-modified time when
-// known (micros, Unix microseconds) and its access tier when answered.
-func object(key []byte, size, micros int64, tier string) listing.Entry {
-	e := listing.Entry{Key: key, Kind: listing.KindObject, Size: &size}
-	if micros != 0 {
-		t := time.UnixMicro(micros).UTC()
-		e.LastModified = &t
-	}
-	if tier != "" {
-		e.StorageClass = &tier
-	}
-	return e
-}
-
 // serveSorted serves a whole level, entries in any order: sorted, then at
 // most max entries after last. A key listed twice is served twice, which
 // the source's page check refuses. A level that goes on carries a sorted
 // cursor.
 func serveSorted(entries []listing.Entry, last []byte, max int) *live.Level {
 	slices.SortFunc(entries, func(a, b listing.Entry) int { return bytes.Compare(a.Key, b.Key) })
-	if last != nil {
-		at, found := slices.BinarySearchFunc(entries, last, func(e listing.Entry, k []byte) int { return bytes.Compare(e.Key, k) })
-		if found {
-			at++
-		}
-		entries = entries[at:]
-	}
-
-	n := min(len(entries), max)
-	lvl := split(entries[:n])
-	if n < len(entries) {
+	page, more := live.After(entries, last, max)
+	lvl := split(page)
+	if more {
 		lvl.Truncated = true
-		lvl.Next, _ = cursor{sorted: true, last: entries[n-1].Key}.encode() // a sorted cursor always encodes
+		lvl.Next, _ = cursor{sorted: true, last: page[len(page)-1].Key}.encode() // a sorted cursor always encodes
 	}
 	return lvl
 }
@@ -551,7 +528,7 @@ func (l *Live) present(ctx context.Context, key []byte, h *client.Head) (listing
 			return listing.LookupResult{State: listing.LookupPresent, Entry: &listing.Entry{Key: dir, Kind: listing.KindPrefix}}, nil
 		}
 	}
-	e := object(bytes.Clone(key), h.Size, h.LastModified, h.AccessTier)
+	e := live.Object(bytes.Clone(key), h.Size, h.LastModified, h.AccessTier)
 	return listing.LookupResult{State: listing.LookupPresent, Entry: &e}, nil
 }
 

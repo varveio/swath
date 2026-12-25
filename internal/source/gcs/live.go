@@ -10,7 +10,6 @@ import (
 	"fmt"
 	"net/http"
 	"strings"
-	"time"
 
 	"github.com/varveio/swath/internal/bind"
 	"github.com/varveio/swath/internal/live"
@@ -118,17 +117,7 @@ func (l *Live) List(ctx context.Context, prefix []byte, token string, max int) (
 // listed is an object's entry, listed or looked up. A zero-length object
 // whose name ends in "/" is an object like any other.
 func listed(o *client.Object) listing.Entry {
-	size := o.Size
-	e := listing.Entry{Key: []byte(o.Name), Kind: listing.KindObject, Size: &size}
-	if o.Updated != 0 {
-		t := time.UnixMicro(o.Updated).UTC()
-		e.LastModified = &t
-	}
-	if o.StorageClass != "" {
-		class := o.StorageClass
-		e.StorageClass = &class
-	}
-	return e
+	return live.Object([]byte(o.Name), o.Size, o.Updated, o.StorageClass)
 }
 
 // Placement reads the bucket's placement metadata from buckets.get.

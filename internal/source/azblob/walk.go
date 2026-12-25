@@ -108,10 +108,5 @@ func walkTree(ctx context.Context, p *Provider, own bool, sink live.Sink) error 
 // its key copied; a hierarchical namespace's directory is the object of
 // its row, keyed with its trailing '/', as an inventory of it reads.
 func entries(rows []Row) []listing.Entry {
-	out := make([]listing.Entry, len(rows))
-	for i := range rows {
-		o := &rows[i].Data
-		out[i] = object([]byte(rows[i].Key), o.Size, o.Mtime, o.AccessTier)
-	}
-	return out
+	return live.Objects(rows, func(o *Object) (size, micros int64, class string) { return o.Size, o.Mtime, o.AccessTier })
 }
