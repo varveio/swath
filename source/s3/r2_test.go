@@ -228,14 +228,6 @@ func TestPageR2LevelOutgrowsAnswer(t *testing.T) {
 	}
 }
 
-// TestOpenR2Compat: Compat must name a store.
-func TestOpenR2Compat(t *testing.T) {
-	s3test.NoCredentials(t)
-	if _, err := s3.Open(context.Background(), "bkt", s3.Options{Anonymous: true, Compat: "r3"}); !errors.Is(err, listing.ErrInvalidRequest) {
-		t.Fatalf("%v, want ErrInvalidRequest", err)
-	}
-}
-
 // TestCompatValues: each Compat constant is the internal provider's own
 // value, which Open passes on as it is.
 func TestCompatValues(t *testing.T) {

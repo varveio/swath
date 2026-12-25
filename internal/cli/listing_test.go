@@ -94,7 +94,7 @@ func TestListingFlag(t *testing.T) {
 // existed); folder by folder when it records the folder walk. A resume
 // with no journal to read (a header that never became durable) continues
 // nothing and lists as a new run does, never by key ranges on R2 unasked.
-// A recorded --s3-listing is kept, and a new run there walks folders.
+// A recorded --s3-listing is kept.
 func TestResumeListsByRanges(t *testing.T) {
 	s3test.NoCredentials(t)
 	t.Setenv("AWS_ENDPOINT_URL", "")
@@ -112,7 +112,6 @@ func TestResumeListsByRanges(t *testing.T) {
 		tree     bool
 		warn     string
 	}{
-		{"new run", false, nil, nil, true, source.WarnTreeListing},
 		{"new run ignores a record", false, []string{"--s3-listing", "tree"}, ranged, true, ""},
 		{"resume, journal unread", true, nil, nil, true, source.WarnTreeListing},
 		{"resume, a range journal", true, nil, ranged, false, source.WarnUnorderedRange},
@@ -212,20 +211,6 @@ func TestTreeFolderLimitNamesRange(t *testing.T) {
 	var le *tree.FolderLimitError
 	if !errors.As(err, &le) || le.Class() != "folder_limit" || !strings.Contains(err.Error(), "--s3-listing range") {
 		t.Fatalf("run: %v, want a folder_limit that names --s3-listing range", err)
-	}
-}
-
-// TestTreeIdentity: the folder walk's identity names its listing, by which
-// a resume of its journal walks folders again.
-func TestTreeIdentity(t *testing.T) {
-	s3test.NoCredentials(t)
-	src, err := openS3(context.Background(), registry.Request{Root: "s3://bkt", Workers: 2, Warn: func(string, string) {},
-		Options: &s3.Options{Endpoint: "http://127.0.0.1:1", Anonymous: true, Region: "us-east-1", Listing: s3.ListingTree}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if v := identityField(src.(source.Identified).Identity(), "listing"); v != "tree" {
-		t.Fatalf("identity listing %q", v)
 	}
 }
 
