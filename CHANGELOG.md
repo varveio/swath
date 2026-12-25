@@ -149,6 +149,8 @@ Notable changes per release. The human summary of the current release is in the
 
 ### Fixed
 
+- A library walk or page of an Azure Blob source fails as unavailable when the listing probe that establishes the namespace
+  spends its retries. It asked again until its context ended.
 - When `--s3-bearer-token-command` fails, the error and the run report give its exit status only. They quoted its stderr,
   which holds the token where a shell traces its commands. Run the command yourself to see its message.
 - `--overwrite` (`swath list` and `swath import`) refuses a dataset of another schema (exit 2) and names both schemas. It

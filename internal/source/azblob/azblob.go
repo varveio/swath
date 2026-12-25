@@ -415,7 +415,9 @@ func (p *provider[P]) admit(ctx context.Context, probeTree bool) (bool, error) {
 			return false, fmt.Errorf("Azure Blob client: %w", probeErr)
 		case !p.unsigned() && class(probeErr) == objhttp.ClassAuth:
 			return false, fmt.Errorf("Azure Blob: account %s: %w", p.opt.Account, probeErr)
-		case probeErr != nil && !p.opt.Flat && !refused(probeErr):
+		case probeErr != nil && (!p.opt.Flat || objhttp.Requeue(probeErr)) && !refused(probeErr):
+			// An exhausted probe (FailExhausted) is no answer for Flat to
+			// stand in for, as a busy read is not.
 			return false, fmt.Errorf("Azure Blob: account %s: namespace listing probe: %w", p.opt.Account, probeErr)
 		case proved:
 			hns, how, err = true, "listing", nil
@@ -454,7 +456,9 @@ func (p *provider[P]) admit(ctx context.Context, probeTree bool) (bool, error) {
 
 // probeNamespace looks for an affirmative resource type. A container SAS
 // may list a directory without reading account information. Absence of a
-// resource type cannot establish flatness.
+// resource type cannot establish flatness. A page whose client retries are
+// exhausted is asked again after a backoff, unless Policy.FailExhausted,
+// which returns its failure.
 func (p *provider[P]) probeNamespace(ctx context.Context) (bool, error) {
 	dir := p.opt.Prefix[:strings.LastIndexByte(p.opt.Prefix, '/')+1]
 	in := &client.ListInput{Container: p.opt.Container, Prefix: dir, Delimiter: "/", MaxResults: 1, Tree: true}
@@ -466,7 +470,7 @@ func (p *provider[P]) probeNamespace(ctx context.Context) (bool, error) {
 		}
 		p.probeRequests++
 		out, err := p.client.List(ctx, in)
-		if objhttp.Requeue(err) {
+		if objhttp.Requeue(err) && !p.opt.FailExhausted {
 			p.probeRequeues++
 			if err := keyrange.RequeueBackoff(ctx, &wait); err != nil {
 				return false, err
