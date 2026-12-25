@@ -10,6 +10,7 @@ package tree
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"hash/fnv"
 	"math/rand/v2"
@@ -19,6 +20,7 @@ import (
 	"testing"
 
 	"github.com/varveio/swath/internal/schema"
+	"github.com/varveio/swath/internal/source"
 )
 
 // shuffleLister is a byte-exact delimiter listing whose folder entries
@@ -151,6 +153,12 @@ func advWalk(keys []string, sel string, size int, seed uint64, restart bool, aft
 	return out, l.prefixes, err
 }
 
+// refusedScope: a walk stopped for a folder that could hold keys of its
+// scope under another spelling, not for another protocol violation.
+func refusedScope(err error) bool {
+	return errors.Is(err, source.ErrProtocol) && strings.Contains(err.Error(), "outside the scope")
+}
+
 func after(keys []string, k string) []string {
 	var out []string
 	for _, x := range keys {
@@ -195,8 +203,9 @@ func TestDelimitedRestartRandom(t *testing.T) {
 			if err != nil {
 				// A partial scope refused for a normalized sibling: a
 				// restart must refuse too, never list.
-				if !strings.Contains(err.Error(), "scope") && !strings.Contains(err.Error(), "normaliz") {
-					t.Fatalf("keys %q sel %+q: full walk: %v", keys, sel, err)
+				got, asked, rerr := advWalk(keys, sel, size, seed, true, scope[0])
+				if start := sel[:strings.LastIndexByte(sel, '/')+1]; !refusedScope(err) || !refusedScope(rerr) || len(got) != 0 || !slices.Equal(asked, []string{start}) {
+					t.Fatalf("keys %q sel %+q: full walk: %v; restarted after %+q: %v, emitted %q, listed %+q", keys, sel, err, scope[0], rerr, got, asked)
 				}
 				continue
 			}

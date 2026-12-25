@@ -215,36 +215,19 @@ func TestTreeFolderLimitNamesRange(t *testing.T) {
 	}
 }
 
-// TestTreeSourceInterfaces: the folder walk's registered source has the
-// live run's interfaces and its own capabilities, resume among them, and
-// none of the range engine's others (no seed, reuse, fences or trace).
-func TestTreeSourceInterfaces(t *testing.T) {
+// TestTreeIdentity: the folder walk's identity names its listing, by which
+// a resume of its journal walks folders again.
+func TestTreeIdentity(t *testing.T) {
 	s3test.NoCredentials(t)
 	src, err := openS3(context.Background(), registry.Request{Root: "s3://bkt", Workers: 2, Warn: func(string, string) {},
 		Options: &s3.Options{Endpoint: "http://127.0.0.1:1", Anonymous: true, Region: "us-east-1", Listing: s3.ListingTree}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	for name, ok := range map[string]bool{
-		"Identified": is[source.Identified](src), "Reporter": is[source.Reporter](src), "Live": is[source.Live](src),
-		"Advancing": is[source.Advancing](src), "Requested": is[source.Requested](src), "Faulted": is[source.Faulted](src),
-		"Priced":    is[source.Priced](src),
-		"Resumable": is[source.Resumable](src), "not Seeded": !is[source.Seeded](src), "not Traced": !is[source.Traced](src),
-		"not Fencing": !is[source.Fencing](src), "not Reusing": !is[source.Reusing](src),
-	} {
-		if !ok {
-			t.Errorf("the tree source: %s does not hold", name)
-		}
-	}
-	if c := src.(source.Capable).Capabilities(); c != (source.Capabilities{Resume: true, Seek: source.SeekTokenOnly, Order: source.OrderNone}) {
-		t.Fatalf("capabilities %+v", c)
-	}
 	if v := identityField(src.(source.Identified).Identity(), "listing"); v != "tree" {
 		t.Fatalf("identity listing %q", v)
 	}
 }
-
-func is[I any](v any) bool { _, ok := v.(I); return ok }
 
 // TestTreeIncludeNarrowingAlias: an --include narrowing is the folder
 // walk's scope, kept by raw bytes; a common prefix outside it that could

@@ -8,11 +8,12 @@ import (
 	"errors"
 	"fmt"
 	"math/rand"
-	"runtime"
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 	"unicode/utf8"
 	"unsafe"
@@ -316,23 +317,6 @@ func TestT4Paging(t *testing.T) {
 	if err := p.expandRange(context.Background(), Range{lo: "b", open: true}, &direct{&collect{}}); err == nil {
 		t.Fatal("key not after lo accepted")
 	}
-	// Cancellation mid-request.
-	slow := newSorted(keys, false, 1)
-	slow.Latency = time.Second
-	p, _ = newTest(slow, Options{Workers: 4})
-	before := runtime.NumGoroutine()
-	ctx, cancel := context.WithCancel(context.Background())
-	time.AfterFunc(50*time.Millisecond, cancel)
-	if _, err := order.Run[Range, Object](ctx, p, &collect{}, &Schema, order.Options{Workers: 4, Budget: 100 * 256}); !errors.Is(err, context.Canceled) {
-		t.Fatalf("cancel: %v", err)
-	}
-	// Goroutines that saw the cancellation may still be on their way out.
-	for deadline := time.Now().Add(5 * time.Second); runtime.NumGoroutine() > before+2 && time.Now().Before(deadline); {
-		time.Sleep(10 * time.Millisecond)
-	}
-	if after := runtime.NumGoroutine(); after > before+2 {
-		t.Fatalf("goroutines left: %d -> %d", before, after)
-	}
 	// Seed: a top level of two pages is followed whole (sentinel), one past
 	// the page cap is truncated (no sentinel); both subsampled to 4W = 8.
 	for _, c := range []struct{ n, pages, truncated, sentinel int64 }{{1500, 2, 0, 1}, {4500, seedPages, 1, 0}} {
@@ -352,6 +336,46 @@ func TestT4Paging(t *testing.T) {
 		t.Fatalf("seed sentinel: %+v", st.Counters)
 	}
 	checkTiling(t, "seed sentinel", leaves)
+}
+
+// TestCancelMidRequest: a run cancelled while a request is in flight waits
+// for the request to return, then ends with the cancellation and leaves no
+// goroutine (synctest fails on one).
+func TestCancelMidRequest(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var started, returned atomic.Int64
+		release := make(chan struct{})
+		p, err := New(Options{Workers: 4}, Description[Object]{Target: "test", Listing: Listing}, func(ctx context.Context, _ *Query) (*Page[Object], error) {
+			started.Add(1)
+			defer returned.Add(1)
+			<-ctx.Done()
+			<-release
+			return nil, ctx.Err()
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		done := make(chan error, 1)
+		go func() {
+			_, err := order.Run[Range, Object](ctx, p, &collect{}, &Schema, order.Options{Workers: 4, Budget: 100 * 256})
+			done <- err
+		}()
+		synctest.Wait()
+		if s := started.Load(); s == 0 {
+			t.Fatal("no request in flight")
+		}
+		cancel()
+		synctest.Wait()
+		if len(done) != 0 {
+			t.Error("the run ended with a request in flight")
+		}
+		close(release)
+		if err := <-done; !errors.Is(err, context.Canceled) || started.Load() != returned.Load() {
+			t.Errorf("cancel: %v, %d requests started, %d returned", err, started.Load(), returned.Load())
+		}
+	})
 }
 
 // direct is an emitter that collects rows and ignores children.
