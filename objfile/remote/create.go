@@ -39,7 +39,8 @@ type Options struct {
 	// credentials, whatever the other options and the environment hold.
 	// CredentialsFile and SAS are not used, and Profile gives its settings
 	// without its credentials; an s3:// location still needs a region.
-	// OpenDestination refuses it.
+	// OpenDestination refuses it. A gs:// read is also unsigned when
+	// STORAGE_EMULATOR_HOST is set.
 	Anonymous bool
 	// CredentialsFile (gs://) is a Google credentials JSON file (a service
 	// account's key, or authorized-user credentials); "" uses Application

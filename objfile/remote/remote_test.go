@@ -364,6 +364,50 @@ func TestOpenWithAnonymous(t *testing.T) {
 	}
 }
 
+// TestOpenWithAnonymousRefused: a private bucket read anonymously fails
+// with the store's status, and the refusal is asked for once: no retry, no
+// second try with credentials.
+func TestOpenWithAnonymousRefused(t *testing.T) {
+	for _, tc := range []struct {
+		name, location, path string
+		status               int
+	}{
+		{"s3", "s3://bkt/ds", "", http.StatusForbidden},
+		{"gs", "gs://bkt/ds", "/storage/v1/", http.StatusUnauthorized},
+		{"az", "az://acct/bkt/ds", "", http.StatusForbidden},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			isolate(t)
+			t.Setenv("AWS_ACCESS_KEY_ID", "AKIDTEST")
+			t.Setenv("AWS_SECRET_ACCESS_KEY", secret)
+			var asked atomic.Int32
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				asked.Add(1)
+				if r.Header.Get("Authorization") != "" {
+					t.Errorf("%s %s carries a credential", r.Method, r.URL.Path)
+				}
+				http.Error(w, "", tc.status)
+			}))
+			t.Cleanup(srv.Close)
+			s, err := OpenWith(t.Context(), tc.location, Options{Anonymous: true, Region: "eu-west-3", Endpoint: srv.URL + tc.path})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer s.Close()
+			_, err = objfile.Pin(s, s.Scope()).Open(t.Context(), "obj")
+			// The Azure SDK's error has the status as a field.
+			var status interface{ HTTPStatusCode() int }
+			var az *azcore.ResponseError
+			if got := errors.As(err, &status) && status.HTTPStatusCode() == tc.status || errors.As(err, &az) && az.StatusCode == tc.status; !got {
+				t.Fatalf("opening an object: %v, want the store's %d", err, tc.status)
+			}
+			if n := asked.Load(); n != 1 {
+				t.Errorf("the store was asked %d times, want 1", n)
+			}
+		})
+	}
+}
+
 // TestOpenWithAzureFake: a dataset in the Azure fake (a manifest and a
 // part) reads through OpenWith on the fake's endpoint, under the dataset's
 // prefix.
