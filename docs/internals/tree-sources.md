@@ -1,8 +1,8 @@
 # Tree sources (`internal/source/tree`)
 
 The tree core shares ordered child splicing between local filesystems, Azure hierarchical namespaces
-(HNS), S3's folder walk and Vercel Blob. Azure uses `Walker` and its seekable-directory reader, `Ordered`. S3's
-`--s3-listing tree` and Vercel Blob use `Walker` and the token-only reader, `Delimited`. localfs uses `EmitRows` with its
+(HNS), S3's folder walk, Vercel Blob and HDFS. Azure uses `Walker` and its seekable-directory reader, `Ordered`. S3's
+`--s3-listing tree`, Vercel Blob and HDFS use `Walker` and the token-only reader, `Delimited`. localfs uses `EmitRows` with its
 own ranges, retaining descriptor ownership, unread-entry reporting, platform readers and count paths.
 
 ## Ordering and ownership
@@ -71,7 +71,7 @@ activity with the watchdog.
 
 Neither the generic walker, Azure HNS nor the token-only folder walks declares durable coverage fences. Of
 the tree sources the S3 folder walk and Vercel Blob resume ([Resume](#resume-of-a-delimited-walk)); Azure HNS
-keeps no journal. Unordered-directory spill is not implemented here.
+and HDFS keep no journal. Unordered-directory spill is not implemented here.
 
 ## Token-only delimited folders
 
@@ -105,6 +105,15 @@ definition of a complete listing gives (continuation tokens and the delimiter's 
 or a seek (but for that restart on Backblaze B2, whose order is by bytes). The checks cannot see what a service never sends: a common prefix whose hidden members belong
 elsewhere is caught only when they arrive, under the folder that does not hold them.
 
+**Directories with rows.** A filesystem's child directories come in `FolderPage.Dirs`, as rows keyed as a child prefix is.
+They pass the same checks, are charged as rows, and are emitted as `Descend`: the row, then the subtree
+(`TestDelimitedDirs`). `Restart` does not support them.
+
+**Folders left out.** By default a folder that cannot be listed stops the walk. A provider's `Skip` can leave it out whole,
+the entries of its earlier pages included, and say why it was unread, which goes to the run through
+`source.Unreader`; nil says it is gone. The counts of folders completed leave it out, so the provider accounts for it in
+its coverage (`TestDelimitedSkip`). HDFS does.
+
 **The scope.** `Select` is a raw-byte prefix. The walk starts at its deepest folder (`Select` up to its last
 `/`) and keeps from that folder, after validation, only the objects and child prefixes whose keys start with
 `Select` (counted as `tree.out_of_scope` otherwise); below a kept child every key does. Validation, the
@@ -129,7 +138,7 @@ them a scope that does not end in `/` (`logs`, covering `logs/` and `logs-old/`)
 are exact in raw bytes, or the run stops.
 
 A provider whose service matches and folds prefixes without normalization sets
-`ExactPrefixes`. Vercel uses this contract, and so does the S3 folder walk on Amazon S3 alone (no endpoint, or
+`ExactPrefixes`. Vercel and HDFS use this contract, and so does the S3 folder walk on Amazon S3 alone (no endpoint, or
 an `amazonaws.com` one, the store taken as S3; `byteExact`), whose documentation states UTF-8 byte order for keys
 and prefixes. An S3-compatible endpoint that is not known to compare by bytes stays conservative, as does R2
 given `--s3-compat s3` and a supplied client that names no route: being not R2 is not being byte-exact. Partial scopes apply the same raw-byte
@@ -152,8 +161,8 @@ this way.
 
 Responses in flight are not separately bounded, as for the range engine: a walk has at most one page in
 flight for each folder being read (the order stage's workers and its drainer, which lists a queued folder
-itself: `--workers` + 1), each body capped by the client's limit (16 MiB, `objhttp`'s guard) until it is
-decoded and charged. Vercel defaults to four workers; an explicit worker count can raise it.
+itself: `--workers` + 1), each body capped by the client's limit (16 MiB, HDFS 64 MiB, `objhttp`'s guard) until it is
+decoded and charged. Vercel and HDFS default to four workers; an explicit worker count can raise it.
 Decoder buffers and temporary strings are additional memory, not bounded by the staging allowance.
 
 **Coverage.** A walk's report claims its scope only when every folder it handed out was read whole (the start

@@ -30,6 +30,7 @@ import (
 
 	"github.com/varveio/swath/internal/schema"
 	"github.com/varveio/swath/internal/source"
+	"github.com/varveio/swath/reader/listing"
 )
 
 // Range is the tree's unit of work: a directory, or a segment of one.
@@ -270,6 +271,14 @@ func (o *Out[D, S, P]) Folder(dir D, prefix string) error {
 	}
 	o.st.Folders++
 	return o.e.Child(Range[D, S]{Dir: dir, Prefix: strings.Clone(prefix)})
+}
+
+// Unread reports a directory of the walk, by its key, that the reader could
+// not read and goes on past, and why (source.Unreader).
+func (o *Out[D, S, P]) Unread(key string, reason error) {
+	if u, ok := o.e.(source.Unreader); ok {
+		u.Unread(listing.Unread{Key: []byte(key), Reason: reason})
+	}
 }
 
 // Seg emits a segment of this range's directory at this position. Its
