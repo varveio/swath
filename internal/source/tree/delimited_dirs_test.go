@@ -61,6 +61,36 @@ func TestDelimitedDirs(t *testing.T) {
 	}
 }
 
+// TestDelimitedDirsRestart: restarted after any key it emitted, a walk emits
+// every later key once: no row of a directory on the key's path again, and
+// everything below it that is left. An excluded directory stays unread.
+func TestDelimitedDirsRestart(t *testing.T) {
+	paths := []string{"a", "a-b", "a.b/", "a.b/x", "a/", "a/b/", "a/b/c", "a/d", "a0", "empty/", "é/", "é/f/", "é/f/g", "日"}
+	slices.Sort(paths)
+	for _, exact := range []bool{true, false} {
+		for _, excluded := range []string{"", "a/"} {
+			var want []string
+			for _, p := range paths {
+				if excluded == "" || p == excluded || !strings.HasPrefix(p, excluded) {
+					want = append(want, p)
+				}
+			}
+			for i, after := range want {
+				l := dirLister(paths, 2)
+				d := NewDelimited(l, DelimitedOptions[int64]{ExactPrefixes: exact})
+				if err := d.Restart(after); err != nil {
+					t.Fatal(err)
+				}
+				w := NewWalker(d.Root(), d, Options[int64]{})
+				w.SetPruneDirectories(func(key string) bool { return key == excluded })
+				if got := drain(t, w); !slices.Equal(got, want[i+1:]) || excluded != "" && slices.Contains(l.prefixes, excluded) {
+					t.Errorf("exact %t, without %q, after %q: %q, want %q; listed %q", exact, excluded, after, got, want[i+1:], l.prefixes)
+				}
+			}
+		}
+	}
+}
+
 // TestDelimitedDirsRefused: a directory's row is held to what a child
 // folder is, and its bytes to the folder's budget.
 func TestDelimitedDirsRefused(t *testing.T) {

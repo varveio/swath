@@ -7,7 +7,9 @@ import (
 	"bytes"
 	"sync"
 
+	"github.com/varveio/swath/internal/journal"
 	"github.com/varveio/swath/internal/places"
+	"github.com/varveio/swath/internal/source"
 	"github.com/varveio/swath/reader"
 	"github.com/varveio/swath/reader/listing"
 )
@@ -21,38 +23,101 @@ var (
 	maxListingUnread      = places.MaxListed
 )
 
-// unreadPlaces are the places a listing could not read and went on past,
-// as its provider hands them on (registry.Env.Unread), from its workers
-// at once: up to maxListingUnread of them and maxListingUnreadBytes of
-// their bytes, and past either bound that there were more. It holds no
-// more than the bound however many there are.
+// unreadPlaces are the places a run could not read and went on past: those
+// its journal has from earlier attempts, and those the provider hands on
+// (registry.Env.Unread), from its workers at once. It holds up to
+// maxListingUnread of them and maxListingUnreadBytes of their bytes however
+// many there are, and past either bound counts them.
 type unreadPlaces struct {
 	mu   sync.Mutex
-	list []reader.Unread
+	list []reader.Unread // nil once truncated
 	// bytes are list's in a manifest (places.Bytes).
 	bytes int
-	// any: a place was handed on; truncated: one was not kept.
+	// any: there was a place; truncated: one was not kept.
 	any, truncated bool
-	// wired: the listing's provider hands its places on to add, so that
-	// the manifest records each, or that it does not (unread_recorded).
-	wired bool
+	// pending and more are what no journal record has yet: places kept, and
+	// the number of unreadable ones that were not.
+	pending []reader.Unread
+	more    int64
+	// before is the number of unreadable places of earlier attempts.
+	before int64
 }
 
 // add keeps u, by its key and its reason's class.
 func (p *unreadPlaces) add(u listing.Unread) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	p.any = true
-	if p.truncated {
-		return
-	}
 	kept := reader.Unread{Key: bytes.Clone(u.Key), Reason: places.ReasonOf(u.Reason)}
-	if len(p.list) >= maxListingUnread || p.bytes+places.Bytes(kept) > maxListingUnreadBytes {
-		p.list, p.truncated = nil, true
-		return
+	if p.keep(kept) {
+		p.pending = append(p.pending, kept)
+	} else {
+		p.more += unreadable(kept)
 	}
-	p.list = append(p.list, kept)
-	p.bytes += places.Bytes(kept)
+}
+
+// keep lists u for the manifest, and reports whether the bounds allow it.
+func (p *unreadPlaces) keep(u reader.Unread) bool {
+	p.any = true
+	if p.truncated || len(p.list) >= maxListingUnread || p.bytes+places.Bytes(u) > maxListingUnreadBytes {
+		p.list, p.truncated = nil, true
+		return false
+	}
+	p.list = append(p.list, u)
+	p.bytes += places.Bytes(u)
+	return true
+}
+
+// unreadable is what u adds to a coverage's unreadable count: a directory
+// on another device was not unreadable.
+func unreadable(u reader.Unread) int64 {
+	if u.Reason == reader.UnreadOtherDevice {
+		return 0
+	}
+	return 1
+}
+
+// record takes what the journal's record of a part that ends at the key
+// last is to hold (journal.Record.Unread): the places before last, which a
+// resume does not visit again, and with the final part every other one,
+// since nothing is visited after it. The rows after a place are handed on
+// only once it was read, so each place before last is here by now. A place
+// at last or after it is met again by a resume. Those that were counted
+// alone have no key to tell by, and go with the next record: a resume can
+// count one twice, and never misses one.
+func (p *unreadPlaces) record(last string, final bool) (unread []reader.Unread, more int64) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	after := p.pending[:0]
+	for _, u := range p.pending {
+		if final || string(u.Key) < last {
+			unread = append(unread, u)
+		} else {
+			after = append(after, u)
+		}
+	}
+	more, p.pending, p.more = p.more, after, 0
+	return unread, more
+}
+
+// resume takes the places of the journal's records.
+func (p *unreadPlaces) resume(recs []journal.Record) {
+	for _, r := range recs {
+		for _, u := range r.Unread {
+			p.keep(u)
+			p.before += unreadable(u)
+		}
+		if r.UnreadMore > 0 {
+			p.list, p.any, p.truncated = nil, true, true
+			p.before += r.UnreadMore
+		}
+	}
+}
+
+// earlier adds to cov, this attempt's coverage, what earlier attempts of
+// the run could not read.
+func (p *unreadPlaces) earlier(cov *source.Coverage) {
+	cov.Unreadable += p.before
+	cov.Complete = cov.Complete && p.before == 0
 }
 
 // coverage is what the listing's manifest records of its places, for
@@ -61,15 +126,14 @@ func (p *unreadPlaces) add(u listing.Unread) {
 // under a key of its own (not the root's, "") and they locate each entry
 // the listing counts as unreadable (as many as it counts, directories on
 // another device aside); else that there were places it does not record
-// (truncated), and nothing for a listing that handed on none. A resumed listing records no places: those an
-// earlier attempt met are not journaled.
-func (p *unreadPlaces) coverage(unreadable int64, prefix string, resumed bool) (list []reader.Unread, truncated bool) {
+// (truncated), and nothing for a listing that met none.
+func (p *unreadPlaces) coverage(count int64, prefix string) (list []reader.Unread, truncated bool) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if !p.any {
 		return nil, false
 	}
-	if p.truncated || resumed {
+	if p.truncated {
 		return nil, true
 	}
 	list = places.Sorted(p.list)
@@ -78,11 +142,9 @@ func (p *unreadPlaces) coverage(unreadable int64, prefix string, resumed bool) (
 		if len(u.Key) == 0 || !bytes.HasPrefix(u.Key, []byte(prefix)) { // the root's own key, "", locates nothing a reader takes
 			return nil, true
 		}
-		if u.Reason != reader.UnreadOtherDevice {
-			located++
-		}
+		located += unreadable(u)
 	}
-	if located < unreadable {
+	if located < count {
 		return nil, true
 	}
 	return list, false

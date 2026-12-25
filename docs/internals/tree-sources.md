@@ -70,8 +70,8 @@ range-engine counters describe segment work. Azure reports requests for the whol
 activity with the watchdog.
 
 Neither the generic walker, Azure HNS nor the token-only folder walks declares durable coverage fences. Of
-the tree sources the S3 folder walk and Vercel Blob resume ([Resume](#resume-of-a-delimited-walk)); Azure HNS
-and HDFS keep no journal. Unordered-directory spill is not implemented here.
+the tree sources the S3 folder walk, Vercel Blob and HDFS resume ([Resume](#resume-of-a-delimited-walk)); Azure HNS
+keeps no journal. Unordered-directory spill is not implemented here.
 
 ## Token-only delimited folders
 
@@ -107,7 +107,7 @@ elsewhere is caught only when they arrive, under the folder that does not hold t
 
 **Directories with rows.** A filesystem's child directories come in `FolderPage.Dirs`, as rows keyed as a child prefix is.
 They pass the same checks, are charged as rows, and are emitted as `Descend`: the row, then the subtree
-(`TestDelimitedDirs`). `Restart` does not support them.
+(`TestDelimitedDirs`). A resume does not emit the row of a directory on the path to its key again.
 
 **Folders left out.** By default a folder that cannot be listed stops the walk. A provider's `Skip` can leave it out whole,
 the entries of its earlier pages included, and say why it was unread, which goes to the run through
@@ -214,10 +214,15 @@ resumed walk sends continuation tokens only (B2's exception above aside), and re
 validation applies to a folder read again, an entry at or before `K` included, and so do the staging bounds:
 `K`'s ancestors are held whole, as they were.
 
-Both `Delimited` walks resume: `s3.OpenedTree` and `vercel.Opened` implement `source.Resumable` by
+Every `Delimited` walk resumes: `s3.OpenedTree`, `vercel.Opened` and `hdfs.Opened` implement `source.Resumable` by
 `Delimited.Restart` and declare `Capabilities.Resume`, and their `Ended` makes a resume whose last part is
-saved (`registry.Env.Empty`) list nothing and report its coverage complete. Vercel matches prefixes by their
-raw bytes (`ExactPrefixes`), so its resume reads no folder wholly before `K` to check it.
+saved (`registry.Env.Empty`) list nothing and report its coverage complete. Vercel and HDFS match prefixes by their
+raw bytes (`ExactPrefixes`), so their resume reads no folder wholly before `K` to check it.
+
+A directory with a row of its own (`FolderPage.Dirs`) sorts before what is below it, so where it holds `K` an earlier
+walk emitted its row: the resumed walk descends without it (`Out.Reenter`), unless the filters exclude all of it. A
+folder before `K` that could not be read (`Skip`) is not visited again: the journal has it
+([durability](durability.md#places-that-could-not-be-read)).
 
 The resumed walk emits what a first walk would emit after `K` provided each folder still answers as it did.
 A bucket that changed is listed as it is now, as on the range engine: a key added before `K` is not in the
@@ -228,10 +233,10 @@ does; that is a change to the key, not a loss.
 What it does not have: durable spill (no coverage fences, so a resume lists every key after `K` again, also
 those an interrupted run had spilled), and a resume for the other readers. `Ordered` (Azure HNS) cuts
 directories into segments at seeks and would restart differently. Tests: `TestDelimitedRestart`,
-`TestDelimitedRestartRequests`, `TestDelimitedRestartValidates` (`source/tree`), `TestTreeRestartOnR2`
-(`source/s3`), `TestRestart`, `TestEnded` (`source/vercel`), `TestTreeDatasetResumes`,
-`TestTreeResumeFollowsJournal`, `TestVercelDatasetResumes` (`cli`),
-`TestTreeRunInterruptedResumes`, `TestVercelRunInterruptedResumes` (`command`). The crash matrices of `inventory` and `command`
+`TestDelimitedRestartRequests`, `TestDelimitedRestartValidates`, `TestDelimitedDirsRestart` (`source/tree`), `TestTreeRestartOnR2`
+(`source/s3`), `TestRestart`, `TestEnded` (`source/vercel`), `TestRestart` (`source/hdfs`), `TestTreeDatasetResumes`,
+`TestTreeResumeFollowsJournal`, `TestVercelDatasetResumes`, `TestHDFSDatasetResumes` (`cli`),
+`TestTreeRunInterruptedResumes`, `TestVercelRunInterruptedResumes`, `TestHDFSResume` (`command`). The crash matrices of `inventory` and `command`
 ([testing](testing.md)) do not run the folder walk.
 
 ## Other directory APIs

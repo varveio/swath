@@ -628,7 +628,8 @@ func (jr *runJournal) publishRemote(ordinal int, p dataset.Part, limit, rows int
 		Columns: p.Columns, CreatedBy: p.CreatedBy}); err != nil {
 		return p, err
 	}
-	if err := jr.j.Append(journal.Record{Part: p.PartInfo, Ordinal: ordinal, Limit: limit, RowsTotal: rows, Final: final,
+	unread, more := jr.unread.record(string(p.MaxKey), final)
+	if err := jr.j.Append(journal.Record{Part: p.PartInfo, Ordinal: ordinal, Limit: limit, RowsTotal: rows, Final: final, Unread: unread, UnreadMore: more,
 		Object: p.Path, Identity: p.Identity, ObjectBytes: p.ObjectBytes}); err != nil {
 		return p, err
 	}

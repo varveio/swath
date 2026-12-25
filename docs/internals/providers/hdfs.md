@@ -5,8 +5,8 @@ what a user sees. This page says why it is built so.
 
 The package owns the schema of an HDFS namespace, `swath/hdfs-entries/v1` (`Schema`, `Entry`), with the bounds of a
 path (`MaxPathBytes`) and a key (`MaxKey`) and the form of the source (`Root`, `ValidNameservice`). The importer of
-NameNode images uses them, so that a listing and an import of one directory differ in `block_count` alone
-(`TestHDFSDatasetIsTheImports` in `cli`).
+NameNode images uses them, so that a NameNode's listing and an import of one directory differ in `block_count` alone
+(`TestHDFSDatasetIsTheImports` in `cli`). Through HttpFS `link_target` differs too (below).
 
 ## Transport
 
@@ -59,8 +59,10 @@ signed bytes, HttpFS as UTF-16.
 - **Links through HttpFS.** It writes the last name of a link's target only. With link resolution on, which
   Hadoop 3.4.1 turns off, it also follows a link in the path, and `GETFILESTATUS` says `DIRECTORY`, so a check of the root
   would find nothing.
-- **No resume.** The journal does not record the directories an attempt could not read, so a resumed listing would call
-  itself complete without them. `Capabilities.Resume` is false.
+- **Resume** is the [folder walk's](../tree-sources.md#resume-of-a-delimited-walk). A resume does not visit a directory
+  before the last saved key, so the journal's part records carry the ones among them that could not be read
+  ([durability](../durability.md#places-that-could-not-be-read)). The run's identity has the NameNodes' addresses, as a
+  gateway's rows differ from a NameNode's, and not the user (`TestHDFSDatasetResumes`, `TestHDFSResume`).
 
 There is no live-library package: `cliOnly` in `source/all` gives the reason.
 

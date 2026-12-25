@@ -15,6 +15,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -60,9 +61,13 @@ func list(t *testing.T, ctx context.Context, root string, opt Options) (*emitted
 	if err != nil {
 		return &emitted{}, source.Report{}, err
 	}
+	return walk(ctx, o)
+}
+
+func walk(ctx context.Context, o *Opened) (*emitted, source.Report, error) {
 	out := &emitted{}
 	out.walk = func(r tree.FolderRange) error { return o.walk.Expand(ctx, r, out) }
-	err = out.walk(o.walk.Root())
+	err := out.walk(o.walk.Root())
 	return out, o.Report(), err
 }
 
@@ -323,6 +328,73 @@ func TestDenied(t *testing.T) {
 		if _, _, err := list(t, t.Context(), "hdfs://ns1/locked", opt); objhttp.Label(err) != string(objhttp.ClassAccessDenied) || strings.Contains(err.Error(), "bob") {
 			t.Errorf("HTTP %d: the root's refusal: %v", status, err)
 		}
+	}
+}
+
+// TestRestart: restarted after any key, the walk lists the rows after it,
+// asks for no directory wholly before it, and reports its own coverage: the
+// refused directory where it meets it, which is not before the key.
+func TestRestart(t *testing.T) {
+	asUser(t, "alice")
+	ns := hdfstest.New()
+	ns.Limit = 2
+	ns.Add("/a!", "/a-b", "/a.b/", "/a.b/x", "/a/", "/a/b/", "/a/b/c", "/a/d", "/locked/", "/locked/y", "/z/", "/z/z/")
+	ns.Fault = func(w http.ResponseWriter, r hdfstest.Request) bool {
+		if r.Path == "/locked" {
+			hdfstest.Exception(w, http.StatusForbidden, "AccessControlException", "")
+		}
+		return r.Path == "/locked"
+	}
+	opt := Options{NameNodes: []string{ns.NameNode(t, 0).URL}}
+	full, _, err := list(t, t.Context(), "hdfs://ns1", opt)
+	if err != nil || len(full.rows) != 11 {
+		t.Fatalf("%q, %v", full.keys(), err)
+	}
+	for i, after := range full.keys() {
+		o, err := Open(t.Context(), "hdfs://ns1", opt)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := o.Restart(after); err != nil {
+			t.Fatal(err)
+		}
+		asked := len(ns.Requests())
+		got, rep, err := walk(t.Context(), o)
+		if err != nil || !slices.Equal(got.rows, full.rows[i+1:]) {
+			t.Errorf("after %q: %q, %v; want %q", after, got.keys(), err, full.keys()[i+1:])
+		}
+		for _, r := range ns.Requests()[asked:] {
+			if key := strings.TrimPrefix(r.Path+"/", "/"); key < after && !strings.HasPrefix(after, key) && key != "/" {
+				t.Errorf("after %q: asked for %q", after, r.Path)
+			}
+		}
+		var refused int64
+		if after <= "locked/" {
+			refused = 1
+		}
+		if cov := rep.Coverage; cov.StopReason != source.StopEndOfScope || cov.Unreadable != refused || cov.Complete != (refused == 0) {
+			t.Errorf("after %q: coverage %+v, want %d unreadable", after, cov, refused)
+		}
+	}
+	o, err := Open(t.Context(), "hdfs://ns1/a", opt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := o.Restart("z/"); err == nil {
+		t.Error("restarted after a key outside the scope")
+	}
+	if o.Report().Coverage.Complete {
+		t.Error("a walk not begun is complete")
+	}
+	if o.Ended(); !o.Report().Coverage.Complete {
+		t.Error("a walk an earlier attempt ended is not complete")
+	}
+	// The identity a resume must match: the addresses, not the user.
+	asUser(t, "bob")
+	same, _ := Open(t.Context(), "hdfs://ns1/a/", opt)
+	other, _ := Open(t.Context(), "hdfs://ns1/a/", Options{NameNodes: []string{"http://nn2.example.com:9870"}})
+	if !reflect.DeepEqual(same.Identity(), o.Identity()) || reflect.DeepEqual(other.Identity(), o.Identity()) {
+		t.Errorf("identities %+v, %+v, %+v", o.Identity(), same.Identity(), other.Identity())
 	}
 }
 

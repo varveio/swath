@@ -33,7 +33,7 @@ func TestHDFSFlags(t *testing.T) {
 	if loc := src.Locator(); loc != (source.Locator{Kind: "hdfs", Root: "hdfs://ns1/a/", Container: "ns1"}) {
 		t.Errorf("locator %+v", loc)
 	}
-	if cp := src.(source.Capable).Capabilities(); cp != (source.Capabilities{Seek: source.SeekTokenOnly, Order: source.OrderNone}) {
+	if cp := src.(source.Capable).Capabilities(); cp != (source.Capabilities{Resume: true, Seek: source.SeekTokenOnly, Order: source.OrderNone}) {
 		t.Errorf("capabilities %+v", cp)
 	}
 	if got := src.(source.Requested).Requests().Limit; got != 1 {

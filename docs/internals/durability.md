@@ -502,6 +502,19 @@ stop's code, or with the result's if it arrives before the exit. A manifest rena
 sync then fails is visible but not committed: the run fails, and `swath resume` finds the dataset complete. A
 supervisor's own process deadline covers a process that cannot even do that.
 
+## Places that could not be read
+
+A provider can go past a directory it may not list (`source.Unreader`; HDFS is the one that also resumes). A resume does
+not visit such a place again when it lies before K, and would call the listing complete. So a part's record has the
+places before the part's last key that no earlier record has (`unread`), each a key and a reason as in the manifest.
+They are all known by then: the rows after a place are handed on only once it was read. A place at that key or after it
+is left to the resume, which visits it, unless the record is the final one, which has every place left.
+
+A resumed run starts with the recorded places: they add to its `coverage.unreadable` and `coverage.unread`, and it is
+never complete, whatever could be read by now. A run holds at most what a manifest names (1,000 places, 256 KiB).
+Those past it have no key to tell by, so the next record counts them (`unread_more`), wherever they lie: a resume can
+count one twice, and misses none. Tests: `TestUnreadPlacesJournaled` (`inventory`), `TestHDFSDatasetResumes` (`cli`).
+
 ## Why splits need no transaction
 
 Splits are owner-only (no thieves), so there is no stale-snapshot race and no compare-and-swap, and they are
@@ -511,7 +524,7 @@ under the split mutex.
 ## The journal
 
 `DIR/.swath/journal` is append-only. Each frame is a 4-byte little-endian length, a CRC-32C (Castagnoli) over the length and
-the payload, and the payload (JSON); journal version 1. A record's `object_bytes` is optional: a record without it leaves the dataset's object bytes unknown.
+the payload, and the payload (JSON); journal version 1. A record's `object_bytes` is optional: a record without it leaves the dataset's object bytes unknown. So are `unread` and `unread_more` ([above](#places-that-could-not-be-read)).
 A journal of another version is refused with a `journal.VersionError` (exit 1, class `fatal`, not resumable by this build) and the directory's parts and journal
 are left as they are: an interrupted run of an older build is finished with that build or started over with
 `--overwrite`. The first frame is the header (tool, format, identity, creation time, and the run UUID).

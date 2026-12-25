@@ -30,10 +30,10 @@ type FolderRange = Range[struct{}, struct{}]
 // with their payloads, and its child folders (common prefixes), each
 // spelled as returned. Dirs are child folders that have rows of their own (a
 // filesystem's directories), keyed as Folders are: each row is emitted, then
-// its subtree. A walk with any is not restarted (Restart). Truncated says the
-// folder continues from Token. Retained is what the page's strings hold in memory (a decoded page's
-// arena, which keeps its encoded size), for the staging account; 0 counts
-// their lengths (and DelimitedOptions.Bytes).
+// its subtree. Truncated says the folder continues from Token. Retained is
+// what the page's strings hold in memory (a decoded page's arena, which
+// keeps its encoded size), for the staging account; 0 counts their lengths
+// (and DelimitedOptions.Bytes).
 type FolderPage[P any] struct {
 	Objects   []schema.Row[P]
 	Folders   []string
@@ -272,10 +272,11 @@ var errInvalidFolder = errors.New("delimited listing breaks its folder's structu
 
 // entry is one staged entry of a folder: an object's row, or a child
 // folder keyed by its prefix (folder set), which has a row of its own when
-// dir is set too, and else no payload.
+// dir is set too, and else no payload. emitted says that an earlier walk
+// emitted that row (resume): the folder alone is walked.
 type entry[P any] struct {
-	row         schema.Row[P]
-	folder, dir bool
+	row                  schema.Row[P]
+	folder, dir, emitted bool
 }
 
 // Read lists the folder r.Prefix whole, checks it, sorts it and hands it
@@ -551,7 +552,9 @@ func (d *Delimited[P]) scope(prefix string, entries []entry[P]) ([]entry[P], err
 //
 //   - an object is kept when its key sorts after K;
 //   - the child folder whose prefix K starts with holds K (K may be its
-//     marker): it is kept, and its own read drops its entries up to K;
+//     marker): it is kept, and its own read drops its entries up to K. A
+//     row of its own (FolderPage.Dirs) sorts at or before K, so an earlier
+//     walk emitted it, and it is not emitted again;
 //   - any other child folder F at or before K is wholly before K: F is not
 //     a prefix of K, so F and K differ at a byte within F, where F's is the
 //     smaller, and every key below F shares that byte. It is dropped
@@ -593,6 +596,7 @@ func (d *Delimited[P]) resume(prefix string, entries []entry[P]) []entry[P] {
 		for _, e := range entries {
 			if e.folder {
 				d.inc(cResumeCheckedFolders)
+				e.emitted = e.dir
 				kept = append(kept, e)
 			}
 		}
@@ -604,11 +608,13 @@ func (d *Delimited[P]) resume(prefix string, entries []entry[P]) []entry[P] {
 	for _, e := range entries {
 		switch {
 		case e.folder && strings.HasPrefix(k, e.row.Key):
+			e.emitted = e.dir
 			kept = append(kept, e)
 		case e.row.Key > k:
 			kept = append(kept, e)
 		case e.folder && !d.opt.ExactPrefixes && !SpelledOnce(e.row.Key[len(prefix):]):
 			d.inc(cResumeCheckedFolders)
+			e.emitted = e.dir
 			kept = append(kept, e)
 		case e.folder:
 			d.inc(cResumeSkippedFolders)
@@ -638,9 +644,9 @@ func stem(r string) string {
 }
 
 // emit hands the sorted folder prefix on: runs of rows, an object's a Leaf
-// and a directory's a Descend, and each child folder without a row spliced
-// in at its key. Of the rows only a directory's key has a '/' past prefix
-// (page).
+// and a directory's a Descend, and each child folder without a row to emit
+// spliced in at its key. Of the rows only a directory's key has a '/' past
+// prefix (page).
 func emit[P any](out *Out[struct{}, struct{}, P], prefix string, entries []entry[P]) error {
 	walk := func(r *schema.Row[P]) (struct{}, Walk) {
 		if len(r.Key) > len(prefix) && r.Key[len(r.Key)-1] == '/' {
@@ -651,7 +657,7 @@ func emit[P any](out *Out[struct{}, struct{}, P], prefix string, entries []entry
 	rows := make([]schema.Row[P], 0, len(entries))
 	start := 0
 	for i := range entries {
-		if !entries[i].folder || entries[i].dir {
+		if e := &entries[i]; !e.folder || e.dir && !e.emitted {
 			rows = append(rows, entries[i].row)
 			continue
 		}
@@ -661,7 +667,11 @@ func emit[P any](out *Out[struct{}, struct{}, P], prefix string, entries []entry
 			}
 			start = len(rows)
 		}
-		if err := out.Folder(struct{}{}, entries[i].row.Key); err != nil {
+		descend := out.Folder
+		if entries[i].emitted {
+			descend = out.Reenter
+		}
+		if err := descend(struct{}{}, entries[i].row.Key); err != nil {
 			return err
 		}
 	}

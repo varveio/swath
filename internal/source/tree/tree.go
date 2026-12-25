@@ -88,7 +88,7 @@ type Stats struct {
 	Excluded int64 // directories stopped by the recursive-exclude predicate
 	Omitted  int64 // entries neither listed nor walked (Walk Omit)
 	Segments int64 // segments readers handed out
-	Folders  int64 // virtual folders descended (Out.Folder): no row of their own
+	Folders  int64 // folders descended without a row (Out.Folder, Out.Reenter)
 }
 
 func (s *Stats) add(o *Stats) {
@@ -271,6 +271,16 @@ func (o *Out[D, S, P]) Folder(dir D, prefix string) error {
 	}
 	o.st.Folders++
 	return o.e.Child(Range[D, S]{Dir: dir, Prefix: strings.Clone(prefix)})
+}
+
+// Reenter descends, as Folder does, into a directory whose row an earlier
+// walk emitted. The recursive-exclude predicate applies, as it did to the
+// row (Rows).
+func (o *Out[D, S, P]) Reenter(dir D, prefix string) error {
+	if o.prune != nil && o.prune(prefix) {
+		return nil
+	}
+	return o.Folder(dir, prefix)
 }
 
 // Unread reports a directory of the walk, by its key, that the reader could

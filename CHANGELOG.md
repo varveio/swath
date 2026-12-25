@@ -9,9 +9,11 @@ Notable changes per release. The human summary of the current release is in the
 
 - `swath list` and `swath du` read a live HDFS namespace (experimental): `hdfs://NAMESERVICE[/path]` with
   `--hdfs-namenode URL` for each NameNode, over WebHDFS. The rows are those of `swath import hdfs-fsimage`, but for
-  `block_count`. A user is taken from `HADOOP_USER_NAME`, and a cluster with Kerberos takes a delegation token from
-  `HDFS_DELEGATION_TOKEN`, over `https` only. A directory the user may not list leaves the listing `partial` (exit 3).
-  An interrupted listing does not resume. `command.ListOptions` gains `HDFSNameNodes`.
+  `block_count` and, through an HttpFS gateway, `link_target`, which holds the last name of a link's target alone. A user
+  is taken from `HADOOP_USER_NAME`, and a cluster with Kerberos takes a delegation token from `HDFS_DELEGATION_TOKEN`,
+  over `https` only. A directory below the one listed that refuses the user leaves the listing `partial` (exit 3); the
+  one listed fails it. `swath resume` continues an interrupted dataset run, and still reports the directories the
+  earlier attempts could not read. `command.ListOptions` gains `HDFSNameNodes`.
 - `objfile/remote.Options.Anonymous` reads a dataset in a public bucket or container: `OpenWith` then sends no credentials,
   whatever the environment holds. `OpenDestination` refuses it.
 - `--vercel-token-env NAME` (`swath list`, `du` and `resume`), `source.Options.Vercel.TokenEnv` and `source/vercel.Options.TokenEnv`

@@ -13,6 +13,7 @@ import (
 	"os/user"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"time"
 	"unicode/utf8"
 
@@ -120,17 +121,19 @@ type Opened struct {
 	counts     *counters.Set
 	off        []string // admission features the run has off
 	ns, prefix string
-	stats      Stats // all but its counters
+	stats      Stats       // all but its counters
+	ended      atomic.Bool // an earlier attempt ended the walk (Ended)
 }
 
 var (
-	_ source.Capable        = (*Opened)(nil)
-	_ source.Reporter       = (*Opened)(nil)
-	_ source.Live           = (*Opened)(nil)
-	_ source.Faulted        = (*Opened)(nil)
-	_ source.Advancing      = (*Opened)(nil)
-	_ source.Requested      = (*Opened)(nil)
-	_ source.UnreadReporter = (*Opened)(nil)
+	_ source.Identified = (*Opened)(nil)
+	_ source.Capable    = (*Opened)(nil)
+	_ source.Resumable  = (*Opened)(nil)
+	_ source.Reporter   = (*Opened)(nil)
+	_ source.Live       = (*Opened)(nil)
+	_ source.Faulted    = (*Opened)(nil)
+	_ source.Advancing  = (*Opened)(nil)
+	_ source.Requested  = (*Opened)(nil)
 )
 
 // Open binds the directory root names to Schema. It asks nothing: a root
@@ -254,10 +257,6 @@ func parseNameNodes(addrs []string) ([]*url.URL, error) {
 // Bound is the listing bound to its row schema.
 func (o *Opened) Bound() bind.Bound[Entry] { return o.bound }
 
-// ReportsUnread marks a listing that goes on past directories it may not
-// list (source.UnreadReporter).
-func (o *Opened) ReportsUnread() {}
-
 // PruneDirectories leaves the directories whose every descendant spec
 // excludes unread. It is called before the listing starts.
 func (o *Opened) PruneDirectories(spec *filter.Spec) error {
@@ -283,12 +282,31 @@ func (o *Opened) Locator() source.Locator {
 	return source.Locator{Kind: SourceKind, Root: Root(o.ns, o.prefix), Container: o.ns}
 }
 
-// Capabilities describes the directory walk. It keeps no journal: the
-// directories an attempt could not read are not in one, so a resumed
-// listing would call itself complete without them.
-func (o *Opened) Capabilities() source.Capabilities {
-	return source.Capabilities{Seek: source.SeekTokenOnly, Order: source.OrderNone}
+// Identity names the scope and the route, not the user. A gateway lists
+// another link target than a NameNode does, so a resume keeps the addresses.
+func (o *Opened) Identity() source.Identity {
+	return source.Identity{Provider: SourceKind, Fields: []source.IdentityField{
+		{Name: "source", Value: Root(o.ns, o.prefix)},
+		{Name: "namenodes", Value: strings.Join(o.stats.NameNodes, " ")},
+	}}
 }
+
+// Capabilities describes the directory walk. A dataset run resumes
+// (Restart).
+func (o *Opened) Capabilities() source.Capabilities {
+	return source.Capabilities{Resume: true, Seek: source.SeekTokenOnly, Order: source.OrderNone}
+}
+
+// Restart continues after the last published key (source.Resumable): the
+// walk reads whole again the directories on the path to after, and leaves
+// those wholly before it unread. The run's journal has the ones among them
+// that an earlier attempt could not read.
+func (o *Opened) Restart(after string) error { return o.folders.Restart(after) }
+
+// Ended tells the walk that an earlier attempt of the run reached the end
+// of the scope and saved its last part (registry.Env.Empty): this attempt
+// lists nothing.
+func (o *Opened) Ended() { o.ended.Store(true) }
 
 // Stats describes the listing. The user is not in it.
 type Stats struct {
@@ -298,8 +316,8 @@ type Stats struct {
 	Counters       counters.Snapshot `json:"counters"`
 }
 
-// Report records the scope, the work performed, and whether every
-// directory was read.
+// Report records the scope, the work performed, and whether this attempt
+// read every directory it had to.
 func (o *Opened) Report() source.Report {
 	o.Activity.Store(o.counts, 0)
 	st := o.stats
@@ -308,7 +326,7 @@ func (o *Opened) Report() source.Report {
 	v := st.Counters.Value
 	unreadable, vanished := v("hdfs.unreadable_dirs"), v("hdfs.vanished_dirs")
 	cov := source.Coverage{Target: Root(o.ns, o.prefix), Prefix: o.prefix, Unreadable: unreadable}
-	if v("tree.folders_completed")+unreadable+vanished == 1+w.Dirs-w.Excluded {
+	if o.ended.Load() || v("tree.folders_completed")+unreadable+vanished == 1+w.Dirs-w.Excluded+w.Folders {
 		cov.Complete, cov.StopReason = unreadable == 0, source.StopEndOfScope
 	}
 	return source.Report{Name: "hdfs", Stats: &st, Coverage: cov,

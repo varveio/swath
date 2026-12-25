@@ -46,7 +46,8 @@ func hdfsFlags(fs *pflag.FlagSet, _ bool, shared registry.SharedValues) any {
 		Value: Func(func(v string) error { o.nameNodes = append(o.nameNodes, v); return nil }),
 		Usage: "a NameNode's web address, http(s)://HOST:PORT (required; repeatable)",
 		Long: "Give each NameNode of a high-availability nameservice: Swath asks the next when one is a standby or does not answer. An HttpFS gateway's address serves too. " +
-			"The nameservice in the source is a label for the dataset, which Swath never resolves."})
+			"The nameservice in the source is a label for the dataset, which Swath never resolves. Experimental. " +
+			"HDFS is listed as the user " + hdfs.UserEnv + " names (default: yours), or with the delegation token in " + hdfs.TokenEnv + ", and by 4 --workers unless you ask for more: every request takes the NameNode's time."})
 	return o
 }
 
@@ -111,16 +112,20 @@ func (o *hdfsSource) Run(ctx context.Context, env registry.Env) (order.Stats, pa
 	if err := o.PruneDirectories(env.Filter); err != nil {
 		return order.Stats{}, nil, err
 	}
+	if env.Empty {
+		o.Ended()
+	}
 	return o.Bound.Run(ctx, env)
 }
 
 var (
-	_ registry.Source       = (*hdfsSource)(nil)
-	_ source.Capable        = (*hdfsSource)(nil)
-	_ source.Reporter       = (*hdfsSource)(nil)
-	_ source.Live           = (*hdfsSource)(nil)
-	_ source.Advancing      = (*hdfsSource)(nil)
-	_ source.Requested      = (*hdfsSource)(nil)
-	_ source.Faulted        = (*hdfsSource)(nil)
-	_ source.UnreadReporter = (*hdfsSource)(nil)
+	_ registry.Source   = (*hdfsSource)(nil)
+	_ source.Identified = (*hdfsSource)(nil)
+	_ source.Capable    = (*hdfsSource)(nil)
+	_ source.Resumable  = (*hdfsSource)(nil)
+	_ source.Reporter   = (*hdfsSource)(nil)
+	_ source.Live       = (*hdfsSource)(nil)
+	_ source.Advancing  = (*hdfsSource)(nil)
+	_ source.Requested  = (*hdfsSource)(nil)
+	_ source.Faulted    = (*hdfsSource)(nil)
 )

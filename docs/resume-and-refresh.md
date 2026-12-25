@@ -8,7 +8,7 @@ Continue a stopped object-store listing from the parts it has already saved. Kee
 
 <a id="a-run-that-can-be-resumed"></a>
 
-A sorted dataset listing of S3, GCS, flat-namespace Azure Blob or Vercel Blob can keep a journal under `.swath/`. An S3 folder walk, including the default on Cloudflare R2, and a Vercel walk resume by reading folders along the path to the last saved key. An older or diagnostic R2 range listing resumes with its range-listing warning. A filesystem walk, HDFS listing, Azure hierarchical namespace, text output or live total has no journal. Run it again into a fresh destination or [replace the old listing](guide/repeat-a-listing.md#overwrite-and-refresh).
+A sorted dataset listing of S3, GCS, flat-namespace Azure Blob, Vercel Blob or HDFS can keep a journal under `.swath/`. An S3 folder walk, including the default on Cloudflare R2, and the Vercel and HDFS walks resume by reading folders along the path to the last saved key. An older or diagnostic R2 range listing resumes with its range-listing warning. A filesystem walk, Azure hierarchical namespace, text output or live total has no journal. Run it again into a fresh destination or [replace the old listing](guide/repeat-a-listing.md#overwrite-and-refresh).
 
 ## 1. Identify the attempt
 

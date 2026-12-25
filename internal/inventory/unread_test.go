@@ -5,10 +5,13 @@ package inventory
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
 
+	"github.com/varveio/swath/internal/journal"
+	"github.com/varveio/swath/internal/source"
 	"github.com/varveio/swath/reader"
 	"github.com/varveio/swath/reader/listing"
 )
@@ -17,8 +20,8 @@ import (
 // key order, each once, when they lie in its scope and locate each entry
 // it counts as unreadable, directories on another device recorded and not
 // counted; otherwise it records that there were places it does not keep,
-// and nothing when it handed on none. Past the bound of places or bytes,
-// and on a resumed listing, it records their count alone.
+// and nothing when it handed on none. Past the bound of places or bytes it
+// records their count alone.
 func TestUnreadPlacesCoverage(t *testing.T) {
 	denied := func(k string) listing.Unread {
 		return listing.Unread{Key: []byte(k), Reason: fmt.Errorf("%w: EACCES", listing.ErrAuth)}
@@ -31,27 +34,25 @@ func TestUnreadPlacesCoverage(t *testing.T) {
 		unread     []listing.Unread
 		unreadable int64
 		prefix     string
-		resumed    bool
 		want       string
 	}{
-		{"none", nil, 0, "", false, ""},
-		{"none, a count of a source without places", nil, 3, "", false, ""},
-		{"located, out of order and twice", []listing.Unread{denied("b/"), denied("a/"), denied("b/")}, 2, "", false, "a/ permission_denied, b/ permission_denied"},
-		{"a mount and a place", []listing.Unread{mount("m/"), denied("a/")}, 1, "", false, "a/ permission_denied, m/ other_device"},
-		{"a mount alone", []listing.Unread{mount("m/")}, 0, "", false, "m/ other_device"},
-		{"a mount for an unreadable entry", []listing.Unread{mount("m/")}, 1, "", false, "truncated"},
-		{"fewer places than unreadable", []listing.Unread{denied("a/")}, 2, "", false, "truncated"},
-		{"outside the scope", []listing.Unread{denied("q/a/")}, 1, "p/", false, "truncated"},
-		{"in the scope", []listing.Unread{denied("p/a/")}, 1, "p/", false, "p/a/ permission_denied"},
-		{"the root's own read failed", []listing.Unread{denied(""), denied("a/")}, 2, "", false, "truncated"},
-		{"resumed", []listing.Unread{denied("a/")}, 1, "", true, "truncated"},
+		{"none", nil, 0, "", ""},
+		{"none, a count of a source without places", nil, 3, "", ""},
+		{"located, out of order and twice", []listing.Unread{denied("b/"), denied("a/"), denied("b/")}, 2, "", "a/ permission_denied, b/ permission_denied"},
+		{"a mount and a place", []listing.Unread{mount("m/"), denied("a/")}, 1, "", "a/ permission_denied, m/ other_device"},
+		{"a mount alone", []listing.Unread{mount("m/")}, 0, "", "m/ other_device"},
+		{"a mount for an unreadable entry", []listing.Unread{mount("m/")}, 1, "", "truncated"},
+		{"fewer places than unreadable", []listing.Unread{denied("a/")}, 2, "", "truncated"},
+		{"outside the scope", []listing.Unread{denied("q/a/")}, 1, "p/", "truncated"},
+		{"in the scope", []listing.Unread{denied("p/a/")}, 1, "p/", "p/a/ permission_denied"},
+		{"the root's own read failed", []listing.Unread{denied(""), denied("a/")}, 2, "", "truncated"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var p unreadPlaces
 			for _, u := range tc.unread {
 				p.add(u)
 			}
-			list, truncated := p.coverage(tc.unreadable, tc.prefix, tc.resumed)
+			list, truncated := p.coverage(tc.unreadable, tc.prefix)
 			if got := describePlaces(list, truncated); got != tc.want {
 				t.Fatalf("recorded %q, want %q", got, tc.want)
 			}
@@ -90,13 +91,67 @@ func TestUnreadPlacesBound(t *testing.T) {
 			if len(p.list) > tc.places {
 				t.Fatalf("%d places kept, past the bound of %d", len(p.list), tc.places)
 			}
-			list, truncated := p.coverage(int64(tc.n), "", false)
+			list, truncated := p.coverage(int64(tc.n), "")
 			got := describePlaces(list, truncated)
 			if !truncated {
 				got = fmt.Sprintf("%d places", len(list))
 			}
 			if got != tc.want {
 				t.Fatalf("%d places: recorded %s, want %s", tc.n, got, tc.want)
+			}
+		})
+	}
+}
+
+// TestUnreadPlacesJournaled: a part's record takes the places before its
+// last key that no record has, the final part's every other one, and those
+// past the bounds as a count. A resumed run's coverage has them, and is
+// not complete.
+func TestUnreadPlacesJournaled(t *testing.T) {
+	defer func(n int) { maxListingUnread = n }(maxListingUnread)
+	denied := func(k string) listing.Unread { return listing.Unread{Key: []byte(k), Reason: listing.ErrAuth} }
+	for _, tc := range []struct {
+		name    string
+		bound   int
+		last    []string // each part's last key
+		final   bool
+		records string // each part's places, and how many more
+		before  int64
+		list    string
+	}{
+		{"before the last key alone", 9, []string{"b/", "d"}, false, "a/ 0|b/ c/ 0", 3, "a/ permission_denied, b/ permission_denied, c/ permission_denied"},
+		{"the final part", 9, []string{"b/", "d"}, true, "a/ 0|b/ c/ z/ 0", 4, "a/ permission_denied, b/ permission_denied, c/ permission_denied, z/ permission_denied"},
+		{"no part", 9, nil, false, "", 0, ""},
+		{"past the bound", 2, []string{"b/", "d"}, false, "2|b/ 0", 3, "truncated"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			maxListingUnread = tc.bound
+			var p unreadPlaces
+			for _, k := range []string{"z/", "b/", "a/", "c/"} { // as workers meet them
+				p.add(denied(k))
+			}
+			var recs []journal.Record
+			var got []string
+			for i, last := range tc.last {
+				unread, more := p.record(last, tc.final && i == len(tc.last)-1)
+				recs = append(recs, journal.Record{Unread: unread, UnreadMore: more})
+				var keys []string
+				for _, u := range unread {
+					keys = append(keys, string(u.Key))
+				}
+				slices.Sort(keys)
+				got = append(got, strings.Join(append(keys, fmt.Sprint(more)), " "))
+			}
+			if s := strings.Join(got, "|"); s != tc.records {
+				t.Errorf("records %q, want %q", s, tc.records)
+			}
+			var r unreadPlaces
+			r.resume(recs)
+			cov := source.Coverage{Complete: true}
+			r.earlier(&cov)
+			list, truncated := r.coverage(cov.Unreadable, "")
+			if s := describePlaces(list, truncated); s != tc.list || cov.Unreadable != tc.before || cov.Complete != (tc.before == 0) {
+				t.Errorf("resumed: %q, %+v; want %q, %d unreadable", s, cov, tc.list, tc.before)
 			}
 		})
 	}

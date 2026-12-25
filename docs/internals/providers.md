@@ -164,7 +164,7 @@ resumable off the range engine: `s3.OpenedTree` is a view of its own, with the l
 
 Vercel Blob uses the shared token-only folder reader through its own native HTTP client and schema.
 Its provider declares exact prefix matching; it has no range-engine path. HDFS uses the same reader over WebHDFS, its
-directories rows of their own, and does not resume ([HDFS](providers/hdfs.md)).
+directories rows of their own, and resumes as they do ([HDFS](providers/hdfs.md)).
 
 ## Adding a provider
 
