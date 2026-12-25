@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -239,6 +240,17 @@ func TestDuckDBCancelled(t *testing.T) {
 	}
 	if err := d.CheckORC(ctx); !errors.Is(err, context.Canceled) || errors.Is(err, ErrDuckDB) {
 		t.Errorf("CheckORC: %v; want context.Canceled", err)
+	}
+}
+
+// TestInitFileError: what failed the init file is in the error (a full disk
+// is one a script can act on).
+func TestInitFileError(t *testing.T) {
+	none := filepath.Join(t.TempDir(), "none")
+	t.Setenv("TMPDIR", none)
+	t.Setenv("TMP", none) // Windows'
+	if _, err := (&Duck{}).Run(context.Background(), Session{}, ""); !errors.Is(err, fs.ErrNotExist) || !errors.Is(err, ErrDuckDB) {
+		t.Errorf("%v, want the file system's error", err)
 	}
 }
 

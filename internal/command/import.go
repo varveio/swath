@@ -151,9 +151,6 @@ func runImport(ctx context.Context, k importer.Kind, args []string, stdout io.Wr
 	if err := c.Resolve(); err != nil {
 		return usageError{err}
 	}
-	if err := sorted.CheckFlags(ctx, f); err != nil {
-		return usageError{err}
-	}
 	if c.Report != "" && c.Report != "-" { // - is stdout
 		// As swath list's --report (checkSidePaths): never a file of the
 		// local output (written after its commit, it would replace it),
@@ -177,9 +174,16 @@ func runImport(ctx context.Context, k importer.Kind, args []string, stdout io.Wr
 	if abs, err := filepath.Abs(source); err == nil && !strings.Contains(source, "://") {
 		start.Source = abs // as a listing's
 	}
-	l.start("importing", start)
-	rep, runErr := run(ctx, source, c)
-	if ue := (importer.UsageError{}); errors.As(runErr, &ue) {
+	var rep importer.Report
+	runErr := sorted.CheckFlags(ctx, f)
+	switch {
+	case runErr == nil:
+		l.start("importing", start)
+		rep, runErr = run(ctx, source, c)
+		if ue := (importer.UsageError{}); errors.As(runErr, &ue) {
+			return usageError{runErr}
+		}
+	case !errors.Is(runErr, context.Cause(ctx)): // a signal is no usage error
 		return usageError{runErr}
 	}
 
