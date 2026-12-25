@@ -56,8 +56,8 @@ func (s selection) countsAny(rows rowShape) bool {
 var errUnknownTotal = wrap(listing.ErrUnsupported, "an aggregation left a total unknown")
 
 // fold counts the rows of the selection's kinds in each span into their
-// groups, in one fold that reads every value it needs and checks the
-// order of every key it counts.
+// groups, in one fold of opts.Workers workers that reads every value it
+// needs and checks the order of every key it counts.
 func (inv *Inventory) fold(ctx context.Context, spans []seekparquet.RowSpan, sel selection, opts listing.SummaryOptions) ([]tallies, error) {
 	var f seekparquet.Fold[tallies]
 	if inv.rows.local {
@@ -65,7 +65,11 @@ func (inv *Inventory) fold(ctx context.Context, spans []seekparquet.RowSpan, sel
 	} else {
 		f = objectFold(inv.rows, opts)
 	}
-	opt := seekparquet.FoldOptions{Workers: runtime.GOMAXPROCS(0), CheckKeys: true}
+	workers := opts.Workers
+	if workers == 0 {
+		workers = runtime.GOMAXPROCS(0)
+	}
+	opt := seekparquet.FoldOptions{Workers: workers, CheckKeys: true}
 	results, err := seekparquet.FoldRows(ctx, inv.sp, spans, f, opt, nil)
 	if err != nil {
 		return nil, err

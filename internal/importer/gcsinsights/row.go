@@ -5,6 +5,7 @@ package gcsinsights
 
 import (
 	"context"
+	"encoding/base64"
 	"fmt"
 	"io"
 	"slices"
@@ -26,7 +27,38 @@ type (
 // is checked and not kept, and the dataset's fields. A query is billed by
 // the columns it reads, so each costs money: none is here that the dataset
 // does not keep or the import does not check.
-var columns = append([]gcsobject.Field{{Name: "bucket", Need: true}}, gcsobject.Fields...)
+var columns = func() []gcsobject.Field {
+	out := append([]gcsobject.Field{{Name: "bucket", Need: true}}, gcsobject.Fields...)
+	for i := range out {
+		if c, ok := checksums[out[i].Name]; ok {
+			out[i].Check = c.check
+		}
+	}
+	return out
+}()
+
+// checksum is how one is asked for as the JSON API lists it, and an
+// inventory report has it: the base64 of its bytes. A null stays one.
+type checksum struct {
+	sql   string
+	bytes int
+}
+
+// checksums are the view's: a hexadecimal MD5, and the integer of a CRC32C's
+// four bytes, most significant first. BigQuery converts one of any width.
+var checksums = map[string]checksum{
+	"md5Hash": {"TO_BASE64(FROM_HEX(md5Hash))", 16},
+	"crc32c":  {"TO_BASE64(FROM_HEX(FORMAT('%08x', crc32c)))", 4},
+}
+
+// check refuses a checksum of another width.
+func (c checksum) check(v string) error {
+	b, err := base64.StdEncoding.DecodeString(v)
+	if err == nil && len(b) != c.bytes {
+		err = fmt.Errorf("%d bytes, not %d", len(b), c.bytes)
+	}
+	return err
+}
 
 // dropped are the view's columns the dataset has no column for; they are
 // not read, nor billed.
@@ -50,6 +82,9 @@ func names(cols []gcsobject.Field) []string {
 func set(r *Row, f gcsobject.Field, v string) (err error) {
 	switch {
 	case f.Text != nil:
+		if f.Check != nil {
+			err = f.Check(v)
+		}
 		f.Text(r, v)
 	case f.Int != nil:
 		var n int64
@@ -106,11 +141,13 @@ const (
 	readAhead = 64
 )
 
-// page is a page of rows, read in as many requests as asked.
+// page is a page of rows. What was read for it is counted also when one of
+// them is refused.
 type page struct {
-	rows  []Row
-	asked int
-	err   error
+	rows     []Row
+	answers  int   // to its requests
+	rowsRead int64 // of those, and of the query's own answer
+	err      error
 }
 
 // pages reads a result's rows as an importer/sorted Reader: a page at a time
@@ -134,10 +171,20 @@ func newPages(ctx context.Context, res *result, cols []gcsobject.Field, bucket s
 	return p
 }
 
-// close stops what is still being read, and waits for it.
+// close stops what is still being read, waits for it, and counts what was
+// read ahead and not handed on.
 func (p *pages) close() {
 	p.cancel()
 	p.wg.Wait()
+	for _, c := range p.ahead {
+		p.count(<-c)
+	}
+	p.ahead = nil
+}
+
+func (p *pages) count(pg page) {
+	p.res.rep.PagesRead += pg.answers
+	p.res.rep.RowsRead += pg.rowsRead
 }
 
 func (p *pages) Read() ([]Row, error) {
@@ -150,12 +197,11 @@ func (p *pages) Read() ([]Row, error) {
 		}
 		pg := <-p.ahead[0]
 		p.ahead = p.ahead[1:]
+		p.count(pg)
 		if pg.err != nil {
 			return nil, pg.err
 		}
 		p.rows = pg.rows
-		p.res.rep.PagesRead += pg.asked
-		p.res.rep.RowsRead += int64(len(pg.rows))
 	}
 	n := min(len(p.rows), sorted.BatchRows)
 	out := p.rows[:n:n]
@@ -180,6 +226,7 @@ func (p *pages) ask() {
 func (p *pages) page(read []tableRow, start, n int64) (pg page) {
 	pg.rows = make([]Row, 0, n)
 	for {
+		pg.rowsRead += int64(len(read))
 		if got, left := int64(len(read)), n-int64(len(pg.rows)); got > left { // the next page's, which is asked for too
 			pg.err = fmt.Errorf("the rows from %d on of job %s: BigQuery answered %d, asked for %d", start+n-left, p.res.job.JobID, got, left)
 			return pg
@@ -196,9 +243,9 @@ func (p *pages) page(read []tableRow, start, n int64) (pg page) {
 		if got == n {
 			return pg
 		}
-		pg.asked++
 		if read, pg.err = p.res.from(p.ctx, start+got, n-got); pg.err != nil {
 			return pg
 		}
+		pg.answers++
 	}
 }

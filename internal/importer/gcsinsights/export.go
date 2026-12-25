@@ -29,6 +29,9 @@ const (
 	// interruption: to stop the export, and then to delete its files.
 	cleanupTimeout = 5 * time.Minute
 	deletes        = 32 // files deleted at once
+	// removals is how often the directory is listed and emptied: BigQuery
+	// can finish writing a file after its job has ended.
+	removals = 3
 )
 
 // staging is a directory of the user's bucket, this import's alone, that
@@ -94,13 +97,26 @@ func (s *staging) objects(ctx context.Context, versions bool) ([]client.Object, 
 	}
 }
 
-// remove deletes the directory's objects, and in a bucket with object
-// versioning what BigQuery overwrote of them.
+// remove deletes the directory's objects until a listing has none, and fails
+// if there are some after removals times.
 func (s *staging) remove(ctx context.Context) error {
-	objects, err := s.objects(ctx, true)
-	if err != nil {
-		return err
+	for n := 0; ; n++ {
+		objects, err := s.objects(ctx, true)
+		if err != nil || len(objects) == 0 {
+			return err
+		}
+		if n == removals {
+			return fmt.Errorf("%d files written after %d deletions", len(objects), n)
+		}
+		if err := s.delete(ctx, objects); err != nil {
+			return err
+		}
 	}
+}
+
+// delete deletes objects, which in a bucket with object versioning include
+// what BigQuery overwrote.
+func (s *staging) delete(ctx context.Context, objects []client.Object) error {
 	var g errgroup.Group // one that fails does not stop the others
 	g.SetLimit(deletes)
 	for _, o := range objects {
@@ -152,15 +168,19 @@ func (im *job) convertExport(ctx context.Context, enc *sorted.Encoder[Object], s
 	if err != nil {
 		return nil, err
 	}
-	im.rep.Files, im.rep.InputBytes = len(list), files.Bytes
-	if n.RowsRead, err = files.ReadFooters(ctx, "name"); err != nil {
+	im.rep.Files = len(list)
+	promised, err := files.ReadFooters(ctx, "name")
+	if err != nil {
 		return nil, err
 	}
-	if err := im.unchanged(n.RowsRead); err != nil {
+	files.Bytes = importer.TotalBytes(list) // a listing may leave a size out
+	im.rep.InputBytes = files.Bytes
+	if err := im.unchanged(promised); err != nil {
 		return nil, err
 	}
 	im.rep.Conversion = &sorted.Conversion{}
 	rows := gcsobject.Reader{Bucket: im.opt.Bucket, Fields: selected(im.opt.AllVersions)[1:], Prefix: im.opt.Prefix, Versions: im.opt.AllVersions}
-	parts, _, _, err := rows.Convert(ctx, enc, sorted.ModeAuto, files, im.rep.Conversion)
+	parts, kept, noncurrent, err := rows.Convert(ctx, enc, sorted.ModeAuto, files, im.rep.Conversion)
+	n.RowsRead = kept + noncurrent
 	return parts, err
 }

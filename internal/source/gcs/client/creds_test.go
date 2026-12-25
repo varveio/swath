@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -225,6 +226,29 @@ func TestRefusedGrant(t *testing.T) {
 	}
 	if n := tok.refreshes.Load(); n != 1 || len(ls.seen()) != 0 {
 		t.Fatalf("%d refreshes, %d listing requests; want 1 and 0", n, len(ls.seen()))
+	}
+}
+
+// TestTokenRedirectRefused: a redirect from the token endpoint is not
+// followed, so the refresh token goes nowhere else.
+func TestTokenRedirectRefused(t *testing.T) {
+	var followed atomic.Int64
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/token" {
+			http.Redirect(w, r, "/elsewhere", http.StatusTemporaryRedirect) // which has the body sent again
+			return
+		}
+		followed.Add(1)
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"access_token":"tok","token_type":"Bearer","expires_in":3600}`)
+	}))
+	t.Cleanup(srv.Close)
+	c, err := New(t.Context(), Config{CredentialsFile: adc(t, authorizedUser(srv.URL+"/token"))})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.ts.Wait(t.Context(), time.Minute); err == nil || followed.Load() != 0 {
+		t.Fatalf("%v, the redirect followed %d times", err, followed.Load())
 	}
 }
 

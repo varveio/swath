@@ -136,6 +136,7 @@ var (
 	ResourcesExceeded = &Refusal{400, "resourcesExceeded", "Resources exceeded during query execution: The query could not be executed in the allotted memory. Peak usage: 129% of limit. Top memory consumer(s): ORDER BY operations: 99%"}
 	AccessDenied      = &Refusal{403, "accessDenied", "Access Denied: Project my-project: User does not have bigquery.jobs.create permission in project my-project."}
 	RateLimited       = &Refusal{403, "apiLimitExceeded", "Quota exceeded: Your user_method exceeded quota for concurrent api requests per user per method."}
+	ReadQuota         = &Refusal{403, "quotaExceeded", "Quota exceeded: Your project:1 exceeded quota for tabledata.list bytes per second per project."}
 	Unavailable       = &Refusal{503, "backendError", "Error encountered during execution. Retrying may solve the problem."}
 )
 
@@ -218,6 +219,7 @@ type Server struct {
 	url               string
 	mu                sync.Mutex
 	queries           []Query
+	inserts           []string
 	polled            map[int]int
 	stopped, exported map[int]bool
 	calls             map[Call]int
@@ -253,6 +255,14 @@ func (s *Server) Queries() []Query {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return slices.Clone(s.queries)
+}
+
+// Inserts are the job IDs of the jobs.insert requests received, a repeated
+// or refused one's too.
+func (s *Server) Inserts() []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return slices.Clone(s.inserts)
 }
 
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -368,6 +378,7 @@ func (s *Server) insert(r *http.Request, project string) (map[string]any, *Refus
 		s.t.Errorf("jobs.insert: %+v", in)
 	}
 	q.Project, q.JobID = project, ref.JobID
+	s.inserts = append(s.inserts, q.JobID)
 	had := slices.ContainsFunc(s.queries, func(had Query) bool { return had.JobID == q.JobID })
 	f := s.refused(Call{Method: "insert", Query: q.Name()})
 	if !had && (f == nil || f.Status >= 500) {

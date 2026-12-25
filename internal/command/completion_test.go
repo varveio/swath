@@ -206,3 +206,12 @@ func TestCompletionCommand(t *testing.T) {
 		t.Errorf("swath completion --help: err %v, output %q", err, out.String())
 	}
 }
+
+// A colon divides an _arguments specification's fields: one in a value's
+// name is escaped, or zsh takes what follows it for the action.
+func TestZshValueNameColon(t *testing.T) {
+	got := zshSpec(compFlag{long: "staging", usage: "where", metavar: "gs://BUCKET/PREFIX", kind: kindValue})
+	if want := `'--staging=[where]:gs\://BUCKET/PREFIX: '`; got != want {
+		t.Errorf("%s, want %s", got, want)
+	}
+}

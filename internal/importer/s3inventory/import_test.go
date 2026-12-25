@@ -1116,7 +1116,8 @@ func TestLocalNames(t *testing.T) {
 }
 
 // TestFileNamedTwice: files are found beside a local manifest by their keys'
-// last element: two of one are refused, also where the keys differ.
+// last element: two of one are refused, also where the keys differ, and where
+// two names are of one file, as they are where case is not told apart.
 func TestFileNamedTwice(t *testing.T) {
 	src := writeInventory(t, t.TempDir(), currentCols, []string{cur("a", 1)}, []string{cur("b", 2)})
 	p := filepath.Join(src, "manifest.json")
@@ -1132,6 +1133,19 @@ func TestFileNamedTwice(t *testing.T) {
 		if _, err := load(context.Background(), src, "", nil); err == nil || !strings.Contains(err.Error(), "it names the data file f000.csv.gz twice") {
 			t.Errorf("%s: %v", dir, err)
 		}
+	}
+	if err := os.WriteFile(p, b, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := load(context.Background(), src, "", nil); err != nil {
+		t.Fatalf("two files: %v", err)
+	}
+	second := filepath.Join(src, "data", "f001.csv.gz")
+	if err := errors.Join(os.Remove(second), os.Link(filepath.Join(src, "data", "f000.csv.gz"), second)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := load(context.Background(), src, "", nil); err == nil || !strings.Contains(err.Error(), "it names the data file f001.csv.gz twice") {
+		t.Errorf("one file by two names: %v", err)
 	}
 }
 

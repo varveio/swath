@@ -87,6 +87,7 @@ type Report struct {
 	Queries        []*QueryReport `json:"queries"`
 	Attempts       int64          `json:"attempts"` // requests sent to BigQuery
 	Retries        int64          `json:"retries"`
+	QuotaThrottles int64          `json:"quota_throttles"` // attempts refused for the project's quota on reading results, retried (after quotaWait) or not
 	Counts         Counts         `json:"counts"`
 	// Staging is where the rows were exported to, and StagingLeft that files
 	// there could not be deleted, or may yet be written.
@@ -141,7 +142,7 @@ func Run(ctx context.Context, opt Options) (_ *Report, err error) {
 	}
 	defer func() {
 		n := im.bq.tally.Load()
-		rep.Attempts, rep.Retries = n.Attempts, n.Retries
+		rep.Attempts, rep.Retries, rep.QuotaThrottles = n.Attempts, n.Retries, im.bq.quotaThrottles.Load()
 	}()
 	// A destination that cannot be written is refused before anything is
 	// billed, and what BigQuery refuses is before Publish makes the output:
@@ -317,6 +318,9 @@ func (im *job) convert(ctx context.Context, enc *sorted.Encoder[Object]) ([]data
 			return emit(rows)
 		})
 	}
+	ctx, cancel := context.WithCancelCause(ctx)
+	defer cancel(nil)
+	enc.Fail = cancel // a part that fails ends the requests for the rows after it
 	rows := newPages(ctx, im.rows, selected(im.opt.AllVersions), im.opt.Bucket)
 	defer rows.close()
 	run, err := enc.Encode(ctx, rows, im.opt.Workers)

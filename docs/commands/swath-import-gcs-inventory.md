@@ -30,7 +30,7 @@ MANIFEST is a report's `_manifest.json`:
 
 - `gs://BUCKET/PATH`: its shards must be in the same bucket. Each is copied to `--scratch`
   [while it is read](swath-import.md#disk-space).
-- A local path: its shards must be beside it, under their own names. They have colons in them, which Windows does
+- A local path: its shards must be beside it, under their own names, as regular files. They have colons in them, which Windows does
   not allow in a file name; import from `gs://` there.
 
 The import reads the manifest as Cloud Storage writes it now, with names such as `reportConfig` and `reportNames`.
@@ -38,7 +38,8 @@ It refuses the older form with names such as `records_processed`. It also refuse
 report for Parquet.
 
 The report must have the metadata fields `bucket`, `name`, `size`, `updated`, `generation` and `timeDeleted`; the
-import fails naming the one that is missing. A column of any other field the report lacks is null.
+import fails naming the one that is missing. For any other field the report lacks, a column of the listing schema is
+null and an extra column, such as `custom_time`, is [absent](#what-the-dataset-holds).
 
 ## Credentials
 
@@ -48,8 +49,8 @@ the bucket the report is of.
 
 ## Ordering
 
-Each shard is in key order and holds up to about a million rows, usually with names from the whole bucket. Such shards
-overlap and are all [merged](swath-import.md#ordering). By estimate, a report of more than 100 million objects whose
+Each shard is normally in key order and holds up to about a million rows, usually with names from the whole bucket. Such
+shards overlap and are all [merged](swath-import.md#ordering). By estimate, a report of more than 100 million objects whose
 shards span the bucket has too many to merge and needs `duckdb`.
 
 ## What the dataset holds
@@ -129,7 +130,7 @@ shards span the bucket has too many to merge and needs `duckdb`.
   It is read from the dataset's cuts.txt, or from its key page index when that file is missing or refused. Without --seed-from, swath samples the input.
 
 - <a id="option-workers"></a>[`-j, --workers N`](#option-workers)\
-  goroutines reading, sorting and encoding at once (default: one per CPU)
+  goroutines reading files, sorting and encoding at once (default: one per CPU)
 
 ### Reporting
 
@@ -151,7 +152,8 @@ swath list gs://logs --seed-from logs-inventory -o logs-listing
 ```
 <!-- import-bucket:end -->
 
-A copy of the report's directory, with a JSON account of the import:
+A copy of the report's directory, with a JSON account of the import. A real manifest keeps its own name,
+`<id>_<time>_manifest.json`; `report_manifest.json` stands in for it here:
 
 <!-- import-local:begin -->
 ```sh
