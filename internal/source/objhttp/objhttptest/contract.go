@@ -17,9 +17,9 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
-	"github.com/varveio/swath/internal/source"
 	"github.com/varveio/swath/internal/source/objhttp"
 )
 
@@ -212,28 +212,34 @@ func Contract(t *testing.T, w Wire, build func(Settings) Client) {
 	}
 	for _, deadline := range []bool{false, true} {
 		t.Run(fmt.Sprintf("cancel after headers/deadline=%v", deadline), func(t *testing.T) {
-			srv := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
-				w.Garbled(rw)
-				rw.(http.Flusher).Flush()
-				<-r.Context().Done()
-			}))
-			defer srv.Close()
-			ctx, end := context.WithCancel(t.Context())
-			want := context.Canceled
-			if deadline {
-				end()
-				ctx, end = expirable()
-				want = context.DeadlineExceeded
-			}
-			defer end()
-			bodies := &BodyCloses{Next: http.DefaultTransport, afterHeaders: end}
-			cl := build(Settings{Endpoint: srv.URL, Timeout: 5 * time.Second, HTTPClient: &http.Client{Transport: bodies}, Retry: objhttp.Retry{MaxAttempts: 3}})
-			err := cl.List(ctx)
-			got := cl.Counters()
-			if !errors.Is(err, want) || objhttp.Classify(err) != objhttp.ClassOther || objhttp.Requeue(err) || got.Attempts != 1 || got.Retries != 0 || got.Timeouts != 0 || got.ParseFailures != 0 {
-				t.Fatalf("error %v, counters %+v", err, got)
-			}
-			bodies.Check(t, 1)
+			synctest.Test(t, func(t *testing.T) {
+				bodies := &BodyCloses{Next: transport(func(r *http.Request) *http.Response {
+					resp := respond(w.Garbled)
+					resp.Body = io.NopCloser(io.MultiReader(resp.Body, untilDone{r.Context()}))
+					return resp
+				})}
+				ctx, cancel := context.WithCancel(t.Context())
+				want, after := context.Canceled, time.Duration(0)
+				if deadline {
+					cancel()
+					want, after = context.DeadlineExceeded, time.Second
+					ctx, cancel = context.WithTimeout(t.Context(), after)
+				} else {
+					bodies.afterHeaders = cancel
+				}
+				defer cancel()
+				cl := build(Settings{Endpoint: "http://store.example", Timeout: 5 * time.Second, HTTPClient: &http.Client{Transport: bodies}, Retry: objhttp.Retry{MaxAttempts: 3}})
+				start := time.Now()
+				err := cl.List(ctx)
+				got := cl.Counters()
+				if !errors.Is(err, want) || objhttp.Classify(err) != objhttp.ClassOther || objhttp.Requeue(err) || got.Attempts != 1 || got.Retries != 0 || got.Timeouts != 0 || got.ParseFailures != 0 {
+					t.Fatalf("error %v, counters %+v", err, got)
+				}
+				if d := time.Since(start); d != after {
+					t.Fatalf("returned after %s, want %s", d, after)
+				}
+				bodies.Check(t, 1)
+			})
 		})
 	}
 	// A limiter of 8 has a 256-answer window (the floor): the 39th throttle
@@ -269,48 +275,49 @@ func Contract(t *testing.T, w Wire, build func(Settings) Client) {
 		}
 	})
 	t.Run("canceled in a backoff", func(t *testing.T) {
-		var sent atomic.Int64
-		srv := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) { sent.Add(1); w.Server(rw) }))
-		defer srv.Close()
-		cl := build(Settings{Endpoint: srv.URL, Timeout: 5 * time.Second, Retry: objhttp.Retry{MaxAttempts: 9, BaseBackoff: time.Hour, MaxBackoff: time.Hour}})
-		ctx, cancel := context.WithCancel(t.Context())
-		defer cancel()
-		var scheduled atomic.Int64
-		source.SetWatch(&source.Watch{Failed: func(f source.Failed) {
-			if f.Retry {
-				scheduled.Add(1)
-				cancel()
+		synctest.Test(t, func(t *testing.T) {
+			var sent atomic.Int64
+			hc := &http.Client{Transport: transport(func(*http.Request) *http.Response { sent.Add(1); return respond(w.Server) })}
+			cl := build(Settings{Endpoint: "http://store.example", Timeout: 5 * time.Second, HTTPClient: hc, Retry: objhttp.Retry{MaxAttempts: 9, BaseBackoff: time.Hour, MaxBackoff: time.Hour}})
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			listed := make(chan error, 1)
+			go func() { listed <- cl.List(ctx) }()
+			synctest.Wait() // no time passes: List waits in its backoff
+			if len(listed) != 0 || sent.Load() != 1 || cl.Counters().Retries != 1 {
+				t.Fatalf("not in a backoff: %d requests, %d returned, counters %+v", sent.Load(), len(listed), cl.Counters())
 			}
-		}})
-		defer source.SetWatch(nil)
-		err := cl.List(ctx)
-		if !errors.Is(err, context.Canceled) || objhttp.Requeue(err) || sent.Load() != 1 || scheduled.Load() != 1 {
-			t.Fatalf("err %v class %q: %d requests, %d retries scheduled, want 1 and 1", err, objhttp.Classify(err), sent.Load(), scheduled.Load())
-		}
+			cancel()
+			synctest.Wait()
+			if len(listed) == 0 {
+				t.Error("the backoff outlives its cancellation")
+			}
+			if err := <-listed; !errors.Is(err, context.Canceled) || objhttp.Requeue(err) || sent.Load() != 1 {
+				t.Fatalf("err %v class %q: %d requests, want 1", err, objhttp.Classify(err), sent.Load())
+			}
+		})
 	})
 }
 
-// expirable is a context whose deadline passes when expire is called.
-func expirable() (ctx context.Context, expire func()) {
-	c := &expiring{context.Background(), make(chan struct{})}
-	return c, sync.OnceFunc(func() { close(c.passed) })
+// transport answers requests in memory, for a synctest bubble.
+type transport func(*http.Request) *http.Response
+
+func (f transport) RoundTrip(r *http.Request) (*http.Response, error) {
+	resp := f(r)
+	resp.Request = r
+	return resp, nil
 }
 
-type expiring struct {
-	context.Context
-	passed chan struct{}
+func respond(write func(http.ResponseWriter)) *http.Response {
+	rec := httptest.NewRecorder()
+	write(rec)
+	return rec.Result()
 }
 
-func (c *expiring) Done() <-chan struct{} { return c.passed }
+// untilDone is the rest of a body that never comes.
+type untilDone struct{ ctx context.Context }
 
-func (c *expiring) Err() error {
-	select {
-	case <-c.passed:
-		return context.DeadlineExceeded
-	default:
-		return nil
-	}
-}
+func (b untilDone) Read([]byte) (int, error) { <-b.ctx.Done(); return 0, b.ctx.Err() }
 
 // coarseClock: the monotonic clock advances in ticks of about half a
 // millisecond (Windows), so a request to a local server can take 0 ns.
