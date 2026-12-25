@@ -12,6 +12,7 @@ import (
 	"net/http/httptest"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -115,16 +116,27 @@ func TestCreateOnly(t *testing.T) {
 		f, w, _, _ := writerOf(t)
 		// Another writer creates the object after the session began: the
 		// service checks the precondition again when it creates it.
-		var once atomic.Bool
-		f.SetFault(func(op, name string, after bool) int {
-			if op == gcsfake.OpChunk && after && once.CompareAndSwap(false, true) {
-				go f.Put(name, []byte("theirs")) // the fake's lock is held: put after this answer
+		begun := make(chan struct{})
+		var once sync.Once
+		f.SetFault(func(op, _ string, after bool) int {
+			if op == gcsfake.OpChunk && after {
+				once.Do(func() { close(begun) })
 			}
 			return 0
 		})
-		if _, err := upload(t, w, "obj", objfiletest.Data(3*chunk, 1)); !errors.Is(err, objfile.ErrExists) {
+		u, err := w.NewWriter(context.Background(), "obj", objfile.CreateOnly)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := u.Write(objfiletest.Data(3*chunk, 1)); err != nil {
+			t.Fatal(err)
+		}
+		<-begun
+		f.Put("obj", []byte("theirs"))
+		if err := u.Close(); !errors.Is(err, objfile.ErrExists) {
 			t.Fatalf("upload that lost a race: %v, want ErrExists", err)
 		}
+		_ = u.Abort()
 		if o, _ := f.Get("obj"); string(o.Data) != "theirs" {
 			t.Fatal("the racing object was replaced")
 		}
