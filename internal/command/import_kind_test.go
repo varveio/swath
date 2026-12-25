@@ -101,6 +101,11 @@ func TestImportNilReport(t *testing.T) {
 func TestImportKindUsage(t *testing.T) {
 	captureStderr(t)
 	src := csvInventory(t, `"bkt","a","1","2026-11-30T10:00:00.000Z"`)
+	seed := filepath.Join(t.TempDir(), "seed")
+	if err := dispatch(context.Background(), []string{"import", "s3-inventory", src, "-o", seed, "-q"}, &bytes.Buffer{}); err != nil {
+		t.Fatal(err)
+	}
+	const conflict = "--seed-from: --mode stream does not route by range"
 	for _, c := range []struct {
 		kind string
 		args []string
@@ -109,7 +114,7 @@ func TestImportKindUsage(t *testing.T) {
 		{"s3-inventory", []string{src, "--mode", "bogus"}, `--mode "bogus"`},
 		{"s3-inventory", []string{src, "--mode", "direct"}, `--mode "direct"`},
 		{"s3-inventory", []string{src, "--ranges", "4"}, "--ranges"},
-		{"s3-inventory", []string{src, "--mode", "stream", "--seed-from", src}, "--seed-from"},
+		{"s3-inventory", []string{src, "--mode", "stream", "--seed-from", seed}, conflict},
 		{"s3-inventory", []string{"s3://inv/manifest.json", "--anonymous", "--s3-profile", "p"}, "--anonymous excludes --s3-profile"},
 		{"s3-inventory", []string{src, "--s3-region", "eu-west-1"}, "--s3-region"}, // an s3:// SOURCE's option with a local one
 		{"s3-inventory", []string{"gs://inv/manifest.json"}, "gs://inv/manifest.json"},
@@ -133,7 +138,7 @@ func TestImportKindUsage(t *testing.T) {
 		{"gcs-inventory", []string{"gs://reports"}, "want gs://BUCKET/PATH"},
 		{"gcs-inventory", []string{"x_manifest.json", "--gcs-credentials-file", "f"}, "--gcs-credentials-file is for a gs:// MANIFEST"},
 		{"gcs-inventory", []string{"x_manifest.json", "--mode", "bogus"}, `--mode "bogus"`},
-		{"gcs-inventory", []string{"x_manifest.json", "--mode", "stream", "--seed-from", src}, "--seed-from"},
+		{"gcs-inventory", []string{"x_manifest.json", "--mode", "stream", "--seed-from", seed}, conflict},
 		{"gcs-inventory", []string{"gs://reports/x_manifest.json", "--all-versions"}, "--all-versions"}, // gcs-insights'
 		{"hdfs-fsimage", []string{hdfsImage}, "--hdfs-nameservice NAME is required"},
 		{"hdfs-fsimage", []string{hdfsImage, "--hdfs-nameservice", "ns1/data"}, `--hdfs-nameservice "ns1/data"`},
@@ -200,8 +205,9 @@ func TestImportNoSource(t *testing.T) {
 		"hdfs-fsimage": {"--hdfs-nameservice", "ns"}, "listing": {"--source-uri", "https://example.org/"}} {
 		i := slices.IndexFunc(importKinds, func(k importer.Kind) bool { return k.Name == kind })
 		err := dispatch(context.Background(), append([]string{"import", kind, missing, "-o", filepath.Join(t.TempDir(), "ds")}, more...), &bytes.Buffer{})
-		if want := importKinds[i].Help.Operand + " " + missing + ": no such file or directory"; err == nil || err.Error() != want || !errors.Is(err, os.ErrNotExist) {
-			t.Errorf("%s: %v, want %q", kind, err, want)
+		// The rest is the system's words, without the call that failed.
+		if want := importKinds[i].Help.Operand + " " + missing + ": "; !errors.Is(err, os.ErrNotExist) || !strings.HasPrefix(err.Error(), want) || strings.Count(err.Error(), missing) != 1 {
+			t.Errorf("%s: %v, want %q and why", kind, err, want)
 		}
 	}
 }
