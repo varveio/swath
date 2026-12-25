@@ -301,15 +301,36 @@ class VerifierSchema(unittest.TestCase):
         self.assertIn("whole-row ordered sequence and multiset match reference", proc.stdout)
 
     def test_complete_object_contract_in_every_part(self):
-        for schema in ("current", "generations", "azure", "azureversions", "vercel"):
+        for schema in ("current", "generations", "azure", "azureversions", "vercel", "s3", "s3versions"):
             for dataset in sorted((self.base / schema).iterdir()):
+                if dataset.name.startswith("null_"):
+                    continue
                 with self.subTest(schema=schema, mutation=dataset.name):
                     status, output = self.verify(dataset)
-                    allowed = dataset.name == "valid"
+                    allowed = dataset.name in ("valid", "extra")
                     self.assertEqual(status == 0, allowed, output)
                     if not allowed:
                         column = dataset.name.split("_", 1)[1].removeprefix("type_")
                         self.assertIn("FAIL   " + column + ":", output)
+
+    def test_s3_size_and_time_null_only_in_an_import(self):
+        for schema in ("s3", "s3versions"):
+            for column in ("size", "last_modified"):
+                with self.subTest(schema=schema, column=column):
+                    dataset = self.base / schema / ("null_" + column)
+                    status, output = self.verify(dataset)
+                    self.assertEqual(status, 1, output)
+                    self.assertIn("FAIL every row agrees with the selected S3 schema", output)
+                    manifest = dataset / "manifest.json"
+                    original = manifest.read_text()
+                    try:
+                        imported = json.loads(original)
+                        imported["extensions"]["swath"]["origin"] = {"kind": "s3-inventory"}
+                        manifest.write_text(json.dumps(imported))
+                        status, output = self.verify(dataset)
+                        self.assertEqual(status, 0, output)
+                    finally:
+                        manifest.write_text(original)
 
     def test_azure_source_kind_must_match(self):
         dataset = self.base / "azure/valid"

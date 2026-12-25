@@ -6,7 +6,7 @@
 Dispatches on schema_id, refusing unknown schemas. Current keys are strict;
 versions keys are nondecreasing within a part and strict across parts. Checks
 the manifest's SeekParquet members and key declaration, the swath extension,
-S3 version nullability, per-part GCS and Azure schemas, generation ordering, an Azure name's latest
+S3 version nullability, per-part object store schemas, generation ordering, an Azure name's latest
 entry last, manifest row
 counts, byte-exact bounds, part SHA-256 digests and footer stamps. Optional reference-dir compares ordered
 whole-row sequences and multisets, including nulls and metadata, via diffds.
@@ -19,7 +19,7 @@ import sys
 
 from dataset_schema import (schema_id, VERCEL_CURRENT, S3_CURRENT, S3_VERSIONS, GCS_CURRENT,
                             GCS_VERSIONS, AZURE_CURRENT, AZURE_VERSIONS, HDFS, EXTERNAL, VERSION_IDS, GCS_COLUMNS, AZURE_COLUMNS,
-                            sql_string)
+                            S3_COLUMNS, sql_string)
 
 
 # Physical type, repetition and logical annotation for every declared GCS
@@ -30,6 +30,13 @@ GCS_CONTRACT = {
     if name in {"key", "etag", "storage_class", "md5", "crc32c", "content_type"}
     else ("INT64", "OPTIONAL", "Timestamp" if name in {"last_modified", "created_at"} else "Int")
     for name in GCS_COLUMNS
+}
+
+S3_CONTRACT = {
+    name: ("INT64", "OPTIONAL", "Int") if name == "size"
+    else ("INT64", "OPTIONAL", "Timestamp") if name == "last_modified"
+    else ("BYTE_ARRAY", "REQUIRED" if name == "key" else "OPTIONAL", "String")
+    for name in S3_COLUMNS
 }
 
 AZURE_INTS = {"size", "tag_count"}
@@ -54,7 +61,11 @@ VERCEL_CONTRACT = {
 
 def check_object_schema(con, path, sid, check):
     azure = sid in (AZURE_CURRENT, AZURE_VERSIONS)
-    contract = dict(VERCEL_CONTRACT if sid == VERCEL_CURRENT else AZURE_CONTRACT if azure else GCS_CONTRACT)
+    contract = dict(VERCEL_CONTRACT if sid == VERCEL_CURRENT else AZURE_CONTRACT if azure
+                    else S3_CONTRACT if sid in (S3_CURRENT, S3_VERSIONS) else GCS_CONTRACT)
+    if sid == S3_VERSIONS:
+        contract.update({"version_id": ("BYTE_ARRAY", "OPTIONAL", "String"), "is_latest": ("BOOLEAN", "REQUIRED", "Bool"),
+                         "is_delete_marker": ("BOOLEAN", "REQUIRED", "Bool")})
     if sid == GCS_VERSIONS:
         contract.update({"is_latest": ("BOOLEAN", "REQUIRED", "Bool"), "deleted_at": ("INT64", "OPTIONAL", "Timestamp")})
     if sid == AZURE_VERSIONS:
@@ -129,7 +140,6 @@ def main(out, reference=None):
         check(False, str(err))
         return 1
     groups = sid in VERSION_IDS
-    s3 = sid in (S3_CURRENT, S3_VERSIONS)
     check(m.get("key") == {"column": "key", "unique": not groups}, f"key declaration {m.get('key')} (unique unless the schema repeats keys)")
     source_kinds = {VERCEL_CURRENT: "vercel", S3_CURRENT: "s3", S3_VERSIONS: "s3", GCS_CURRENT: "gcs",
                     GCS_VERSIONS: "gcs", AZURE_CURRENT: "azure", AZURE_VERSIONS: "azure", HDFS: "hdfs", EXTERNAL: "external"}
@@ -148,7 +158,7 @@ def main(out, reference=None):
     con = duckdb.connect()
     con.execute("SET preserve_insertion_order = true")
     glob = os.path.join(out, "data", "*.parquet")
-    if sid in (VERCEL_CURRENT, GCS_CURRENT, GCS_VERSIONS, AZURE_CURRENT, AZURE_VERSIONS):
+    if sid in (S3_CURRENT, S3_VERSIONS, VERCEL_CURRENT, GCS_CURRENT, GCS_VERSIONS, AZURE_CURRENT, AZURE_VERSIONS):
         schemas_valid = True
         for path in paths:
             schemas_valid = check_object_schema(con, path, sid, check) and schemas_valid
@@ -159,38 +169,15 @@ def main(out, reference=None):
     total = con.execute(f"SELECT count(*) FROM read_parquet('{glob}', union_by_name = true)").fetchone()[0]
     check(total == rows, f"DuckDB count {total} == sum of manifest rows {rows}")
 
-    if s3:
-        # The current-object schema (swath/s3-objects/v1):
-        # name, physical type, repetition, logical type (None = unannotated).
-        contract = [
-            ("key", "BYTE_ARRAY", "REQUIRED", "String"), ("size", "INT64", "OPTIONAL", "IntType("),
-            ("last_modified", "INT64", "OPTIONAL", "Timestamp"), ("etag", "BYTE_ARRAY", "OPTIONAL", "String"),
-            ("storage_class", "BYTE_ARRAY", "OPTIONAL", "String"),
-            ("owner_id", "BYTE_ARRAY", "OPTIONAL", "String"), ("owner_display_name", "BYTE_ARRAY", "OPTIONAL", "String"),
-            ("checksum_algorithm", "BYTE_ARRAY", "OPTIONAL", "String"), ("checksum_type", "BYTE_ARRAY", "OPTIONAL", "String"),
-        ]
-        if sid == S3_VERSIONS:
-            contract += [("version_id", "BYTE_ARRAY", "OPTIONAL", "String"),
-                         ("is_latest", "BOOLEAN", "REQUIRED", None),
-                         ("is_delete_marker", "BOOLEAN", "REQUIRED", None)]
-        got = con.execute(f"SELECT name, type, repetition_type, logical_type FROM parquet_schema('{paths[0]}') WHERE name <> 'swath_listing'").fetchall()
-        print("\nColumn-by-column against the selected S3 schema:")
-        for i, want in enumerate(contract):
-            g = got[i] if i < len(got) else (None, None, None, None)
-            logical = None if g[3] is None else str(g[3])
-            good = g[0] == want[0] and g[1] == want[1] and g[2] == want[2] and (
-                logical is None if want[3] is None else (logical or "").startswith(want[3]))
-            if want[0] == "last_modified":
-                good = good and "isAdjustedToUTC=1" in (logical or "") and "MICROS=MicroSeconds" in (logical or "")
-            check(good, f"  {want[0]}: {g[1]} {g[2]} {logical}")
-        check(len(got) == len(contract), f"  {len(got)} columns, contract has {len(contract)}")
-        if sid == S3_CURRENT:
-            invalid = 'size IS NULL OR last_modified IS NULL OR etag LIKE \'"%\''
-        else:
-            invalid = """last_modified IS NULL OR is_latest IS NULL OR is_delete_marker IS NULL
-                OR (is_delete_marker AND (size IS NOT NULL OR etag IS NOT NULL OR storage_class IS NOT NULL
-                    OR checksum_algorithm IS NOT NULL OR checksum_type IS NOT NULL))
-                OR (NOT is_delete_marker AND size IS NULL) OR etag LIKE '"%'"""
+    if sid in (S3_CURRENT, S3_VERSIONS):
+        # S3 gives every object a size and a time; a report that swath import
+        # read can lack either.
+        invalid = "etag LIKE '\"%'"
+        if "origin" not in ext:
+            invalid += " OR last_modified IS NULL OR (size IS NULL" + (" AND NOT is_delete_marker)" if groups else ")")
+        if groups:
+            invalid += """ OR (is_delete_marker AND (size IS NOT NULL OR etag IS NOT NULL OR storage_class IS NOT NULL
+                OR checksum_algorithm IS NOT NULL OR checksum_type IS NOT NULL))"""
         bad = con.execute(f"SELECT count(*) FROM read_parquet('{glob}', union_by_name=true) WHERE {invalid}").fetchone()[0]
         check(bad == 0, "every row agrees with the selected S3 schema and nullability")
 
