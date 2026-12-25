@@ -66,8 +66,8 @@ func list(t *testing.T, ctx context.Context, root string, opt Options) (*emitted
 
 func walk(ctx context.Context, o *Opened) (*emitted, source.Report, error) {
 	out := &emitted{}
-	out.walk = func(r tree.FolderRange) error { return o.walk.Expand(ctx, r, out) }
-	err := out.walk(o.walk.Root())
+	out.walk = func(r tree.FolderRange) error { return o.Walker.Expand(ctx, r, out) }
+	err := out.walk(o.Walker.Root())
 	return out, o.Report(), err
 }
 

@@ -21,7 +21,7 @@ const walkWorkers = 64
 // source's client, as the options the bucket was opened with choose it
 // (OpenListing), so that a store whose listing is not in byte order
 // (Cloudflare R2, named by its endpoint or by Options.Compat) is walked
-// folder by folder (Tree) and any other by key ranges.
+// folder by folder (OpenedTree) and any other by key ranges.
 //
 // By key ranges, the range engine has no seed and no probes, so that a
 // prefix that fits in one page is one request and only a larger one
