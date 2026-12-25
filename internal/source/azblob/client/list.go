@@ -151,20 +151,20 @@ func (c *Client) services(bodyCap int64) error {
 // body cap is ErrBodyCap, not retried. Each attempt is reported to ctx's
 // objfile.Observer, when it carries one, as a list request of the prefix.
 func (c *Client) List(ctx context.Context, in *ListInput) (*ListOutput, error) {
-	op := &observed{request: objfile.Request{Kind: objfile.ListRequest, Name: in.Prefix}}
-	return objhttp.Do(ctx, c.Retry, &c.Tally, func(ctx context.Context) (*ListOutput, error) { return c.list(ctx, in, op) })
+	r := &objfile.Request{Kind: objfile.ListRequest, Name: in.Prefix}
+	return objhttp.Do(ctx, c.Retry, &c.Tally, func(ctx context.Context) (*ListOutput, error) { return c.list(ctx, in, r) })
 }
 
 // list is one List Blobs attempt: a fresh pager seeded with the marker,
 // one NextPage.
-func (c *Client) list(ctx context.Context, in *ListInput, op *observed) (out *ListOutput, err error) {
+func (c *Client) list(ctx context.Context, in *ListInput, r *objfile.Request) (out *ListOutput, err error) {
 	s := &sent{}
 	actx, cancel, err := c.begin(ctx, s)
 	if err != nil {
 		return nil, err
 	}
 	defer cancel()
-	end := op.begin(ctx)
+	end := observer.Begin(ctx, r, false)
 	defer func() { end(int64(len(s.Body)), err) }()
 
 	cc := c.svc[c.pick()].NewContainerClient(in.Container)
@@ -227,7 +227,7 @@ func (c *Client) list(ctx context.Context, in *ListInput, op *observed) (out *Li
 // ContainerNotFound. Each attempt is reported to ctx's objfile.Observer,
 // when it carries one, as a metadata request of the name.
 func (c *Client) Properties(ctx context.Context, container, name string) (*Head, error) {
-	op := &observed{request: objfile.Request{Kind: objfile.MetadataRequest, Name: name}}
+	r := &objfile.Request{Kind: objfile.MetadataRequest, Name: name}
 	return objhttp.Do(ctx, c.Retry, &c.Tally, func(ctx context.Context) (h *Head, err error) {
 		s := &sent{}
 		actx, cancel, err := c.begin(ctx, s)
@@ -235,7 +235,7 @@ func (c *Client) Properties(ctx context.Context, container, name string) (*Head,
 			return nil, err
 		}
 		defer cancel()
-		end := op.begin(ctx)
+		end := observer.Begin(ctx, r, false)
 		defer func() { end(0, err) }()
 
 		done := c.Tally.Attempt()
@@ -294,7 +294,7 @@ func (c *Client) CloseIdleConnections() {
 // reported to ctx's objfile.Observer, when it carries one, as a metadata
 // request of no name.
 func (c *Client) AccountInfo(ctx context.Context, container string) (bool, error) {
-	op := &observed{request: objfile.Request{Kind: objfile.MetadataRequest}}
+	r := &objfile.Request{Kind: objfile.MetadataRequest}
 	return objhttp.Do(ctx, c.Retry, &c.Tally, func(ctx context.Context) (_ bool, err error) {
 		s := &sent{}
 		actx, cancel, err := c.begin(ctx, s)
@@ -302,7 +302,7 @@ func (c *Client) AccountInfo(ctx context.Context, container string) (bool, error
 			return false, err
 		}
 		defer cancel()
-		end := op.begin(ctx)
+		end := observer.Begin(ctx, r, false)
 		defer func() { end(0, err) }()
 
 		done := c.Tally.Attempt()
