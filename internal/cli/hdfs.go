@@ -67,7 +67,7 @@ func (o *hdfsFlagged) options() (hdfs.Options, error) {
 	if o.common != nil {
 		opt.Admission = o.common.Admission
 	}
-	return opt, refuseEngineFlags(o.flags, "HDFS's directory walk")
+	return opt, refuseEngineFlags(o.flags, "HDFS's directory walk", "page-size") // the NameNode sets a page's size
 }
 
 func checkHDFSFilter(_ any, f *filter.Spec) error {

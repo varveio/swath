@@ -5,6 +5,7 @@ package hdfs
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/pem"
 	"errors"
@@ -135,7 +136,7 @@ func TestRoot(t *testing.T) {
 // a directory no size and no access time, a symlink its target.
 func TestRows(t *testing.T) {
 	base := func(f func(*fileStatus)) *fileStatus {
-		s := &fileStatus{PathSuffix: "n", Type: "FILE", Length: 7, ModificationTime: 5, AccessTime: 6, Permission: "644", Owner: "o", Group: "g", Replication: 3, FileID: 9}
+		s := &fileStatus{PathSuffix: "n", Type: "FILE", Length: new(int64(7)), ModificationTime: new(int64(5)), AccessTime: 6, Permission: "644", Owner: "o", Group: "g", Replication: 3, FileID: 9}
 		f(s)
 		return s
 	}
@@ -155,10 +156,10 @@ func TestRows(t *testing.T) {
 				e.Present = HasSize | HasReplication | HasAtime
 			})},
 		"directory": {base(func(s *fileStatus) {
-			s.Type, s.Length, s.AccessTime, s.Permission = "DIRECTORY", 0, 0, "11777"
+			s.Type, s.Length, s.AccessTime, s.Permission = "DIRECTORY", new(int64), 0, "11777"
 		}), "d/n/",
 			want(func(e *Entry) { e.Kind, e.Mode, e.Atime = KindDir, 0o1777, 0; e.Present &^= HasAtime })},
-		"symlink": {base(func(s *fileStatus) { s.Type, s.Symlink, s.Length = "SYMLINK", "/t", 0 }), "d/n",
+		"symlink": {base(func(s *fileStatus) { s.Type, s.Symlink, s.Length = "SYMLINK", "/t", new(int64) }), "d/n",
 			want(func(e *Entry) { e.Kind, e.LinkTarget = KindSymlink, "/t"; e.Present |= HasSize | HasLink })},
 	} {
 		row, err := rowOf("d/", tc.in)
@@ -168,7 +169,8 @@ func TestRows(t *testing.T) {
 	}
 	for name, f := range map[string]func(*fileStatus){
 		"type": func(s *fileStatus) { s.Type = "SOCKET" }, "permission": func(s *fileStatus) { s.Permission = "rwx" }, "no file ID": func(s *fileStatus) { s.FileID = 0 },
-		"length": func(s *fileStatus) { s.Length = -1 }, "mtime": func(s *fileStatus) { s.ModificationTime = 1 << 62 }, "atime": func(s *fileStatus) { s.AccessTime = -1 << 63 },
+		"length": func(s *fileStatus) { s.Length = new(int64(-1)) }, "mtime": func(s *fileStatus) { s.ModificationTime = new(int64(1 << 62)) },
+		"missing length": func(s *fileStatus) { s.Length = nil }, "missing mtime": func(s *fileStatus) { s.ModificationTime = nil }, "atime": func(s *fileStatus) { s.AccessTime = -1 << 63 },
 	} {
 		if row, err := rowOf("d/", base(f)); !errors.Is(err, source.ErrProtocol) {
 			t.Errorf("a bad %s: %+v, %v", name, row, err)
@@ -207,7 +209,7 @@ func TestHostileNames(t *testing.T) {
 		}
 	}
 	// A key past the limit, of names within theirs.
-	st := &fileStatus{PathSuffix: "nn", Type: "FILE", Permission: "644", FileID: 9}
+	st := &fileStatus{PathSuffix: "nn", Type: "FILE", Length: new(int64), ModificationTime: new(int64), Permission: "644", FileID: 9}
 	if _, err := rowOf(strings.Repeat("d", MaxKey-3)+"/", st); err != nil {
 		t.Errorf("a key of %d bytes: %.300v", MaxKey, err)
 	}
@@ -225,11 +227,13 @@ func TestNotUTF8(t *testing.T) {
 	for what, tc := range map[string]struct {
 		put  *hdfstest.Status // what the listed spelling finds
 		want error
+		typ  string // as listed; "": put's
 	}{
-		"the name itself": {&hdfstest.Status{Type: "FILE", FileID: 7}, nil},
-		"a symlink":       {&hdfstest.Status{Type: "SYMLINK", Symlink: "/t", FileID: 7}, nil},
-		"nothing":         {nil, source.ErrUnsupported},
-		"another inode":   {&hdfstest.Status{Type: "FILE", FileID: 8}, source.ErrUnsupported},
+		"the name itself":            {&hdfstest.Status{Type: "FILE", FileID: 7}, nil, ""},
+		"a symlink":                  {&hdfstest.Status{Type: "SYMLINK", Symlink: "/t", FileID: 7}, nil, ""},
+		"a symlink listed as a file": {&hdfstest.Status{Type: "SYMLINK", Symlink: "/t", FileID: 7}, source.ErrUnsupported, "FILE"},
+		"nothing":                    {nil, source.ErrUnsupported, ""},
+		"another inode":              {&hdfstest.Status{Type: "FILE", FileID: 8}, source.ErrUnsupported, ""},
 	} {
 		ns := hdfstest.New()
 		if tc.put != nil {
@@ -237,7 +241,7 @@ func TestNotUTF8(t *testing.T) {
 		}
 		typ := "FILE"
 		if tc.put != nil {
-			typ = tc.put.Type
+			typ = cmp.Or(tc.typ, tc.put.Type)
 		}
 		ns.Fault = func(w http.ResponseWriter, r hdfstest.Request) bool {
 			if r.Op == "LISTSTATUS_BATCH" {
@@ -389,7 +393,7 @@ func TestRetries(t *testing.T) {
 		"forbidden":     {403, "", objhttp.ClassAccessDenied, 1},
 		"redirect":      {307, "", "", 1},
 		"old Hadoop":    {400, "IllegalArgumentException", objhttp.ClassUnsupported, 1},
-		"odd exception": {404, "x y\n", "", 1},
+		"odd exception": {404, "alice", "", 1},
 	} {
 		for _, once := range []bool{true, false} {
 			ns := hdfstest.New()
@@ -410,7 +414,7 @@ func TestRetries(t *testing.T) {
 				}
 				continue
 			}
-			if err == nil || tc.class != "" && objhttp.Label(err) != string(tc.class) || len(ns.Requests()) != tc.requests || strings.Contains(err.Error(), "x y") {
+			if err == nil || tc.class != "" && objhttp.Label(err) != string(tc.class) || len(ns.Requests()) != tc.requests || strings.Contains(err.Error(), "alice") {
 				t.Errorf("%s: %v (%s), %d requests, want %s, %d", name, err, objhttp.Label(err), len(ns.Requests()), tc.class, tc.requests)
 			}
 		}
@@ -427,6 +431,38 @@ func TestNoPage(t *testing.T) {
 		ns.Fault = func(w http.ResponseWriter, _ hdfstest.Request) bool { fmt.Fprint(w, body); return true }
 		if _, rep, err := list(t, t.Context(), "hdfs://ns1", Options{NameNodes: []string{ns.NameNode(t, 0).URL}}); err == nil || rep.Coverage.Complete {
 			t.Errorf("%q lists an empty directory", body)
+		}
+	}
+}
+
+// TestBadPage: a page that breaks the listing's rules stops it, and is
+// never taken for a directory that is gone or for one that is read.
+func TestBadPage(t *testing.T) {
+	asUser(t, "alice")
+	page := func(left int, entries string) string {
+		return fmt.Sprintf(`{"DirectoryListing":{"partialListing":{"FileStatuses":{"FileStatus":[%s]}},"remainingEntries":%d}}`, entries, left)
+	}
+	file := func(name string) string {
+		return fmt.Sprintf(`{"pathSuffix":%q,"type":"FILE","length":0,"modificationTime":0,"permission":"644","fileId":9}`, name)
+	}
+	for name, answers := range map[string]map[string]string{ // by startAfter
+		"an entry of nothing":       {"": page(0, "{}")},
+		"negative remaining":        {"": page(-1, file("a"))},
+		"the token's name again":    {"": page(1, file("b")), "b": page(0, file("b"))},
+		"a name before the token":   {"": page(1, file("b")), "b": page(0, file("a"))},
+		"not after in signed order": {"": page(1, file("a")), "a": page(0, file("é"))},
+	} {
+		ns := hdfstest.New()
+		ns.Add("/d/")
+		ns.Fault = func(w http.ResponseWriter, r hdfstest.Request) bool {
+			if r.Path == "/d" {
+				fmt.Fprint(w, answers[r.StartAfter])
+			}
+			return r.Path == "/d"
+		}
+		got, rep, err := list(t, t.Context(), "hdfs://ns1", Options{NameNodes: []string{ns.NameNode(t, 0).URL}})
+		if !errors.Is(err, source.ErrProtocol) || rep.Coverage.Complete || count(rep, "hdfs.vanished_dirs") != 0 {
+			t.Errorf("%s: %q, %v, vanished %d", name, got.keys(), err, count(rep, "hdfs.vanished_dirs"))
 		}
 	}
 }

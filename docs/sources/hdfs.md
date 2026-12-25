@@ -72,21 +72,25 @@ HDFS is a source only. [Write to a local directory or a bucket](README.md).
 - WebHDFS cannot carry a name that is not UTF-8. A listing that meets one stops with
   `unsupported`; an image import keeps the name's bytes.
 - Symbolic links are listed, never followed. A path through one is refused.
+- Through an HttpFS gateway, `link_target` holds only the last name of a link's target: `file` for
+  `../x/file`. Use the NameNodes if you need targets. A gateway that resolves links, which
+  Hadoop 3.4.1 turns off, lists the directory a link in the path leads to, under the path you gave.
 - Swath holds a directory in memory to sort it, up to 512 MiB for one and 1 GiB for all being
   read. A larger one stops the run with `folder_limit`. A million entries fit when their paths
   are short.
-- An HttpFS gateway sends each directory whole, and Swath takes at most 64 MiB in one answer,
-  some 200,000 entries. Use the NameNodes for larger directories.
+- An HttpFS gateway sends each directory whole, in one answer, and Swath takes at most 64 MiB in
+  one. A directory of more than some 200,000 entries therefore stops the run. Use the NameNodes.
 - Paths over 65,536 bytes stop the run, as in an import.
-- Hadoop 2.8 is the oldest version with the request Swath uses, `LISTSTATUS_BATCH`.
+- Hadoop 2.9 is the oldest version with the request Swath uses, `LISTSTATUS_BATCH`.
 - `--anonymous`, `--endpoint-url`, `--all-versions`, `--storage-class` and `--seed-from` are
   refused.
 
 ## Service evidence
 
-On 2026-12-25 a listing of a one-node Apache Hadoop 3.4.1 cluster, 57 entries, matched an
-import of the same namespace's image in every column but `block_count`. The same build read
-the cluster through its HttpFS gateway, and reported a directory another user may not list.
+On 2026-12-25 a listing of a one-node Apache Hadoop 3.4.1 cluster, 1,266 entries in 433 pages
+of at most 3, matched an import of the same namespace's image in every column but `block_count`.
+Through the cluster's HttpFS gateway only `link_target` differed as well. A directory another user
+may not list was reported.
 Tests against a fake NameNode cover failover and delegation tokens. Kerberos clusters,
 real failover, observers, federation and large namespaces have not been tried.
 [How the listing works](../internals/providers/hdfs.md)

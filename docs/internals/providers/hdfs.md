@@ -11,7 +11,8 @@ NameNode images uses them, so that a listing and an import of one directory diff
 ## Transport
 
 The client is `objhttp` over `net/http` (`webhdfs.go`), with no Hadoop library. It sends two requests:
-`LISTSTATUS_BATCH`, a page of a directory after a name, and `GETFILESTATUS`, for a name with U+FFFD (below).
+`LISTSTATUS_BATCH`, a page of a directory after a name (`startAfter`, in that spelling: a NameNode ignores its case,
+HttpFS does not), and `GETFILESTATUS`, for a name with U+FFFD (below).
 
 | | WebHDFS, as built | `github.com/colinmarc/hdfs/v2` (native RPC) |
 |---|---|---|
@@ -29,7 +30,7 @@ nothing here can test it without a KDC.
 
 - **Failure class.** A `RemoteException`'s name decides before the status does: a NameNode sends most exceptions with
   403 and HttpFS with 500. A `StandbyException` is transient. A 200 without `remainingEntries` or the array of entries
-  is no page (`ErrSyntax`), never an empty directory.
+  is no page (`ErrSyntax`), never an empty directory. An error names only the exceptions in `exceptionNames`.
 - **Failover.** All requests go to one NameNode, `client.active`. A standby's or an observer's refusal, or a transport
   failure, moves it to the next address, once however many requests saw it, and the retry goes there. `hdfs.failovers`
   and `hdfs.standby_answers` count them.
@@ -38,7 +39,8 @@ nothing here can test it without a KDC.
   `Location` is dropped before `net/http` can quote it. A token needs `https` at every address, with no way around it.
 - **Bounds.** A NameNode's answer is untrusted: at most 64 MiB, names, owners, groups and link targets of at most
   24,000 bytes, keys of at most 64 KiB. A name that is empty, `.` or `..`, or holds `/` or NUL, stops the run
-  (`protocol`).
+  (`protocol`). So does a status without a field its row needs, and a page that does not start after the name it was
+  asked for, in the NameNode's order.
 
 ## The walk
 
@@ -54,6 +56,9 @@ signed bytes, HttpFS as UTF-16.
 - **U+FFFD.** WebHDFS writes it for bytes that are not UTF-8. `checkName` asks for the status of such a name: if the
   spelling finds the same file ID the name is real. `hdfs.name_checks` counts them. If not, the key would name nothing, and the run stops
   (`unsupported`).
+- **Links through HttpFS.** It writes the last name of a link's target only. With link resolution on, which
+  Hadoop 3.4.1 turns off, it also follows a link in the path, and `GETFILESTATUS` says `DIRECTORY`, so a check of the root
+  would find nothing.
 - **No resume.** The journal does not record the directories an attempt could not read, so a resumed listing would call
   itself complete without them. `Capabilities.Resume` is false.
 

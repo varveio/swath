@@ -11,7 +11,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
-	"regexp"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -106,8 +106,8 @@ func (t discreet) RoundTrip(r *http.Request) (*http.Response, error) {
 type fileStatus struct {
 	PathSuffix       string `json:"pathSuffix"` // the name; "" for a path's own status
 	Type             string `json:"type"`       // FILE, DIRECTORY or SYMLINK
-	Length           int64  `json:"length"`
-	ModificationTime int64  `json:"modificationTime"` // epoch milliseconds
+	Length           *int64 `json:"length"`
+	ModificationTime *int64 `json:"modificationTime"` // epoch milliseconds
 	AccessTime       int64  `json:"accessTime"`       // epoch milliseconds; 0 for a directory
 	Permission       string `json:"permission"`       // octal
 	Owner            string `json:"owner"`
@@ -123,6 +123,8 @@ type fileStatus struct {
 func (c *client) list(ctx context.Context, path, after string) (entries []fileStatus, more bool, _ error) {
 	query := "op=LISTSTATUS_BATCH"
 	if after != "" {
+		// Spelled so: a NameNode ignores the case of a parameter's name,
+		// and an HttpFS gateway does not.
 		query += "&startAfter=" + url.QueryEscape(after)
 	}
 	type answer struct {
@@ -139,7 +141,11 @@ func (c *client) list(ctx context.Context, path, after string) (entries []fileSt
 	if err != nil {
 		return nil, false, err
 	}
-	return page.DirectoryListing.PartialListing.FileStatuses.FileStatus, *page.DirectoryListing.RemainingEntries > 0, nil
+	left := *page.DirectoryListing.RemainingEntries
+	if left < 0 {
+		return nil, false, source.Violation(fmt.Errorf("hdfs: %+q: a page says %d entries remain", path, left))
+	}
+	return page.DirectoryListing.PartialListing.FileStatuses.FileStatus, left > 0, nil
 }
 
 // status reads the status of path.
@@ -242,7 +248,14 @@ func exception(err error) string {
 	return ""
 }
 
-var exceptionName = regexp.MustCompile(`^[A-Za-z]{1,64}$`)
+// exceptionNames are the exceptions an error names. Another's name is a
+// server's text, which could be anything a request held.
+var exceptionNames = []string{
+	standby, observerRetry, retriable, accessControl, fileNotFound, unresolvedPath,
+	"InvalidToken", "SecurityException", "AuthenticationException", "AuthorizationException",
+	"IOException", "IllegalArgumentException", "UnsupportedOperationException", "RemoteException",
+	"SafeModeException", "PathIsNotDirectoryException", "ParentNotDirectoryException",
+}
 
 // refusal is the failure of an answer of status.
 func refusal(status int, body []byte) error {
@@ -252,7 +265,7 @@ func refusal(status int, body []byte) error {
 	_ = json.Unmarshal(body, &w) // a proxy's answer has none
 	a := &answer{failure: objhttp.Failure{Status: status}}
 	f := &a.failure
-	if ex := w.RemoteException.Exception; exceptionName.MatchString(ex) {
+	if ex := w.RemoteException.Exception; slices.Contains(exceptionNames, ex) {
 		f.Code = ex
 	}
 	switch f.Code {
@@ -285,7 +298,7 @@ func refusal(status int, body []byte) error {
 	case status == http.StatusForbidden:
 		f.Class = objhttp.ClassAccessDenied
 	case status == http.StatusBadRequest && strings.Contains(w.RemoteException.Message, "LISTSTATUS_BATCH"):
-		f.Class, a.hint = objhttp.ClassUnsupported, ": a listing needs LISTSTATUS_BATCH, in Hadoop 2.8 and later"
+		f.Class, a.hint = objhttp.ClassUnsupported, ": a listing needs LISTSTATUS_BATCH, in Hadoop 2.9 and later"
 	}
 	return a
 }

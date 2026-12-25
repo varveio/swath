@@ -19,7 +19,7 @@ func TestHDFSFlags(t *testing.T) {
 	t.Setenv(hdfs.UserEnv, "alice")
 	for _, args := range [][]string{
 		{}, {hdfsNN, "--anonymous"}, {hdfsNN, "--endpoint-url=http://example.com"}, {hdfsNN, "--all-versions"},
-		{hdfsNN, "--sequential"}, {hdfsNN, "--no-seed"}, {hdfsNN, "--structure=off"}, {hdfsNN, "--slow-split"}, {hdfsNN, "--max-keys=1"},
+		{hdfsNN, "--sequential"}, {hdfsNN, "--page-size=2"}, {hdfsNN, "--no-seed"}, {hdfsNN, "--structure=off"}, {hdfsNN, "--slow-split"}, {hdfsNN, "--max-keys=1"},
 		{hdfsNN, "--seed-from-tile-pages=1"}, {hdfsNN, "--seed-from-window-rows=1"}, {hdfsNN, "--trace=/tmp/unused"},
 	} {
 		if src, err := openArgs(t, "hdfs://ns1/a", true, nil, args...); src != nil || !errors.Is(err, source.ErrUnsupported) {

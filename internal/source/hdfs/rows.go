@@ -4,10 +4,12 @@
 package hdfs
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
 	"math"
+	"slices"
 	"strconv"
 	"strings"
 	"unicode/utf8"
@@ -32,9 +34,12 @@ func (l lister) ListFolder(ctx context.Context, prefix, token string) (*tree.Fol
 	if err != nil {
 		return nil, err
 	}
-	if len(entries) == 1 && entries[0].PathSuffix == "" && entries[0].Type != "DIRECTORY" {
-		// The listing of a file is its own status.
+	if len(entries) == 1 && entries[0].PathSuffix == "" && (entries[0].Type == "FILE" || entries[0].Type == "SYMLINK") {
+		// The listing of what is no directory is its own status.
 		return nil, source.Unsupported(fmt.Errorf("hdfs: %+q: %w", dir, errNotDirectory))
+	}
+	if token != "" && len(entries) > 0 && !signedLess(token, entries[0].PathSuffix) {
+		return nil, source.Violation(fmt.Errorf("hdfs: %+q: the page after the name %+q starts at %+q, which is not after it", dir, token, entries[0].PathSuffix))
 	}
 	page := &tree.FolderPage[Entry]{Truncated: more}
 	for i := range entries {
@@ -58,6 +63,12 @@ func (l lister) ListFolder(ctx context.Context, prefix, token string) (*tree.Fol
 	return page, nil
 }
 
+// signedLess reports whether a comes before b in a NameNode's order, which
+// compares names by their bytes as Java has them, signed.
+func signedLess(a, b string) bool {
+	return slices.CompareFunc([]byte(a), []byte(b), func(x, y byte) int { return cmp.Compare(int8(x), int8(y)) }) < 0
+}
+
 // checkName refuses a name that is no path component, is longer than HDFS
 // creates, or is not UTF-8. WebHDFS writes U+FFFD for bytes that are not,
 // so a name that holds it is looked up: only the name's own spelling finds
@@ -76,9 +87,9 @@ func (l lister) checkName(ctx context.Context, prefix string, st *fileStatus) er
 	l.client.inc(cNameChecks)
 	got, err := l.client.status(ctx, "/"+prefix+name)
 	switch ex := exception(err); {
-	case ex == unresolvedPath: // a symbolic link, which WebHDFS finds but does not resolve
+	case ex == unresolvedPath && st.Type == "SYMLINK": // a symbolic link, which WebHDFS finds but does not resolve
 		return nil
-	case err != nil && ex != fileNotFound:
+	case err != nil && ex != fileNotFound && ex != unresolvedPath:
 		return err
 	case err != nil || got.FileID != st.FileID:
 		return source.Unsupported(fmt.Errorf("hdfs: directory %+q holds a name that is not UTF-8 (listed as %+q), which WebHDFS cannot carry; an import of the NameNode's image can", prefix, name))
@@ -106,16 +117,18 @@ func rowOf(prefix string, st *fileStatus) (schema.Row[Entry], error) {
 		return bad("a permission that is not octal")
 	case st.FileID <= 0:
 		return bad("no file ID")
-	case st.Length < 0:
-		return bad("a negative length")
-	case max(st.ModificationTime, st.AccessTime) > maxMillis, min(st.ModificationTime, st.AccessTime) < -maxMillis:
+	case st.ModificationTime == nil:
+		return bad("no modification time")
+	case st.Type == "FILE" && (st.Length == nil || *st.Length < 0):
+		return bad("no length, or a negative one")
+	case max(*st.ModificationTime, st.AccessTime) > maxMillis, min(*st.ModificationTime, st.AccessTime) < -maxMillis:
 		return bad("a time out of range")
 	case max(len(st.Owner), len(st.Group), len(st.Symlink)) > MaxPathBytes:
 		return bad(fmt.Sprintf("an owner, a group or a symlink target over %d bytes", MaxPathBytes))
 	}
 
 	// Hadoop 2 sets bits for ACLs and encryption above the sticky bit.
-	e := Entry{Mtime: st.ModificationTime * 1000, Inode: st.FileID, Mode: uint32(mode) & 0o1777, Owner: st.Owner, Group: st.Group}
+	e := Entry{Mtime: *st.ModificationTime * 1000, Inode: st.FileID, Mode: uint32(mode) & 0o1777, Owner: st.Owner, Group: st.Group}
 	if st.Owner != "" {
 		e.Present |= HasOwner
 	}
@@ -133,7 +146,7 @@ func rowOf(prefix string, st *fileStatus) (schema.Row[Entry], error) {
 		e.Kind, e.LinkTarget = KindSymlink, st.Symlink
 		e.Present |= HasSize | HasLink
 	case "FILE":
-		e.Kind, e.Size = KindFile, st.Length
+		e.Kind, e.Size = KindFile, *st.Length
 		e.Present |= HasSize
 		if !st.ECBit {
 			e.Repl = st.Replication

@@ -39,7 +39,7 @@ type Status struct {
 type Request struct {
 	NameNode   int
 	Op, Path   string
-	StartAfter string
+	StartAfter string // sent as startAfter, the spelling NameNodes and HttpFS both read
 	Query      url.Values
 }
 

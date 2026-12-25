@@ -138,13 +138,13 @@ func engineFlags(f *pflag.FlagSet, diag bool) *keyrange.Common {
 }
 
 // refuseEngineFlags refuses the range engine's own flags in flags (nil: none
-// was parsed) for listing, a walk that takes the group for its admission
-// alone.
-func refuseEngineFlags(flags *pflag.FlagSet, listing string) error {
+// was parsed), and more, for listing, a walk that takes the group for its
+// admission alone.
+func refuseEngineFlags(flags *pflag.FlagSet, listing string, more ...string) error {
 	if flags == nil {
 		return nil
 	}
-	for _, name := range []string{AllVersionsFlag, "no-seed", "structure", "slow-split", "sequential", "max-keys", TraceFlag, "seed-from", "seed-from-tile-pages", "seed-from-window-rows"} {
+	for _, name := range append(more, AllVersionsFlag, "no-seed", "structure", "slow-split", "sequential", "max-keys", TraceFlag, "seed-from", "seed-from-tile-pages", "seed-from-window-rows") {
 		if f := flags.Lookup(name); f != nil && f.Changed {
 			return source.Unsupported(fmt.Errorf("--%s is unsupported for %s", name, listing))
 		}
