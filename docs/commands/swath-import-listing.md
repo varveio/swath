@@ -30,7 +30,7 @@ columns are found by name, in any order:
 
 | Column | Type | If absent or null |
 |---|---|---|
-| `key` | string or binary | refused: every row needs one |
+| `key` | string or binary, at most 65,536 bytes | refused: every row needs one |
 | `size` | integer | unknown |
 | `last_modified` | timestamp, or a date, read as its midnight in UTC | unknown |
 | `kind` | string: `file`, `dir`, `symlink`, `hardlink` or `other` | `dir` for a key that ends in `/`, else `file` |
@@ -38,11 +38,18 @@ columns are found by name, in any order:
 
 **Keys must be UTF-8**, though the schema can hold any bytes: a listing with a name in another encoding is refused, so
 convert or leave out such names first. A key is a path relative to the source: `/` between names, none in front, and no
-empty, `.` or `..` name. A directory's key ends in `/` and no other does. Directories need no rows: a dataset without them has the same files.
+empty, `.` or `..` name. A directory's key ends in `/` and no other does. Directories need no rows: a
+dataset without them has the same files.
 
 Any other column is an **extra column**, kept under its own name when it holds strings, binary, integers, timestamps,
-dates or booleans. A date becomes the timestamp of its midnight in UTC. A column of another type (a float, a decimal, a
-list) is left out, and the `--report` file names it in `dropped_columns`: cast it to a string or an integer to keep it.
+dates or booleans. A date becomes the timestamp of its midnight in UTC. A string or binary value can have 1 MiB. A column
+of another type (a float, a decimal, a list, a UUID or other fixed-length binary) is left out, and the `--report` file
+names it in `dropped_columns`: cast it to a string or an integer to keep it. So is one whose name a dataset does not
+hold: empty, `-`, `bucket_id` in any case, or with a comma or a control character.
+
+A timestamp column without a time zone, as pandas writes one by default, is read as UTC: convert local times first.
+
+A path to FILE, or to a file in the directory, cannot contain `*`, `?` or `[`, which `duckdb` reads as a pattern.
 
 DuckDB can make such a file from anything it reads, here a CSV with a path, a size and a checksum:
 
@@ -53,8 +60,8 @@ duckdb -c "COPY (SELECT path AS key, bytes AS size, sha256 FROM 'mirror.csv') TO
 
 ## Hard links
 
-A `hardlink` row is another name of a file that has its own row: `link_target` is that row's key, and the import
-records its `size` as 0, as a tar archive does. So a sum of `size` counts the bytes once. A total of a directory that
+A `hardlink` row is another name of a file that has its own row: `link_target` is that row's key, a path as
+every key is, and the import records its `size` as 0, as a tar archive does. So a sum of `size` counts the bytes once. A total of a directory that
 holds only the link does not include them. The import does not check that the target has a row. The `--report` file
 counts the links it kept, `symlinks` and `hardlinks` under `counts`.
 

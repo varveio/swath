@@ -22,7 +22,7 @@ key's encoding and uniqueness, and the meaning of a row.
 | `swath/vercel-objects/v1` | a current Vercel Blob object | UTF-8 | yes | no schema bound |
 | `swath/local-entries/v1` | a filesystem entry below the root, directories included | arbitrary bytes (unannotated `BYTE_ARRAY`) | yes | none |
 | `swath/hdfs-entries/v1` | an HDFS file, directory or symlink below the namespace root ([`swath import hdfs-fsimage`](../commands/swath-import-hdfs-fsimage.md)) | arbitrary bytes | yes | 65,536 bytes |
-| `swath/external-entries/v1` | an entry of a source Swath does not list, from a listing another tool made ([`swath import listing`](../commands/swath-import-listing.md)) | arbitrary bytes; the import takes UTF-8 alone | yes | none |
+| `swath/external-entries/v1` | an entry of a source Swath does not list, from a listing another tool made ([`swath import listing`](../commands/swath-import-listing.md)) | arbitrary bytes; the import takes UTF-8 alone | yes | 65,536 bytes |
 
 Each `key` is required. Other columns are nullable unless marked required. Every part must contain
 every declared column as a top-level, non-repeated field. Look up columns by name and ignore unknown
@@ -193,7 +193,7 @@ that tool did, and are not what a filesystem reported.
 
 | Column | Type | Meaning |
 |---|---|---|
-| `key` | binary, required | the path relative to `source.uri`, `/`-separated with no leading `/`; a directory's ends in `/` |
+| `key` | binary, required | the path relative to the source's address, `source.uri` without the `scope.prefix` that a dataset of a prefix has at its end, so the prefix starts every key; `/`-separated with no leading `/`; a directory's ends in `/` |
 | `size` | int64 | bytes, null when unknown; 0 for a `hardlink`, whose bytes its target's row counts. Exclude `kind = 'dir'` when totaling file bytes |
 | `last_modified` | timestamp | the time the source gives the entry, null when unknown |
 | `kind` | STRING, required | `file`, `dir`, `symlink`, `hardlink` (another name of a file that has its own row) or `other` |
