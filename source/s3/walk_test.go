@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -139,16 +140,28 @@ func TestWalkEachEntryOnce(t *testing.T) {
 	}
 }
 
-// holdable serves walkKeys until hold is called; every request after it
-// waits for its client to give up. The server is outside a synctest bubble
-// its client is in: no connection is kept, whose reads would never be idle
-// to the bubble, so synctest.Wait returns once every request has ended.
-func holdable(t *testing.T) (endpoint string, hold func()) {
+// holding serves walkKeys, and stops a walk at its second batch with a
+// request of another range in flight: once the first batch is out it answers
+// one more request, and holds the others until their client gives up. It is
+// outside the synctest bubble its client is in: no connection is kept, whose
+// reads would never be idle to the bubble, so synctest.Wait returns once
+// every request has ended.
+type holding struct {
+	endpoint string
+	answers  atomic.Int64  // requests still answered
+	held     chan struct{} // closed once one is held
+	batches  int64         // emitted
+}
+
+func hold(t *testing.T) *holding {
 	t.Helper()
-	var held atomic.Bool
+	s := &holding{held: make(chan struct{})}
+	s.answers.Store(math.MaxInt64)
+	var once sync.Once
 	h := s3test.Handler(s3test.Backend(t, walkKeys()))
 	srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if held.Load() {
+		if s.answers.Add(-1) < 0 {
+			once.Do(func() { close(s.held) })
 			<-r.Context().Done()
 			return
 		}
@@ -157,72 +170,86 @@ func holdable(t *testing.T) (endpoint string, hold func()) {
 	srv.Config.SetKeepAlivesEnabled(false)
 	srv.Start()
 	t.Cleanup(srv.Close)
-	return srv.URL, func() { held.Store(true) }
+	s.endpoint = srv.URL
+	return s
 }
 
-// begun counts the requests a call begins.
-type begun struct{ atomic.Int64 }
-
-func (b *begun) Begin(objfile.Request) func(objfile.RequestResult) {
-	b.Add(1)
-	return func(objfile.RequestResult) {}
+// emitted counts a batch, and says whether the walk is to stop at it.
+func (s *holding) emitted() bool {
+	if s.batches++; s.batches == 1 {
+		s.answers.Store(1)
+		return false
+	}
+	<-s.held
+	return true
 }
 
-func (b *begun) BatchPlanned(int64, int64, int64) {}
+// tally counts the requests a call begins, and those not ended yet.
+type tally struct{ begun, open atomic.Int64 }
 
-func (b *begun) CacheHit(int64) {}
+func (n *tally) Begin(objfile.Request) func(objfile.RequestResult) {
+	n.begun.Add(1)
+	n.open.Add(1)
+	return func(objfile.RequestResult) { n.open.Add(-1) }
+}
+
+func (n *tally) BatchPlanned(int64, int64, int64) {}
+
+func (n *tally) CacheHit(int64) {}
 
 // TestWalkStopsAtEmitError: an error from emit is returned unchanged; the
-// walk gives up the requests in flight, begins at most one more per worker,
-// none once Walk has returned, and emits nothing more.
+// walk gives up the requests in flight and begins at most one more per
+// worker, all of them ended when Walk returns, and emits nothing more.
 func TestWalkStopsAtEmitError(t *testing.T) {
 	s3test.NoCredentials(t)
-	endpoint, hold := holdable(t)
+	srv := hold(t)
 	synctest.Test(t, func(t *testing.T) {
-		src := open(t, endpoint, s3test.Name)
+		src := open(t, srv.endpoint, s3test.Name)
 		const workers = 8
 		failed := errors.New("the caller's own failure")
-		var requests begun
-		var batches, before int64
+		var requests tally
+		var before int64
 		_, err := src.Walk(objfile.WithObserver(t.Context(), &requests), listing.WalkRequest{Workers: workers}, func(listing.WalkBatch) error {
-			hold()
-			batches++
-			before = requests.Load()
+			if !srv.emitted() {
+				return nil
+			}
+			before = requests.begun.Load()
 			return failed
 		})
 		if err != failed {
 			t.Fatalf("err %v, want the emit's own", err)
 		}
-		sent := requests.Load()
+		open, sent := requests.open.Load(), requests.begun.Load()
 		synctest.Wait() // whatever the walk left running has ended or is blocked
-		if batches != 1 || sent-before > workers || requests.Load() != sent {
-			t.Errorf("%d batches; %d requests begun after emit failed, %d after Walk returned", batches, sent-before, requests.Load()-sent)
+		if srv.batches != 2 || open != 0 || sent-before > workers || requests.begun.Load() != sent {
+			t.Errorf("%d batches; %d requests begun after emit failed; as Walk returned %d in flight, %d begun after", srv.batches, sent-before, open, requests.begun.Load()-sent)
 		}
 	})
 }
 
 // TestWalkCancelled: a walk whose context ends returns the context's
 // error, with a summary that counts what emit took and says the walk did
-// not finish, and emits nothing more.
+// not finish, no request of its own in flight, and emits nothing more.
 func TestWalkCancelled(t *testing.T) {
 	s3test.NoCredentials(t)
-	endpoint, hold := holdable(t)
+	srv := hold(t)
 	synctest.Test(t, func(t *testing.T) {
-		src := open(t, endpoint, s3test.Name)
+		src := open(t, srv.endpoint, s3test.Name)
 		ctx, cancel := context.WithCancel(t.Context())
 		defer cancel()
-		var batches, took int64
-		sum, err := src.Walk(ctx, listing.WalkRequest{Workers: 8}, func(b listing.WalkBatch) error {
-			hold()
-			batches++
+		var requests tally
+		var took int64
+		sum, err := src.Walk(objfile.WithObserver(ctx, &requests), listing.WalkRequest{Workers: 8}, func(b listing.WalkBatch) error {
 			took += int64(len(b.Entries))
-			cancel()
+			if srv.emitted() {
+				cancel()
+			}
 			return nil
 		})
-		returned := batches
+		open, returned := requests.open.Load(), srv.batches
 		synctest.Wait() // whatever the walk left running has ended or is blocked
-		if !errors.Is(err, context.Canceled) || batches != returned || sum.Entries != took || sum.Evidence.Unlocated != nil {
-			t.Fatalf("err %v, %d batches after Walk returned, %+v", err, batches-returned, sum)
+		if !errors.Is(err, context.Canceled) || open != 0 || srv.batches != returned || sum.Entries != took || sum.Evidence.Unlocated != nil {
+			t.Fatalf("err %v, %d requests in flight as Walk returned, %d batches after, %+v", err, open, srv.batches-returned, sum)
 		}
 	})
 }
