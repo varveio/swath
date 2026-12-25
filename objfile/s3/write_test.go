@@ -240,14 +240,6 @@ func TestCreateOnly(t *testing.T) {
 	}
 	t.Run("race", func(t *testing.T) {
 		x := newFixture(t, false, nil, s3.WriteOptions{})
-		begun := make(chan struct{})
-		var once sync.Once
-		x.f.SetFault(func(op, _ string, after bool) int {
-			if op == s3fake.OpChunk && after {
-				once.Do(func() { close(begun) })
-			}
-			return 0
-		})
 		u, err := x.w.NewWriter(context.Background(), "obj", objfile.CreateOnly)
 		if err != nil {
 			t.Fatal(err)
@@ -255,15 +247,17 @@ func TestCreateOnly(t *testing.T) {
 		if _, err := u.Write(objfiletest.Data(3*part, 1)); err != nil {
 			t.Fatal(err)
 		}
-		<-begun
+		if x.f.Count(s3fake.OpChunk) == 0 {
+			t.Fatal("nothing sent before Close")
+		}
 		x.f.Put("obj", []byte("theirs"))
 		if err := u.Close(); !errors.Is(err, objfile.ErrExists) {
 			t.Fatalf("upload that lost a race: %v, want ErrExists", err)
 		}
-		_ = u.Abort()
 		if o, _ := x.f.Get("obj"); string(o.Data) != "theirs" || len(x.f.Uploads()) != 0 {
 			t.Fatalf("the racing object was replaced, or the upload is open: %v", x.f.Uploads())
 		}
+		_ = u.Abort()
 	})
 }
 

@@ -12,7 +12,6 @@ import (
 	"net/http/httptest"
 	"strconv"
 	"strings"
-	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -116,14 +115,6 @@ func TestCreateOnly(t *testing.T) {
 		f, w, _, _ := writerOf(t)
 		// Another writer creates the object after the session began: the
 		// service checks the precondition again when it creates it.
-		begun := make(chan struct{})
-		var once sync.Once
-		f.SetFault(func(op, _ string, after bool) int {
-			if op == gcsfake.OpChunk && after {
-				once.Do(func() { close(begun) })
-			}
-			return 0
-		})
 		u, err := w.NewWriter(context.Background(), "obj", objfile.CreateOnly)
 		if err != nil {
 			t.Fatal(err)
@@ -131,7 +122,9 @@ func TestCreateOnly(t *testing.T) {
 		if _, err := u.Write(objfiletest.Data(3*chunk, 1)); err != nil {
 			t.Fatal(err)
 		}
-		<-begun
+		if f.Count(gcsfake.OpChunk) == 0 {
+			t.Fatal("nothing sent before Close")
+		}
 		f.Put("obj", []byte("theirs"))
 		if err := u.Close(); !errors.Is(err, objfile.ErrExists) {
 			t.Fatalf("upload that lost a race: %v, want ErrExists", err)
