@@ -136,7 +136,7 @@ func TestPercentKeysListInParallel(t *testing.T) {
 // SlowSplit the slow folder splits without an idle worker
 // (split.reason.slow_range), the output is the keyspace and the tiles
 // tile; without it no such split is taken. The walls are logged, not
-// gated (a shared box).
+// gated.
 func TestSlowRangeSplits(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		var keys []string
