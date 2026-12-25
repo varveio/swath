@@ -160,6 +160,7 @@ func TestSecretSafeFailures(t *testing.T) {
 	// as a URL's query writes them.
 	const cursor = "opaque+cursor/="
 	secrets := []string{
+		"vercel_blob_", // of any token, cut short or not
 		"vercel_blob_rw_Store1_fixtureSecret", "fixtureSecret",
 		"vercel_blob_rw_Store2_foreignSecret", "foreignSecret",
 		"opaque+cursor/=", "opaque%2Bcursor%2F%3D",
@@ -180,6 +181,9 @@ func TestSecretSafeFailures(t *testing.T) {
 		}, objhttp.ClassAccessDenied},
 		{"other-store-token", func(*http.Request) (*http.Response, error) {
 			return nil, errors.New("incoming error with vercel_blob_rw_Store2_foreignSecret")
+		}, objhttp.ClassOther},
+		{"truncated token", func(*http.Request) (*http.Response, error) {
+			return nil, errors.New("incoming error with vercel_blob_rw_Sto")
 		}, objhttp.ClassOther},
 		{"transport", func(r *http.Request) (*http.Response, error) {
 			return nil, fmt.Errorf("transport failed on %s using %s", r.URL, r.Header.Get("Authorization"))

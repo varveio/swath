@@ -153,6 +153,12 @@ func advWalk(keys []string, sel string, size int, seed uint64, restart bool, aft
 	return out, l.prefixes, err
 }
 
+// refusedScope: a walk stopped for a folder that could hold keys of its
+// scope under another spelling, not for another protocol violation.
+func refusedScope(err error) bool {
+	return errors.Is(err, source.ErrProtocol) && strings.Contains(err.Error(), "outside the scope")
+}
+
 func after(keys []string, k string) []string {
 	var out []string
 	for _, x := range keys {
@@ -198,7 +204,7 @@ func TestDelimitedRestartRandom(t *testing.T) {
 				// A partial scope refused for a normalized sibling: a
 				// restart must refuse too, never list.
 				got, asked, rerr := advWalk(keys, sel, size, seed, true, scope[0])
-				if start := sel[:strings.LastIndexByte(sel, '/')+1]; !errors.Is(err, source.ErrProtocol) || !errors.Is(rerr, source.ErrProtocol) || len(got) != 0 || !slices.Equal(asked, []string{start}) {
+				if start := sel[:strings.LastIndexByte(sel, '/')+1]; !refusedScope(err) || !refusedScope(rerr) || len(got) != 0 || !slices.Equal(asked, []string{start}) {
 					t.Fatalf("keys %q sel %+q: full walk: %v; restarted after %+q: %v, emitted %q, listed %+q", keys, sel, err, scope[0], rerr, got, asked)
 				}
 				continue
