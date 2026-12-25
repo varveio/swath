@@ -120,62 +120,55 @@ func TestRunIgnoresDuckDBRC(t *testing.T) {
 	}
 }
 
-// TestExtensionsBeside: an extension is loaded from the extensions
-// directory beside duckdb when that directory holds it, and otherwise from
-// the user's home, whatever else is in the directory. The extensions here
-// are not ones, so each LOAD fails and names the file it chose.
-func TestExtensionsBeside(t *testing.T) {
+// TestExtensionDir: extensions are loaded from the directory
+// SWATH_DUCKDB_EXTENSION_DIR names, and without it from the user's home. The
+// extensions here are not ones, so each LOAD fails and names the file it chose.
+func TestExtensionDir(t *testing.T) {
 	ctx := context.Background()
-	real, err := FindDuckDB(ctx, needDuckDB(t))
+	bin := needDuckDB(t)
+	home, dir := t.TempDir(), t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	t.Setenv(ExtensionDirEnv, "")
+	d, err := FindDuckDB(ctx, bin)
 	if err != nil {
 		t.Fatal(err)
 	}
-	target, err := filepath.Abs(real.Path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	out, err := real.Run(ctx, Session{Threads: 1, Memory: MinMemory}, "PRAGMA platform;\n")
+	out, err := d.Run(ctx, Session{Threads: 1, Memory: MinMemory}, "PRAGMA platform;\n")
 	if err != nil {
 		t.Fatal(err)
 	}
 	_, platform, _ := strings.Cut(strings.TrimSpace(string(out)), "\n")
-	dir, home := t.TempDir(), t.TempDir()
-	t.Setenv("HOME", home)
-	t.Setenv("USERPROFILE", home)
-	bin := filepath.Join(dir, filepath.Base(target))
-	if err := os.Symlink(target, bin); err != nil {
-		t.Skipf("no symbolic links here: %v", err)
-	}
-	write := func(extensions string) string {
+	loads := func(what, extensions string) {
 		t.Helper()
-		file := filepath.Join(extensions, real.Version, strings.TrimSpace(platform), "swath_test.duckdb_extension")
+		file := filepath.Join(extensions, d.Version, strings.TrimSpace(platform), "swath_test.duckdb_extension")
 		if err := os.MkdirAll(filepath.Dir(file), 0o755); err != nil {
 			t.Fatal(err)
 		}
 		if err := os.WriteFile(file, []byte("not an extension"), 0o644); err != nil {
 			t.Fatal(err)
 		}
-		return file
-	}
-	loads := func(what, want string) {
-		t.Helper()
 		d, err := FindDuckDB(ctx, bin)
 		if err != nil {
 			t.Fatal(err)
 		}
 		_, err = d.Run(ctx, Session{Threads: 1, Memory: MinMemory}, NoInstall+"LOAD swath_test;\n")
-		if err == nil || !strings.Contains(filepath.ToSlash(err.Error()), filepath.ToSlash(want)+"' is not") {
-			t.Fatalf("%s: LOAD: %v; want it to choose %s", what, err, want)
+		if err == nil || !strings.Contains(filepath.ToSlash(err.Error()), filepath.ToSlash(file)+"' is not") {
+			t.Fatalf("%s: LOAD: %v; want it to choose %s", what, err, file)
 		}
 	}
-	inHome := write(filepath.Join(home, ".duckdb", "extensions"))
-	loads("no directory beside duckdb", inHome)
-	beside := filepath.Join(dir, "extensions")
-	if err := os.MkdirAll(filepath.Join(beside, real.Version, "another_platform"), 0o755); err != nil {
+	loads("variable unset", filepath.Join(home, ".duckdb", "extensions"))
+	t.Setenv(ExtensionDirEnv, dir)
+	loads("variable set", dir)
+	// What Require says to run installs into that directory.
+	if d, err = FindDuckDB(ctx, bin); err != nil {
 		t.Fatal(err)
 	}
-	loads("a directory without the extension", inHome)
-	loads("a directory with it", write(beside))
+	d.Setup = NoInstall
+	err = d.Require(ctx, "the test", Extension{"swath_test", "INSTALL swath_test"})
+	if want := "SET extension_directories=" + List([]string{dir}) + "; INSTALL swath_test"; err == nil || !strings.Contains(err.Error(), want) {
+		t.Fatalf("Require: %v; want %s", err, want)
+	}
 }
 
 // TestParseStats: a COPY's statistics are its header's three columns and

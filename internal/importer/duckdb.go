@@ -28,16 +28,20 @@ var ErrDuckDB = errors.New("duckdb")
 // minDuckDB is the oldest duckdb this runner's SQL is written for.
 var minDuckDB = [2]int{1, 5}
 
+// ExtensionDirEnv names the directory duckdb loads its extensions from, for
+// an installation that keeps them outside the user's home, as a container
+// image does. duckdb has a setting for it and no variable of its own.
+const ExtensionDirEnv = "SWATH_DUCKDB_EXTENSION_DIR"
+
 // Duck runs the duckdb command line: SQL on its stdin, never in its
 // arguments, each run in its own process group, killed whole when the
 // import stops.
 type Duck struct {
 	DuckDBInfo
 	Temp string // DuckDB's spill directory; "" leaves it DuckDB's default
-	// Beside, if set, is a directory every session loads extensions from
-	// before the one in the user's home, which still serves those Beside
-	// does not hold.
-	Beside string
+	// Extensions, if set, is the directory every session loads extensions
+	// from, in place of the one in the user's home (ExtensionDirEnv).
+	Extensions string
 	// Setup is the SQL a session runs before its own unless it is Local:
 	// what reading the kind's source needs (LOAD, CREATE SECRET, ATTACH).
 	// What it prints is discarded. Require adds to it.
@@ -80,14 +84,7 @@ func FindDuckDB(ctx context.Context, bin string) (*Duck, error) {
 	if major < minDuckDB[0] || major == minDuckDB[0] && minor < minDuckDB[1] {
 		return nil, fmt.Errorf("%w: %s is DuckDB %s; %d.%d or later is needed", ErrDuckDB, path, m[0], minDuckDB[0], minDuckDB[1])
 	}
-	d := &Duck{DuckDBInfo: DuckDBInfo{Path: path, Version: m[0]}}
-	// Extensions shipped with the command: a container's user may have no
-	// home to install them in.
-	dir := filepath.Join(filepath.Dir(path), "extensions")
-	if fi, err := os.Stat(dir); err == nil && fi.IsDir() {
-		d.Beside = dir
-	}
-	return d, nil
+	return &Duck{DuckDBInfo: DuckDBInfo{Path: path, Version: m[0]}, Extensions: os.Getenv(ExtensionDirEnv)}, nil
 }
 
 // MinMemory is the least memory a run is given, whatever its Session
@@ -109,8 +106,8 @@ const maxStderr = 16 << 10
 // Run runs sql in a fresh duckdb and returns what it printed (CSV). The
 // session starts from an empty init file, not the user's ~/.duckdbrc,
 // whose statements would print into the output; HOME is kept, so the
-// extensions installed there load. A failure an entry's check raised
-// (Refuse) is ErrMalformed.
+// extensions installed there load unless Extensions is set. A failure an
+// entry's check raised (Refuse) is ErrMalformed.
 func (d *Duck) Run(ctx context.Context, s Session, sql string) ([]byte, error) {
 	var pre strings.Builder
 	// DUCKDB_AGENT_MODE=1 in the user's environment (duckdb 2.0) would put
@@ -131,11 +128,8 @@ func (d *Duck) Run(ctx context.Context, s Session, sql string) ([]byte, error) {
 		fmt.Fprintf(&pre, "SET temp_directory=%s;\n", Quote(t))
 		initDir = d.Temp
 	}
-	if d.Beside != "" {
-		// The setting replaces the default, the directory in the home, so
-		// that one is named too: duckdb loads an extension from the first
-		// directory that holds it.
-		fmt.Fprintf(&pre, "SET extension_directories=%s;\n", List([]string{d.Beside, "~/.duckdb/extensions"}))
+	if s := d.setExtensions(); s != "" {
+		pre.WriteString(s + "\n")
 	}
 	if d.Setup != "" && !s.Local {
 		// CREATE SECRET prints a result: only sql's own output is read.
@@ -223,6 +217,15 @@ func (d *Duck) CheckORC(ctx context.Context) error {
 // default: what an import runs is what the user installed.
 const NoInstall = "SET autoinstall_known_extensions=false;\n"
 
+// setExtensions is the SQL that has duckdb keep its extensions in
+// Extensions, "" when it is not set.
+func (d *Duck) setExtensions() string {
+	if d.Extensions == "" {
+		return ""
+	}
+	return "SET extension_directories=" + List([]string{d.Extensions}) + "; "
+}
+
 // Require loads each extension once, refusing with what to do when one is
 // not installed, and adds them to Setup; what is what needs them.
 func (d *Duck) Require(ctx context.Context, what string, exts ...Extension) error {
@@ -232,7 +235,7 @@ func (d *Duck) Require(ctx context.Context, what string, exts ...Extension) erro
 			if ctx.Err() != nil {
 				return context.Cause(ctx)
 			}
-			return fmt.Errorf("%s needs DuckDB's %s extension (%s -c \"%s\"): %w", what, e.Name, d.Path, e.Install, err)
+			return fmt.Errorf("%s needs DuckDB's %s extension (%s -c \"%s\"): %w", what, e.Name, d.Path, d.setExtensions()+e.Install, err)
 		}
 		d.Setup += load
 	}

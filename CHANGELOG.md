@@ -116,8 +116,8 @@ Notable changes per release. The human summary of the current release is in the
 - A third image, `ghcr.io/varveio/swath-import`: `swath` with the DuckDB command line and the extensions `swath import`
   loads, so every kind works in it. It is about 300 MB larger uncompressed than `ghcr.io/varveio/swath`, which is
   unchanged and has no DuckDB. Its licenses are in `/licenses/DUCKDB_NOTICES`.
-- `swath import` has `duckdb` load an extension from a directory named `extensions` beside the command, when it holds the
-  extension, before the one in the home directory.
+- `SWATH_DUCKDB_EXTENSION_DIR` names the directory `swath import` has `duckdb` load its extensions from, in place of the
+  one in the home directory.
 
 ### Changed
 
