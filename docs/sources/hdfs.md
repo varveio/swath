@@ -43,8 +43,8 @@ speak Kerberos itself. With a ticket from `kinit`, ask the NameNode for one with
 `curl --negotiate -u : 'https://nn1.example.com:9871/webhdfs/v1/?op=GETDELEGATIONTOKEN'` and
 copy the `urlString` of the answer. Swath sends a token over `https` only, and refuses to
 start if any NameNode's address is `http`. It does not renew the token: a listing that
-outlasts it stops with `auth`, and [a resume](#resume) takes a new one. Neither the token nor
-the user is in the logs, the report or the dataset.
+outlasts it stops with `auth`, and [a resume](#resume) takes a new one. The token is never
+logged or recorded. The user is not recorded as such, but `owner` names them on what they own.
 
 The user needs read and execute permission on each directory. If the directory you named
 refuses (`AccessControlException`), the run fails. One below it that refuses is left out: its
@@ -75,7 +75,7 @@ the run's NameNode addresses, and reads the user or the token from the environme
 
 A directory that refused an earlier attempt and that resume skips stays unread, even if you may
 read it by now: the dataset is still `partial`. With many such directories a
-resumed run has the count alone, and can count one twice.
+resumed run only counts them, one perhaps twice.
 
 If the walk already reached the end and saved its last part, resume commits without
 listing again. See [Resume an interrupted run](../resume-and-refresh.md#resume-an-interrupted-run).
@@ -90,9 +90,9 @@ listing again. See [Resume an interrupted run](../resume-and-refresh.md#resume-a
 - Through an HttpFS gateway, `link_target` holds only the last name of a link's target: `file` for
   `../x/file`. Use the NameNodes if you need targets. A gateway that resolves links, which
   Hadoop 3.4.1 turns off, lists the directory a link in the path leads to, under the path you gave.
-- Swath holds a directory in memory to sort it, up to 512 MiB for one and 1 GiB for all being
-  read. A larger one stops the run with `folder_limit`. A million entries fit when their paths
-  are short.
+- Swath stages a directory's entries in memory to sort them, at most 512 MiB for one and 1 GiB for
+  all being read, or it stops with `folder_limit`. Pages count once decoded: the process
+  needs more. A million short paths fit.
 - An HttpFS gateway sends each directory whole, in one answer, and Swath takes at most 64 MiB in
   one. A directory of more than some 200,000 entries therefore stops the run. Use the NameNodes.
 - Paths over 65,536 bytes stop the run, as in an import.

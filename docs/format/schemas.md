@@ -179,7 +179,7 @@ Swath does with `size_missing`. A maximum skips missing dates too.
 | `block_count` | int64 | a file's blocks, or an erasure-coded file's block groups; null for a directory and a symlink, and for every row of a live listing, as WebHDFS does not say |
 | `accessed_at` | timestamp | the access time, which HDFS updates at most once per `dfs.namenode.accesstime.precision` (an hour by default); null for a directory and where none is recorded |
 | `inode` | uint64, required | the HDFS file ID |
-| `link_target` | binary | a symlink's target, exact bytes; null otherwise |
+| `link_target` | binary | a symlink's target, exact bytes, but the target's last name alone in [a listing through an HttpFS gateway](../sources/hdfs.md#limits-and-known-differences); null otherwise |
 
 The rows do not say how much space the files take on DataNodes.
 
