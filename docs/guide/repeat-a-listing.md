@@ -46,7 +46,7 @@ On resume you may give a different `--seed-from` or clear it with `--seed-from=`
 
 Check the new manifest and coverage before switching a generation pointer, database row or symlink outside the datasets. Remove the old directory only once its last reader has finished.
 
-If readers can stay out during installation, `--overwrite` can replace a recognized local dataset or discard an interrupted attempt. Without it, a nonempty output is refused (exit 2). The dataset replaced must have the [schema](../format/schemas.md) of the new one. Swath refuses an unrelated directory even with the flag. On a local source, it also refuses to replace a dataset inside the listed tree. Use a new directory outside the tree. It also refuses to use the prior itself as the output. For an interrupted output the message says `it holds an interrupted run (swath resume DIR continues it; --overwrite starts over)`.
+If readers can stay out during installation, `--overwrite` can replace a recognized local dataset or discard an interrupted attempt. Without it, a nonempty output is refused (exit 2). A dataset replaced must have the [schema](../format/schemas.md) of the new one; an interrupted attempt and the output of the earlier Java tool are replaced whatever they held. Swath refuses an unrelated directory even with the flag. On a local source, it also refuses to replace a dataset inside the listed tree. Use a new directory outside the tree. It also refuses to use the prior itself as the output. For an interrupted output the message says `it holds an interrupted run (swath resume DIR continues it; --overwrite starts over)`.
 
 <!-- refuse-nonempty:begin -->
 ```console
