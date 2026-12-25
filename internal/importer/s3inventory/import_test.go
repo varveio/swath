@@ -452,7 +452,8 @@ func TestReportTime(t *testing.T) {
 
 // TestImportVersions: every version and delete marker, in S3's order
 // within a key whatever the inventory's; the version ID "null" kept; a
-// delete marker's size null though the inventory says 0; and a key's
+// delete marker's size, ETag, storage class and checksum algorithm null
+// whatever the inventory says; and a key's
 // versions never split across parts, however small they are.
 func TestImportVersions(t *testing.T) {
 	var lines []string
@@ -461,12 +462,16 @@ func TestImportVersions(t *testing.T) {
 		lines = append(lines, ver("m", fmt.Sprintf("v%02d", i), i == 39, false, i+1, i))
 	}
 	lines = append(lines, ver("z", "dz", true, true, 0, 1))
-	src := writeInventory(t, t.TempDir(), versionsCols, lines)
+	for i := range lines {
+		lines[i] += `,"CRC64NVME"`
+	}
+	src := writeInventory(t, t.TempDir(), versionsCols+", ChecksumAlgorithm", lines)
 	out, rep, err := importInto(t, src, Options{AllVersions: true, Common: importer.Common{PartSize: 1}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	rows := scan(t, out, "version_id", "is_latest", "is_delete_marker", "size")
+	content := []string{"size", "etag", "storage_class", "checksum_algorithm", "checksum_type"}
+	rows := scan(t, out, append(content, "version_id", "is_latest", "is_delete_marker")...)
 	if len(rows) != 44 {
 		t.Fatalf("%d rows", len(rows))
 	}
@@ -477,8 +482,17 @@ func TestImportVersions(t *testing.T) {
 	if want := []string{"va2", "dm", "null"}; !slices.Equal(a, want) {
 		t.Fatalf("a's versions %q, want %q (latest, then newest first)", a, want)
 	}
-	if dm := rows[1].values; !dm["is_delete_marker"].Boolean() || !dm["size"].IsNull() {
-		t.Fatalf("delete marker %v", dm)
+	for _, r := range rows {
+		marker := r.values["is_delete_marker"].Boolean()
+		if want := r.values["version_id"].String()[0] == 'd'; marker != want {
+			t.Errorf("%s: a delete marker %v", r.values["version_id"], marker)
+		}
+		for _, col := range content {
+			// checksum_type is in no inventory.
+			if null := r.values[col].IsNull(); null != (marker || col == "checksum_type") {
+				t.Errorf("%s of %s %s (a delete marker: %v): %v", col, r.key, r.values["version_id"], marker, r.values[col])
+			}
+		}
 	}
 	if rows[3].values["version_id"].String() != "v39" || !rows[3].values["is_latest"].Boolean() {
 		t.Fatalf("m's first row %v", rows[3].values)
