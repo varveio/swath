@@ -1046,24 +1046,63 @@ func TestOverwriteInterrupted(t *testing.T) {
 	noScratch(t, out)
 }
 
-// TestS3 reads an inventory from S3 (staged, its MD5s checked) and writes
-// the dataset to a bucket, created only if absent.
+// TestS3 reads an inventory of each format from S3 (its files copied, and
+// checked against the manifest) and writes the dataset to a bucket, created
+// only if absent. A key that duckdb would read as a pattern is no reason to
+// refuse it, nor is the copies' directory, but for ORC.
 func TestS3(t *testing.T) {
 	t.Setenv("AWS_ACCESS_KEY_ID", "test")
 	t.Setenv("AWS_SECRET_ACCESS_KEY", "test")
 	t.Setenv("AWS_CONFIG_FILE", filepath.Join(t.TempDir(), "none"))
 	t.Setenv("AWS_SHARED_CREDENTIALS_FILE", filepath.Join(t.TempDir(), "none"))
+	csv := func(t *testing.T) string {
+		return writeInventory(t, t.TempDir(), currentCols, []string{cur("a", 1), cur("b", 2)}, []string{cur("c", 3)})
+	}
+	pq := func(t *testing.T) string {
+		return writeParquetInventory(t, t.TempDir(), []string{"a", "b"}, []string{"c"})
+	}
+	orc := func(t *testing.T) string { return orcInventory(t, "f000.orc", "f001.orc") }
+	for _, c := range []struct {
+		name, mode string
+		local      func(*testing.T) string
+		duckdb     func(*testing.T) string
+	}{
+		{"csv", sorted.ModeStream, csv, nil}, {"csv", sorted.ModeRange, csv, func(t *testing.T) string { return importertest.DuckDB(t) }},
+		{"parquet", sorted.ModeStream, pq, nil}, {"parquet", sorted.ModeRange, pq, func(t *testing.T) string { return importertest.DuckDB(t) }},
+		{"orc", sorted.ModeStream, orc, needORC}, {"orc", sorted.ModeRange, orc, needORC},
+	} {
+		t.Run(c.name+"/"+c.mode, func(t *testing.T) {
+			bin := ""
+			if c.duckdb != nil {
+				bin = c.duckdb(t)
+			}
+			testS3(t, c.local(t), Options{Mode: c.mode, DuckDB: bin})
+		})
+	}
+}
+
+// testS3 imports the inventory at local, of the keys a, b and c, from one
+// bucket to another.
+func testS3(t *testing.T, local string, o Options) {
 	inv := s3fake.New("inv")
 	isrv := httptest.NewServer(inv)
 	defer isrv.Close()
-	local := writeInventory(t, t.TempDir(), currentCols, []string{cur("a", 1), cur("b", 2)}, []string{cur("c", 3)})
 	var m struct {
 		Files []struct{ Key string } `json:"files"`
 	}
-	mb, _ := os.ReadFile(filepath.Join(local, "manifest.json"))
-	_ = json.Unmarshal(mb, &m)
+	mb, err := os.ReadFile(filepath.Join(local, "manifest.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	mb = bytes.ReplaceAll(mb, []byte("/data/"), []byte("/data[1]/"))
+	if err := json.Unmarshal(mb, &m); err != nil {
+		t.Fatal(err)
+	}
 	inv.Put("inv/"+testBucket+"/cfg/2026-12-01T01-00Z/manifest.json", mb)
 	for _, f := range m.Files {
+		if !strings.Contains(f.Key, "[1]") {
+			t.Fatalf("file %s", f.Key)
+		}
 		b, err := os.ReadFile(filepath.Join(local, "data", path.Base(f.Key)))
 		if err != nil {
 			t.Fatal(err)
@@ -1073,14 +1112,21 @@ func TestS3(t *testing.T) {
 	dst := s3fake.New("out")
 	dsrv := httptest.NewServer(dst)
 	defer dsrv.Close()
-	read := SourceOptions{Endpoint: isrv.URL, Region: "us-east-1", Anonymous: true}
-	o := Options{Source: "s3://inv/inv/" + testBucket + "/cfg/2026-12-01T01-00Z/", Read: read, Common: importer.Common{Workers: 2,
-		Destination: importer.Destination{Out: "s3://out/ds", Remote: &inventory.RemoteOutput{Location: "s3://out/ds", Endpoint: dsrv.URL, Region: "us-east-1"}}}}
+	o.Source = "s3://inv/inv/" + testBucket + "/cfg/2026-12-01T01-00Z/"
+	o.Read = SourceOptions{Endpoint: isrv.URL, Region: "us-east-1", Anonymous: true}
+	o.Common = importer.Common{Workers: 2, Destination: importer.Destination{Out: "s3://out/ds", Scratch: filepath.Join(t.TempDir(), "scratch[1]"),
+		Remote: &inventory.RemoteOutput{Location: "s3://out/ds", Endpoint: dsrv.URL, Region: "us-east-1"}}}
+	if strings.HasSuffix(m.Files[0].Key, ".orc") { // read_orc finds no file there
+		if _, err := Run(context.Background(), o); err == nil || !strings.Contains(err.Error(), "as a pattern") {
+			t.Fatalf("copies in %s: %v, want it refused", o.Scratch, err)
+		}
+		o.Scratch = t.TempDir()
+	}
 	rep, err := Run(context.Background(), o)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if rep.Rows != 3 || rep.Cuts != "written" || rep.Timings.StageMs < 0 {
+	if rep.Rows != 3 || rep.Cuts != "written" || rep.ModeUsed != o.Mode {
 		t.Fatalf("report %+v", rep)
 	}
 	if _, ok := dst.Get("ds/" + dataset.ManifestName); !ok {
