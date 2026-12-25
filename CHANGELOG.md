@@ -7,6 +7,8 @@ Notable changes per release. The human summary of the current release is in the
 
 ### Added
 
+- `objfile/remote.Options.Anonymous` reads a dataset in a public bucket or container: `OpenWith` then sends no credentials,
+  whatever the environment holds. `OpenDestination` refuses it.
 - `--vercel-token-env NAME` (`swath list`, `du` and `resume`), `source.Options.Vercel.TokenEnv` and `source/vercel.Options.TokenEnv`
   name the variable that holds a Vercel Blob store's token, so that one environment can hold several stores' tokens. The name
   is `PREFIX_READ_WRITE_TOKEN`, as Vercel gives it; no other variable is read.
