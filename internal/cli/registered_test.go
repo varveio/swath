@@ -5,9 +5,12 @@ package cli
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
+	"fmt"
 	"maps"
+	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
@@ -21,9 +24,11 @@ import (
 
 	"github.com/varveio/swath/internal/order"
 	"github.com/varveio/swath/internal/registry"
+	"github.com/varveio/swath/internal/schema"
 	"github.com/varveio/swath/internal/source"
 	"github.com/varveio/swath/internal/source/azblob"
 	"github.com/varveio/swath/internal/source/azblob/azblobtest"
+	azclient "github.com/varveio/swath/internal/source/azblob/client"
 	"github.com/varveio/swath/internal/source/gcs"
 	gcsclient "github.com/varveio/swath/internal/source/gcs/client"
 	"github.com/varveio/swath/internal/source/gcs/gcstest"
@@ -66,8 +71,8 @@ func is[I any](v any) bool { _, ok := v.(I); return ok }
 // checks the source this package joins: it has exactly the optional
 // interfaces of its mode (one missing silently turns its capability off,
 // one too many promises what the mode cannot do), its capabilities are the
-// mode's, it lists the fixture's keys once each in byte order and counts
-// them, restarted after a key where its mode resumes too, and a supplied
+// mode's, as is its schema, it lists the fixture's entries in byte order
+// and counts them, restarted after a key where its mode resumes too, and a supplied
 // client that counts nothing reports zero activity. A
 // scheme registered without a row here fails, as does a row whose provider
 // is not registered.
@@ -109,10 +114,16 @@ func TestRegisteredSources(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	var versions []string // restartVersions' keys, three versions each
+	var versions, versionIDs []string // restartVersions' entries
 	for _, k := range []string{"a", "b", "c", "d", "e", "f"} {
-		versions = append(versions, k, k, k)
+		versions, versionIDs = append(versions, k, k, k), append(versionIDs, "1", "2", "3")
 	}
+	var generations []string // the GCS fake's, by key
+	for i := range gcsKeys {
+		generations = append(generations, strconv.Itoa(1700000000000000+i))
+	}
+	genep := s3test.Serve(t, allGenerations(gcstest.Handler(gcsKeys, 0))) + gcstest.Path
+	blobVersions := []azclient.Item{{Name: "a", Entry: azclient.Entry{VersionID: "1"}}, {Name: "a", Entry: azclient.Entry{VersionID: "2", IsCurrentVersion: true}}, {Name: "b", Entry: azclient.Entry{VersionID: "3", IsCurrentVersion: true}}}
 	dirKeys := []string{"a-b", "a/", "a/x", "a/y/", "a/y/z", "b", "c/"}
 
 	walk := []string{"Advancing", "Capable", "Faulted", "Identified", "Live", "Reporter", "Requested"}
@@ -129,30 +140,33 @@ func TestRegisteredSources(t *testing.T) {
 		options any
 		has     []string // of optional
 		caps    source.Capabilities
-		counted bool     // the built client: its activity is live
+		counted bool // the built client: its activity is live
+		schema  schema.Info
 		keys    []string // nil: the fixture serves no listing of the mode
+		ids     []string // of a versions listing: each entry's version or generation
 	}{
-		{"s3", "s3://bkt", &s3.Options{Endpoint: s3ep, Anonymous: true}, priced, parallel, true, s3keys},
-		{"s3 versions", "s3://bkt", &s3.Options{Endpoint: s3ep, Anonymous: true, AllVersions: true}, priced, parallel, true, nil},
-		{"s3 versions, supplied client", "s3://bkt", &s3.Options{Client: restartVersions{}, AllVersions: true, Policy: keyrange.Policy{Sequential: true, PageSize: 2}}, priced, noResume(sequential), false, versions},
-		{"s3 sequential", "s3://bkt", &s3.Options{Endpoint: s3ep, Anonymous: true, Policy: keyrange.Policy{Sequential: true}}, priced, sequential, true, s3keys},
-		{"s3 capped", "s3://bkt", &s3.Options{Endpoint: s3ep, Anonymous: true, Policy: keyrange.Policy{Sequential: true, MaxKeys: 5}}, priced, noResume(sequential), true, s3keys[:5]},
-		{"s3 routed client", "s3://bkt", &s3.Options{Client: routedS3{}}, priced, parallel, false, nil},
-		{"s3 unrouted client", "s3://bkt", &s3.Options{Client: unroutedS3{}}, priced, noResume(parallel), false, nil},
-		{"s3 tree", "s3://bkt", &s3.Options{Endpoint: r2, Anonymous: true, Listing: s3.ListingTree}, with(walk, "NoPrior", "Priced", "Resumable"), folders, true, treeKeys},
-		{"gcs", "gs://bkt", &gcs.Options{Endpoint: gcsep, Anonymous: true}, priced, parallel, true, gcsKeys},
-		{"gcs generations", "gs://bkt", &gcs.Options{Endpoint: gcsep, Anonymous: true, AllVersions: true}, priced, parallel, true, gcsKeys},
-		{"gcs sequential", "gs://bkt", &gcs.Options{Endpoint: gcsep, Anonymous: true, Policy: keyrange.Policy{Sequential: true}}, priced, sequential, true, gcsKeys},
-		{"gcs capped", "gs://bkt", &gcs.Options{Endpoint: gcsep, Anonymous: true, Policy: keyrange.Policy{Sequential: true, MaxKeys: 5}}, priced, noResume(sequential), true, gcsKeys[:5]},
-		{"gcs supplied client", "gs://bkt", &gcs.Options{Client: suppliedGCS{}}, priced, noResume(parallel), false, nil},
-		{"azblob", azRoot, azOptions(azblob.Options{}), ranges, parallel, true, azKeys},
-		{"azblob sequential", azRoot, azOptions(azblob.Options{Policy: keyrange.Policy{Sequential: true}}), ranges, sequential, true, azKeys},
-		{"azblob capped", azRoot, azOptions(azblob.Options{Policy: keyrange.Policy{Sequential: true, MaxKeys: 5}}), ranges, noResume(sequential), true, azKeys[:5]},
-		{"azblob supplied client", azRoot, &azblob.Options{Client: azblobtest.NewStore(azKeys)}, ranges, noResume(parallel), false, azKeys},
-		{"azblob hierarchical", "az://acct/c", &azblob.Options{Endpoint: hns.URL, Anonymous: true}, walk, source.Capabilities{Seek: source.SeekNone, Order: source.OrderOther}, true, dirKeys},
-		{"vercel", "vercel://" + verceltest.Store, &vercel.Options{Token: verceltest.Token, HTTPClient: verceltest.New(blobs).Client()}, with(walk, "Resumable"), folders, true, treeKeys},
-		{"hdfs", "hdfs://ns1", &hdfs.Options{NameNodes: []string{ns.NameNode(t, 0).URL}}, with(walk, "Resumable"), folders, true, dirKeys},
-		{"local", local, &localfs.Options{}, []string{"Capable", "Excluder", "Reporter"}, source.Capabilities{Seek: source.SeekNone, Order: source.OrderNone}, false, dirKeys},
+		{"s3", "s3://bkt", &s3.Options{Endpoint: s3ep, Anonymous: true}, priced, parallel, true, s3.Schema.Info, s3keys, nil},
+		{"s3 versions", "s3://bkt", &s3.Options{Endpoint: s3test.Serve(t, http.HandlerFunc(serveVersions)), Anonymous: true, AllVersions: true}, priced, parallel, true, s3.VersionsSchema.Info, versions, versionIDs},
+		{"s3 versions, supplied client", "s3://bkt", &s3.Options{Client: restartVersions{}, AllVersions: true, Policy: keyrange.Policy{Sequential: true, PageSize: 2}}, priced, noResume(sequential), false, s3.VersionsSchema.Info, versions, versionIDs},
+		{"s3 sequential", "s3://bkt", &s3.Options{Endpoint: s3ep, Anonymous: true, Policy: keyrange.Policy{Sequential: true}}, priced, sequential, true, s3.Schema.Info, s3keys, nil},
+		{"s3 capped", "s3://bkt", &s3.Options{Endpoint: s3ep, Anonymous: true, Policy: keyrange.Policy{Sequential: true, MaxKeys: 5}}, priced, noResume(sequential), true, s3.Schema.Info, s3keys[:5], nil},
+		{"s3 routed client", "s3://bkt", &s3.Options{Client: routedS3{}}, priced, parallel, false, s3.Schema.Info, nil, nil},
+		{"s3 unrouted client", "s3://bkt", &s3.Options{Client: unroutedS3{}}, priced, noResume(parallel), false, s3.Schema.Info, nil, nil},
+		{"s3 tree", "s3://bkt", &s3.Options{Endpoint: r2, Anonymous: true, Listing: s3.ListingTree}, with(walk, "NoPrior", "Priced", "Resumable"), folders, true, s3.Schema.Info, treeKeys, nil},
+		{"gcs", "gs://bkt", &gcs.Options{Endpoint: gcsep, Anonymous: true}, priced, parallel, true, gcs.Schema.Info, gcsKeys, nil},
+		{"gcs generations", "gs://bkt", &gcs.Options{Endpoint: genep, Anonymous: true, AllVersions: true}, priced, parallel, true, gcs.GenerationSchema.Info, gcsKeys, generations},
+		{"gcs sequential", "gs://bkt", &gcs.Options{Endpoint: gcsep, Anonymous: true, Policy: keyrange.Policy{Sequential: true}}, priced, sequential, true, gcs.Schema.Info, gcsKeys, nil},
+		{"gcs capped", "gs://bkt", &gcs.Options{Endpoint: gcsep, Anonymous: true, Policy: keyrange.Policy{Sequential: true, MaxKeys: 5}}, priced, noResume(sequential), true, gcs.Schema.Info, gcsKeys[:5], nil},
+		{"gcs supplied client", "gs://bkt", &gcs.Options{Client: suppliedGCS{}}, priced, noResume(parallel), false, gcs.Schema.Info, nil, nil},
+		{"azblob", azRoot, azOptions(azblob.Options{}), ranges, parallel, true, azblob.Schema.Info, azKeys, nil},
+		{"azblob sequential", azRoot, azOptions(azblob.Options{Policy: keyrange.Policy{Sequential: true}}), ranges, sequential, true, azblob.Schema.Info, azKeys, nil},
+		{"azblob capped", azRoot, azOptions(azblob.Options{Policy: keyrange.Policy{Sequential: true, MaxKeys: 5}}), ranges, noResume(sequential), true, azblob.Schema.Info, azKeys[:5], nil},
+		{"azblob supplied client", azRoot, &azblob.Options{Client: azblobtest.NewStore(azKeys)}, ranges, noResume(parallel), false, azblob.Schema.Info, azKeys, nil},
+		{"azblob versions, supplied client", azRoot, &azblob.Options{Client: azblobtest.NewEntryStore(blobVersions), AllVersions: true}, ranges, noResume(parallel), false, azblob.VersionSchema.Info, []string{"a", "a", "b"}, []string{"1", "2", "3"}},
+		{"azblob hierarchical", "az://acct/c", &azblob.Options{Endpoint: hns.URL, Anonymous: true}, walk, source.Capabilities{Seek: source.SeekNone, Order: source.OrderOther}, true, azblob.Schema.Info, dirKeys, nil},
+		{"vercel", "vercel://" + verceltest.Store, &vercel.Options{Token: verceltest.Token, HTTPClient: verceltest.New(blobs).Client()}, with(walk, "Resumable"), folders, true, vercel.Schema.Info, treeKeys, nil},
+		{"hdfs", "hdfs://ns1", &hdfs.Options{NameNodes: []string{ns.NameNode(t, 0).URL}}, with(walk, "Resumable"), folders, true, hdfs.Schema.Info, dirKeys, nil},
+		{"local", local, &localfs.Options{}, []string{"Capable", "Excluder", "Reporter"}, source.Capabilities{Seek: source.SeekNone, Order: source.OrderNone}, false, localfs.Schema.Info, dirKeys, nil},
 	}
 
 	covered, registered := map[string]bool{}, map[string]bool{}
@@ -193,15 +207,19 @@ func TestRegisteredSources(t *testing.T) {
 			if got := src.(source.Capable).Capabilities(); got != c.caps {
 				t.Errorf("capabilities %+v, want %+v", got, c.caps)
 			}
+			if got := src.Schema().ID; got != c.schema.ID {
+				t.Errorf("schema %s, want %s", got, c.schema.ID)
+			}
 			if c.keys != nil {
-				checkListed(t, src, c.keys)
+				checkListed(t, src, c.keys, c.ids)
 			}
 			if c.keys != nil && c.caps.Resume {
 				again, after := open(), c.keys[len(c.keys)/2]
 				if err := again.(source.Resumable).Restart(after); err != nil {
 					t.Fatal(err)
 				}
-				checkListed(t, again, slices.DeleteFunc(slices.Clone(c.keys), func(k string) bool { return k <= after }))
+				rest := slices.IndexFunc(c.keys, func(k string) bool { return k > after })
+				checkListed(t, again, c.keys[rest:], c.ids[min(rest, len(c.ids)):])
 			}
 			rq, ok := src.(source.Requested)
 			if !ok {
@@ -219,13 +237,22 @@ func TestRegisteredSources(t *testing.T) {
 	}
 }
 
-// checkListed lists src and requires the keys want, in order, counted.
-func checkListed(t *testing.T, src registry.Source, want []string) {
+// checkListed lists src and requires the keys want, in order, counted, and
+// of a versions listing their ids.
+func checkListed(t *testing.T, src registry.Source, want, ids []string) {
 	t.Helper()
 	rows, st := listJSONL(t, src)
-	var keys []string
+	var keys, listed []string
 	for _, r := range rows {
 		keys = append(keys, r.Key)
+		id := r.VersionID
+		if r.Generation != 0 {
+			id = strconv.FormatInt(r.Generation, 10)
+		}
+		listed = append(listed, id)
+	}
+	if len(ids) != 0 && !slices.Equal(listed, ids) {
+		t.Errorf("listed the versions %q, want %q", listed, ids)
 	}
 	if !slices.Equal(keys, want) || st.Rows != int64(len(want)) || src.Listed() != int64(len(want)) {
 		t.Errorf("listed %q (stats %+v, Listed %d), want %q", keys, st, src.Listed(), want)
@@ -356,6 +383,41 @@ func (restartVersions) ListObjectVersions(_ context.Context, in *s3client.Versio
 		out.NextKeyMarker, out.NextVersionIDMarker = last.Key, last.VersionID
 	}
 	return out, nil
+}
+
+// serveVersions is ListObjectVersions over restartVersions.
+func serveVersions(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	n, err := strconv.Atoi(cmp.Or(q.Get("max-keys"), "1000"))
+	if err != nil || !q.Has("versions") {
+		http.Error(w, "not a versions listing", http.StatusBadRequest)
+		return
+	}
+	page, _ := restartVersions{}.ListObjectVersions(r.Context(), &s3client.VersionsInput{Prefix: q.Get("prefix"), KeyMarker: q.Get("key-marker"), VersionIDMarker: q.Get("version-id-marker"), MaxKeys: n})
+	fmt.Fprintf(w, "<ListVersionsResult><IsTruncated>%t</IsTruncated>", page.IsTruncated)
+	if page.IsTruncated {
+		fmt.Fprintf(w, "<NextKeyMarker>%s</NextKeyMarker><NextVersionIdMarker>%s</NextVersionIdMarker>", page.NextKeyMarker, page.NextVersionIDMarker)
+	}
+	for _, v := range page.Versions {
+		element := "Version"
+		if v.DeleteMarker {
+			element = "DeleteMarker"
+		}
+		fmt.Fprintf(w, "<%s><Key>%s</Key><VersionId>%s</VersionId><IsLatest>%t</IsLatest><LastModified>2026-11-29T00:00:00.000Z</LastModified></%[1]s>", element, v.Key, v.VersionID, v.VersionID == "1")
+	}
+	fmt.Fprint(w, "</ListVersionsResult>")
+}
+
+// allGenerations refuses an objects.list that does not ask for every
+// generation.
+func allGenerations(h http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "/o") && r.URL.Query().Get("versions") != "true" {
+			http.Error(w, `{"error":{"code":400,"message":"versions is not true"}}`, http.StatusBadRequest)
+			return
+		}
+		h.ServeHTTP(w, r)
+	})
 }
 
 type restartGenerations struct{}
