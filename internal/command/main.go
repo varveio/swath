@@ -988,9 +988,6 @@ func parseList(args []string, stdout io.Writer, cmd command) (o options, root st
 	if _, err := registry.Lookup(root); err != nil {
 		return o, "", usageError{err}
 	}
-	if err := foreignFlags(f, o.owners, root); err != nil {
-		return o, "", usageError{err}
-	}
 	if err := rateFitsStall(f, o.stall); err != nil {
 		return o, "", usageError{err}
 	}
@@ -1076,6 +1073,11 @@ func parseList(args []string, stdout io.Writer, cmd command) (o options, root st
 	}
 	if (text != nil && text.Path == "" || o.totals != nil) && o.report == "-" {
 		return o, "", usageError{errReportStdout}
+	}
+	// Last, once the report's destination is known to be safe: this refusal
+	// is reported there (runWith).
+	if err := foreignFlags(f, o.owners, root); err != nil {
+		return o, "", usageError{err}
 	}
 	if text != nil && text.Path == "" {
 		text.Stdout = stdout

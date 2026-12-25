@@ -144,6 +144,46 @@ func TestFlagsOfAnotherSource(t *testing.T) {
 	})
 }
 
+// TestForeignFlagReportDestination: a command line with another source's flag
+// and a report that may not be written where it says is refused for the
+// report, which is not written: not over the --trace file, nor on stdout
+// where it carries rows.
+func TestForeignFlagReportDestination(t *testing.T) {
+	captureStderr(t)
+	file := filepath.Join(t.TempDir(), "run.jsonl")
+	if err := os.WriteFile(file, []byte("keep"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		args []string
+		want string
+	}{
+		{[]string{"diag", "list", "vercel://store_test", "--trace", file, "--report", file}, "is also --report's"},
+		{[]string{"diag", "list", "gs://bkt", "--s3-region", "r", "--trace", file, "--report", file}, "is also --report's"},
+		{[]string{"list", "vercel://store_test", "--anonymous", "--report", "-"}, errReportStdout.Error()},
+		{[]string{"du", "vercel://store_test", "--anonymous", "--report", "-"}, errReportStdout.Error()},
+		{[]string{"list", "gs://bkt", "--s3-region", "r", "--report", "-"}, errReportStdout.Error()},
+	} {
+		var stdout bytes.Buffer
+		err := dispatch(context.Background(), c.args, &stdout)
+		if exitOf(err) != exitUsage || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%q: exit %d: %v, want %q", c.args, exitOf(err), err, c.want)
+		}
+		if stdout.Len() > 0 {
+			t.Errorf("%q: stdout %q", c.args, stdout.String())
+		}
+		if b, err := os.ReadFile(file); err != nil || string(b) != "keep" {
+			t.Fatalf("%q: the file holds %q (%v)", c.args, b, err)
+		}
+	}
+	// Where stdout carries no rows, the report of the refusal goes there.
+	var stdout bytes.Buffer
+	err := dispatch(context.Background(), []string{"list", "vercel://store_test", "--anonymous", "-o", filepath.Join(t.TempDir(), "ds"), "--report", "-"}, &stdout)
+	if exitOf(err) != exitUsage || !strings.Contains(stdout.String(), "--anonymous applies to") {
+		t.Errorf("exit %d: %v, stdout %q", exitOf(err), err, stdout.String())
+	}
+}
+
 // TestSaveFlagsLeaveSeedOut: the command swath du offers for saving its
 // listing repeats the source's flags, not --seed-from, which changes no row.
 func TestSaveFlagsLeaveSeedOut(t *testing.T) {
