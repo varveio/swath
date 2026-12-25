@@ -562,10 +562,11 @@ func writeSummary(w io.Writer, name string, m *dataset.Manifest, width int, verb
 			whole = "tree"
 		case "azure":
 			whole = "container"
-		case "hdfs":
-			whole = "namespace"
 		case external.SourceKind:
 			whole = "source"
+		}
+		if m.SchemaID == string(reader.HDFSEntriesV1) {
+			whole = "namespace"
 		}
 		src += " (whole " + whole + ")"
 	}
@@ -575,7 +576,7 @@ func writeSummary(w io.Writer, name string, m *dataset.Manifest, width int, verb
 	} else if len(m.Origin) > 0 {
 		label(w, "imported", "from "+originText(m.Origin, m.SourceTime))
 	}
-	n := datasetNouns(m.Source.Kind, m.SchemaID)
+	n := datasetNouns(m.SchemaID)
 	t := m.Totals()
 	contents := n.of(t.Rows)
 	if b := t.CommittedObjectBytes; b != nil {
@@ -633,11 +634,10 @@ func writeSummary(w io.Writer, name string, m *dataset.Manifest, width int, verb
 	label(w, "storage", fmt.Sprintf("%s %s, %s of Parquet (%sschema %s%s)", count(parts), plural(parts, "part", "parts"), textout.Size(t.Bytes), format, m.SchemaID, escapeControl(written)))
 }
 
-// datasetNouns are the nouns of a dataset's rows, by its source's kind and
-// its schema.
-func datasetNouns(kind, schemaID string) nouns {
+// datasetNouns are the nouns of a dataset's rows, by its schema.
+func datasetNouns(schemaID string) nouns {
 	spec, _ := reader.Schema(reader.SchemaID(schemaID))
-	return rowNouns(kind == "local" || kind == "hdfs" || kind == external.SourceKind, spec.Versions.ID != "")
+	return rowNouns(treeSchema(schemaID), spec.Versions.ID != "")
 }
 
 // originText is what an imported dataset was made from, as the kind that

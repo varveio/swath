@@ -542,7 +542,7 @@ the run (`protocol`), so a report shows at most one of them; `tree.limit.*` are 
 | `tree.empty_pages` | count | pages |  | continuing pages that held no entry |
 | `tree.requeues` | count | pages |  | pages asked again, after a backoff, once the HTTP client's retries were exhausted on a transient failure |
 | `tree.objects` | count | objects |  | objects listed, the scope's and those of the start folder outside it |
-| `tree.prefixes` | count | folders |  | child folders (common prefixes) listed |
+| `tree.prefixes` | count | folders |  | child folders (common prefixes, or a filesystem's directories) listed |
 | `tree.markers` | count | objects |  | objects whose key is their folder's own prefix (folder markers), emitted as rows in that folder |
 | `tree.empty_segments` | count | folders |  | child folders whose last segment is empty (a//), walked as any other |
 | `tree.non_nfc_names` | count | entries |  | entries whose name below the folder is not in Unicode NFC: where a store that matches names in NFC can merge two spellings of one folder |

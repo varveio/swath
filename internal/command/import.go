@@ -236,7 +236,7 @@ func importStats(s importer.Summary, out string) []string {
 	if s.Note != "" {
 		from += "; " + s.Note
 	}
-	return []string{statsLines(&r, false, datasetNouns(m.Source.Kind, m.SchemaID), false)[0], escapeControl(from)}
+	return []string{statsLines(&r, false, datasetNouns(m.SchemaID), false)[0], escapeControl(from)}
 }
 
 // writeImportReport writes the report to path, or stdout for -.

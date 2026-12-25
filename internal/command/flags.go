@@ -117,7 +117,7 @@ func registerFlags(f *pflag.FlagSet, o *options, diag bool) {
 	def(cli.Flag{Name: "no-header", Value: cli.Switch(&o.noHeader), Group: cli.GroupOutput, Commands: []string{cmdList, cmdDu, cmdDiagList},
 		Usage: "TSV: leave out the header line of column names",
 		Long:  "Not with the table, JSONL or a dataset; on a terminal the rows are then TSV."})
-	def(cli.Flag{Name: "columns", Metavar: "NAME[,NAME...]", Group: cli.GroupOutput, Commands: writing,
+	def(cli.Flag{Name: "columns", Repeatable: true, Metavar: "NAME[,NAME...]", Group: cli.GroupOutput, Commands: writing,
 		Usage: "TSV and JSONL: these columns, in order (repeatable)",
 		Long:  "By the dataset's column names; a name the source's schema lacks is refused, listing its columns. Not with the table or a dataset; on a terminal the rows are then TSV.",
 		Value: cli.Func(names(&o.columns))})
@@ -147,17 +147,17 @@ func registerFlags(f *pflag.FlagSet, o *options, diag bool) {
 		Usage: "the endpoint of a bucket -o (default: the provider's)",
 		Long:  "GCS's JSON API base, an S3-compatible endpoint URL, or an Azure blob service base. GCS: as the SDK takes it (https://storage.googleapis.com/storage/v1/). S3: addressed path-style; AWS_ENDPOINT_URL and AWS_ENDPOINT_URL_S3 are never applied to the destination. Azure: the account is its first path segment, as for an emulator (http://127.0.0.1:10000 serves ENDPOINT/ACCOUNT/CONTAINER). Fixed for the run."})
 
-	def(cli.Flag{Name: "include", Value: appendTo(&o.filter.Include), Metavar: "GLOB", Group: cli.GroupFilters,
+	def(cli.Flag{Name: "include", Repeatable: true, Value: appendTo(&o.filter.Include), Metavar: "GLOB", Group: cli.GroupFilters,
 		Usage: "keep keys this glob matches (repeatable: any of them)",
 		Long: "Matched against the key below SOURCE: with a '/' from SOURCE's root (logs/*.gz), without one the last segment at any depth (*.gz). " +
 			"* and ? stay within a segment, ** is whole segments, [a-z], [!a-z], {a,b}, \\c. Includes sharing a literal prefix narrow the listed prefix. Filters select rows; recursive excludes can also prune local traversal."})
-	def(cli.Flag{Name: "exclude", Value: appendTo(&o.filter.Exclude), Metavar: "GLOB", Group: cli.GroupFilters,
+	def(cli.Flag{Name: "exclude", Repeatable: true, Value: appendTo(&o.filter.Exclude), Metavar: "GLOB", Group: cli.GroupFilters,
 		Usage: "drop keys this glob matches (repeatable; beats any include)",
 		Long:  "Matched as --include is. dir/ drops a directory's own row, dir/** the rows below it. Local trees skip traversal below directories covered by a terminal /**; other excludes only filter rows."})
-	def(cli.Flag{Name: "include-regex", Value: appendTo(&o.filter.IncludeRegex), Metavar: "REGEX", Group: cli.GroupFilters,
+	def(cli.Flag{Name: "include-regex", Repeatable: true, Value: appendTo(&o.filter.IncludeRegex), Metavar: "REGEX", Group: cli.GroupFilters,
 		Usage: "keep keys this RE2 regex matches anywhere in the key (repeatable)",
 		Long:  "Matched against the key below SOURCE, as a glob is, on every source: ^b/ is SOURCE's b/. Any include, glob or regex, keeps a key. ^ with a literal prefix narrows the listed prefix as a glob's does."})
-	def(cli.Flag{Name: "exclude-regex", Value: appendTo(&o.filter.ExcludeRegex), Metavar: "REGEX", Group: cli.GroupFilters,
+	def(cli.Flag{Name: "exclude-regex", Repeatable: true, Value: appendTo(&o.filter.ExcludeRegex), Metavar: "REGEX", Group: cli.GroupFilters,
 		Usage: "drop keys this RE2 regex matches anywhere in the key (repeatable)"})
 	def(cli.Flag{Name: "min-size", Value: cli.Text(&o.filter.MinSize), Metavar: "SIZE", Group: cli.GroupFilters,
 		Usage: "keep objects (local: entries) of at least this size (1K, 1.5GiB)",
@@ -169,7 +169,7 @@ func registerFlags(f *pflag.FlagSet, o *options, diag bool) {
 		Long:  "2026-01-01, 2026-01-01T12:00 or 2026-01-01 12:00:00 is local time (TZ), as the tables print it; with Z or an offset, that zone. A duration (7d, 12h) is that long before the run started. Either is recorded as the UTC time it names."})
 	def(cli.Flag{Name: "modified-until", Value: cli.Text(&o.filter.Until), Metavar: "TIME", Group: cli.GroupFilters,
 		Usage: "keep objects or entries modified at or before this time"})
-	def(cli.Flag{Name: "storage-class", Metavar: "NAME[,NAME...]", Group: cli.GroupFilters, Usage: "keep objects in these storage classes (STANDARD,GLACIER; repeatable)",
+	def(cli.Flag{Name: "storage-class", Repeatable: true, Metavar: "NAME[,NAME...]", Group: cli.GroupFilters, Usage: "keep objects in these storage classes (STANDARD,GLACIER; repeatable)",
 		Long:  "In any case; an object without one is in none. Azure Blob: the access tier (Hot, Cool, Cold, Archive).",
 		Value: cli.Func(names(&o.filter.StorageClasses))})
 

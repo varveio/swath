@@ -335,14 +335,14 @@ func TestSecrecyRunOutputs(t *testing.T) {
 // TestSecretValuesNeverEchoed: a credential in a value that can carry
 // one, a SOURCE's SAS or userinfo and each flag the table marks
 // (cli.Flag.Shown: --azure-sas-token, --s3-bearer-token-command,
-// --endpoint-url, --vercel-token-env, a URL given to -o), in every spelling (--name=V,
+// --endpoint-url, --hdfs-namenode, --vercel-token-env, a URL given to -o), in every spelling (--name=V,
 // --name V, -xV, -x V), is nowhere: not in the recorded command (what the
 // journal records), and not when the run gets as far as using it and
 // fails: not on stderr (text or JSON events), stdout, the report or
 // error.json.
 func TestSecretValuesNeverEchoed(t *testing.T) {
 	const value = "https://user:TESTSECRET@acct.blob.core.windows.net/c?sv=1&sig=TESTSECRET"
-	roots := map[string]string{"s3": "s3://bkt", "gs": "gs://bkt", "az": "az://acct/c", "vercel": "vercel://store_test"}
+	roots := map[string]string{"s3": "s3://bkt", "gs": "gs://bkt", "az": "az://acct/c", "vercel": "vercel://store_test", "hdfs": "hdfs://ns"}
 	type run struct {
 		flag, root string
 		args       []string
@@ -372,7 +372,7 @@ func TestSecretValuesNeverEchoed(t *testing.T) {
 			dir := filepath.Join(t.TempDir(), "ds")
 			report := filepath.Join(t.TempDir(), "report.json")
 			args := append([]string{"--log-format", format, "-vv", "diag", "list", r.root}, r.args...)
-			if r.flag != "endpoint-url" {
+			if r.flag != "endpoint-url" && r.root != roots["hdfs"] { // HDFS refuses it, before it reads a NameNode's address
 				args = append(args, "--endpoint-url", "http://127.0.0.1:1")
 			}
 			if r.flag == "" || r.flag == "endpoint-url" || r.flag == "output" {
@@ -385,6 +385,9 @@ func TestSecretValuesNeverEchoed(t *testing.T) {
 			var stdout bytes.Buffer
 			if code := conclude(dispatch(context.Background(), args, &stdout)); code == exitOK {
 				t.Errorf("%s %s %q: exit 0", format, r.root, r.args)
+			}
+			if r.root == roots["hdfs"] && !strings.Contains(stderr.String(), "a NameNode's web address") {
+				t.Errorf("%s %s %q: not refused for the NameNode's address: %s", format, r.root, r.args, stderr.String())
 			}
 			logs.Store(nil)
 			raw, _ := os.ReadFile(report)

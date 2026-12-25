@@ -114,6 +114,7 @@ complete -c swath -n '__swath_cmd "list" "du" "diag list" "diag count"' -l azure
 complete -c swath -n '__swath_cmd "list" "du" "diag list" "diag count"' -l azure-refuse-hns -d 'refuse an account with a hierarchical namespace instead of listing it'
 complete -c swath -n '__swath_cmd "list" "du" "diag list" "diag count" "resume" "import gcs-insights" "import gcs-inventory"' -l gcs-credentials-file -r -F -d 'a service-account or authorized-user JSON file (default: ADC)'
 complete -c swath -n '__swath_cmd "list" "du" "diag list" "diag count"' -l gcs-billing-project -x -d 'bill a requester-pays bucket\'s requests to this project'
+complete -c swath -n '__swath_cmd "list" "du" "diag list" "diag count"' -l hdfs-namenode -x -d 'a NameNode\'s web address, http(s)://HOST:PORT (required; repeatable)'
 complete -c swath -n '__swath_cmd "list" "du" "diag list" "diag count" "import s3-inventory" "import s3-metadata"' -l s3-region -x -d 'the bucket\'s region'
 complete -c swath -n '__swath_cmd "list" "du" "diag list" "diag count" "resume" "import s3-inventory" "import s3-metadata"' -l s3-profile -x -d 'the shared config profile: its credentials, region and endpoint'
 complete -c swath -n '__swath_cmd "list" "du" "diag list" "diag count" "resume"' -l s3-credentials-file -r -F -d 'read this shared credentials file in place of ~/.aws/credentials'
@@ -174,13 +175,13 @@ complete -c swath -n '__swath_cmd "import listing"' -l listed-at -x -d 'when the
 complete -c swath -n '__swath_cmd "import listing"' -l partial -d 'record that the listing is known to lack entries of the source'
 complete -c swath -n '__swath_cmd "import listing"' -l source-uri -x -d 'what was listed, which the manifest records (required)'
 
-complete -c swath -n '__swath_cmd "list"' -a 'az:// b2:// gs:// r2:// s3:// t3:// tigris:// vercel://'
+complete -c swath -n '__swath_cmd "list"' -a 'az:// b2:// gs:// hdfs:// r2:// s3:// t3:// tigris:// vercel://'
 complete -c swath -n '__swath_cmd "list"' -F
-complete -c swath -n '__swath_cmd "du"' -a 'az:// b2:// gs:// r2:// s3:// t3:// tigris:// vercel://'
+complete -c swath -n '__swath_cmd "du"' -a 'az:// b2:// gs:// hdfs:// r2:// s3:// t3:// tigris:// vercel://'
 complete -c swath -n '__swath_cmd "du"' -F
-complete -c swath -n '__swath_cmd "diag list"' -a 'az:// b2:// gs:// r2:// s3:// t3:// tigris:// vercel://'
+complete -c swath -n '__swath_cmd "diag list"' -a 'az:// b2:// gs:// hdfs:// r2:// s3:// t3:// tigris:// vercel://'
 complete -c swath -n '__swath_cmd "diag list"' -F
-complete -c swath -n '__swath_cmd "diag count"' -a 'az:// b2:// gs:// r2:// s3:// t3:// tigris:// vercel://'
+complete -c swath -n '__swath_cmd "diag count"' -a 'az:// b2:// gs:// hdfs:// r2:// s3:// t3:// tigris:// vercel://'
 complete -c swath -n '__swath_cmd "diag count"' -F
 complete -c swath -n '__swath_cmd "resume"' -a '(__fish_complete_directories)'
 complete -c swath -n '__swath_cmd "show"' -a '(__fish_complete_directories)'

@@ -92,7 +92,7 @@ combined limit.
 For one oversized folder, list its subfolders separately if they cover the keys you need. Folder walks
 can resume a dataset run, but cannot use a seed or list historical versions.
 [Cloudflare R2](../sources/s3-endpoints.md#cloudflare-r2) and
-[Vercel Blob](../sources/vercel.md#limits-and-known-differences).
+[Vercel Blob](../sources/vercel.md#limits-and-known-differences). HDFS has [larger limits](../sources/hdfs.md#limits-and-known-differences).
 
 <a id="azure-hierarchical-namespaces"></a>
 

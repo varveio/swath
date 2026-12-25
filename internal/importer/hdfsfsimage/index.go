@@ -18,6 +18,7 @@ import (
 
 	"github.com/varveio/swath/internal/importer"
 	"github.com/varveio/swath/internal/importer/hdfsfsimage/fsimage"
+	"github.com/varveio/swath/internal/source/hdfs"
 )
 
 // node is one inode of the index, 64 bytes.
@@ -147,15 +148,15 @@ type inodeChunk struct {
 	arena []byte
 }
 
-// add appends n, its name and target held to maxPath before they are kept:
+// add appends n, its name and target held to hdfs.MaxPathBytes before they are kept:
 // the decoder bounds a record at 64 MiB, and an inode the root does not
 // reach is held too.
 func (c *inodeChunk) add(n *fsimage.INode) error {
-	if len(n.Name) > maxPath {
-		return malformed("inode %d: a name of %d bytes, over the %d of the longest path HDFS takes", n.ID, len(n.Name), maxPath)
+	if len(n.Name) > hdfs.MaxPathBytes {
+		return malformed("inode %d: a name of %d bytes, over the %d of the longest path HDFS takes", n.ID, len(n.Name), hdfs.MaxPathBytes)
 	}
-	if len(n.Target) > maxPath {
-		return malformed("inode %d: a symlink target of %d bytes, over the %d of the longest path HDFS takes", n.ID, len(n.Target), maxPath)
+	if len(n.Target) > hdfs.MaxPathBytes {
+		return malformed("inode %d: a symlink target of %d bytes, over the %d of the longest path HDFS takes", n.ID, len(n.Target), hdfs.MaxPathBytes)
 	}
 	if math.MinInt64/1000 > min(n.ModTime, n.AccessTime) || max(n.ModTime, n.AccessTime) > math.MaxInt64/1000 {
 		return malformed("inode %d: a time outside the range of microseconds", n.ID)

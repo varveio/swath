@@ -58,6 +58,7 @@ import (
 	"github.com/varveio/swath/internal/jsontime"
 	"github.com/varveio/swath/internal/registry"
 	"github.com/varveio/swath/internal/runtrace"
+	"github.com/varveio/swath/internal/schema"
 	"github.com/varveio/swath/internal/source"
 	"github.com/varveio/swath/internal/source/localfs"
 	"github.com/varveio/swath/internal/textout"
@@ -1248,7 +1249,7 @@ func runWith(ctx context.Context, cmd command, args []string, stdout io.Writer, 
 	// The empty scheme is a local path. stdout carries rows to a reader on
 	// the same screen while swath list's text goes there; swath du's table
 	// comes after its listing, when the live line is gone.
-	n := rowNouns(pf.Scheme == "", o.versions())
+	n := rowNouns(slices.ContainsFunc(pf.Schemas, func(s schema.Info) bool { return treeSchema(s.ID) }), o.versions())
 	shown, path := registry.Redact(root), pf.Scheme == ""
 	if cmd.held() != nil {
 		shown, path = registry.Redact(given), false

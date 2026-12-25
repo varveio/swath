@@ -28,13 +28,16 @@ type FolderRange = Range[struct{}, struct{}]
 // FolderPage is one answer of a delimited listing of a folder (delimiter
 // '/'), as the service sent it: the objects directly in the folder, keyed
 // with their payloads, and its child folders (common prefixes), each
-// spelled as returned. Truncated says the folder continues from Token.
-// Retained is what the page's strings hold in memory (a decoded page's
-// arena, which keeps its encoded size), for the staging account; 0 counts
-// their lengths (and DelimitedOptions.Bytes).
+// spelled as returned. Dirs are child folders that have rows of their own (a
+// filesystem's directories), keyed as Folders are: each row is emitted, then
+// its subtree. Truncated says the folder continues from Token. Retained is
+// what the page's strings hold in memory (a decoded page's arena, which
+// keeps its encoded size), for the staging account; 0 counts their lengths
+// (and DelimitedOptions.Bytes).
 type FolderPage[P any] struct {
 	Objects   []schema.Row[P]
 	Folders   []string
+	Dirs      []schema.Row[P]
 	Truncated bool
 	Token     string
 	Retained  int64
@@ -78,6 +81,11 @@ type DelimitedOptions[P any] struct {
 	// Requeue reports a failed page the reader asks again after a
 	// backoff, as the range engine requeues one (nil: none).
 	Requeue func(error) bool
+	// Skip decides on a folder whose listing failed: ok leaves out all of
+	// it, entries of earlier pages included, and the walk goes on. unread
+	// is why a folder that is there could not be read (source.Unreader),
+	// nil for one that is gone. Nil Skip: every failure stops the walk.
+	Skip func(folder string, err error) (unread error, ok bool)
 	// Counters is the table that holds DelimitedCounters from Base.
 	Counters *counters.Set
 	Base     counters.ID
@@ -92,7 +100,7 @@ var DelimitedCounters = []counters.Def{
 	{Key: "tree.empty_pages", Kind: counters.Count, Unit: "pages", Help: "continuing pages that held no entry"},
 	{Key: "tree.requeues", Kind: counters.Count, Unit: "pages", Help: "pages asked again, after a backoff, once the HTTP client's retries were exhausted on a transient failure"},
 	{Key: "tree.objects", Kind: counters.Count, Unit: "objects", Help: "objects listed, the scope's and those of the start folder outside it"},
-	{Key: "tree.prefixes", Kind: counters.Count, Unit: "folders", Help: "child folders (common prefixes) listed"},
+	{Key: "tree.prefixes", Kind: counters.Count, Unit: "folders", Help: "child folders (common prefixes, or a filesystem's directories) listed"},
 	{Key: "tree.markers", Kind: counters.Count, Unit: "objects", Help: "objects whose key is their folder's own prefix (folder markers), emitted as rows in that folder"},
 	{Key: "tree.empty_segments", Kind: counters.Count, Unit: "folders", Help: "child folders whose last segment is empty (a//), walked as any other"},
 	{Key: "tree.non_nfc_names", Kind: counters.Count, Unit: "entries", Help: "entries whose name below the folder is not in Unicode NFC: where a store that matches names in NFC can merge two spellings of one folder"},
@@ -263,10 +271,12 @@ func (d *Delimited[P]) violation(c int, f string, a ...any) error {
 var errInvalidFolder = errors.New("delimited listing breaks its folder's structure")
 
 // entry is one staged entry of a folder: an object's row, or a child
-// folder keyed by its prefix (folder set, no payload).
+// folder keyed by its prefix (folder set), which has a row of its own when
+// dir is set too, and else no payload. emitted says that an earlier walk
+// emitted that row (resume): the folder alone is walked.
 type entry[P any] struct {
-	row    schema.Row[P]
-	folder bool
+	row                  schema.Row[P]
+	folder, dir, emitted bool
 }
 
 // Read lists the folder r.Prefix whole, checks it, sorts it and hands it
@@ -277,6 +287,14 @@ func (d *Delimited[P]) Read(ctx context.Context, r FolderRange, out *Out[struct{
 	var held int64
 	defer func() { d.staged.Add(-held) }()
 	entries, err := d.list(ctx, r.Prefix, &held)
+	if err != nil && d.opt.Skip != nil {
+		if unread, ok := d.opt.Skip(r.Prefix, err); ok {
+			if unread != nil {
+				out.Unread(r.Prefix, unread)
+			}
+			return nil
+		}
+	}
 	if err != nil {
 		return err
 	}
@@ -288,7 +306,7 @@ func (d *Delimited[P]) Read(ctx context.Context, r FolderRange, out *Out[struct{
 	if d.restarted {
 		entries = d.resume(r.Prefix, entries)
 	}
-	if err := emit(out, entries); err != nil {
+	if err := emit(out, r.Prefix, entries); err != nil {
 		return err
 	}
 	d.inc(cFoldersCompleted)
@@ -342,8 +360,11 @@ func (d *Delimited[P]) list(ctx context.Context, prefix string, held *int64) ([]
 		for _, f := range pg.Folders {
 			entries = append(entries, entry[P]{row: schema.Row[P]{Key: f}, folder: true})
 		}
+		for i := range pg.Dirs {
+			entries = append(entries, entry[P]{row: pg.Dirs[i], folder: true, dir: true})
+		}
 
-		if len(pg.Objects)+len(pg.Folders) > 0 || !pg.Truncated {
+		if len(pg.Objects)+len(pg.Folders)+len(pg.Dirs) > 0 || !pg.Truncated {
 			empty = 0
 			d.advanced.Add(1)
 		} else {
@@ -411,19 +432,25 @@ func (d *Delimited[P]) page(prefix string, pg *FolderPage[P], held *int64, token
 		}
 	}
 	for _, f := range pg.Folders {
-		switch rest, ok := strings.CutPrefix(f, prefix); {
-		case !ok:
-			return d.violation(cViolationPrefix, "child folder %+q is not in folder %+q by its raw bytes", f, prefix)
-		case rest == "":
-			return d.violation(cViolationSelf, "folder %+q lists itself as a child", prefix)
-		case strings.IndexByte(rest, '/') != len(rest)-1:
-			return d.violation(cViolationDelimiter, "child folder %+q is not one segment and a '/' below folder %+q", f, prefix)
-		case rest == "/":
-			d.inc(cEmptySegments)
+		if err := d.child(prefix, f); err != nil {
+			return err
 		}
 		n += entryBytes[P]()
 		if pg.Retained == 0 {
 			n += int64(len(f))
+		}
+	}
+	for i := range pg.Dirs {
+		row := &pg.Dirs[i]
+		if err := d.child(prefix, row.Key); err != nil {
+			return err
+		}
+		n += entryBytes[P]()
+		if pg.Retained == 0 {
+			n += int64(len(row.Key))
+			if d.opt.Bytes != nil {
+				n += d.opt.Bytes(&row.Data)
+			}
 		}
 	}
 	if pg.Truncated {
@@ -433,7 +460,22 @@ func (d *Delimited[P]) page(prefix string, pg *FolderPage[P], held *int64, token
 		return err
 	}
 	d.add(cObjects, int64(len(pg.Objects)))
-	d.add(cPrefixes, int64(len(pg.Folders)))
+	d.add(cPrefixes, int64(len(pg.Folders)+len(pg.Dirs)))
+	return nil
+}
+
+// child checks the key of a child folder of prefix.
+func (d *Delimited[P]) child(prefix, key string) error {
+	switch rest, ok := strings.CutPrefix(key, prefix); {
+	case !ok:
+		return d.violation(cViolationPrefix, "child folder %+q is not in folder %+q by its raw bytes", key, prefix)
+	case rest == "":
+		return d.violation(cViolationSelf, "folder %+q lists itself as a child", prefix)
+	case strings.IndexByte(rest, '/') != len(rest)-1:
+		return d.violation(cViolationDelimiter, "child folder %+q is not one segment and a '/' below folder %+q", key, prefix)
+	case rest == "/":
+		d.inc(cEmptySegments)
+	}
 	return nil
 }
 
@@ -510,7 +552,9 @@ func (d *Delimited[P]) scope(prefix string, entries []entry[P]) ([]entry[P], err
 //
 //   - an object is kept when its key sorts after K;
 //   - the child folder whose prefix K starts with holds K (K may be its
-//     marker): it is kept, and its own read drops its entries up to K;
+//     marker): it is kept, and its own read drops its entries up to K. A
+//     row of its own (FolderPage.Dirs) sorts at or before K, so an earlier
+//     walk emitted it, and it is not emitted again;
 //   - any other child folder F at or before K is wholly before K: F is not
 //     a prefix of K, so F and K differ at a byte within F, where F's is the
 //     smaller, and every key below F shares that byte. It is dropped
@@ -552,6 +596,7 @@ func (d *Delimited[P]) resume(prefix string, entries []entry[P]) []entry[P] {
 		for _, e := range entries {
 			if e.folder {
 				d.inc(cResumeCheckedFolders)
+				e.emitted = e.dir
 				kept = append(kept, e)
 			}
 		}
@@ -563,11 +608,13 @@ func (d *Delimited[P]) resume(prefix string, entries []entry[P]) []entry[P] {
 	for _, e := range entries {
 		switch {
 		case e.folder && strings.HasPrefix(k, e.row.Key):
+			e.emitted = e.dir
 			kept = append(kept, e)
 		case e.row.Key > k:
 			kept = append(kept, e)
 		case e.folder && !d.opt.ExactPrefixes && !SpelledOnce(e.row.Key[len(prefix):]):
 			d.inc(cResumeCheckedFolders)
+			e.emitted = e.dir
 			kept = append(kept, e)
 		case e.folder:
 			d.inc(cResumeSkippedFolders)
@@ -596,29 +643,40 @@ func stem(r string) string {
 	return n[:end]
 }
 
-// emit hands a sorted folder on: runs of objects as Leaf rows, each child
-// folder spliced in at its key.
-func emit[P any](out *Out[struct{}, struct{}, P], entries []entry[P]) error {
-	leaf := func(*schema.Row[P]) (struct{}, Walk) { return struct{}{}, Leaf }
+// emit hands the sorted folder prefix on: runs of rows, an object's a Leaf
+// and a directory's a Descend, and each child folder without a row to emit
+// spliced in at its key. Of the rows only a directory's key has a '/' past
+// prefix (page).
+func emit[P any](out *Out[struct{}, struct{}, P], prefix string, entries []entry[P]) error {
+	walk := func(r *schema.Row[P]) (struct{}, Walk) {
+		if len(r.Key) > len(prefix) && r.Key[len(r.Key)-1] == '/' {
+			return struct{}{}, Descend
+		}
+		return struct{}{}, Leaf
+	}
 	rows := make([]schema.Row[P], 0, len(entries))
 	start := 0
 	for i := range entries {
-		if !entries[i].folder {
+		if e := &entries[i]; !e.folder || e.dir && !e.emitted {
 			rows = append(rows, entries[i].row)
 			continue
 		}
 		if len(rows) > start {
-			if err := out.Rows(rows[start:len(rows):len(rows)], leaf); err != nil {
+			if err := out.Rows(rows[start:len(rows):len(rows)], walk); err != nil {
 				return err
 			}
 			start = len(rows)
 		}
-		if err := out.Folder(struct{}{}, entries[i].row.Key); err != nil {
+		descend := out.Folder
+		if entries[i].emitted {
+			descend = out.Reenter
+		}
+		if err := descend(struct{}{}, entries[i].row.Key); err != nil {
 			return err
 		}
 	}
 	if len(rows) > start {
-		return out.Rows(rows[start:], leaf)
+		return out.Rows(rows[start:], walk)
 	}
 	return nil
 }

@@ -77,7 +77,7 @@ named by its number, in a directory no pattern of it matches but itself. Only `r
 | `gcs-inventory` | a report's Parquet shards | `Convert`, through `gcsobject.Reader` | as above | manifest |
 | `gcs-insights` | a query's result | `Encode` | never | the BigQuery client, the queries, the reader of result pages |
 | `gcs-insights --staging` | the Parquet files BigQuery exports | `Convert`, through `gcsobject.Reader` | the pass falls back | the export and its removal |
-| `hdfs-fsimage` | a NameNode image | `Encode` | never | the image decoder (`fsimage`), the index and its walk, its schema |
+| `hdfs-fsimage` | a NameNode image | `Encode` | never | the image decoder (`fsimage`), the index and its walk; its schema is `internal/source/hdfs`'s |
 | `s3-metadata` | a snapshot of an Iceberg table | `ByRange` | always | the table's lookup and snapshot, SQL, which row of a key is current |
 | `listing` | another tool's Parquet files, local | `Convert` | the pass falls back, or `--mode range` | which columns are the schema's, extra or left out, and the rules of a path and a kind |
 

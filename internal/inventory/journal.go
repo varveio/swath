@@ -63,6 +63,8 @@ type runJournal struct {
 	acked struct {
 		parts, bytes, rows atomic.Int64
 	}
+	// unread are the places the run could not read, every attempt's.
+	unread unreadPlaces
 	// root is the locked output directory, opened once its identity was
 	// verified: part files are created and renamed relative to it, never
 	// by a pathname that may name another directory by then.
@@ -469,6 +471,7 @@ func recoverLocked(ctx context.Context, cfg Config, r *os.Root, id journal.Ident
 		return nil, err
 	}
 	jr := &runJournal{out: cfg.Output.Dir, lock: lock, j: j, state: st, suspect: sus, root: r}
+	jr.unread.resume(st.Records)
 	switch {
 	case cfg.Limits.Spill.Off:
 	default:
@@ -995,7 +998,8 @@ func (jr *runJournal) publish(ordinal int, p dataset.Part, limit, rows int64, fi
 	if err := dataset.SyncDir(filepath.Dir(claim)); err != nil {
 		return p, fmt.Errorf("claim part %d: %w", ordinal, err)
 	}
-	if err := jr.j.Append(journal.Record{Part: p.PartInfo, Ordinal: ordinal, Limit: limit, RowsTotal: rows, Final: final, ObjectBytes: p.ObjectBytes}); err != nil {
+	unread, more := jr.unread.record(string(p.MaxKey), final)
+	if err := jr.j.Append(journal.Record{Part: p.PartInfo, Ordinal: ordinal, Limit: limit, RowsTotal: rows, Final: final, Unread: unread, UnreadMore: more, ObjectBytes: p.ObjectBytes}); err != nil {
 		return p, err
 	}
 	jr.acked.parts.Add(1)

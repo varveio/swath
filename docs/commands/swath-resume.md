@@ -15,7 +15,7 @@ swath resume DIR [OPTIONS]
 Give the local dataset directory, or the work directory for a bucket destination. Swath
 replays the recorded listing, verifies each journaled part by size and SHA-256, and resumes
 after the last published key. It lists unpublished rows again except where validated spill
-can supply them. Only journaled object-store runs support this restart. Local directories
+can supply them. Only journaled object-store and HDFS runs support this restart. Local directories
 and Azure hierarchical namespaces keep no journal.
 
 The source, route (endpoint, addressing and region), filters, schema and part size stay fixed.

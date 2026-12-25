@@ -21,7 +21,7 @@ import (
 )
 
 // ListOptions is one run of swath list. Source is the SOURCE the command
-// takes: a local directory or file, or an s3://, gs://, az:// or vercel://
+// takes: a local directory or file, or an s3://, gs://, az://, vercel:// or hdfs://
 // address. Root is a local directory the caller holds open, listed
 // instead: exactly one of Source and Root is given, or the run is refused
 // (ErrUsage).
@@ -134,6 +134,9 @@ type ListOptions struct {
 	NoDirs        bool   `flag:"no-dirs"`
 	NoLinkTarget  bool   `flag:"no-link-target"`
 	OneFileSystem bool   `flag:"one-file-system"`
+
+	// HDFS. Each is a NameNode's web address, http(s)://HOST:PORT.
+	HDFSNameNodes []string `flag:"hdfs-namenode"`
 
 	// Azure Blob Storage.
 	AzureSASToken          string `flag:"azure-sas-token"`

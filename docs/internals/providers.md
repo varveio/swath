@@ -163,7 +163,8 @@ resumable off the range engine: `s3.OpenedTree` is a view of its own, with the l
 ([its restart](tree-sources.md#resume-of-a-delimited-walk)), and none of the range engine's others.
 
 Vercel Blob uses the shared token-only folder reader through its own native HTTP client and schema.
-Its provider declares exact prefix matching; it has no range-engine path.
+Its provider declares exact prefix matching; it has no range-engine path. HDFS uses the same reader over WebHDFS, its
+directories rows of their own, and resumes as they do ([HDFS](providers/hdfs.md)).
 
 ## Adding a provider
 
@@ -181,7 +182,7 @@ with compile-time interface assertions for each row type. The provider exports t
 `ParseURL`, `KeyPrefix` and `WithPrefix`. It imports no flag package, registry or writer, and does not
 register itself (`cli` `TestProviderImportBoundary`).
 
-Its file in `internal/cli` (`s3.go`, `gcs.go`, `azblob.go`, `localfs.go`, `vercel.go`) registers the factory described above
+Its file in `internal/cli` (`s3.go`, `gcs.go`, `azblob.go`, `localfs.go`, `vercel.go`, `hdfs.go`) registers the factory described above
 from `cli`'s `init`: it writes the provider's flag declarations; turns the parsed flags, the shared group
 values and the environment variables they stand for into the provider's options, refusing conflicting
 ones; dispatches `Open` on them; and returns the source a run takes, a struct embedding
@@ -262,6 +263,6 @@ What a provider must state about itself (built: `source.Capable` with `Resume`, 
   descriptor both ways (`TestCancelReleasesChunkFDs`, `TestCancelledChunkReleasesItsFD`).
 - **What could not be read:** a provider reports each place it could not read and went on past, in the
   listing contract's terms (`listing.Unread`: a key and a `Reason` of the error classes), to an emitter that
-  is a `source.Unreader`, which every adapter forwards, as it meets one. Only the local provider has such
+  is a `source.Unreader`, which every adapter forwards, as it meets one. Only the local and HDFS providers have such
   places; a stop is not reported. A count or an ordered run whose sink is an `order.UnreadSink` passes them on:
   that is how a library walk, and a refresh, hand them to their caller ([library](../go/walk-a-source.md#walks)).

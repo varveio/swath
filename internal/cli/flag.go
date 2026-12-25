@@ -71,6 +71,9 @@ type Flag struct {
 	// refuses it (ShownAccepted: a name that a secret may be typed in place
 	// of) or never (ShownNever: a secret).
 	Shown string
+	// Repeatable: each time the flag is given adds to the ones before, so
+	// completion offers it again. Any other flag's last value wins.
+	Repeatable bool
 }
 
 // The values of Flag.Shown.
@@ -89,6 +92,7 @@ const (
 	annCommands = "swath.commands"
 	annFamiliar = "swath.familiar"
 	annShown    = "swath.shown"
+	annRepeat   = "swath.repeatable"
 )
 
 // Define adds f to fs and returns the flag set's entry for it.
@@ -99,6 +103,7 @@ func Define(fs *pflag.FlagSet, f Flag) *pflag.Flag {
 	}
 	fl.Annotations = map[string][]string{
 		annMetavar: {f.Metavar}, annLong: {f.Long}, annDefault: {f.Default}, annGroup: {f.Group}, annCommands: f.Commands, annFamiliar: f.Familiar, annShown: {f.Shown},
+		annRepeat: {strconv.FormatBool(f.Repeatable)},
 	}
 	return fl
 }
@@ -113,7 +118,7 @@ func Described(fl *pflag.Flag) Flag {
 		return ""
 	}
 	return Flag{Name: fl.Name, Short: fl.Shorthand, Value: fl.Value, Usage: fl.Usage, Metavar: a(annMetavar), Long: a(annLong),
-		Default: a(annDefault), Group: a(annGroup), Commands: fl.Annotations[annCommands], Familiar: fl.Annotations[annFamiliar], Shown: a(annShown)}
+		Default: a(annDefault), Group: a(annGroup), Commands: fl.Annotations[annCommands], Familiar: fl.Annotations[annFamiliar], Shown: a(annShown), Repeatable: a(annRepeat) == "true"}
 }
 
 // Choices are an enum's values, from its Metavar (auto|table|tsv|jsonl);
