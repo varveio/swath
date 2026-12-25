@@ -97,7 +97,7 @@ clients are described in [providers.md](providers.md) and the page of each provi
 - **Secret-safe diagnostics.** [Endpoint validation](#endpoint-validation) refuses credential-bearing
   endpoint URLs before they can be recorded. `registry.RedactArgv`, shared by the command and listing,
   replaces every URL flag declared by the shared flag groups and the providers (`registry.FlagGroup.URLs`,
-  `registry.Factory.URLs`: `--endpoint-url`, `--hdfs-namenode`) with `[redacted]` when it cannot parse or contains user information, `?` or `#`,
+  `registry.Factory.URLs`: `--endpoint-url`, `--hdfs-namenode`) with `[redacted]` unless it is an `http` or `https` URL without user information, `?` or `#`,
   in either argument spelling. Clean values are kept for resume. This also protects failure reports
   and recorded arguments supplied to listing (`command` `TestEndpointUserinfoReports`,
   `TestEndpointQuerySecrecy`; `TestURLWithoutSchemeSecrecy`; `registry` `TestRedactEndpointArgv`). User information, queries and

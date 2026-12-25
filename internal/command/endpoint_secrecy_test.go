@@ -151,7 +151,8 @@ func TestSecretsNeverEchoed(t *testing.T) {
 }
 
 // TestURLWithoutSchemeSecrecy: a flag whose value is a URL (cli.ShownURL)
-// hides one that holds a query, given without its scheme too, in the
+// hides one that holds a query or user information, given without its
+// scheme too, in the
 // recorded command and in the registry's second pass, and keeps a clean one
 // as typed, which a resume compares.
 func TestURLWithoutSchemeSecrecy(t *testing.T) {
@@ -166,6 +167,11 @@ func TestURLWithoutSchemeSecrecy(t *testing.T) {
 			"nn:9870/webhdfs?user.name=x&delegation=SECRET": redacted,
 			"host/?sig=SECRET":                              redacted,
 			"host/#SECRET":                                  redacted,
+			"user:SECRET@nn:9870":                           redacted, // user parses as the scheme
+			"SECRET@nn":                                     redacted,
+			"http:/user:SECRET@nn":                          redacted,
+			"":                                              "",
+			"HTTP://nn.example.com:9870/":                   "HTTP://nn.example.com:9870/",
 			"http://nn.example.com:9870":                    "http://nn.example.com:9870",
 			"https://host/proxy%2Ftenant/":                  "https://host/proxy%2Ftenant/",
 		} {
@@ -187,19 +193,23 @@ func TestURLWithoutSchemeSecrecy(t *testing.T) {
 	}
 
 	stderr := captureStderr(t)
-	report := filepath.Join(t.TempDir(), "report.json")
-	args := []string{"list", "hdfs://ns/", "--hdfs-namenode", "nn:9870/?delegation=SECRET", "-o", filepath.Join(t.TempDir(), "ds"), "--report", report}
-	if err := dispatch(t.Context(), args, io.Discard); exitCode(t, err) != exitUsage {
-		t.Fatalf("a NameNode without a scheme: %v", err)
-	}
-	raw, err := os.ReadFile(report)
-	if err != nil || bytes.Contains(raw, []byte("SECRET")) || strings.Contains(stderr.String(), "SECRET") {
-		t.Errorf("credential in the report or on stderr (%v): %s\n%s", err, raw, stderr)
+	for _, addr := range []string{"nn:9870/?delegation=SECRET", "user:SECRET@nn:9870"} {
+		report := filepath.Join(t.TempDir(), "report.json")
+		args := []string{"list", "hdfs://ns/", "--hdfs-namenode", addr, "-o", filepath.Join(t.TempDir(), "ds"), "--report", report}
+		if err := dispatch(t.Context(), args, io.Discard); exitCode(t, err) != exitUsage {
+			t.Fatalf("a NameNode without a scheme: %v", err)
+		}
+		raw, err := os.ReadFile(report)
+		if err != nil || bytes.Contains(raw, []byte("SECRET")) || strings.Contains(stderr.String(), "SECRET") {
+			t.Errorf("%s: credential in the report or on stderr (%v): %s\n%s", addr, err, raw, stderr)
+		}
 	}
 
-	args = []string{"import", "listing", "l.parquet", "--source-uri", "host/?sig=SECRET", "-o", filepath.Join(t.TempDir(), "ds")}
-	if err := dispatch(t.Context(), args, io.Discard); err == nil || !strings.Contains(err.Error(), "--source-uri [redacted]: ") {
-		t.Errorf("a --source-uri without a scheme: %v", err)
+	for _, uri := range []string{"host/?sig=SECRET", "user:SECRET@host", "http:/user:SECRET@host"} {
+		args := []string{"import", "listing", "l.parquet", "--source-uri", uri, "-o", filepath.Join(t.TempDir(), "ds")}
+		if err := dispatch(t.Context(), args, io.Discard); err == nil || !strings.Contains(err.Error(), "--source-uri [redacted]: want an address with a scheme") {
+			t.Errorf("--source-uri %s: %v", uri, err)
+		}
 	}
 }
 

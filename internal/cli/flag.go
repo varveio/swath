@@ -67,7 +67,7 @@ type Flag struct {
 	Familiar []string
 	// Shown is how a recorded or reported command line shows the value:
 	// as typed (""), as a URL (ShownURL: a service's address, hidden whole
-	// when it may carry a credential or does not parse), as a place
+	// unless it is an http or https URL that carries no credential), as a place
 	// (ShownPlace: a local path as typed, a URL with its userinfo, query and
 	// fragment redacted), as typed unless the flag
 	// refuses it (ShownAccepted: a name that a secret may be typed in place

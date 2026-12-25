@@ -582,11 +582,14 @@ func RedactArgv(argv []string) []string {
 			continue
 		}
 		hide := secrets[name]
-		if urls[name] {
+		if urls[name] || name == outputFlag {
 			if !eq && i+1 < len(argv) {
 				value = argv[i+1]
 			}
 			hide = RedactURL(value) != value
+			if name == outputFlag {
+				hide = source.UnsafeURL(value)
+			}
 		}
 		if !hide {
 			out = append(out, a)
@@ -602,10 +605,14 @@ func RedactArgv(argv []string) []string {
 }
 
 // OutputURLFlags are the output's flags whose value is a URL that may
-// carry a credential (a destination's endpoint, a dataset URI): RedactArgv
+// carry a credential (a destination's endpoint): RedactArgv
 // hides each as it hides a provider's (FlagGroup.URLs), whichever
 // caller records the command line.
-var OutputURLFlags = []string{"output", "output-endpoint-url"}
+var OutputURLFlags = []string{"output-endpoint-url"}
+
+// outputFlag is the output itself, a local path or a URL: RedactArgv hides
+// one that may carry a credential (source.UnsafeURL).
+const outputFlag = "output"
 
 // OutputSecretFlags are the output's flags whose value is a secret (an
 // Azure destination's SAS): RedactArgv hides each as it hides a provider's
@@ -613,13 +620,15 @@ var OutputURLFlags = []string{"output", "output-endpoint-url"}
 var OutputSecretFlags = []string{"output-azure-sas-token"}
 
 // RedactURL is a URL-valued flag's value (cli.ShownURL) as it may be shown or
-// recorded: it omits URL values that may carry credentials, including malformed
-// ones whose parse errors would quote the input.
+// recorded: as given when it is an http or https URL that carries no
+// credential (source.HTTPURL), all such a flag takes, or empty (not given).
+// Any other is hidden whole: which part of it is a credential cannot be told
+// (in user:SECRET@host:9870, user parses as the scheme).
 func RedactURL(value string) string {
-	if source.UnsafeURL(value) {
-		return redactedValue
+	if _, ok := source.HTTPURL(value); ok || value == "" {
+		return value
 	}
-	return value
+	return redactedValue
 }
 
 // Factories returns the registered factories, by scheme.
