@@ -85,6 +85,7 @@ for its concrete decoder:
 | `swath/azure-objects/v1` | `DecodeAzureObject` | `AzureObject` |
 | `swath/azure-versions/v1` | `DecodeAzureVersion` | `AzureVersion` |
 | `swath/local-entries/v1` | `DecodeLocalEntry` | `LocalEntry` |
+| `swath/hdfs-entries/v1` | `DecodeHDFSEntry` | `HDFSEntry` |
 
 Each decoder takes a `seekparquet.Row` projecting its schema's columns. Nullable
 fields become pointers; null becomes nil. Required fields

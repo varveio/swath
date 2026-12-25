@@ -80,7 +80,7 @@ func TestEvidenceFromTheManifest(t *testing.T) {
 }
 
 // TestOpenRefuses: a dataset of versions, whose keys repeat, and one whose
-// manifest records no scope are refused as unsupported, by Open and by
+// manifest records no scope, and one of an HDFS namespace, are refused as unsupported, by Open and by
 // OpenDir; OpenDir of a directory with no dataset is ErrInvalidPage.
 func TestOpenRefuses(t *testing.T) {
 	version := map[string]any{"is_latest": true, "is_delete_marker": false}
@@ -88,7 +88,8 @@ func TestOpenRefuses(t *testing.T) {
 	ext := extension(reader.S3ObjectsV1)
 	delete(ext, "scope")
 	noScope := write(t, fixture{id: reader.S3ObjectsV1, ext: ext, rows: objects()[:2]})
-	for name, dir := range map[string]string{"versions": versions, "no scope": noScope} {
+	hdfs := write(t, fixture{id: reader.HDFSEntriesV1, rows: []rec{{key: "d/", extra: map[string]any{"last_modified": int64(0), "kind": "dir", "mode": uint32(0o755), "inode": uint64(16386)}}}})
+	for name, dir := range map[string]string{"versions": versions, "no scope": noScope, "hdfs": hdfs} {
 		d, err := reader.OpenDir(context.Background(), dir, seekparquet.OpenOptions{})
 		if err != nil {
 			t.Fatal(err)

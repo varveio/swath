@@ -6,6 +6,8 @@ package reader
 import (
 	"bytes"
 	"errors"
+	"maps"
+	"strings"
 	"testing"
 
 	seekparquet "github.com/varveio/seekparquet/go"
@@ -60,6 +62,29 @@ func TestDecodeUnsignedAndBinary(t *testing.T) {
 	if !bytes.Equal(e.Key, []byte("\xff\x00")) || e.Kind != "symlink" || *e.Mode != 0xffffffff || *e.GID != 0 || e.UID != nil ||
 		*e.Inode != 1<<64-1 || *e.Dev != 1<<62 || !bytes.Equal(*e.LinkTarget, target) || e.Size != nil {
 		t.Fatalf("decoded %+v", e)
+	}
+}
+
+func TestDecodeHDFSEntry(t *testing.T) {
+	values := map[string]seekparquet.Value{
+		"last_modified": seekparquet.Int64Value(-1), "kind": seekparquet.ByteArrayValue([]byte("symlink")), "mode": seekparquet.Int32Value(0o1777),
+		"inode": seekparquet.Int64Value(-1), "owner": seekparquet.ByteArrayValue([]byte("hdfs")), "replication": seekparquet.Int32Value(3),
+		"block_count": seekparquet.Int64Value(2), "size": seekparquet.Int64Value(0), "link_target": seekparquet.ByteArrayValue([]byte("\xff")),
+	}
+	e, err := DecodeHDFSEntry(row(t, HDFSEntriesV1, "a/\xff", 0, values))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(e.Key) != "a/\xff" || *e.Size != 0 || e.LastModified.UnixMicro() != -1 || e.Kind != "symlink" || e.Mode != 0o1777 || *e.Owner != "hdfs" ||
+		e.Group != nil || *e.Replication != 3 || *e.BlockCount != 2 || e.AccessedAt != nil || e.Inode != 1<<64-1 || string(*e.LinkTarget) != "\xff" {
+		t.Fatalf("decoded %+v", e)
+	}
+	for _, required := range []string{"last_modified", "kind", "mode", "inode"} {
+		without := maps.Clone(values)
+		delete(without, required)
+		if _, err := DecodeHDFSEntry(row(t, HDFSEntriesV1, "k", 0, without)); !errors.Is(err, ErrRow) || !strings.Contains(err.Error(), required) {
+			t.Errorf("null %s: %v", required, err)
+		}
 	}
 }
 
