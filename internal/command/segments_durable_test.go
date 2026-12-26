@@ -6,16 +6,23 @@ package command
 import (
 	"bytes"
 	"encoding/json"
+	"io"
 	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
+	"github.com/varveio/swath/internal/faults"
 	"github.com/varveio/swath/internal/journal"
+	"github.com/varveio/swath/internal/order"
 	"github.com/varveio/swath/internal/source/gcs/gcstest"
+	"github.com/varveio/swath/internal/source/objhttp/objhttptest"
+	"github.com/varveio/swath/internal/source/s3"
 	"github.com/varveio/swath/internal/source/s3/s3test"
 )
 
@@ -75,11 +82,11 @@ func readSegReport(t *testing.T, at, path string) segReport {
 // lists, spills and seals behind a drainer that cannot move. It is
 // released on the run's own signal (SWATH_TEST_LAST_RANGE_FILE,
 // lastRangeFile): every range but the held one is done and a durable
-// file is sealed. Listing then ends within the frontier's own range, the
-// drainer still in it, so the sealed files ahead are the segments' to
-// read. (A 50 ms delay on the first folders' pages left that to timing:
-// under -race on CI the clean run's segments read no durable file.) A
-// signal that does not come within two minutes is a failure of the
+// file is sealed. The clean run's drainer starts once listing has ended
+// (SWATH_TEST_DRAIN_AFTER_LISTING), so the sealed files ahead are the
+// segments' to read: a drainer already in the frontier's range could, on a
+// loaded machine, read them all before it learned that listing had ended.
+// A signal that does not come within two minutes is a failure of the
 // fixture (late), not a release.
 type frontierGate struct {
 	signal  string // the file the run creates
@@ -140,8 +147,8 @@ func (g *frontierGate) serve(h http.Handler, w http.ResponseWriter, r *http.Requ
 // killed after a seal, after a ledger append, and in a resume's recovery
 // replay, each resumed: the resume engages segments that replay its reused
 // certificates (#288), its rows reconcile (fetched - filtered + replayed =
-// emitted), and the dataset is the clean run's, byte for byte. Every
-// resume's drainer starts only once listing is done
+// emitted), and the dataset is the clean run's, byte for byte. The
+// clean run's and every resume's drainer starts only once listing is done
 // (SWATH_TEST_DRAIN_AFTER_LISTING), so the certificates are left to the
 // segments, not replayed by the drainer while the gaps are listed. The
 // segments are planned once the router can state its cut rule, which a
@@ -159,7 +166,9 @@ func TestSegmentsReplayDurableFiles(t *testing.T) {
 	if testing.Short() {
 		t.Skip("builds the binary")
 	}
-	bin := buildSwath(t)
+	// Without a VCS stamp its build is this test process's, which the parts'
+	// created_by names: resumeSlowScan writes the same bytes.
+	bin := buildSwath(t, "-buildvcs=false")
 	h := s3test.Handler(s3test.Backend(t, gcstest.Keys(150000)))
 	var gate atomic.Pointer[frontierGate] // the run's; nil on a resume, which lists only gaps
 	url := s3test.Serve(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -254,7 +263,7 @@ func TestSegmentsReplayDurableFiles(t *testing.T) {
 
 	ref := filepath.Join(t.TempDir(), "ref")
 	report := filepath.Join(t.TempDir(), "ref.json")
-	run("clean run", exec.Command(bin, args(ref, "--report", report)...), "")
+	run("clean run", exec.Command(bin, args(ref, "--report", report)...), "", "SWATH_TEST_DRAIN_AFTER_LISTING=1")
 	r := readSegReport(t, "clean run", report)
 	engaged("clean run", r)
 	if sg := r.Diagnostics.Resources.Drain.Segments; sg.Reason != "engaged" || sg.DurableFilesRead < 1 {
@@ -322,24 +331,54 @@ func TestSegmentsReplayDurableFiles(t *testing.T) {
 		reconciled(at, resume(at+" again", out, ""))
 		same(at, ref, out)
 	}
-	// A slow scan is progress: each certificate's scan held 1.2 s at its
-	// start (SWATH_TEST_SLOW_AT) keeps the scans, which hand no row on, past
-	// a 3 s stall timeout (1 s was shorter than a Windows runner's start
-	// and recovery, before any scan): twelve ledger syncs, one seal each
-	// (SWATH_TEST_SERIAL_SEALS), leave eleven certificates or more, scanned
-	// at most three at once (GOMAXPROCS 4). The bytes they read keep the
-	// watchdog's liveness rising (progress scanned_bytes), so the resume is
-	// not stopped as stuck.
 	at = "slow scan"
 	out = filepath.Join(t.TempDir(), "ds")
 	run(at, exec.Command(bin, args(out)...), "spill-ledger-sync:12", "SWATH_TEST_SERIAL_SEALS=1")
 	rep := filepath.Join(t.TempDir(), "slow.json")
-	run(at+" resume", exec.Command(bin, append(append([]string{"resume", "--report", rep, "--stall-timeout", "3s"}, runtime...), out)...), "",
-		"SWATH_TEST_DRAIN_AFTER_LISTING=1", "SWATH_TEST_SLOW_AT=spill-replay:1200ms")
+	resumeSlowScan(t, h, append(append([]string{"--report", rep}, runtime...), out))
 	r = readSegReport(t, at, rep)
 	engaged(at, r)
 	if d := time.Duration(r.Diagnostics.Resources.Drain.Segments.CertificateScanNs); d < 3600*time.Millisecond {
 		t.Fatalf("%s: the scans took %s, not past the stall timeout", at, d)
 	}
 	same(at, ref, out)
+}
+
+// resumeSlowScan resumes with args an interrupted run whose listing h
+// answers. A slow scan is progress: each certificate's scan held 1.2 s at
+// its start keeps the scans, which hand no row on, past a 3 s stall timeout:
+// twelve ledger syncs, one seal each (SWATH_TEST_SERIAL_SEALS), leave eleven
+// certificates or more, scanned at most three at once (GOMAXPROCS 4). The
+// bytes they read keep the watchdog's liveness rising (progress
+// scanned_bytes), so the resume is not stopped as stuck. It runs in this
+// process, in a synctest bubble: only the held scans take time, however
+// loaded the machine.
+func resumeSlowScan(t *testing.T, h http.Handler, args []string) {
+	t.Helper()
+	stderr := captureStderr(t)
+	defer runtime.GOMAXPROCS(runtime.GOMAXPROCS(4))
+	s3.CommandHTTPClient = objhttptest.InMemory(h.ServeHTTP)
+	defer func() { s3.CommandHTTPClient = nil }()
+	synctest.Test(t, func(t *testing.T) {
+		defer faults.Set(func(p string) error {
+			if p == "spill-replay" {
+				time.Sleep(1200 * time.Millisecond)
+			}
+			return nil
+		})()
+		// The drainer starts once every range is listed, as in the child
+		// processes' resumes (SWATH_TEST_DRAIN_AFTER_LISTING).
+		listed := make(chan struct{})
+		defer order.SetDurableEvents(func(e string) {
+			switch e {
+			case "listing-done":
+				close(listed)
+			case "drain-start":
+				<-listed
+			}
+		})()
+		if err := resume(t.Context(), append([]string{"--no-progress", "--stall-timeout", "3s"}, args...), io.Discard); err != nil {
+			t.Fatalf("slow scan resume: %v\n%s", err, stderr)
+		}
+	})
 }
