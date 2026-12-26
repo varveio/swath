@@ -138,8 +138,12 @@ func TestTreeRunInterruptedResumes(t *testing.T) {
 			var published atomic.Int64
 			restore := faults.Set(func(p string) error {
 				if p == "renamed" && published.Add(1) == int64(before/50) {
-					<-held
-					stop(errDeadline)
+					select {
+					case <-held:
+						stop(errDeadline)
+					case <-time.After(time.Minute): // a guard
+						return fmt.Errorf("the walk never asked for %s", late)
+					}
 				}
 				return nil
 			})
