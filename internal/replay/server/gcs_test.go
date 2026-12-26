@@ -201,22 +201,47 @@ func TestGCSFixtureAndStoreFailures(t *testing.T) {
 	}
 }
 
+// inBubble is a server for cfg that does not listen: a test in a synctest
+// bubble asks its handler (answered), without a connection.
+func inBubble(t *testing.T, cfg Config) *Server {
+	t.Helper()
+	s, err := New(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return s
+}
+
+// answered is how long s, a server inBubble, took to answer a GET of target
+// with status, which in the bubble is exactly the delay it charged.
+func answered(t *testing.T, s *Server, target string, status int) time.Duration {
+	t.Helper()
+	began, w := time.Now(), httptest.NewRecorder()
+	s.ServeHTTP(w, httptest.NewRequest("GET", target, nil))
+	if w.Code != status {
+		t.Fatalf("%s: %d %s, want %d", target, w.Code, w.Body, status)
+	}
+	return time.Since(began)
+}
+
 func TestGCSInjectedDelayUsesTheSharedShapes(t *testing.T) {
+	synctest.Test(t, testGCSInjectedDelayUsesTheSharedShapes)
+}
+
+func testGCSInjectedDelayUsesTheSharedShapes(t *testing.T) {
 	cfg := gcsConfig(memstore.Keys(memstore.Options{}, "a/1", "a/2"), ProtocolGCS)
 	cfg.Latency, _ = latency.Parse("worker_page=1ms,pivot_probe=150ms,structure_probe=1ms+100ms/cp", 0, 1)
-	s := start(t, cfg)
+	s := inBubble(t, cfg)
 	for _, c := range []struct {
 		query string
-		least time.Duration
-	}{{"maxResults=1", 150 * time.Millisecond}, {"delimiter=%2F", 100 * time.Millisecond}, {"maxResults=2", 0}} {
-		began := time.Now()
-		get(t, s, gcsList+"?"+c.query)
-		if took := time.Since(began); took < c.least || (c.least == 0 && took > 100*time.Millisecond) {
-			t.Errorf("%s took %v", c.query, took)
+		want  time.Duration
+	}{{"maxResults=1", 150 * time.Millisecond}, {"delimiter=%2F", 101 * time.Millisecond}, {"maxResults=2", time.Millisecond}} {
+		if took := answered(t, s, gcsList+"?"+c.query, 200); took != c.want {
+			t.Errorf("%s took %v, want %v", c.query, took, c.want)
 		}
 	}
-	if count(s, metrics.RequestStageLatency, "gcs", "delay") < 2 {
-		t.Errorf("delay stage: %s", s.reg.AppendMeters(nil))
+	if n := count(s, metrics.RequestStageLatency, "gcs", "delay"); n != 3 {
+		t.Errorf("delay stage: %d, want 3", n)
 	}
 }
 
@@ -261,33 +286,16 @@ func TestGCSShapeCountsAndRejectionMeter(t *testing.T) {
 }
 
 func testGCSShapeCountsAndRejectionMeter(t *testing.T) {
-	server := func(cfg Config) *Server {
-		t.Helper()
-		s, err := New(cfg)
-		if err != nil {
-			t.Fatal(err)
-		}
-		return s
-	}
-	page := func(s *Server, query string, status int) time.Duration {
-		t.Helper()
-		began, w := time.Now(), httptest.NewRecorder()
-		s.ServeHTTP(w, httptest.NewRequest("GET", gcsList+query, nil))
-		if w.Code != status {
-			t.Fatalf("%q: %d %s, want %d", query, w.Code, w.Body, status)
-		}
-		return time.Since(began)
-	}
 	cfg := gcsConfig(memstore.Keys(memstore.Options{}, "a/1", "a/2", "b/1", "c"), ProtocolGCS)
 	cfg.Latency, _ = latency.Parse("worker_page=1ms,pivot_probe=1ms,structure_probe=1ms+60ms/cp", 0, 1)
-	s := server(cfg)
-	if took := page(s, "?delimiter=%2F&maxResults=1", 200); took != 61*time.Millisecond {
+	s := inBubble(t, cfg)
+	if took := answered(t, s, gcsList+"?delimiter=%2F&maxResults=1", 200); took != 61*time.Millisecond {
 		t.Errorf("one prefix: %v, want 61ms", took)
 	}
-	if took := page(s, "?delimiter=%2F", 200); took != 121*time.Millisecond {
+	if took := answered(t, s, gcsList+"?delimiter=%2F", 200); took != 121*time.Millisecond {
 		t.Errorf("two prefixes: %v, want 121ms", took)
 	}
-	page(s, "?maxResults=1", 200)
+	answered(t, s, gcsList+"?maxResults=1", 200)
 	for _, c := range []struct {
 		def  metrics.Def
 		tags []string
@@ -302,8 +310,8 @@ func testGCSShapeCountsAndRejectionMeter(t *testing.T) {
 			t.Errorf("%s %v: %d, want %d", c.def.Name, c.tags, got, c.want)
 		}
 	}
-	bad := server(gcsConfig(memstore.Keys(memstore.Options{}, "\xff"), ProtocolGCS))
-	page(bad, "", 500)
+	bad := inBubble(t, gcsConfig(memstore.Keys(memstore.Options{}, "\xff"), ProtocolGCS))
+	answered(t, bad, gcsList, 500)
 	if count(bad, ProviderPath, "gcs", "fixture_rejected", "invalid_utf8_name") != 1 {
 		t.Errorf("rejection meter: %s", bad.reg.AppendMeters(nil))
 	}
