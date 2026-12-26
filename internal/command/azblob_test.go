@@ -164,7 +164,8 @@ func TestAzblobSASNeverRecorded(t *testing.T) {
 // TestAzblobSASFlagThenEnvironment: a run started with --azure-sas-token
 // resumes with a rotated SAS from AZURE_STORAGE_SAS_TOKEN alone (the
 // provider reads it when the flag is absent); without either the resume
-// is refused, naming both.
+// is refused, naming both. The recorded --max-duration bounds the resume too,
+// unless --max-duration 0 lifts it.
 func TestAzblobSASFlagThenEnvironment(t *testing.T) {
 	stderr := captureStderr(t)
 	t.Setenv(azblob.EnvSAS, "")
@@ -173,7 +174,7 @@ func TestAzblobSASFlagThenEnvironment(t *testing.T) {
 	ctx := context.Background()
 	out := filepath.Join(t.TempDir(), "ds")
 	args := []string{"az://replay/corpus", "--endpoint-url", rp.url, "--azure-sas-token", "sv=2026-10-06&sig=SECRET1", "--workers", "1",
-		"--page-size", "50", "--part-size", "4KiB", "-o", out}
+		"--page-size", "50", "--part-size", "4KiB", "--max-duration=1h", "-o", out}
 	if c := exitCode(t, run(deadlineAt(t, "recorded"), args, io.Discard, true)); c != exitDeadline {
 		t.Fatalf("first attempt: exit %d", c)
 	}
@@ -182,8 +183,15 @@ func TestAzblobSASFlagThenEnvironment(t *testing.T) {
 	}
 	rp.reset()
 	t.Setenv(azblob.EnvSAS, "sv=2026-10-06&sig=SECRET4")
-	if err := resume(ctx, []string{out}, io.Discard); err != nil {
-		t.Fatalf("resume with the SAS in the environment: %v", err)
+	// Too short for any run: one that completes has no deadline.
+	rerecord(t, out, func(h *journal.Header) {
+		h.Argv[slices.Index(h.Argv, "--max-duration=1h")] = "--max-duration=1ns"
+	})
+	if c := exitCode(t, resume(ctx, []string{out}, io.Discard)); c != exitDeadline {
+		t.Fatalf("resume under the recorded 1ns deadline: exit %d", c)
+	}
+	if err := resume(ctx, []string{out, "--max-duration", "0"}, io.Discard); err != nil {
+		t.Fatalf("resume with the SAS in the environment and no deadline: %v", err)
 	}
 	if !dataset.Committed(out) || rp.sent("SECRET4") == 0 || rp.sent("SECRET1") != 0 {
 		t.Fatalf("committed %v, signatures sent %d %d", dataset.Committed(out), rp.sent("SECRET1"), rp.sent("SECRET4"))
