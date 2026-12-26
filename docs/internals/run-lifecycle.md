@@ -149,6 +149,9 @@ refused; the diagnostic names the resolved target. Every operand naming a local 
 `file://` URL, is protected even when extra operands or an unsupported source cause an early refusal;
 a safe report of that refusal is still written. `swath import` protects SOURCE so for its `--report`, and with it the
 other local files the kind reads (`importer.Kind.Inputs`): the files a report's manifest names, and `--hdfs-version-file`.
+This covers those files and the links on the way to them as far as they are resolved here, not every alias: the files of
+a manifest that does not parse or is a pipe, a link between two others, a credentials file and a link inside a local S3
+Metadata table are not covered.
 
 A held local root is compared by its open directory's identity, without resolving its label as a path.
 Before `swath resume` writes even a completion or refusal report, it checks local source paths recorded
