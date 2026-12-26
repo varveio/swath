@@ -435,12 +435,12 @@ func (p *Engine[P]) ResolvePrefixes(ctx context.Context, prefixes []string) erro
 	if err == nil {
 		return nil
 	}
+	if ctx.Err() != nil {
+		return context.Cause(ctx) // which may itself be an access_denied
+	}
 	if f := objhttp.Normalize(err); f != nil && f.Class == objhttp.ClassAccessDenied {
 		p.setMulti(prefixes)
 		return nil
-	}
-	if ctx.Err() != nil {
-		return context.Cause(ctx)
 	}
 	return err
 }
@@ -656,11 +656,11 @@ func (p *Engine[P]) listFollowing(ctx context.Context, in *Query, follow func() 
 			}
 			continue
 		}
-		if errors.Is(ctx.Err(), context.Canceled) {
-			return nil, ctx.Err()
+		if ctx.Err() != nil && !errors.Is(err, source.ErrProtocol) {
+			return nil, context.Cause(ctx)
 		}
 		err = malformed.Failed(err)
-		if p.d.Requeue != nil && p.d.Requeue(err) && ctx.Err() == nil && !p.opt.FailExhausted {
+		if p.d.Requeue != nil && p.d.Requeue(err) && !p.opt.FailExhausted {
 			// Never fail the run on such a failure: the page is asked
 			// again after a backoff, for as long as the run lives. Whether
 			// the run still makes progress is the command's watchdog's
