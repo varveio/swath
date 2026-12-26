@@ -25,7 +25,7 @@ A malformed request is `listing.ErrInvalidRequest`; a source that supplies no re
 
 - Both sources require matching kind, recorded filters and exclusions, and recorded collected columns. An exclusion intersecting a restated key prevents refresh; the listing's own output is left out instead, and a prefix at or under it refused. When an exclusion contains U+FFFD, Swath treats every key beginning with the bytes before the first replacement character as potentially excluded. A new manifest exceeding default reader limits is refused.
 - Local requires whole-root scope. The only allowed filter is the one-filesystem boundary. Refused metadata includes names-only everywhere, links tier outside Windows, statx outside Linux and columns unavailable from the held directory.
-- Object stores require matching provider and bucket (Azure account and container), an unfiltered current-object schema and supported collected columns. Versions, generations and soft-deleted blobs are refused. A scoped listing must contain the entire requested prefix.
+- Object stores require matching provider and bucket (Azure account and container), an unfiltered current-object schema and supported collected columns. Versions, generations and soft-deleted blobs are refused. An Azure account whose recorded namespace has changed is refused. A scoped listing must contain the entire requested prefix.
 - Prior gaps or an early stop alone do not disqualify the base. A successful replacement proves only its restated ranges.
 - If the saved local URI is an absolute path naming an existing directory, the held root must be that directory. A label or a vanished path cannot establish identity. Cloud endpoints are unrecorded: ensure yours serves the original store.
 

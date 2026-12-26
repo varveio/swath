@@ -349,6 +349,9 @@ func TestFlatDirectoryMetadata(t *testing.T) {
 	if err != nil || len(p.Entries) != 3 || string(p.Entries[0].Key) != "report" || p.Entries[0].Kind != listing.KindObject {
 		t.Errorf("an unknown namespace assumed flat: %+v, %v", p, err)
 	}
+	if sum, err := assumed.Walk(context.Background(), listing.WalkRequest{}, func(listing.WalkBatch) error { return nil }); err != nil || !sum.Complete || sum.Namespace != "" {
+		t.Errorf("a walk of a namespace assumed flat: %+v, %v; want no Namespace, which the account did not tell", sum, err)
+	}
 	r, err = assumed.Lookup(context.Background(), []byte("report"))
 	if err != nil || r.State != listing.LookupPresent || r.Entry == nil || r.Entry.Kind != listing.KindObject {
 		t.Errorf("an unknown namespace assumed flat, lookup: %+v, %v", r, err)

@@ -124,7 +124,7 @@ func (r *reading) run(ctx context.Context) (read, error) {
 	}
 	finished := time.Now()
 
-	out.summary = listing.WalkSummary{Entries: r.emitter.entries, Unread: r.emitter.unread, Evidence: listing.Evidence{Started: &started, Finished: &finished}}
+	out.summary = listing.WalkSummary{Entries: r.emitter.entries, Unread: r.emitter.unread, Evidence: listing.Evidence{Started: &started, Finished: &finished}, Namespace: r.l.Report().Namespace}
 	switch {
 	case r.emitter.err != nil:
 		return out, r.emitter.err

@@ -30,10 +30,10 @@ func (s *Source) Walk(ctx context.Context, req listing.WalkRequest, emit func(li
 	defer stop(nil)
 	w := &walk{op: op, stop: stop, prefix: req.Prefix, emit: emit, queue: make(chan handoff)}
 	started := time.Now()
-	err := w.run(s.store, Walk{Prefix: req.Prefix, Workers: req.Workers, RequeueExhausted: req.RequeueExhausted})
+	err := w.run(s.store, Walk{Prefix: req.Prefix, Workers: req.Workers, RequeueExhausted: req.RequeueExhausted, Namespace: w.namespaced})
 	finished := time.Now()
 
-	res := listing.WalkSummary{Entries: w.entries, Unread: w.unread, Evidence: evidence(started, finished, false)}
+	res := listing.WalkSummary{Entries: w.entries, Unread: w.unread, Evidence: evidence(started, finished, false), Namespace: w.namespace}
 	// A page the walk refused comes before ctx's end, which cannot cause
 	// one: checkEntries reads only the entries the store handed over.
 	switch {
@@ -80,6 +80,9 @@ type walk struct {
 	entries int64
 	unread  int64
 	emitErr error
+
+	// namespace is the store's goroutine's until its Walk has returned.
+	namespace listing.Namespace
 
 	// mu guards the first entry that failed its check.
 	mu      sync.Mutex
@@ -180,6 +183,9 @@ func (w *walk) Entries(ctx context.Context, entries []listing.Entry) error {
 func (w *walk) Unread(u listing.Unread) {
 	_ = w.hand(w.op, listing.WalkBatch{Unread: []listing.Unread{u}})
 }
+
+// namespaced keeps the namespace for the walk's summary (Walk.Namespace).
+func (w *walk) namespaced(ns listing.Namespace) { w.namespace = ns }
 
 // hand passes b to the walk's goroutine and waits until it is emitted:
 // nil, else errStopped, or ctx's cause once ctx has ended first.

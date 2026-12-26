@@ -25,7 +25,9 @@ seq want-rows.tsv 2500 'zz/%05[1]d\t%[1]d\t1767225600000000\t0x000000000000001\t
 cmp stdout want-rows.tsv
 
 json ds/manifest.json format format_version draft_revision schema_id key extensions.swath.version extensions.swath.source extensions.swath.scope extensions.swath.coverage.complete extensions.swath.coverage.stop_reason extensions.swath.coverage.unreadable extensions.swath.coverage.filters extensions.swath.coverage.exclusions extensions.swath.collected extensions.swath.committed_object_bytes
-cmp stdout want-manifest.txt
+[expect:v0.4.0] cmp stdout want-manifest-v040.txt
+# swath#941: source says what the account answered of its namespace.
+[expect:current] cmp stdout want-manifest.txt
 json ds/manifest.json parts.0.rows parts.0.min_key_base64 parts.1.rows parts.2.rows parts.2.max_key_base64
 stdout '\A1000\n"Qg=="\n1000\n512\n"enovMDI1MDA="\n\z'
 ! json ds/manifest.json parts.3
@@ -124,7 +126,7 @@ café	9	1767225600000000	0x000000000000001	NULL	application/octet-stream	BlockBl
 z/日本	14	1767225600000000	0x000000000000001	NULL	application/octet-stream	BlockBlob	Hot	NULL	true	NULL	NULL	NULL	NULL	NULL	NULL	NULL	NULL	available	NULL	NULL	NULL	NULL	NULL	NULL
 z/～	12	1767225600000000	0x000000000000001	NULL	application/octet-stream	BlockBlob	Hot	NULL	true	NULL	NULL	NULL	NULL	NULL	NULL	NULL	NULL	available	NULL	NULL	NULL	NULL	NULL	NULL
 z/😀	13	1767225600000000	0x000000000000001	NULL	application/octet-stream	BlockBlob	Hot	NULL	true	NULL	NULL	NULL	NULL	NULL	NULL	NULL	NULL	available	NULL	NULL	NULL	NULL	NULL	NULL
--- want-manifest.txt --
+-- want-manifest-v040.txt --
 "seekparquet"
 0
 1
@@ -132,6 +134,22 @@ z/😀	13	1767225600000000	0x000000000000001	NULL	application/octet-stream	Block
 {"column":"key","unique":true}
 1
 {"container":"bkt","kind":"azure","uri":"az://replay/bkt"}
+{"kind":"whole"}
+true
+"end_of_scope"
+0
+[]
+[]
+{"columns":[]}
+3126329
+-- want-manifest.txt --
+"seekparquet"
+0
+1
+"swath/azure-objects/v1"
+{"column":"key","unique":true}
+1
+{"container":"bkt","kind":"azure","namespace":"flat","uri":"az://replay/bkt"}
 {"kind":"whole"}
 true
 "end_of_scope"

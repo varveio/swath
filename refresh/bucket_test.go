@@ -903,6 +903,9 @@ func TestPrepareBucketHierarchical(t *testing.T) {
 		if got, want := rangeKeys(res.Replaced), []string{fmt.Sprintf("%q", prefix), fmt.Sprintf("%q", prefix[:len(prefix)-1]+"0")}; !slices.Equal(got, want) {
 			t.Fatalf("%s: replaced %q, want %q: the directory's own key and every key under it", prefix, got, want)
 		}
+		if res.Summary.Namespace != listing.NamespaceHierarchical {
+			t.Fatalf("%s: the summary's namespace is %q", prefix, res.Summary.Namespace)
+		}
 		gone := prefix == "d/old/"
 		if res.Absent != gone || gone != (len(emitted) == 0) || !gone && emitted[0] != prefix {
 			t.Fatalf("%s: Absent %v, emitted %q; want the directory's own entry first, and nothing of a directory that is gone", prefix, res.Absent, emitted)
@@ -912,9 +915,32 @@ func TestPrepareBucketHierarchical(t *testing.T) {
 	fresh := listBucket(t, p, b)
 	compareRows(t, "the refreshed version", rawRows(t, openDataset(t, ds, version), ""), rawRows(t, openDataset(t, fresh, initialDigest(t, fresh)), ""))
 
+	for _, digest := range []string{first, version} {
+		if ns := openDataset(t, ds, digest).Metadata().Source.Namespace; ns == nil || *ns != "hierarchical" {
+			t.Fatalf("version %s: source.namespace %v, want hierarchical, which a refresh keeps", digest, ns)
+		}
+	}
+
 	_, err := refresh.Prepare(ctx, refresh.Request{Source: src, DatasetDir: ds, BaseManifestSHA256: first, Prefix: []byte("d/su")})
 	if !errors.Is(err, listing.ErrUnsupported) {
 		t.Fatalf("a prefix that ends inside a name: %v, want listing.ErrUnsupported", err)
+	}
+}
+
+// TestPrepareBucketNamespaceChanged: an account upgraded from a flat to a
+// hierarchical namespace since the listing takes no refresh, whose new
+// version would say flat of a listing with directory rows.
+func TestPrepareBucketNamespaceChanged(t *testing.T) {
+	noCredentials(t)
+	p := providers[2]
+	s := state{}
+	s.put("Hot", 0, "d/x")
+	ds := listBucket(t, p, serveBucket(t, s))
+	upgraded := serveBucket(t, s, func(c *server.Config) { c.AzureHNS = true })
+
+	_, err := refresh.Prepare(context.Background(), refresh.Request{Source: openBucket(t, p, upgraded), DatasetDir: ds, BaseManifestSHA256: initialDigest(t, ds), Prefix: []byte("d/")})
+	if !errors.Is(err, refresh.ErrIncompatibleDataset) || !strings.Contains(err.Error(), "namespace was flat and is now hierarchical") {
+		t.Fatalf("%v, want refresh.ErrIncompatibleDataset naming both namespaces", err)
 	}
 }
 
