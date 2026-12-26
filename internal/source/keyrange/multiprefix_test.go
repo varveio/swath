@@ -61,6 +61,7 @@ type recordedQuery struct {
 	Token     string
 	Max       int
 	Probe     bool
+	Access    bool
 }
 
 func recordFetch[P any](inner Fetch[P]) (Fetch[P], func() []recordedQuery) {
@@ -77,6 +78,7 @@ func recordFetch[P any](inner Fetch[P]) (Fetch[P], func() []recordedQuery) {
 			Token:     q.Token,
 			Max:       q.Max,
 			Probe:     q.Probe,
+			Access:    q.Access,
 		})
 		mu.Unlock()
 		return inner(ctx, q)
@@ -185,7 +187,7 @@ func TestOrdinaryBucketProbeOnlyDifference(t *testing.T) {
 		return keysOf(c.rows), queries(), p.Stats(), p.ListedPrefixes()
 	}
 
-	wantProbe := recordedQuery{Prefix: "raw/202", Max: 1, Probe: true}
+	wantProbe := recordedQuery{Prefix: "raw/202", Max: 1, Probe: true, Access: true}
 	for _, tc := range []struct {
 		name    string
 		workers int

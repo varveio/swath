@@ -373,7 +373,7 @@ func (p *provider[P]) fetch(ctx context.Context, q *keyrange.Query) (*keyrange.P
 		p.Set().Inc(p.ID(cRawPrefix))
 		return nil, err
 	}
-	if !p.b2 && !(q.Probe && q.Delimiter == "") { // B2's token is the key in base64, not XML text; a non-continuing probe never uses the token
+	if !p.b2 && !q.Access { // B2's token is the key in base64, not XML text
 		if textToken(out) {
 			p.tokens.repaired.Add(1)
 		}

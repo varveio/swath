@@ -650,10 +650,10 @@ scope (`filter.Spec.DisjointPrefixes`), the decision between single-prefix and m
 multi-prefix for its whole life, with no mid-run transition.
 
 - **Pre-start probe (`ResolvePrefixes`).** For a parallel range run (`!Sequential`) with candidate disjoint
-  prefixes, `ResolvePrefixes` sends one small listing request (`Prefix: opt.Prefix, Max: 1, Probe: true`, no
+  prefixes, `ResolvePrefixes` sends one small listing request (`Prefix: opt.Prefix, Max: 1, Access: true`, no
   delimiter, not following empty pages) through `listFollowing` so it shares the engine's normal retries,
-  requeue backoff, and prefix containment validation. It consumes exactly one wire listing answer: S3 skips
-  continuation-token verification on this non-continuing probe, and Azure's ordering adapter stops after its
+  requeue backoff, and prefix containment validation. It consumes exactly one wire listing answer (`Query.Access`): S3 skips
+  continuation-token verification, and Azure's ordering adapter stops after its
   first wire response without following empty continuing pages:
   - *Answered:* the engine stays single-prefix (`roots = [opt.Prefix]`, `multi = false`, `narrowed_prefixes`
     feature off). Seed, prior, plan, trace, and report run unchanged; the one small probe is the only extra

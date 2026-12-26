@@ -287,7 +287,7 @@ func (a *Adapter) Fetch(ctx context.Context, q *keyrange.Query) (*Page, error) {
 		}()
 		c = base.clone()
 	}
-	page, err := a.fill(ctx, c, limit, q.Probe && q.Delimiter == "")
+	page, err := a.fill(ctx, c, limit, q.Access)
 	if err != nil {
 		return nil, err
 	}

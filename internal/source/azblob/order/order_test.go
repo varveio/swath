@@ -735,9 +735,8 @@ func TestPrefixMismatchRejected(t *testing.T) {
 	})
 }
 
-// TestOneResponseProbeDoesNotFollowEmptyPages verifies that an undelimited
-// probe (ResolvePrefixes's max-1 probe) consumes only the first wire listing
-// response and never follows empty continuing pages.
+// TestOneResponseProbeDoesNotFollowEmptyPages: an access probe (Query.Access)
+// takes the first response, an empty continuing page included.
 func TestOneResponseProbeDoesNotFollowEmptyPages(t *testing.T) {
 	var calls atomic.Int32
 	l := funcLister(func(ctx context.Context, in *client.ListInput) (*client.ListOutput, error) {
@@ -750,7 +749,7 @@ func TestOneResponseProbeDoesNotFollowEmptyPages(t *testing.T) {
 		}, nil
 	})
 	a := New(l, "c", nil, 0)
-	p, err := a.Fetch(context.Background(), &keyrange.Query{Prefix: "a/", Max: 1, Probe: true})
+	p, err := a.Fetch(context.Background(), &keyrange.Query{Prefix: "a/", Max: 1, Access: true})
 	if err != nil {
 		t.Fatalf("Fetch: %v", err)
 	}

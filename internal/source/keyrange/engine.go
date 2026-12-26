@@ -58,6 +58,10 @@ type Query struct {
 	// Probe: the page's objects are not emitted (the seed page and
 	// structure probes); a provider may leave optional fields out.
 	Probe bool
+	// Access: the request asks only whether the store lists Prefix
+	// (ResolvePrefixes); its page is never continued. A provider sends one
+	// request for it and leaves its token unchecked.
+	Access bool
 }
 
 // Page is one listing page, in listing order.
@@ -376,7 +380,7 @@ func (p *Engine[P]) ResolvePrefixes(ctx context.Context, prefixes []string) erro
 	if err := validatePrefixes(p.opt.Prefix, prefixes, p.d.Target); err != nil {
 		return err
 	}
-	_, err := p.listFollowing(ctx, &Query{Prefix: p.opt.Prefix, Max: 1, Probe: true, scoped: true}, func() bool { return false })
+	_, err := p.listFollowing(ctx, &Query{Prefix: p.opt.Prefix, Max: 1, Probe: true, Access: true, scoped: true}, func() bool { return false })
 	if err == nil {
 		return nil
 	}
