@@ -36,3 +36,16 @@ func (e *Error) Failure() objhttp.Failure {
 	}
 	return f
 }
+
+// observer reports the client's attempts, their errors showing only exact
+// codes known to swath.
+var observer = objhttp.AttemptObserver{
+	Provider: "S3",
+	Codes: []string{
+		"AccessDenied", "AllAccessDisabled", "AuthorizationHeaderMalformed", "ExpiredToken",
+		"ExpiredTokenException", "InternalError", "InvalidAccessKeyId", "InvalidToken",
+		"NoSuchBucket", "NoSuchKey", "PermanentRedirect", "RequestLimitExceeded",
+		"RequestThrottled", "RequestTimeout", "ServiceUnavailable", "SignatureDoesNotMatch",
+		"SlowDown", "Throttling", "ThrottlingException", "TokenRefreshRequired", "TooManyRequestsException",
+	},
+}

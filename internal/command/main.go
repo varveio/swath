@@ -58,7 +58,6 @@ import (
 	"github.com/varveio/swath/internal/jsontime"
 	"github.com/varveio/swath/internal/registry"
 	"github.com/varveio/swath/internal/runtrace"
-	"github.com/varveio/swath/internal/schema"
 	"github.com/varveio/swath/internal/source"
 	"github.com/varveio/swath/internal/source/localfs"
 	"github.com/varveio/swath/internal/textout"
@@ -684,7 +683,7 @@ func figuresLine(total *totals.Prefix, primary string) string {
 
 // runtimeFlags may change on swath resume: they do not change the output
 // (resources, reporting, time limits) ...
-var runtimeFlags = append([]string{"workers", "encoders", "sort-buffer", "spill-budget", "spill-reserve", "no-spill-compress", "spill-plain", "part-interval", "report", cli.TraceFlag, "max-duration", "stall-timeout", "spill-wait-timeout", "seed-from",
+var runtimeFlags = append([]string{"workers", "encoders", "sort-buffer", "spill-budget", "spill-reserve", "no-spill-compress", "spill-plain", "part-interval", "report", cli.TraceFlag, "max-duration", "stall-timeout", "spill-wait-timeout", seedFlag,
 	"output-gcs-credentials-file", "output-s3-profile", "output-azure-sas-token"}, termFlags...)
 
 // ... nor do operationalFlags, how requests are authenticated, timed and
@@ -988,9 +987,6 @@ func parseList(args []string, stdout io.Writer, cmd command) (o options, root st
 	if _, err := registry.Lookup(root); err != nil {
 		return o, "", usageError{err}
 	}
-	if err := foreignFlags(f, o.owners, root); err != nil {
-		return o, "", usageError{err}
-	}
 	if err := rateFitsStall(f, o.stall); err != nil {
 		return o, "", usageError{err}
 	}
@@ -1076,6 +1072,11 @@ func parseList(args []string, stdout io.Writer, cmd command) (o options, root st
 	}
 	if (text != nil && text.Path == "" || o.totals != nil) && o.report == "-" {
 		return o, "", usageError{errReportStdout}
+	}
+	// Last, once the report's destination is known to be safe: this refusal
+	// is reported there (runWith).
+	if err := foreignFlags(f, o.owners, root); err != nil {
+		return o, "", usageError{err}
 	}
 	if text != nil && text.Path == "" {
 		text.Stdout = stdout
@@ -1249,7 +1250,7 @@ func runWith(ctx context.Context, cmd command, args []string, stdout io.Writer, 
 	// The empty scheme is a local path. stdout carries rows to a reader on
 	// the same screen while swath list's text goes there; swath du's table
 	// comes after its listing, when the live line is gone.
-	n := rowNouns(slices.ContainsFunc(pf.Schemas, func(s schema.Info) bool { return treeSchema(s.ID) }), o.versions())
+	n := rowNouns(slices.ContainsFunc(pf.Schemas, treeRows), o.versions())
 	shown, path := registry.Redact(root), pf.Scheme == ""
 	if cmd.held() != nil {
 		shown, path = registry.Redact(given), false

@@ -22,7 +22,7 @@ import (
 
 func init() {
 	registry.Register(registry.Factory{EncoderBytes: parquetout.EncoderBytes(&gcs.Schema), Schemas: []schema.Info{gcs.Schema.Info, gcs.GenerationSchema.Info}, Classify: objhttp.Label, Scheme: "gs", KeyPrefix: gcs.KeyPrefix, WithPrefix: gcs.WithPrefix, Suggest: gcsSuggest,
-		Flags: gcsFlags, Shared: []*registry.FlagGroup{StoreGroup, EngineGroup}, Defaults: gcsDefaults, Open: openGCS,
+		Flags: gcsFlags, Shared: engineStoreGroups, Defaults: gcsDefaults, Open: openGCS,
 		Operational: []string{"gcs-credentials-file"},
 		Title:       "GCS", Example: "gs://bucket", ExampleRank: 2, Usage: "gs://bucket[/prefix]"})
 }
@@ -57,13 +57,11 @@ func gcsSuggest(root string) (string, bool) {
 	return "gs://" + bucket, true
 }
 
-// gcsFlagged is the GCS flag group's value: the GCS options, the store
-// group's values and the range engine's policy and HTTP admission, whose
-// flags every engine provider shares.
+// gcsFlagged is what the GCS flags fill: the GCS options, and the values of
+// the groups every store on the range engine names.
 type gcsFlagged struct {
 	gcs.Options
-	store  *source.Store
-	common *keyrange.Common
+	shared engineStore
 }
 
 func gcsDefaults() any { return &gcsFlagged{} }
@@ -71,7 +69,7 @@ func gcsDefaults() any { return &gcsFlagged{} }
 // gcsFlags registers the GCS flag group beside the shared groups' values.
 // The GCS flags are prefixed: one flag set serves every provider.
 func gcsFlags(f *pflag.FlagSet, diag bool, shared registry.SharedValues) any {
-	o := &gcsFlagged{store: registry.Shared[source.Store](shared, StoreGroup), common: registry.Shared[keyrange.Common](shared, EngineGroup)}
+	o := &gcsFlagged{shared: newEngineStore(shared)}
 	Define(f, Flag{Name: "gcs-credentials-file", Familiar: []string{"gcs-credentials"}, Value: Text(&o.CredentialsFile), Metavar: "FILE",
 		Usage: "a service-account or authorized-user JSON file (default: ADC)",
 		Long:  "Without it, Application Default Credentials."})
@@ -119,12 +117,9 @@ func openGCS(ctx context.Context, req registry.Request) (registry.Source, error)
 // refused.
 func (o *gcsFlagged) options() (gcs.Options, error) {
 	opt := o.Options
-	if o.store != nil {
-		opt.Endpoint, opt.Timeout, opt.Anonymous, opt.Trust = o.store.Endpoint, o.store.Timeout, o.store.Anonymous, o.store.Trust
-	}
-	if o.common != nil {
-		opt.Policy, opt.Admission, opt.AllVersions = o.common.Policy, o.common.Admission, o.common.AllVersions
-	}
+	v := o.shared.values()
+	opt.Endpoint, opt.Anonymous, opt.Timeout, opt.Trust = v.Endpoint, v.Anonymous, v.Timeout, v.Trust
+	opt.Policy, opt.Admission, opt.AllVersions = v.Policy, v.Admission, v.AllVersions
 	if opt.Anonymous && opt.CredentialsFile != "" {
 		return gcs.Options{}, source.AnonymousConflict("--gcs-credentials-file")
 	}

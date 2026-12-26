@@ -22,18 +22,16 @@ import (
 
 func init() {
 	registry.Register(registry.Factory{EncoderBytes: parquetout.EncoderBytes(&azblob.Schema), Schemas: []schema.Info{azblob.Schema.Info, azblob.VersionSchema.Info}, Classify: objhttp.Label, Scheme: "az", KeyPrefix: azblob.KeyPrefix, WithPrefix: azblob.WithPrefix,
-		Flags: azblobFlags, Shared: []*registry.FlagGroup{StoreGroup, EngineGroup}, Defaults: azblobDefaults, Open: openAzblob, Redact: azblob.RedactRoot,
+		Flags: azblobFlags, Shared: engineStoreGroups, Defaults: azblobDefaults, Open: openAzblob, Redact: azblob.RedactRoot,
 		Secrets: []registry.Secret{{Flag: "azure-sas-token", Env: azblob.EnvSAS}},
 		FromURL: azblobFromURL, Title: "Azure Blob", Example: "az://account/container", Usage: "az://account/container[/prefix] (or https://account.blob.core.windows.net/container[/prefix])"})
 }
 
-// azblobFlagged is the Azure flag group's value: the Azure options, the
-// store group's values and the range engine's policy and HTTP admission,
-// whose flags every engine provider shares.
+// azblobFlagged is what the Azure flags fill: the Azure options, and the values of
+// the groups every store on the range engine names.
 type azblobFlagged struct {
 	azblob.Options
-	store  *source.Store
-	common *keyrange.Common
+	shared engineStore
 }
 
 func azblobDefaults() any { return &azblobFlagged{} }
@@ -41,7 +39,7 @@ func azblobDefaults() any { return &azblobFlagged{} }
 // azblobFlags registers the Azure flag group beside the shared groups'
 // values. The flags are prefixed: one flag set serves every provider.
 func azblobFlags(f *pflag.FlagSet, diag bool, shared registry.SharedValues) any {
-	o := &azblobFlagged{store: registry.Shared[source.Store](shared, StoreGroup), common: registry.Shared[keyrange.Common](shared, EngineGroup)}
+	o := &azblobFlagged{shared: newEngineStore(shared)}
 	Define(f, Flag{Name: "azure-sas-token", Shown: ShownNever, Familiar: []string{"azblob-sas"}, Value: Text(&o.SAS), Metavar: "TOKEN", Usage: "a shared access signature (a query string); never recorded",
 		Long: "Else a SAS in the source's query, else " + azblob.EnvSAS + "; with none, an account key in " + azblob.EnvKey + " (Shared Key), else Entra ID (DefaultAzureCredential). Give it again to swath resume."})
 	Define(f, Flag{Name: "azure-fetch-metadata", Value: Switch(&o.FetchMetadata), Usage: "fill the metadata column with each blob's user metadata",
@@ -121,12 +119,9 @@ func openAzblob(ctx context.Context, req registry.Request) (registry.Source, err
 // in the source URL (sas, the root's), is refused.
 func (o *azblobFlagged) options(sas string) (azblob.Options, error) {
 	opt := o.Options
-	if o.store != nil {
-		opt.Endpoint, opt.Timeout, opt.Anonymous, opt.Trust = o.store.Endpoint, o.store.Timeout, o.store.Anonymous, o.store.Trust
-	}
-	if o.common != nil {
-		opt.Policy, opt.Admission, opt.AllVersions = o.common.Policy, o.common.Admission, o.common.AllVersions
-	}
+	v := o.shared.values()
+	opt.Endpoint, opt.Anonymous, opt.Timeout, opt.Trust = v.Endpoint, v.Anonymous, v.Timeout, v.Trust
+	opt.Policy, opt.Admission, opt.AllVersions = v.Policy, v.Admission, v.AllVersions
 
 	switch {
 	case opt.Anonymous && opt.SAS != "":

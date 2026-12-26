@@ -17,14 +17,9 @@ const hdfsNN = "--hdfs-namenode=http://nn1.example.com:9870"
 func TestHDFSFlags(t *testing.T) {
 	t.Setenv(hdfs.TokenEnv, "")
 	t.Setenv(hdfs.UserEnv, "alice")
-	for _, args := range [][]string{
-		{}, {hdfsNN, "--anonymous"}, {hdfsNN, "--endpoint-url=http://example.com"}, {hdfsNN, "--all-versions"},
-		{hdfsNN, "--sequential"}, {hdfsNN, "--page-size=2"}, {hdfsNN, "--no-seed"}, {hdfsNN, "--structure=off"}, {hdfsNN, "--slow-split"}, {hdfsNN, "--max-keys=1"},
-		{hdfsNN, "--seed-from-tile-pages=1"}, {hdfsNN, "--seed-from-window-rows=1"}, {hdfsNN, "--trace=/tmp/unused"},
-	} {
-		if src, err := openArgs(t, "hdfs://ns1/a", true, nil, args...); src != nil || !errors.Is(err, source.ErrUnsupported) {
-			t.Errorf("%v: source %T error %v", args, src, err)
-		}
+	wantFlags(t, "hdfs://ns1/a", "adaptive-limit-slow-start", "ca-bundle", "hdfs-namenode", "no-adaptive-limit", "no-verify-ssl", "request-rate", "request-timeout")
+	if src, err := openArgs(t, "hdfs://ns1/a", true, nil); src != nil || !errors.Is(err, source.ErrUnsupported) {
+		t.Errorf("no NameNode: source %T error %v", src, err)
 	}
 	src, err := openArgs(t, "hdfs://ns1/a", false, nil, hdfsNN, "--hdfs-namenode=http://nn2.example.com:9870", "--request-rate=5")
 	if err != nil {

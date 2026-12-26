@@ -5,7 +5,6 @@ package cli
 
 import (
 	"context"
-	"errors"
 	"io"
 	"net/http"
 	"path/filepath"
@@ -28,16 +27,7 @@ import (
 
 func TestVercelFlags(t *testing.T) {
 	t.Setenv(vercel.TokenEnv, "vercel_blob_rw_test_secret")
-	for _, args := range [][]string{
-		{"--anonymous"}, {"--endpoint-url=http://example.com"}, {"--all-versions"},
-		{"--sequential"}, {"--no-seed"}, {"--structure=off"}, {"--slow-split"}, {"--max-keys=1"},
-		{"--seed-from-tile-pages=1"}, {"--seed-from-window-rows=1"}, {"--trace=/tmp/unused"},
-	} {
-		src, err := openArgs(t, "vercel://store_test", true, nil, args...)
-		if src != nil || !errors.Is(err, source.ErrUnsupported) {
-			t.Errorf("%v: source %T error %v", args, src, err)
-		}
-	}
+	wantFlags(t, "vercel://store_test", "adaptive-limit-slow-start", "ca-bundle", "no-adaptive-limit", "no-verify-ssl", "page-size", "request-rate", "request-timeout", "vercel-token-env")
 	t.Setenv("OTHER_READ_WRITE_TOKEN", "vercel_blob_rw_other_secret")
 	if _, err := openArgs(t, "vercel://store_test", false, nil, "--vercel-token-env=OTHER_READ_WRITE_TOKEN"); err == nil || !strings.Contains(err.Error(), "credentials (OTHER_READ_WRITE_TOKEN)") {
 		t.Errorf("another store's token in the named variable: %v", err)

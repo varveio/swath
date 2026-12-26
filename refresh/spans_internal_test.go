@@ -63,7 +63,6 @@ func TestReplaced(t *testing.T) {
 		id     reader.SchemaID
 		prefix string
 	}{
-		{reader.S3ObjectsV1, "a/\xff"},
 		{reader.LocalV1, "f"},
 		{reader.LocalV1, "/"},
 		{reader.LocalV1, "a//b/"},

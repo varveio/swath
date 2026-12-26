@@ -54,9 +54,9 @@ _swath_list() {
         '--ca-bundle=[trust the certificates in this PEM file besides the system'\''s]:FILE:_files' \
         '--no-verify-ssl[do not verify the service'\''s TLS certificate (warns)]' \
         '--request-timeout=[per-request timeout; a request over it is retried]:DURATION: ' \
-        '--all-versions[list every version of every key, not only the current objects]' \
         '--request-rate=[cap every HTTP attempt at N per second (0: no cap)]:N: ' \
         '--no-adaptive-limit[do not lower concurrency when the service throttles requests]' \
+        '--all-versions[list every version of every key, not only the current objects]' \
         '--metadata=[what is read per entry (statx: Linux; links: Windows)]:value:(names stat statx links)' \
         '--no-dirs[omit the directories'\'' rows (kind dir)]' \
         '--no-link-target[do not read symbolic links'\'' targets]' \
@@ -128,9 +128,9 @@ _swath_du() {
         '--ca-bundle=[trust the certificates in this PEM file besides the system'\''s]:FILE:_files' \
         '--no-verify-ssl[do not verify the service'\''s TLS certificate (warns)]' \
         '--request-timeout=[per-request timeout; a request over it is retried]:DURATION: ' \
-        '--all-versions[list every version of every key, not only the current objects]' \
         '--request-rate=[cap every HTTP attempt at N per second (0: no cap)]:N: ' \
         '--no-adaptive-limit[do not lower concurrency when the service throttles requests]' \
+        '--all-versions[list every version of every key, not only the current objects]' \
         '--metadata=[what is read per entry (statx: Linux; links: Windows)]:value:(names stat statx links)' \
         '--no-dirs[omit the directories'\'' rows (kind dir)]' \
         '--no-link-target[do not read symbolic links'\'' targets]' \
@@ -216,19 +216,19 @@ _swath_diag_list() {
         '--ca-bundle=[trust the certificates in this PEM file besides the system'\''s]:FILE:_files' \
         '--no-verify-ssl[do not verify the service'\''s TLS certificate (warns)]' \
         '--request-timeout=[per-request timeout; a request over it is retried]:DURATION: ' \
-        '--all-versions[list every version of every key, not only the current objects]' \
         '--request-rate=[cap every HTTP attempt at N per second (0: no cap)]:N: ' \
         '--no-adaptive-limit[do not lower concurrency when the service throttles requests]' \
         '--adaptive-limit-slow-start[start the limit at 4 in flight, doubling each second to --workers]' \
+        '--all-versions[list every version of every key, not only the current objects]' \
         '--no-seed[start from one range, without the delimiter-listing seed]' \
         '--structure=[probes whose folder boundaries splits pivot on]:value:(auto on off)' \
         '--slow-split[split a range whose pages are slow without waiting for an idle worker]' \
         '--sequential[list with one continuation-token chain (no ranges; the reference)]' \
         '--max-keys=[with --sequential, stop after N objects (marked incomplete)]:N: ' \
         '--trace=[write the range engine'\''s run trace (JSON Lines) to FILE]:FILE:_files' \
-        '--page-size=[ask for pages of N entries (1 to 1000; default the provider'\''s)]:N: ' \
         '--seed-from-tile-pages=[a counted --seed-from'\''s tiles hold N pages (default 32)]:N: ' \
         '--seed-from-window-rows=[a counted --seed-from'\''s window holds N rows (0: 8,000,000)]:N: ' \
+        '--page-size=[ask for pages of N entries (1 to 1000; default the provider'\''s)]:N: ' \
         '--metadata=[what is read per entry (statx: Linux; links: Windows)]:value:(names stat statx links)' \
         '--no-dirs[omit the directories'\'' rows (kind dir)]' \
         '--no-link-target[do not read symbolic links'\'' targets]' \
@@ -290,19 +290,19 @@ _swath_diag_count() {
         '--ca-bundle=[trust the certificates in this PEM file besides the system'\''s]:FILE:_files' \
         '--no-verify-ssl[do not verify the service'\''s TLS certificate (warns)]' \
         '--request-timeout=[per-request timeout; a request over it is retried]:DURATION: ' \
-        '--all-versions[list every version of every key, not only the current objects]' \
         '--request-rate=[cap every HTTP attempt at N per second (0: no cap)]:N: ' \
         '--no-adaptive-limit[do not lower concurrency when the service throttles requests]' \
         '--adaptive-limit-slow-start[start the limit at 4 in flight, doubling each second to --workers]' \
+        '--all-versions[list every version of every key, not only the current objects]' \
         '--no-seed[start from one range, without the delimiter-listing seed]' \
         '--structure=[probes whose folder boundaries splits pivot on]:value:(auto on off)' \
         '--slow-split[split a range whose pages are slow without waiting for an idle worker]' \
         '--sequential[list with one continuation-token chain (no ranges; the reference)]' \
         '--max-keys=[with --sequential, stop after N objects (marked incomplete)]:N: ' \
         '--trace=[write the range engine'\''s run trace (JSON Lines) to FILE]:FILE:_files' \
-        '--page-size=[ask for pages of N entries (1 to 1000; default the provider'\''s)]:N: ' \
         '--seed-from-tile-pages=[a counted --seed-from'\''s tiles hold N pages (default 32)]:N: ' \
         '--seed-from-window-rows=[a counted --seed-from'\''s window holds N rows (0: 8,000,000)]:N: ' \
+        '--page-size=[ask for pages of N entries (1 to 1000; default the provider'\''s)]:N: ' \
         '--metadata=[what is read per entry (statx: Linux; links: Windows)]:value:(names stat statx links)' \
         '--no-dirs[omit the directories'\'' rows (kind dir)]' \
         '--no-link-target[do not read symbolic links'\'' targets]' \

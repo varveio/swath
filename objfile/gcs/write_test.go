@@ -334,30 +334,9 @@ func TestDeleteIf(t *testing.T) {
 	}
 }
 
-// TestRootWriter: names are checked and written under the prefix; the
-// receipt names the object as the caller did.
 func TestRootWriter(t *testing.T) {
 	f, w, _, _ := writerOf(t)
-	rw := objfile.RootWriter(w, "ds/x")
-	r, err := upload(t, rw, "data/p.parquet", []byte("p"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if r.Name != "data/p.parquet" {
-		t.Fatalf("receipt names %q", r.Name)
-	}
-	if _, ok := f.Get("ds/x/data/p.parquet"); !ok {
-		t.Fatalf("objects: %v", f.Names())
-	}
-	if _, err := rw.NewWriter(context.Background(), "../escape", objfile.CreateOnly); !errors.Is(err, fs.ErrInvalid) {
-		t.Fatalf("a path CheckPath refuses: %v", err)
-	}
-	if _, err := rw.PutIfAbsent(context.Background(), "m.json", []byte("{}")); err != nil {
-		t.Fatal(err)
-	}
-	if _, ok := f.Get("ds/x/m.json"); !ok {
-		t.Fatalf("objects: %v", f.Names())
-	}
+	objfiletest.RunRootWriter(t, w, func(name string) bool { _, ok := f.Get(name); return ok }, 1)
 }
 
 // failing fails, as a connection lost in transport would, a resumable

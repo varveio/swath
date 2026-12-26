@@ -6,8 +6,7 @@ package keyrange
 import "github.com/varveio/swath/internal/source/objhttp"
 
 // Policy is the engine's policy configuration, the same for every provider
-// on the engine: one flag group (the command's cli.EngineGroup), one value
-// a provider passes on.
+// on the engine: one value a provider passes on.
 type Policy struct {
 	Sequential bool      // one continuation-token chain, no ranges (the oracle)
 	Seed       bool      // parallel: tile the scope from delimiter listings first (the command's default)
@@ -23,9 +22,10 @@ type Policy struct {
 	FailExhausted bool
 }
 
-// Common is what every provider on the engine shares, the value of the
-// command's engine flag group (cli.EngineGroup): the engine's policy and
-// its HTTP client's admission (objhttp.Admission), kept apart.
+// Common is what every provider on the engine shares: the engine's policy
+// and its HTTP client's admission (objhttp.Admission), kept apart. The
+// command fills it from its flag groups (cli.EngineGroup and, for the
+// admission and the page size, cli.AdmissionGroup and cli.PageSizeGroup).
 type Common struct {
 	Policy    Policy
 	Admission objhttp.Admission
