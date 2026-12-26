@@ -13,6 +13,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/varveio/swath/internal/counters"
@@ -170,34 +171,36 @@ func (w waitAnswer) Failure() Failure {
 }
 
 // TestRetryAfterWait: a failure carrying the service's wait (Failure.Wait)
-// holds the next attempt at least that long, past a backoff drawn from 1
-// ms; without one the backoff alone applies.
+// holds the next attempt that long, past a backoff drawn from 1 ms;
+// without one the backoff alone applies.
 func TestRetryAfterWait(t *testing.T) {
 	r := Retry{MaxAttempts: 2, BaseBackoff: time.Millisecond, MaxBackoff: time.Millisecond}
 	for _, c := range []struct {
 		err      error
 		min, max time.Duration
 	}{
-		{waitAnswer(150 * time.Millisecond), 150 * time.Millisecond, 5 * time.Second},
-		{fmt.Errorf("wrapped: %w", waitAnswer(150*time.Millisecond)), 150 * time.Millisecond, 5 * time.Second},
-		{waitAnswer(0), 0, 100 * time.Millisecond},
+		{waitAnswer(150 * time.Millisecond), 150 * time.Millisecond, 150 * time.Millisecond},
+		{fmt.Errorf("wrapped: %w", waitAnswer(150*time.Millisecond)), 150 * time.Millisecond, 150 * time.Millisecond},
+		{waitAnswer(0), 0, time.Millisecond},
 	} {
-		var n Counters
-		var times []time.Time
-		start := time.Now()
-		_, err := Do(context.Background(), r, &n, func(context.Context) (int, error) {
-			times = append(times, time.Now())
-			if len(times) == 1 {
-				return 0, c.err
+		synctest.Test(t, func(t *testing.T) {
+			var n Counters
+			var times []time.Time
+			start := time.Now()
+			_, err := Do(t.Context(), r, &n, func(context.Context) (int, error) {
+				times = append(times, time.Now())
+				if len(times) == 1 {
+					return 0, c.err
+				}
+				return 1, nil
+			})
+			if err != nil || len(times) != 2 {
+				t.Fatalf("%v: err %v after %d attempts", c.err, err, len(times))
 			}
-			return 1, nil
+			if d := times[1].Sub(start); d < c.min || d > c.max {
+				t.Errorf("%v: second attempt after %s, want %s to %s", c.err, d, c.min, c.max)
+			}
 		})
-		if err != nil || len(times) != 2 {
-			t.Fatalf("%v: err %v after %d attempts", c.err, err, len(times))
-		}
-		if d := times[1].Sub(start); d < c.min || d > c.max {
-			t.Errorf("%v: second attempt after %s, want %s to %s", c.err, d, c.min, c.max)
-		}
 	}
 }
 

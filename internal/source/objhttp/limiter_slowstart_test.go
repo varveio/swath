@@ -4,8 +4,8 @@
 package objhttp
 
 import (
-	"context"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -141,24 +141,27 @@ func TestSlowStartSmallMax(t *testing.T) {
 // TestSlowStartAdmission: at the start only 4 attempts are in flight; the
 // fifth waits until a doubling makes room.
 func TestSlowStartAdmission(t *testing.T) {
-	c := &fakeClock{t: time.Unix(1e9, 0)}
-	l := newSlowStartLimiter(64, c.now)
-	ctx := context.Background()
-	for range 4 {
-		if err := l.Acquire(ctx); err != nil {
+	synctest.Test(t, func(t *testing.T) {
+		c := &fakeClock{t: time.Unix(1e9, 0)}
+		l := newSlowStartLimiter(64, c.now)
+		ctx := t.Context()
+		for range 4 {
+			if err := l.Acquire(ctx); err != nil {
+				t.Fatal(err)
+			}
+		}
+		done := make(chan error, 1)
+		go func() { done <- l.Acquire(ctx) }()
+		synctest.Wait()
+		if l.waiting() != 1 {
+			t.Fatalf("%d waiting at the ramp's start, want the fifth", l.waiting())
+		}
+		l.Release(Success, time.Millisecond) // 8: the waiter is admitted
+		if err := <-done; err != nil {
 			t.Fatal(err)
 		}
-	}
-	done := make(chan error, 1)
-	go func() { done <- l.Acquire(ctx) }()
-	for l.waiting() != 1 {
-		time.Sleep(time.Millisecond)
-	}
-	l.Release(Success, time.Millisecond) // 8: the waiter is admitted
-	if err := <-done; err != nil {
-		t.Fatal(err)
-	}
-	if l.held() != 4 || l.Limit() != 8 {
-		t.Fatalf("held %d limit %d", l.held(), l.Limit())
-	}
+		if l.held() != 4 || l.Limit() != 8 {
+			t.Fatalf("held %d limit %d", l.held(), l.Limit())
+		}
+	})
 }
