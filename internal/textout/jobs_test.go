@@ -185,6 +185,32 @@ func TestOutputWaitBehindFullCompressor(t *testing.T) {
 	})
 }
 
+// TestOutputWaitCountsFlush: a compressed stream is flushed after every
+// batch, and the time that takes behind a slow reader is OutputWait. The
+// bubble's clock moves only while the stream is written, so it is all of
+// SinkWait.
+func TestOutputWaitCountsFlush(t *testing.T) {
+	for _, c := range []Config{
+		{Compression: Gzip},
+		{Compression: Zstd, Jobs: 1},
+		{Compression: Zstd, Jobs: 4},
+	} {
+		t.Run(fmt.Sprintf("%s-%d", c.Compression, c.Jobs), func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				c.Format = JSONL
+				slow := &slowWriter{d: time.Second}
+				o, err := writeAll(t, c, slow, bigRows(3000))
+				if err != nil {
+					t.Fatal(err)
+				}
+				if st := o.Stats(); st.SinkWait < 3*slow.d || st.OutputWait != st.SinkWait {
+					t.Fatalf("output wait %s, sink wait %s; want both the same, at least %s", st.OutputWait, st.SinkWait, 3*slow.d)
+				}
+			})
+		})
+	}
+}
+
 // TestSlowAndFailingWriter: parallel jobs behind a slow destination
 // deliver every byte in order (one frame, decoding to the plain rows); a
 // destination that fails mid-stream fails a later Write or the commit with

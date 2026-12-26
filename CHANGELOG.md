@@ -224,6 +224,8 @@ Notable changes per release. The human summary of the current release is in the
 - An Azure Blob read or write through `objfile/remote`, an `az://` dataset destination's included, that is redirected
   now fails with the redirect's status, as on S3 and GCS. It used to follow the redirect and read from, or write to,
   whatever host it named.
+- `output.text.output_wait_ns` in the run report counts the flush after each batch of compressed text to stdout. Behind a slow
+  reader that is most of the wait, and only `sink_wait_ns` showed it: with parallel zstd jobs `output_wait_ns` was near zero.
 
 ## 0.6.0
 

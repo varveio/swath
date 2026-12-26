@@ -35,6 +35,7 @@ type ByteCache struct {
 	lru           list.List // of *cacheEntry, most recently used at the front
 	objects       map[cacheObject][]*cacheEntry
 	admitReserved func() // test-only handshake between reservation and publication
+	copying       func() // test-only: runs while a lookup reads its entry, mu not held
 }
 
 // maxCacheEntries bounds a ByteCache's bookkeeping apart from its bytes:
@@ -85,6 +86,9 @@ func (c *ByteCache) copyOut(obj cacheObject, off int64, p []byte) bool {
 	c.lru.MoveToFront(e.elem)
 	c.mu.Unlock()
 
+	if c.copying != nil {
+		c.copying()
+	}
 	copy(p, e.data[off-e.off:])
 
 	c.mu.Lock()

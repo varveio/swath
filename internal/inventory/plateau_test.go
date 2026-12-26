@@ -102,11 +102,11 @@ func init() {
 // ranges and 220,000 rows; the smallest row budget, 128 KiB;
 // one real encoder; spill on; byte accounting as in the command): hundreds
 // of fast siblings finish while the first range sleeps. The order stage's
-// metadata stays bounded: outstanding nodes plateau below the tree's size
-// (children are charged to the budget), open spill readers stay within
-// order.MaxSpillReaders, live spill within its cap, and the heap growth is
-// logged against a loose ceiling. Before child nodes were charged, every
-// node of the speculative tree was held at once.
+// metadata stays bounded: outstanding nodes plateau at what the budget has
+// room for (children are charged to it), open spill readers stay within
+// order.MaxSpillReaders, and the heap growth is logged against a loose
+// ceiling. With child nodes uncharged, only the spill markers' charge stops
+// the speculative tree, at about 1,620 of its nodes.
 // The delay is the bubble's: it ends once the rest of the run is blocked on
 // the held range, however long that takes. The heap is sampled outside it, in
 // real time: the bubble's clock stands still while the run computes or writes.
@@ -143,6 +143,7 @@ func TestDelayedFrontierPlateaus(t *testing.T) {
 }
 
 func testDelayedFrontierPlateaus(t *testing.T) {
+	const workers = 16
 	ft := &frontierTree{siblings: 200, fanout: 10, rows: 100, delay: time.Second}
 	frontierMu.Lock()
 	frontierNext = ft
@@ -168,7 +169,7 @@ func testDelayedFrontierPlateaus(t *testing.T) {
 		}
 	}()
 	sum, err := Run(context.Background(), Config{Source: SourceConfig{URI: "frontier://x"}, Output: OutputConfig{Dir: out},
-		Limits: Limits{RowBudget: MinRowBudget, Encoders: 1, Workers: 16, PartSize: 256 << 10, Spill: SpillLimits{Max: -1}}, Progress: pr})
+		Limits: Limits{RowBudget: MinRowBudget, Encoders: 1, Workers: workers, PartSize: 256 << 10, Spill: SpillLimits{Max: -1}}, Progress: pr})
 	close(stop)
 	<-sampled
 	if err != nil {
@@ -186,8 +187,12 @@ func testDelayedFrontierPlateaus(t *testing.T) {
 	} else {
 		t.Logf("drain: tail %v, read-ahead %+v", time.Duration(d.TailNs), *d.ReadAhead)
 	}
-	if res.PeakNodes >= nodes*3/4 {
-		t.Fatalf("outstanding nodes peaked at %d of %d: no plateau", res.PeakNodes, nodes)
+	// A child in the tree is charged its node and its item, 176 bytes; 128
+	// leaves room for them to shrink. Beyond the budget there are the root and
+	// one unpublished batch of children for each worker and the drainer.
+	// Measured: about 710.
+	if limit := int64(MinRowBudget/128 + 1 + (workers+1)*ft.fanout); res.PeakNodes > limit {
+		t.Fatalf("outstanding nodes peaked at %d of %d, limit %d: children are not held to the budget", res.PeakNodes, nodes, limit)
 	}
 	if res.Spill.PeakReaders > order.MaxSpillReaders {
 		t.Fatalf("%d spill readers open, cap %d", res.Spill.PeakReaders, order.MaxSpillReaders)

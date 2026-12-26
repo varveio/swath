@@ -15,6 +15,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -108,6 +109,26 @@ func run(t *testing.T, newStore NewStore, open opener) {
 		e := open(t, s, "empty", 0)
 		if n, err := e.ReadAt(make([]byte, 4), 0); e.Size() != 0 || n != 0 || err != io.EOF {
 			t.Fatalf("empty object: Size %d, ReadAt %d, %v", e.Size(), n, err)
+		}
+	})
+
+	t.Run("NegativeOffset", func(t *testing.T) {
+		var requests atomic.Int64
+		s := newStore(t, func(h http.Handler) http.Handler {
+			return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				requests.Add(1)
+				h.ServeHTTP(w, r)
+			})
+		})
+		s.Put(t, "obj", Data(64, 1))
+		f := open(t, s, "obj", 64)
+		before := requests.Load()
+		n, err := f.ReadAt(make([]byte, 8), -1)
+		if n != 0 || !errors.Is(err, fs.ErrInvalid) {
+			t.Errorf("ReadAt at offset -1 = %d, %v; want 0, fs.ErrInvalid", n, err)
+		}
+		if sent := requests.Load() - before; sent != 0 {
+			t.Errorf("ReadAt at offset -1 sent %d requests, want none", sent)
 		}
 	})
 
