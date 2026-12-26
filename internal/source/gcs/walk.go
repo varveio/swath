@@ -9,6 +9,7 @@ import (
 	"github.com/varveio/swath/internal/live"
 	"github.com/varveio/swath/internal/order"
 	"github.com/varveio/swath/internal/source/keyrange"
+	"github.com/varveio/swath/internal/source/objhttp"
 	"github.com/varveio/swath/reader/listing"
 )
 
@@ -35,10 +36,10 @@ func (l *Live) Walk(ctx context.Context, w live.Walk, sink live.Sink) error {
 	o, err := Open(ctx, "gs://"+l.bucket+"/"+string(w.Prefix), Options{Workers: workers, Client: l.client,
 		Policy: keyrange.Policy{Sequential: workers == 1, FailExhausted: !w.RequeueExhausted}})
 	if err != nil {
-		return failure(ctx, err)
+		return objhttp.CallError(ctx, err)
 	}
 	if err := live.Count(ctx, o.Bound(), order.Options{Workers: workers}, entries, sink); err != nil {
-		return failure(ctx, err)
+		return objhttp.CallError(ctx, err)
 	}
 	return nil
 }

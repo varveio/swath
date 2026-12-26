@@ -4,6 +4,7 @@
 package objhttp
 
 import (
+	"context"
 	"errors"
 	"net"
 	"net/http"
@@ -102,5 +103,19 @@ func TestPlacementErrorOtherCauses(t *testing.T) {
 	}
 	if f := Normalize(err); f.Status != http.StatusServiceUnavailable {
 		t.Errorf("503 placement error normalizes to status %d, want its own", f.Status)
+	}
+}
+
+// TestCallError: a failure is told in its class while ctx lasts, and is
+// ctx's own error, of no class, once ctx has ended.
+func TestCallError(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	failed := &Failure{Class: ClassAuth, Status: 403, Cause: errors.New("cause")}
+	if err := CallError(ctx, failed); !errors.Is(err, listing.ErrAuth) || !errors.Is(err, failed) {
+		t.Errorf("before the end: %v, want ErrAuth and the failure", err)
+	}
+	cancel()
+	if err := CallError(ctx, failed); err != context.Canceled {
+		t.Errorf("after it: %v, want context.Canceled", err)
 	}
 }

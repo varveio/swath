@@ -176,26 +176,15 @@ func (l *Live) List(ctx context.Context, prefix []byte, token string, max int) (
 	}
 	// An answer lists its blobs and its folders apart: each must ascend,
 	// and the two are merged in byte order before the chain is checked.
-	descent := firstDescent(children[:len(out.Blobs)])
+	descent := live.FirstDescent(children[:len(out.Blobs)])
 	if descent == nil {
-		descent = firstDescent(children[len(out.Blobs):])
+		descent = live.FirstDescent(children[len(out.Blobs):])
 	}
 	if descent != nil {
 		return nil, unordered(prefix, descent[1], descent[0])
 	}
 	slices.SortStableFunc(children, func(a, b listing.Entry) int { return bytes.Compare(a.Key, b.Key) })
 	return serveChain(prefix, cur, out.NextCursor, children, max)
-}
-
-// firstDescent is the first two neighboring entries whose keys descend,
-// or nil. A key listed twice is no descent: serveChain refuses it.
-func firstDescent(entries []listing.Entry) [][]byte {
-	for i := 1; i < len(entries); i++ {
-		if bytes.Compare(entries[i-1].Key, entries[i].Key) > 0 {
-			return [][]byte{entries[i-1].Key, entries[i].Key}
-		}
-	}
-	return nil
 }
 
 // unordered refuses a level longer than one answer whose order is not
@@ -230,7 +219,7 @@ func serveSorted(children []listing.Entry, last []byte, max int) (*live.Level, e
 		}
 	}
 	page, more := live.After(children, last, max)
-	lvl := split(page)
+	lvl := live.Split(page)
 	if more {
 		lvl.Truncated = true
 		lvl.Next, _ = cursor{form: sortedCursor, last: page[len(page)-1].Key}.encode() // a sorted cursor always encodes
@@ -273,7 +262,7 @@ func serveChain(prefix []byte, cur cursor, next string, children []listing.Entry
 	}
 
 	page, more := live.After(children, served, max)
-	lvl := split(page)
+	lvl := live.Split(page)
 	c := cursor{form: nextCursor, from: next, last: cur.last}
 	if len(page) > 0 {
 		c.last = page[len(page)-1].Key
@@ -295,20 +284,6 @@ func twice(key []byte) error {
 	return fmt.Errorf("%w: Vercel Blob lists %q twice in one level", listing.ErrInvalidPage, key)
 }
 
-// split is entries, in byte order, as a level: its objects and its
-// common prefixes.
-func split(entries []listing.Entry) *live.Level {
-	lvl := &live.Level{}
-	for _, e := range entries {
-		if e.Kind == listing.KindPrefix {
-			lvl.Prefixes = append(lvl.Prefixes, e.Key)
-			continue
-		}
-		lvl.Objects = append(lvl.Objects, e)
-	}
-	return lvl
-}
-
 // Lookup lists the folded level of key as the prefix, answer by answer,
 // until a blob whose pathname is exactly key (live.Store): present with
 // what the listing says of it, absent once the level ends without one.
@@ -328,7 +303,7 @@ func (l *Live) Lookup(ctx context.Context, key []byte) (listing.LookupResult, er
 			if ctx.Err() != nil {
 				return listing.LookupResult{}, ctx.Err()
 			}
-			return unknown(objhttp.Classed(err)), nil
+			return live.Unknown(objhttp.Classed(err)), nil
 		}
 		for i := range out.Blobs {
 			if out.Blobs[i].Pathname == string(key) {
@@ -342,15 +317,11 @@ func (l *Live) Lookup(ctx context.Context, key []byte) (listing.LookupResult, er
 			return listing.LookupResult{State: listing.LookupAbsent}, nil
 		}
 		if sent[out.NextCursor] {
-			return unknown(fmt.Errorf("%w: Vercel Blob returned a continuation cursor twice", listing.ErrInvalidPage)), nil
+			return live.Unknown(fmt.Errorf("%w: Vercel Blob returned a continuation cursor twice", listing.ErrInvalidPage)), nil
 		}
 		from = out.NextCursor
 		sent[from] = true
 	}
-}
-
-func unknown(reason error) listing.LookupResult {
-	return listing.LookupResult{State: listing.LookupUnknown, Reason: reason}
 }
 
 // failure is a failed call's error: ctx's own once it has ended, else err
