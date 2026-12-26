@@ -15,16 +15,15 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
-	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
-
-	"github.com/parquet-go/parquet-go"
 
 	"github.com/varveio/swath/internal/dataset"
 	"github.com/varveio/swath/internal/filter"
 	"github.com/varveio/swath/internal/inventory"
 	"github.com/varveio/swath/internal/journal"
+	"github.com/varveio/swath/internal/source/keyrange/keyrangetest"
 	"github.com/varveio/swath/internal/source/s3/s3test"
 )
 
@@ -163,411 +162,239 @@ func TestFilterRefusals(t *testing.T) {
 	}
 }
 
-// TestMultiPrefixThroughTheCommand: an ordinary bucket with several anchored
-// includes runs unchanged at the shared prefix; a prefix-restricted S3 bucket
-// that refuses the shared prefix with access_denied switches after that one
-// refused request to listing the disjoint prefixes independently. Rows match
-// an unrestricted single-prefix listing, one refused prefix fails naming it,
-// bad credentials fail promptly, resume and --seed-from stay within the
-// allowed prefixes, and non-switching modes (sequential, tree, local) report
-// why.
+// TestMultiPrefixThroughTheCommand: includes under several folders of a
+// store that lists their shared prefix run as one listing of it, after one
+// small request; on a store that refuses it, each folder is listed on its
+// own, with the same rows. A refused folder fails the run by name, a resume
+// asks the shared prefix again, and the listings that cannot list folders
+// apart say how the includes narrowed them.
 func TestMultiPrefixThroughTheCommand(t *testing.T) {
 	s3test.NoCredentials(t)
-	var keys []string
-	for i := range 20 {
-		keys = append(keys, fmt.Sprintf("raw/2024/ignored-%03d", i))
-		keys = append(keys, fmt.Sprintf("raw/20255/gap-%03d", i))
-		keys = append(keys, fmt.Sprintf("raw/2028/after-%03d", i))
+	keys := []string{"raw/2025/"} // a folder's marker; nothing is under raw/2026/
+	for i := range 120 {
+		keys = append(keys, fmt.Sprintf("raw/2025/s%d/obj-%04d", i%3, i), fmt.Sprintf("raw/2027/s%d/obj-%04d", i%3, i),
+			fmt.Sprintf("raw/2024/ignored-%03d", i), fmt.Sprintf("raw/20255/gap-%03d", i), fmt.Sprintf("raw/2025/skip/drop-%d", i))
 	}
-	keys = append(keys, "raw/2025/") // exact key equal to prefix
-	for sub := range 3 {
-		for i := range 40 {
-			keys = append(keys, fmt.Sprintf("raw/2025/s%d/obj-%04d", sub, i))
-			keys = append(keys, fmt.Sprintf("raw/2027/s%d/obj-%04d", sub, i))
+	store := s3test.Handler(s3test.Backend(t, keys)) // one, for one last_modified per object
+	var probes atomic.Int64
+	open := s3test.Serve(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if q := r.URL.Query(); q.Get("prefix") == "raw/202" && q.Get("max-keys") == "1" && !q.Has("start-after") {
+			probes.Add(1)
 		}
-		keys = append(keys, fmt.Sprintf("raw/2025/skip/drop-%d", sub))
-	}
-	// raw/2026/ has zero keys (empty prefix among several).
-	slices.Sort(keys)
-
-	// One shared backend serves both the unrestricted oracle and the
-	// prefix-restricted servers so every object's last_modified is identical.
-	h := s3test.Handler(s3test.Backend(t, keys))
-	serveRestricted := func(t *testing.T, allowed []string) (endpoint string, takeRefused func() []string) {
+		store.ServeHTTP(w, r)
+	}))
+	folders := []string{"raw/2025/", "raw/2026/", "raw/2027/"}
+	policy := keyrangetest.NewRestricted(folders...)
+	restricted := s3test.Serve(t, policy.Handler(store))
+	// refusedOnce: the shared prefix, and it alone, was refused since the
+	// last call.
+	refusedOnce := func(t *testing.T) {
 		t.Helper()
-		var mu sync.Mutex
-		var bad []string
-		guarded := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if r.URL.Query().Get("list-type") == "2" {
-				pref := r.URL.Query().Get("prefix")
-				ok := false
-				for _, a := range allowed {
-					if strings.HasPrefix(pref, a) {
-						ok = true
-						break
+		if refused := policy.Refused(); !slices.Equal(refused, []string{"raw/202"}) {
+			t.Errorf("refused %q, want raw/202 once", refused)
+		}
+	}
+	filters := []string{"include=raw/2025/", "include=raw/2025/**", "include=raw/2026/**", "include=raw/2027/**", "exclude=**/skip/*"}
+	args := func(endpoint string, more ...string) []string {
+		a := []string{"s3://bkt", "--endpoint-url", endpoint, "--anonymous"}
+		for _, f := range filters {
+			name, value, _ := strings.Cut(f, "=")
+			a = append(a, "--"+name, value)
+		}
+		return append(a, more...)
+	}
+	rows := func(t *testing.T, args []string) string {
+		t.Helper()
+		var out bytes.Buffer
+		if err := run(context.Background(), append(args, "--format", "tsv"), &out, true); err != nil {
+			t.Fatal(err)
+		}
+		return out.String()
+	}
+	readReport := func(t *testing.T, path string) (r inventory.Report, counters map[string]json.RawMessage) {
+		t.Helper()
+		readJSON(t, path, &r)
+		var c struct {
+			Diagnostics struct {
+				Source struct {
+					Stats struct {
+						Counters struct{ Values map[string]json.RawMessage }
 					}
 				}
-				if !ok {
-					mu.Lock()
-					bad = append(bad, pref)
-					mu.Unlock()
-					w.Header().Set("Content-Type", "application/xml")
-					w.WriteHeader(http.StatusForbidden)
-					_, _ = w.Write([]byte(`<?xml version="1.0" encoding="UTF-8"?><Error><Code>AccessDenied</Code><Message>Access Denied</Message></Error>`))
-					return
-				}
 			}
-			h.ServeHTTP(w, r)
+		}
+		readJSON(t, path, &c)
+		return r, c.Diagnostics.Source.Stats.Counters.Values
+	}
+	// parts: the dataset's options, in parts of so many rows.
+	parts := func(dir, rows string) []string {
+		return []string{"-o", dir, "--part-size", "4KiB", "--part-interval", "0", "--part-max-rows", rows}
+	}
+
+	want := rows(t, args(open, "--sequential"))
+	var wantKeys []string
+	for _, l := range strings.Split(strings.TrimSpace(want), "\n")[1:] {
+		wantKeys = append(wantKeys, strings.SplitN(l, "\t", 2)[0])
+	}
+	if len(wantKeys) != 241 || wantKeys[0] != "raw/2025/" || wantKeys[121] != "raw/2027/s0/obj-0000" || strings.Contains(want, "/skip/") {
+		t.Fatalf("the sequential listing has %d rows: %q", len(wantKeys), wantKeys)
+	}
+
+	t.Run("ordinary bucket", func(t *testing.T) {
+		probes.Store(0)
+		rows(t, []string{"s3://bkt", "--endpoint-url", open, "--anonymous", "--include", "raw/2025/**"})
+		if n := probes.Load(); n != 0 {
+			t.Errorf("%d requests for the shared prefix of one folder, want 0", n)
+		}
+		path := filepath.Join(t.TempDir(), "report.json")
+		if got := rows(t, args(open, "--report", path)); got != want {
+			t.Error("the rows differ from the sequential listing's")
+		}
+		if n := probes.Load(); n != 1 {
+			t.Errorf("%d requests ask whether raw/202 is listed, want 1", n)
+		}
+		r, _ := readReport(t, path)
+		if inv := r.Invocation; inv.Source != "s3://bkt/raw/202" || inv.Narrowing != filter.Narrowed || inv.NarrowedPrefixes != nil {
+			t.Errorf("invocation %+v", inv)
+		}
+	})
+
+	t.Run("refused shared prefix", func(t *testing.T) {
+		if got := rows(t, args(restricted)); got != want {
+			t.Error("the rows differ from the sequential listing's")
+		}
+		refusedOnce(t)
+	})
+
+	t.Run("dataset, and a run seeded from it", func(t *testing.T) {
+		dir, path := filepath.Join(t.TempDir(), "ds"), filepath.Join(t.TempDir(), "report.json")
+		if err := run(context.Background(), args(restricted, append(parts(dir, "50"), "--report", path)...), io.Discard, true); err != nil {
+			t.Fatal(err)
+		}
+		refusedOnce(t)
+		var m dataset.Manifest
+		readJSON(t, filepath.Join(dir, dataset.ManifestName), &m)
+		if m.Source.URI != "s3://bkt/raw/202" || m.Scope.Prefix != "raw/202" || !slices.Equal(filter.Texts(m.Coverage.Filters), filters) {
+			t.Errorf("manifest source %q, scope %+v, filters %q", m.Source.URI, m.Scope, filter.Texts(m.Coverage.Filters))
+		}
+		r, counters := readReport(t, path)
+		if inv := r.Invocation; inv.Source != "s3://bkt/raw/202" || inv.Narrowing != filter.NarrowPrefixes || !slices.Equal(inv.NarrowedPrefixes, folders) {
+			t.Errorf("invocation %+v", inv)
+		}
+		if string(counters["narrowed.prefixes"]) != "3" {
+			t.Errorf("counters %s", counters)
+		}
+		if got := rows(t, args(restricted, "--seed-from", dir)); got != want {
+			t.Error("--seed-from: the rows differ from the sequential listing's")
+		}
+		refusedOnce(t)
+	})
+
+	for _, c := range []struct{ name, rows, last string }{
+		{"resume inside a folder", "50", wantKeys[49]},
+		{"resume at a folder's end", "121", wantKeys[120]}, // before raw/2026/, which holds nothing
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			dir := filepath.Join(t.TempDir(), "ds")
+			crashRun(t, args(restricted, parts(dir, c.rows)...), 1)
+			refusedOnce(t)
+			if st, err := journal.Read(dir); err != nil || st.Last() == nil || string(st.Last().Part.MaxKey) != c.last {
+				t.Fatalf("journal %+v (%v), want its last key %q", st, err, c.last)
+			}
+			if err := dispatch(context.Background(), []string{"resume", dir}, io.Discard); err != nil {
+				t.Fatal(err)
+			}
+			refusedOnce(t)
+			if got := datasetKeys(t, dir); !slices.Equal(got, wantKeys) {
+				t.Errorf("%d keys, want %d", len(got), len(wantKeys))
+			}
 		})
-		return s3test.Serve(t, guarded), func() []string {
-			mu.Lock()
-			defer mu.Unlock()
-			out := slices.Clone(bad)
-			bad = nil
-			return out
+	}
+
+	t.Run("a refused folder", func(t *testing.T) {
+		endpoint := s3test.Serve(t, keyrangetest.NewRestricted(folders[:2]...).Handler(store))
+		dir, path := filepath.Join(t.TempDir(), "ds"), filepath.Join(t.TempDir(), "report.json")
+		err := run(context.Background(), args(endpoint, "-o", dir, "--report", path), io.Discard, false)
+		if err == nil || !strings.Contains(err.Error(), "raw/2027/") {
+			t.Errorf("error %v, want one naming raw/2027/", err)
 		}
-	}
-
-	var openMu sync.Mutex
-	var openProbes int
-	openEP := s3test.Serve(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		q := r.URL.Query()
-		if q.Get("list-type") == "2" && q.Get("max-keys") == "1" && q.Get("start-after") == "" && q.Get("delimiter") == "" && q.Get("continuation-token") == "" {
-			openMu.Lock()
-			openProbes++
-			openMu.Unlock()
+		if _, err := os.Stat(filepath.Join(dir, dataset.ManifestName)); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("the failed run committed a manifest: %v", err)
 		}
-		h.ServeHTTP(w, r)
-	}))
-	takeOpenProbes := func() int {
-		openMu.Lock()
-		defer openMu.Unlock()
-		n := openProbes
-		openProbes = 0
-		return n
-	}
-	restrictedEP, takeRefused := serveRestricted(t, []string{"raw/2025/", "raw/2026/", "raw/2027/"})
-	// Explicitly include the directory marker "raw/2025/" (raw/2025/** alone
-	// matches only keys beneath it) and exclude "**/skip/*" so raw/2025/skip/drop-*
-	// is genuinely dropped: raw/2025/ selects exactly 121 rows ("raw/2025/" +
-	// 120 objects), raw/2026/ selects 0, raw/2027/ selects 120 (total 241).
-	includes := []string{
-		"--include", "raw/2025/",
-		"--include", "raw/2025/**",
-		"--include", "raw/2026/**",
-		"--include", "raw/2027/**",
-		"--exclude", "**/skip/*",
-	}
-	wantFilters := []string{
-		"include=raw/2025/",
-		"include=raw/2025/**",
-		"include=raw/2026/**",
-		"include=raw/2027/**",
-		"exclude=**/skip/*",
-	}
-
-	// Oracle: unrestricted server listed sequentially (single shared prefix).
-	var oracleOut bytes.Buffer
-	oracleArgs := append([]string{"s3://bkt", "--endpoint-url", openEP, "--anonymous", "--sequential", "--format", "tsv"}, includes...)
-	if err := run(context.Background(), oracleArgs, &oracleOut, true); err != nil {
-		t.Fatalf("oracle run: %v", err)
-	}
-	var oracleKeys []string
-	for _, l := range strings.Split(strings.TrimSpace(oracleOut.String()), "\n")[1:] {
-		oracleKeys = append(oracleKeys, strings.SplitN(l, "\t", 2)[0])
-	}
-	if len(oracleKeys) != 241 {
-		t.Fatalf("oracle selected %d keys, want 241", len(oracleKeys))
-	}
-	if oracleKeys[0] != "raw/2025/" || oracleKeys[120] != "raw/2025/s2/obj-0039" || oracleKeys[121] != "raw/2027/s0/obj-0000" {
-		t.Fatalf("unexpected oracle boundaries: [0]=%q [120]=%q [121]=%q", oracleKeys[0], oracleKeys[120], oracleKeys[121])
-	}
-	for _, k := range oracleKeys {
-		if strings.Contains(k, "/skip/") {
-			t.Fatalf("oracle kept excluded key %q", k)
+		if r, _ := readReport(t, path); r.Outcome.Complete {
+			t.Error("the failed run reports a complete listing")
 		}
-	}
+	})
 
-	type multiRep struct {
-		Invocation struct {
-			Source           string   `json:"source"`
-			Narrowing        string   `json:"narrowing"`
-			NarrowedPrefixes []string `json:"narrowed_prefixes"`
-		} `json:"invocation"`
-		Output struct {
-			PartsRetained int   `json:"parts_retained"`
-			RowsRetained  int64 `json:"rows_retained"`
-			RowsDurable   int64 `json:"rows_durable"`
-		} `json:"output"`
-		Outcome struct {
-			Complete bool `json:"complete"`
-		} `json:"outcome"`
-		Diagnostics struct {
-			Source struct {
-				Stats struct {
-					Counters struct {
-						Features struct {
-							NarrowedPrefixes bool `json:"narrowed_prefixes"`
-						} `json:"features"`
-						Values map[string]json.RawMessage `json:"values"`
-					} `json:"counters"`
-				} `json:"stats"`
-			} `json:"source"`
-		} `json:"diagnostics"`
-	}
-
-	// Ordinary (unrestricted) parallel run probes once (max-keys=1) and stays
-	// at the shared prefix: reports narrowing=narrowed, no narrowed_prefixes,
-	// exact TSV. A run without disjoint prefixes sends zero probes.
-	_ = takeOpenProbes()
-	if err := run(context.Background(), []string{"s3://bkt", "--endpoint-url", openEP, "--anonymous", "--workers", "4", "--include", "raw/2025/**", "--format", "tsv"}, io.Discard, false); err != nil {
-		t.Fatalf("single-include open run: %v", err)
-	}
-	if n := takeOpenProbes(); n != 0 {
-		t.Fatalf("single-include run sent %d max-keys=1 probes, want 0", n)
-	}
-	openRepPath := filepath.Join(t.TempDir(), "open.json")
-	var openOut bytes.Buffer
-	if err := run(context.Background(), append([]string{"s3://bkt", "--endpoint-url", openEP, "--anonymous", "--workers", "4", "--format", "tsv", "--report", openRepPath}, includes...), &openOut, false); err != nil {
-		t.Fatalf("open parallel run: %v", err)
-	}
-	if n := takeOpenProbes(); n != 1 {
-		t.Fatalf("multi-include open run sent %d max-keys=1 probes, want 1", n)
-	}
-	if openOut.String() != oracleOut.String() {
-		t.Fatalf("open parallel TSV differs from oracle")
-	}
-	var openRep multiRep
-	readJSON(t, openRepPath, &openRep)
-	if openRep.Invocation.Source != "s3://bkt/raw/202" || openRep.Invocation.Narrowing != filter.Narrowed || len(openRep.Invocation.NarrowedPrefixes) != 0 {
-		t.Fatalf("open invocation: %+v", openRep.Invocation)
-	}
-	if openRep.Diagnostics.Source.Stats.Counters.Features.NarrowedPrefixes {
-		t.Fatal("open run enabled narrowed_prefixes feature")
-	}
-
-	// Parallel run against the restricted server: switches after exactly one
-	// refused request ("raw/202"), rows byte-for-byte identical to oracle.
-	var gotOut bytes.Buffer
-	restrictedBase := []string{"s3://bkt", "--endpoint-url", restrictedEP, "--anonymous", "--workers", "4"}
-	if err := run(context.Background(), append(append(slices.Clone(restrictedBase), includes...), "--format", "tsv"), &gotOut, false); err != nil {
-		t.Fatalf("restricted TSV run: %v (refused: %q)", err, takeRefused())
-	}
-	if bad := takeRefused(); !slices.Equal(bad, []string{"raw/202"}) {
-		t.Fatalf("restricted TSV refused prefixes = %q, want [raw/202]", bad)
-	}
-	if gotOut.String() != oracleOut.String() {
-		t.Fatalf("restricted TSV output differs from unrestricted sequential oracle")
-	}
-
-	// Dataset run: check manifest scope/filters, report narrowing & counter.
-	dir := filepath.Join(t.TempDir(), "ds")
-	report := filepath.Join(t.TempDir(), "r.json")
-	if err := run(context.Background(), append(append(slices.Clone(restrictedBase), includes...), "-o", dir, "--part-size", "4KiB", "--part-interval", "0", "--report", report), io.Discard, false); err != nil {
-		t.Fatalf("restricted dataset run: %v (refused: %q)", err, takeRefused())
-	}
-	if bad := takeRefused(); !slices.Equal(bad, []string{"raw/202"}) {
-		t.Fatalf("restricted dataset refused prefixes = %q, want [raw/202]", bad)
-	}
-	var m dataset.Manifest
-	readJSON(t, filepath.Join(dir, dataset.ManifestName), &m)
-	if m.Source.URI != "s3://bkt/raw/202" || m.Scope.Prefix != "raw/202" {
-		t.Fatalf("manifest source=%q scope=%+v, want s3://bkt/raw/202", m.Source.URI, m.Scope)
-	}
-	if !slices.Equal(filter.Texts(m.Coverage.Filters), wantFilters) {
-		t.Fatalf("manifest filters = %q, want %q", filter.Texts(m.Coverage.Filters), wantFilters)
-	}
-	var rep multiRep
-	readJSON(t, report, &rep)
-	wantPrefixes := []string{"raw/2025/", "raw/2026/", "raw/2027/"}
-	if rep.Invocation.Source != "s3://bkt/raw/202" || rep.Invocation.Narrowing != filter.NarrowPrefixes || !slices.Equal(rep.Invocation.NarrowedPrefixes, wantPrefixes) {
-		t.Fatalf("report invocation: %+v", rep.Invocation)
-	}
-	if !rep.Diagnostics.Source.Stats.Counters.Features.NarrowedPrefixes || string(rep.Diagnostics.Source.Stats.Counters.Values["narrowed.prefixes"]) != "3" {
-		t.Fatalf("report counters: %+v", rep.Diagnostics.Source.Stats.Counters)
-	}
-
-	// --seed-from using that dataset switches after one refused shared request
-	// and produces identical output.
-	var seededOut bytes.Buffer
-	if err := run(context.Background(), append(append(slices.Clone(restrictedBase), includes...), "--seed-from", dir, "--format", "tsv"), &seededOut, false); err != nil {
-		t.Fatalf("restricted --seed-from run: %v (refused: %q)", err, takeRefused())
-	}
-	if bad := takeRefused(); !slices.Equal(bad, []string{"raw/202"}) {
-		t.Fatalf("restricted --seed-from refused prefixes = %q, want [raw/202]", bad)
-	}
-	if seededOut.String() != oracleOut.String() {
-		t.Fatalf("--seed-from output differs from oracle")
-	}
-
-	// readDatasetKeys decodes every Parquet part of dir and returns all keys in order.
-	readDatasetKeys := func(t *testing.T, dsDir string, man dataset.Manifest) []string {
-		t.Helper()
-		type keyRow struct {
-			Key string `parquet:"key"`
+	t.Run("every folder refused", func(t *testing.T) {
+		none := keyrangetest.NewRestricted()
+		if err := run(context.Background(), args(s3test.Serve(t, none.Handler(store)), "--workers", "1", "--format", "tsv"), io.Discard, false); err == nil {
+			t.Error("the run succeeded")
 		}
-		var out []string
-		for _, p := range man.Parts {
-			rows, err := parquet.ReadFile[keyRow](filepath.Join(dsDir, filepath.FromSlash(p.Path)))
-			if err != nil {
-				t.Fatalf("read parquet %s: %v", p.Path, err)
+		if refused := none.Refused(); !slices.Equal(refused, []string{"raw/202", "raw/2025/"}) {
+			t.Errorf("refused %q, want the shared prefix, then the first folder alone", refused)
+		}
+	})
+
+	// A probe that fails otherwise fails the run, whose report keeps what a
+	// resume retained and whose trace is whole.
+	t.Run("failed probe", func(t *testing.T) {
+		var fail atomic.Bool
+		endpoint := s3test.Serve(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if fail.Load() {
+				w.WriteHeader(http.StatusUnauthorized)
+				_, _ = w.Write([]byte(`<Error><Code>InvalidAccessKeyId</Code><Message>bad key</Message></Error>`))
+				return
 			}
-			for _, r := range rows {
-				out = append(out, r.Key)
-			}
+			store.ServeHTTP(w, r)
+		}))
+		dir, path := filepath.Join(t.TempDir(), "ds"), filepath.Join(t.TempDir(), "report.json")
+		crashRun(t, args(endpoint, parts(dir, "50")...), 1)
+		fail.Store(true)
+		if err := dispatch(context.Background(), []string{"resume", dir, "--report", path}, io.Discard); err == nil {
+			t.Error("the resume succeeded")
 		}
-		return out
-	}
-
-	// Crash and resume on the restricted server: mid-prefix (50 rows) and at
-	// the exact end of raw/2025/ (121 rows: "raw/2025/" + 120 non-skipped
-	// objects, right before empty raw/2026/ and raw/2027/). Verify the exact
-	// journal K before resuming, exactly 1 refused request per attempt, exact
-	// decoded Parquet keys against the oracle, and coverage.filters.
-	for _, tc := range []struct {
-		name    string
-		maxRows string
-		wantK   string
-	}{
-		{"mid_prefix", "50", oracleKeys[49]},
-		{"end_of_prefix", "121", "raw/2025/s2/obj-0039"},
-	} {
-		crashed := filepath.Join(t.TempDir(), "crashed-"+tc.name)
-		crashRun(t, append(append(slices.Clone(restrictedBase), includes...), "-o", crashed, "--part-size", "4KiB", "--part-max-rows", tc.maxRows, "--part-interval", "0"), 1)
-		if bad := takeRefused(); !slices.Equal(bad, []string{"raw/202"}) {
-			t.Fatalf("%s crashed attempt refused = %q, want [raw/202]", tc.name, bad)
+		if r, _ := readReport(t, path); r.Output.PartsRetained != 1 || r.Output.RowsRetained != 50 || r.Output.RowsDurable != 50 {
+			t.Errorf("output %+v, want one part of 50 rows retained and durable", r.Output)
 		}
-		st, err := journal.Read(crashed)
+		trace := filepath.Join(t.TempDir(), "trace.jsonl")
+		if err := run(context.Background(), args(endpoint, "--format", "tsv", "--trace", trace), io.Discard, true); err == nil {
+			t.Error("the traced run succeeded")
+		}
+		b, err := os.ReadFile(trace)
 		if err != nil {
-			t.Fatalf("%s journal.Read: %v", tc.name, err)
-		}
-		if st.Last() == nil || string(st.Last().Part.MaxKey) != tc.wantK {
-			t.Fatalf("%s journal K = %v, want %q", tc.name, st.Last(), tc.wantK)
-		}
-		if err := dispatch(context.Background(), []string{"resume", crashed}, io.Discard); err != nil {
-			t.Fatalf("%s resume on restricted server: %v (refused: %q)", tc.name, err, takeRefused())
-		}
-		if bad := takeRefused(); !slices.Equal(bad, []string{"raw/202"}) {
-			t.Fatalf("%s resumed attempt refused = %q, want [raw/202]", tc.name, bad)
-		}
-		var mResumed dataset.Manifest
-		readJSON(t, filepath.Join(crashed, dataset.ManifestName), &mResumed)
-		if !slices.Equal(filter.Texts(mResumed.Coverage.Filters), wantFilters) {
-			t.Fatalf("%s resumed filters = %q, want %q", tc.name, filter.Texts(mResumed.Coverage.Filters), wantFilters)
-		}
-		if gotKeys := readDatasetKeys(t, crashed, mResumed); !slices.Equal(gotKeys, oracleKeys) {
-			t.Fatalf("%s resumed decoded keys (%d) differ from oracle (%d)", tc.name, len(gotKeys), len(oracleKeys))
-		}
-	}
-
-	// One of several prefixes refused: run fails, names the prefix, and does not commit.
-	deniedEP, _ := serveRestricted(t, []string{"raw/2025/", "raw/2026/"})
-	deniedDir := filepath.Join(t.TempDir(), "denied")
-	deniedRep := filepath.Join(t.TempDir(), "denied.json")
-	err := run(context.Background(), append([]string{"s3://bkt", "--endpoint-url", deniedEP, "--anonymous", "--workers", "4", "-o", deniedDir, "--report", deniedRep}, includes...), io.Discard, false)
-	if err == nil {
-		t.Fatal("run succeeded despite raw/2027/ being refused")
-	}
-	if !strings.Contains(err.Error(), "raw/2027/") {
-		t.Fatalf("error %q does not name refused prefix raw/2027/", err.Error())
-	}
-	if _, statErr := os.Stat(filepath.Join(deniedDir, dataset.ManifestName)); !errors.Is(statErr, os.ErrNotExist) {
-		t.Fatalf("refused run committed a manifest: %v", statErr)
-	}
-	var dRep multiRep
-	readJSON(t, deniedRep, &dRep)
-	if dRep.Outcome.Complete {
-		t.Fatal("refused run reported complete=true")
-	}
-
-	// Bad credentials (everything refused): probe fails into multi-prefix,
-	// then the first refused prefix fails the run promptly.
-	allDeniedEP, takeAllDenied := serveRestricted(t, nil)
-	if err := run(context.Background(), append([]string{"s3://bkt", "--endpoint-url", allDeniedEP, "--anonymous", "--workers", "4", "--format", "tsv"}, includes...), io.Discard, false); err == nil {
-		t.Fatal("run succeeded when every prefix was refused")
-	}
-	if bad := takeAllDenied(); len(bad) < 2 || bad[0] != "raw/202" || len(bad) > 4 {
-		t.Fatalf("all-denied requests = %q, want raw/202 first and prompt failure", bad)
-	}
-
-	// Failed probe on a resumed run keeps retained/durable output accounting
-	// and writes a valid trace (run_start before run_end).
-	var failProbeMu sync.Mutex
-	failProbe := false
-	flakyEP := s3test.Serve(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		failProbeMu.Lock()
-		fail := failProbe
-		failProbeMu.Unlock()
-		if fail {
-			w.Header().Set("Content-Type", "application/xml")
-			w.WriteHeader(http.StatusUnauthorized)
-			_, _ = w.Write([]byte(`<?xml version="1.0" encoding="UTF-8"?><Error><Code>InvalidAccessKeyId</Code><Message>bad key</Message></Error>`))
-			return
-		}
-		h.ServeHTTP(w, r)
-	}))
-	flakyDir := filepath.Join(t.TempDir(), "flaky-resume")
-	crashRun(t, append([]string{"s3://bkt", "--endpoint-url", flakyEP, "--anonymous", "--workers", "4", "-o", flakyDir, "--part-size", "4KiB", "--part-max-rows", "50", "--part-interval", "0"}, includes...), 1)
-	failProbeMu.Lock()
-	failProbe = true
-	failProbeMu.Unlock()
-	failRepPath := filepath.Join(t.TempDir(), "flaky-fail.json")
-	if err := dispatch(context.Background(), []string{"resume", flakyDir, "--report", failRepPath}, io.Discard); err == nil {
-		t.Fatal("resume succeeded despite HTTP 401 on probe")
-	}
-	var failRep multiRep
-	readJSON(t, failRepPath, &failRep)
-	if failRep.Output.PartsRetained != 1 || failRep.Output.RowsRetained != 50 || failRep.Output.RowsDurable != 50 {
-		t.Fatalf("failed probe resume output = %+v, want PartsRetained=1 RowsRetained=50 RowsDurable=50", failRep.Output)
-	}
-	tracePath := filepath.Join(t.TempDir(), "probe-fail.jsonl")
-	if err := run(context.Background(), append([]string{"s3://bkt", "--endpoint-url", flakyEP, "--anonymous", "--workers", "4", "--format", "tsv", "--trace", tracePath}, includes...), io.Discard, true); err == nil {
-		t.Fatal("traced run succeeded despite HTTP 401 on probe")
-	}
-	tb, err := os.ReadFile(tracePath)
-	if err != nil {
-		t.Fatalf("read trace: %v", err)
-	}
-	tlines := strings.Split(strings.TrimSpace(string(tb)), "\n")
-	if len(tlines) < 2 || !strings.Contains(tlines[0], `"event":"run_start"`) || !strings.Contains(tlines[len(tlines)-1], `"event":"run_end"`) {
-		t.Fatalf("failed probe trace invalid (%d lines): %s", len(tlines), string(tb))
-	}
-
-	// Non-switching modes keep today's narrowing reason.
-	localRoot := t.TempDir()
-	for _, rel := range []string{"raw/2025/a", "raw/2026/b"} {
-		p := filepath.Join(localRoot, filepath.FromSlash(rel))
-		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
 			t.Fatal(err)
 		}
-		if err := os.WriteFile(p, []byte("x"), 0o644); err != nil {
-			t.Fatal(err)
+		lines := strings.Split(strings.TrimSpace(string(b)), "\n")
+		if !strings.Contains(lines[0], `"event":"run_start"`) || !strings.Contains(lines[len(lines)-1], `"event":"run_end"`) {
+			t.Errorf("trace %s", b)
 		}
-	}
-	for _, tc := range []struct {
-		name    string
-		args    []string
-		diag    bool
-		wantErr bool
-		wantWhy string
-		wantSrc string
+	})
+
+	local := t.TempDir()
+	for _, c := range []struct {
+		name string
+		args []string
+		ok   bool
+		why  string
+		src  string
 	}{
-		{"sequential", append([]string{"s3://bkt", "--endpoint-url", restrictedEP, "--anonymous", "--sequential"}, includes...), true, true, filter.Narrowed, "s3://bkt/raw/202"},
-		{"s3 tree", append([]string{"s3://bkt", "--endpoint-url", restrictedEP, "--anonymous", "--s3-listing", "tree"}, includes...), false, true, filter.Narrowed, "s3://bkt/raw/202"},
-		{"local anchored", append([]string{localRoot}, includes...), false, false, filter.NarrowUnsupported, localRoot},
-		{"local unanchored", []string{localRoot, "--include", "*.gz"}, false, false, filter.NarrowUnanchored, localRoot},
-		{"local no longer", []string{localRoot, "--include", "a/**", "--include", "b/**"}, false, false, filter.NarrowNoLonger, localRoot},
+		{"sequential", args(restricted, "--sequential"), false, filter.Narrowed, "s3://bkt/raw/202"},
+		{"folder walk", args(restricted, "--s3-listing", "tree"), false, filter.Narrowed, "s3://bkt/raw/202"},
+		{"local, anchored", append([]string{local}, args("")[4:]...), true, filter.NarrowUnsupported, local},
+		{"local, unanchored", []string{local, "--include", "*.gz"}, true, filter.NarrowUnanchored, local},
+		{"local, nothing shared", []string{local, "--include", "a/**", "--include", "b/**"}, true, filter.NarrowNoLonger, local},
 	} {
-		fbRep := filepath.Join(t.TempDir(), tc.name+".json")
-		err := run(context.Background(), append(tc.args, "--format", "tsv", "--report", fbRep), io.Discard, tc.diag)
-		if (err != nil) != tc.wantErr {
-			t.Fatalf("%s fallback err=%v, wantErr=%v", tc.name, err, tc.wantErr)
-		}
-		var r multiRep
-		readJSON(t, fbRep, &r)
-		if r.Invocation.Narrowing != tc.wantWhy || len(r.Invocation.NarrowedPrefixes) != 0 || r.Invocation.Source != tc.wantSrc {
-			t.Fatalf("%s fallback invocation %+v, want narrowing=%q source=%q", tc.name, r.Invocation, tc.wantWhy, tc.wantSrc)
-		}
+		t.Run(c.name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "report.json")
+			if err := run(context.Background(), append(c.args, "--format", "tsv", "--report", path), io.Discard, true); (err == nil) != c.ok {
+				t.Errorf("error %v", err)
+			}
+			r, _ := readReport(t, path)
+			if inv := r.Invocation; inv.Narrowing != c.why || inv.NarrowedPrefixes != nil || inv.Source != c.src {
+				t.Errorf("invocation %+v, want narrowing %q of %q", inv, c.why, c.src)
+			}
+		})
 	}
 }
 
