@@ -102,7 +102,8 @@ A kind is one package, `internal/importer/KIND`; `gcsinventory` is the smallest.
 4. **An `Order`**: `sorted.Ascending` when each key has one row. Else it checks the keys ascend (`importer.OrderError` when not, which is what is repaired), arranges or
    reduces a key's rows, and hands them on.
 5. **A `sorted.Source`** for the range sort: the SELECT of the same rows, how a key's rows are sorted, and the reader of
-   the sorted files.
+   the sorted files. Of Parquet files, its `Input` is `Files.Open`'s reader: `Encoder.Convert` opens each file with it
+   first, so that a column of the wrong type is refused also where the SELECT keeps no row.
 6. **A `Produce`** that calls `Encoder.Convert`, reconciles its counts and describes the dataset with `importer.Meta`, to
    which it adds `Coverage.Consistency` and, when the source states one, `SourceTime`, never the wall clock; run it with
    `Result.Publish`.

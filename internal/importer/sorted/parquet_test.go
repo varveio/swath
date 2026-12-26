@@ -69,9 +69,9 @@ func TestReadFooters(t *testing.T) {
 	}
 }
 
-// TestSameColumns: a file without a column read, or with it of another type
+// TestCheckInputs: a file without a column read, or with it of another type
 // than the first file's, is refused; its other columns are no matter.
-func TestSameColumns(t *testing.T) {
+func TestCheckInputs(t *testing.T) {
 	dir := t.TempDir()
 	write := func(name string, g parquet.Group) string {
 		path := filepath.Join(dir, name)
@@ -80,17 +80,25 @@ func TestSameColumns(t *testing.T) {
 		}
 		return path
 	}
+	open := func(path string) (File[from], error) {
+		return OpenParquet(path, func(leaf parquet.LeafColumn) (Setter[row], error) {
+			if leaf.Path[0] == "bytes" {
+				return nil, nil
+			}
+			return func(*row, parquet.Value, *Arena) error { return nil }, nil
+		}, func(r *row) (*row, error) { return r, nil })
+	}
 	first := write("first", parquet.Group{"key": parquet.String(), "size": parquet.Int(64)})
 	for name, c := range map[string]struct {
 		g    parquet.Group
 		want string
 	}{
 		"same": {parquet.Group{"key": parquet.String(), "size": parquet.Optional(parquet.Int(64))}, ""},
-		"type": {parquet.Group{"key": parquet.String(), "size": parquet.Int(32)}, "column size is INT(32,true), and INT(64,true) in "},
-		"name": {parquet.Group{"key": parquet.String(), "bytes": parquet.Int(64)}, "column size is missing, and INT(64,true) in "},
+		"type": {parquet.Group{"key": parquet.String(), "size": parquet.Int(32)}, "f2: column size is INT(32,true), and INT(64,true) in f0"},
+		"name": {parquet.Group{"key": parquet.String(), "bytes": parquet.Int(64)}, "f2: column size is missing, and INT(64,true) in f0"},
 		"more": {parquet.Group{"key": parquet.String(), "size": parquet.Int(64), "bytes": parquet.Int(64)}, ""},
 	} {
-		err := SameColumns([]string{first, first, write(name, c.g)}, []string{"key", "size"})
+		err := checkInputs(t.Context(), []importer.File{{Key: "f0"}, {Key: "f1"}, {Key: "f2"}}, []string{first, first, write(name, c.g)}, open)
 		if (err == nil) != (c.want == "") || err != nil && !strings.Contains(err.Error(), c.want) {
 			t.Errorf("%s: %v, want %q", name, err, c.want)
 		}

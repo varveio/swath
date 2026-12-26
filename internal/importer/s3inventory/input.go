@@ -25,7 +25,7 @@ func (im *job) openInput(ctx context.Context, i int, r *rules) (sorted.Input[Obj
 	case FormatCSV:
 		return openCSV(f.Path, im.inv, r)
 	case FormatParquet:
-		return openParquet(f.Path, r, &im.inv.present)
+		return openParquet(f.Path, r, im.inv)
 	case FormatORC:
 		return im.openORC(ctx, i, r)
 	}

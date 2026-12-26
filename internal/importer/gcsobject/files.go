@@ -46,6 +46,7 @@ func (r *Reader) Convert(ctx context.Context, enc *sorted.Encoder[Object], mode 
 	parts, err = enc.Convert(ctx, mode, files, func(paths []string) (sorted.Source[Object], error) {
 		n := counts.Sorted()
 		src := r.source(paths)
+		src.Input = func(path string) (sorted.File[Object], error) { return r.open(path, "name", n) }
 		src.Open = func(path string) (sorted.File[Object], error) { return r.open(path, "key", n) }
 		return src, nil
 	}, c)
@@ -66,17 +67,13 @@ func (r *Reader) Convert(ctx context.Context, enc *sorted.Encoder[Object], mode 
 // the files have them, with the name, which a null must not take from the
 // sort, as key.
 func (r *Reader) source(paths []string) sorted.Source[Object] {
-	exprs, columns := []string{"coalesce(name, '') AS key", "bucket"}, []string{"bucket"}
+	exprs := []string{"coalesce(name, '') AS key", "bucket"}
 	for _, f := range r.Fields {
-		columns = append(columns, f.Name)
 		if f.Name != "name" {
 			exprs = append(exprs, importer.Ident(f.Name))
 		}
 	}
-	src := sorted.Source[Object]{
-		Select:  "SELECT " + strings.Join(exprs, ", ") + " FROM " + importer.ReadParquet(paths),
-		Columns: columns,
-	}
+	src := sorted.Source[Object]{Select: "SELECT " + strings.Join(exprs, ", ") + " FROM " + importer.ReadParquet(paths)}
 	if r.Prefix != "" {
 		src.Select += " WHERE coalesce(name, '') = '' OR " + importer.UnderPrefix("name", r.Prefix)
 	}

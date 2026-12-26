@@ -208,6 +208,14 @@ Notable changes per release. The human summary of the current release is in the
   `--hdfs-version-file`. The JSON report replaced that file, whether the import succeeded or not.
 - `swath import` sorts at most 4 GiB of rows in memory where files are out of order, beside the limit of 5 million rows: with
   long keys those could take several GiB more. Past it `--mode auto` sorts by range with `duckdb`, and `stream` fails.
+- `swath import s3-inventory` and `gcs-inventory` refuse a Parquet or ORC report with a column of the wrong type also when
+  they sort by range with `--seed-from` and no entry is left to import. An `is_latest` of integers, all 0, was read as
+  no entry being the latest, and the import succeeded with an empty dataset. Nor does a range sort cast a boolean `size`
+  in one ORC file of a report to the integers of another. The error now names the report's file, where it named a
+  temporary one.
+- `swath import s3-inventory` reads a Parquet file that holds the `e_tag` its manifest names and an `etag` beside it. Of
+  columns that could be one field it takes the one the manifest names, as sorting by range already did; reading the files
+  in order refused the import.
 - An endpoint URL with a port and no host name (`https://:9000`) is refused as a bad `--endpoint-url`, before any request.
 - A listing no longer fails when the store lets it list the bucket and denies one folder in it, as an S3 bucket policy
   can. At its start a run asks for a few folders ahead of time, to share out the work; a denied one ended the run

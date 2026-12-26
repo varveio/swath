@@ -123,8 +123,8 @@ func (e *Encoder[P]) Convert(ctx context.Context, mode string, files Files[P], s
 	if err != nil {
 		return nil, err
 	}
-	if src.Columns != nil {
-		if err := SameColumns(paths, src.Columns); err != nil {
+	if src.Input != nil {
+		if err := checkInputs(ctx, files.Files, paths, src.Input); err != nil {
 			return nil, err
 		}
 	}

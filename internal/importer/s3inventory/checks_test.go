@@ -312,8 +312,8 @@ func TestParquetColumnsChecked(t *testing.T) {
 		write("f000.parquet", parquet.Int(32), map[string]any{"bucket": testBucket, "key": "a", "size": int32(1), "replication_status": int32(5)})
 		want := "column size: type DECIMAL(10,2) is not an integer"
 		if out, _, err = importInto(t, src, o); mode == sorted.ModeRange {
-			if want = "f001.parquet: column size is "; err == nil || !strings.Contains(err.Error(), want) {
-				t.Errorf("%v, want %q", err, want)
+			if mixed := "f001.parquet: column size is "; err == nil || !strings.Contains(err.Error(), mixed) {
+				t.Errorf("%v, want %q", err, mixed)
 			}
 		} else if err != nil {
 			t.Fatalf("%s: %v", mode, err)
@@ -862,6 +862,30 @@ func TestParquetUndeclaredColumn(t *testing.T) {
 			}
 			if b := rows[1].values; b["size"].Int64() != 1 || !b["last_modified"].IsNull() {
 				t.Fatalf("b: %v; want its size 1 and no time", b)
+			}
+		})
+	}
+}
+
+// TestParquetColumnNames: of a file's columns that could be one field, the one
+// the manifest names is read, in every mode.
+func TestParquetColumnNames(t *testing.T) {
+	type twoETags struct {
+		Bucket string `parquet:"bucket"`
+		Key    string `parquet:"key"`
+		Other  int64  `parquet:"etag"`
+		ETag   string `parquet:"e_tag"`
+	}
+	src := writeParquetVersions(t, twoETags{testBucket, "a", 7, "x"})
+	setFileSchema(t, src, "message s3.inventory { required binary bucket (STRING); required binary key (STRING); optional binary e_tag (STRING); }")
+	for _, mode := range sortModes {
+		t.Run(mode, func(t *testing.T) {
+			out, _, err := importInto(t, src, Options{Mode: mode, DuckDB: duckdbFor(t, mode)})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if rows := scan(t, out, "etag"); len(rows) != 1 || rows[0].values["etag"].String() != "x" {
+				t.Errorf("%v, want the ETag x", rows)
 			}
 		})
 	}

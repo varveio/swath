@@ -908,7 +908,8 @@ const orcSchema = "struct<bucket:string,key:string,version_id:string,is_latest:b
 // orcInventory is an ORC inventory of testdata/orc's files, as named: a
 // manifest in a new directory, the files in its data/.
 //
-// DuckDB cannot write ORC; the files were written with pyarrow 26.0.1:
+// DuckDB cannot write ORC; the files were written with pyarrow 26.0.1
+// (intflag.orc and boolsize.orc with 27.0.0):
 //
 //	import datetime, pyarrow as pa, pyarrow.orc as orc
 //	t = datetime.datetime(2026, 11, 30, 10, 0, 0, 123000)
@@ -919,6 +920,8 @@ const orcSchema = "struct<bucket:string,key:string,version_id:string,is_latest:b
 //	write("f000.orc", (("a", "v1", True, False, 1), ('"ea"', "STANDARD")), (("b", "v2", True, False, 2), ('"eb2"', "STANDARD")), (("b", "v1", False, False, 3), ('"eb1"', "GLACIER")))
 //	write("f001.orc", (("c", "v1", True, False, 4), ('"ec"', "STANDARD")), (("d", "v2", True, True, None), (None, None)), (("d", "v1", False, False, 5), ('"ed"', "STANDARD")))
 //	write("nosize.orc", (("e", "v1", True, False, 6), ('"ee"', "STANDARD")), drop=["size"])
+//	write("intflag.orc", (("a", "v1", 0, False, 7), ('"ea"', "STANDARD")))
+//	write("boolsize.orc", (("e", "v1", True, False, True), ('"ee"', "STANDARD")))
 func orcInventory(t *testing.T, files ...string) string {
 	t.Helper()
 	dir := t.TempDir()
@@ -1052,6 +1055,45 @@ func TestORCColumnsDeclared(t *testing.T) {
 				t.Errorf("%v (committed %v, %d rows); want nosize.orc refused", err, dataset.Committed(out), rep.Rows)
 			}
 		})
+	}
+}
+
+// TestORCColumnTypes: an ORC file whose is_latest is no boolean, or whose size
+// is one, is refused in every mode, also beside a file with the right type,
+// which duckdb would cast it to, and where a prior dataset's cuts route no
+// entry of it.
+func TestORCColumnTypes(t *testing.T) {
+	bin := needORC(t)
+	seedSrc, _ := interleaved(t, 1, 3000)
+	seed, _, err := importInto(t, seedSrc, Options{Mode: sorted.ModeStream, Common: importer.Common{PartSize: 4 << 10}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		files []string
+		want  string
+	}{
+		{[]string{"intflag.orc"}, "column is_latest: type INT(64,true) is not a boolean"},
+		{[]string{"f000.orc", "intflag.orc"}, "column is_latest: type INT(64,true) is not a boolean"},
+		{[]string{"f000.orc", "boolsize.orc"}, "column size: type BOOLEAN is not an integer"},
+	} {
+		src := orcInventory(t, c.files...)
+		for name, o := range map[string]Options{
+			"stream":       {Mode: sorted.ModeStream},
+			"range":        {Mode: sorted.ModeRange},
+			"range seeded": {Mode: sorted.ModeRange, SeedFrom: seed},
+		} {
+			t.Run(name+"/"+strings.Join(c.files, " "), func(t *testing.T) {
+				o.DuckDB = bin
+				out, rep, err := importInto(t, src, o)
+				if err == nil || !strings.Contains(err.Error(), c.want) || dataset.Committed(out) {
+					t.Errorf("%v (committed %v, %d rows), want %q", err, dataset.Committed(out), rep.Rows, c.want)
+				}
+				if last := c.files[len(c.files)-1]; o.Mode == sorted.ModeRange && err != nil && !strings.HasPrefix(err.Error(), "inv/data/"+last+": ") {
+					t.Errorf("%v, want %s named", err, last)
+				}
+			})
+		}
 	}
 }
 
@@ -1206,6 +1248,36 @@ func testS3(t *testing.T, local string, o Options) {
 	o.Remote.Location, o.Out = "s3://out/ds2", "s3://out/ds2"
 	if _, err := Run(context.Background(), o); err == nil {
 		t.Fatal("a corrupt staged file was imported")
+	}
+}
+
+// TestS3ColumnType: a file of a report in S3 with a column of the wrong type is
+// named as the report names it, not as its copy.
+func TestS3ColumnType(t *testing.T) {
+	type textSize struct {
+		Bucket string `parquet:"bucket"`
+		Key    string `parquet:"key"`
+		Size   string `parquet:"size"`
+	}
+	local := writeParquetVersions(t, textSize{testBucket, "a", "1"})
+	setFileSchema(t, local, "message s3.inventory { required binary bucket (STRING); required binary key (STRING); optional int64 size; }")
+	inv := s3fake.New("inv")
+	srv := httptest.NewServer(inv)
+	defer srv.Close()
+	for key, name := range map[string]string{"m/manifest.json": "manifest.json", "inv/data/f.parquet": "data/f.parquet"} {
+		b, err := os.ReadFile(filepath.Join(local, filepath.FromSlash(name)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		inv.Put(key, b)
+	}
+	for _, mode := range sortModes {
+		t.Run(mode, func(t *testing.T) {
+			_, _, err := importInto(t, "s3://inv/m/", Options{Mode: mode, DuckDB: duckdbFor(t, mode), Read: SourceOptions{Endpoint: srv.URL, Region: "us-east-1", Anonymous: true}})
+			if err == nil || !strings.HasPrefix(err.Error(), "inv/data/f.parquet: ") || !strings.Contains(err.Error(), "column size: type STRING is not an integer") {
+				t.Errorf("%v, want inv/data/f.parquet's size refused", err)
+			}
+		})
 	}
 }
 
