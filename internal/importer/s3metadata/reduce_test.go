@@ -150,6 +150,9 @@ func TestCheck(t *testing.T) {
 			t.Errorf("%s: %v; want ErrMalformed", name, err)
 		}
 	}
+	if err := row(func(e *entry) { e.hasMarker = false }).check("b"); err == nil || !strings.HasSuffix(err.Error(), `version "v": is_delete_marker is null, so whether it is an object or a delete marker is not known`) {
+		t.Errorf("an unknown marker: %v; want only that the row's kind is not known", err)
+	}
 	e := row(func(e *entry) { e.row.Data.VersionID = "" })
 	if err := e.check("b"); err != nil || e.row.Data.VersionID != "null" || !e.row.Data.HasSize || e.row.Data.ETag != "e" {
 		t.Errorf("a null version ID: %+v, %v", e.row.Data, err)
