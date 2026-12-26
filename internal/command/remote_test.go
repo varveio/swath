@@ -330,6 +330,7 @@ func TestRemoteOutcomes(t *testing.T) {
 // and query never reach a recorded command line: the command's canonical
 // argv, the library's second pass, or the report of a run refused early.
 func TestOutputEndpointRedaction(t *testing.T) {
+	s3test.NoCredentials(t)
 	const secret = "SECRETVALUE"
 	ep := "https://user:" + secret + "@example.invalid/storage/v1/?token=" + secret
 	args := []string{"s3://src", "-o", "gs://dst/ds", "--work-dir", filepath.Join(t.TempDir(), "work"), "--output-endpoint-url", ep}
