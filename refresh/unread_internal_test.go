@@ -9,6 +9,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"runtime"
+	"runtime/pprof"
 	"slices"
 	"strings"
 	"sync"
@@ -556,17 +558,15 @@ func TestEmitUnreadHeldBound(t *testing.T) {
 	defer func(n int) { maxPendingUnread = n }(maxPendingUnread)
 	maxPendingUnread = 4
 	const n = 4
-	in := make(chan struct{})
-	var e *emitter
-	var calls, free int
-	e = &emitter{prefix: "p/", emit: func(listing.WalkBatch) error {
+	in, release := make(chan struct{}), make(chan struct{})
+	var calls int
+	e := &emitter{prefix: "p/", emit: func(b listing.WalkBatch) error {
+		if len(b.Unread) == 0 {
+			return nil
+		}
 		if calls++; calls == 1 {
 			close(in)
-		}
-		// A place is taken under mu: free here, another could be.
-		if e.mu.TryLock() {
-			e.mu.Unlock()
-			free++
+			<-release
 		}
 		return nil
 	}}
@@ -580,14 +580,41 @@ func TestEmitUnreadHeldBound(t *testing.T) {
 			e.unreadAt(place(i)) // the last fills the bound: Emit waits
 		}
 	})
-	<-in // Emit holds the first batch
-	for i := range n {
-		e.unreadAt(place(n + i))
+	<-in // Emit holds the first place
+	var taken atomic.Bool
+	wg.Go(func() {
+		for i := range n {
+			e.unreadAt(place(n + i))
+			taken.Store(true)
+		}
+	})
+	for !taken.Load() && !unreadAtWaits(t) {
+		runtime.Gosched()
 	}
+	if taken.Load() {
+		t.Error("a place was taken while Emit held a full bound")
+	}
+	close(release)
 	wg.Wait()
-	if calls != 2*n || free != 0 {
-		t.Fatalf("%d calls of Emit, during %d of which a place could be taken; want %d, during none", calls, free, 2*n)
+	if calls != 2*n {
+		t.Fatalf("%d calls of Emit with a place, want %d", calls, 2*n)
 	}
+}
+
+// unreadAtWaits reports whether a goroutine waits in unreadAt for a lock.
+func unreadAtWaits(t *testing.T) bool {
+	t.Helper()
+	var stacks bytes.Buffer
+	if err := pprof.Lookup("goroutine").WriteTo(&stacks, 2); err != nil {
+		t.Fatal(err)
+	}
+	for g := range strings.SplitSeq(stacks.String(), "\n\n") {
+		state, frames, _ := strings.Cut(g, "\n")
+		if strings.Contains(state, "[sync.Mutex.Lock") && strings.Contains(frames, ".(*emitter).unreadAt(") {
+			return true
+		}
+	}
+	return false
 }
 
 // TestLeaveOutOwnOutput: the walked range less the listing's own output,
