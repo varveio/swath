@@ -17,6 +17,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/klauspost/compress/gzip"
@@ -66,20 +67,6 @@ func writeAll(t *testing.T, cfg Config, w io.Writer, segs [][]schema.Row[obj]) (
 		}
 	}
 	return o, o.Commit(context.Background(), o.Rows())
-}
-
-// settled waits for the goroutine count to fall back to base: the
-// compressor's workers and flusher are joined.
-func settled(t *testing.T, base int) {
-	t.Helper()
-	deadline := time.Now().Add(5 * time.Second)
-	for runtime.NumGoroutine() > base {
-		if time.Now().After(deadline) {
-			buf := make([]byte, 1<<16)
-			t.Fatalf("%d goroutines, %d before: the compressor's are not joined\n%s", runtime.NumGoroutine(), base, buf[:runtime.Stack(buf, true)])
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
 }
 
 // TestCompressedEqualsPlain: a file compressed by one synchronous zstd
@@ -170,88 +157,68 @@ func (w *failWriter) Write(p []byte) (int, error) {
 // TestSlowAndFailingWriter: parallel jobs behind a slow destination
 // deliver every byte in order (one frame, decoding to the plain rows); a
 // destination that fails mid-stream fails a later Write or the commit with
-// its error, and either way the compressor's goroutines are joined.
+// its error, and either way the compressor's goroutines are joined (the
+// bubble would not end).
 func TestSlowAndFailingWriter(t *testing.T) {
-	segs := bigRows(100_000)
-	var plain bytes.Buffer
-	if _, err := writeAll(t, Config{Format: JSONL}, &plain, segs); err != nil {
-		t.Fatal(err)
-	}
-	base := runtime.NumGoroutine()
-	slow := &slowWriter{d: 2 * time.Millisecond}
-	o, err := writeAll(t, Config{Format: JSONL, Compression: Zstd, Jobs: 4}, slow, segs)
-	if err != nil {
-		t.Fatal(err)
-	}
-	d, _ := zstd.NewReader(nil)
-	defer d.Close()
-	if got, err := d.DecodeAll(slow.Bytes(), nil); err != nil || !bytes.Equal(got, plain.Bytes()) {
-		t.Fatalf("slow writer: %d bytes decoded (%v), want %d", len(got), err, plain.Len())
-	}
-	// OutputWait sums each hand-off's wait, and Windows' clock ticks about
-	// every 0.5 ms: short waits read 0 there.
-	if st := o.Stats(); st.OutputWait <= 0 && runtime.GOOS != "windows" {
-		t.Fatalf("no output wait behind a slow writer: %+v", st)
-	}
-	settled(t, base)
-	for _, jobs := range []int{1, 4} {
-		fail := &failWriter{limit: 1 << 20}
-		_, err := writeAll(t, Config{Format: JSONL, Compression: Zstd, Jobs: jobs}, fail, segs)
-		if !errors.Is(err, errDisk) {
-			t.Fatalf("jobs %d: err %v, want the writer's", jobs, err)
+	synctest.Test(t, func(t *testing.T) {
+		segs := bigRows(100_000)
+		var plain bytes.Buffer
+		if _, err := writeAll(t, Config{Format: JSONL}, &plain, segs); err != nil {
+			t.Fatal(err)
 		}
-		settled(t, base)
-	}
+		slow := &slowWriter{d: 2 * time.Millisecond}
+		o, err := writeAll(t, Config{Format: JSONL, Compression: Zstd, Jobs: 4}, slow, segs)
+		if err != nil {
+			t.Fatal(err)
+		}
+		d, _ := zstd.NewReader(nil)
+		defer d.Close()
+		if got, err := d.DecodeAll(slow.Bytes(), nil); err != nil || !bytes.Equal(got, plain.Bytes()) {
+			t.Fatalf("slow writer: %d bytes decoded (%v), want %d", len(got), err, plain.Len())
+		}
+		if st := o.Stats(); st.SinkWait < slow.d {
+			t.Fatalf("no sink wait behind a slow writer: %+v", st)
+		}
+		// Uncompressed, the bytes are handed to the writer itself.
+		o, err = writeAll(t, Config{Format: JSONL}, &slowWriter{d: slow.d}, segs)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if st := o.Stats(); st.OutputWait < slow.d {
+			t.Fatalf("no output wait behind a slow writer: %+v", st)
+		}
+		for _, jobs := range []int{1, 4} {
+			fail := &failWriter{limit: 1 << 20}
+			_, err := writeAll(t, Config{Format: JSONL, Compression: Zstd, Jobs: jobs}, fail, segs)
+			if !errors.Is(err, errDisk) {
+				t.Fatalf("jobs %d: err %v, want the writer's", jobs, err)
+			}
+		}
+	})
 }
 
 // TestAbortJoinsAndKeepsDestination: an output aborted mid-stream (the run
 // failed or was cancelled) with parallel jobs running joins the
-// compressor's goroutines, leaves the destination as it was and removes
-// its temporary; a destination write failure at the final flush (the
+// compressor's goroutines (the bubble would not end), leaves the
+// destination as it was and removes its temporary; a destination write failure at the final flush (the
 // commit) surfaces from Commit with the same guarantees.
 func TestAbortJoinsAndKeepsDestination(t *testing.T) {
-	dir := t.TempDir()
-	path := filepath.Join(dir, "keep.tsv.zst")
-	if err := os.WriteFile(path, []byte("old"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	check := func(what string) {
-		t.Helper()
-		if b, _ := os.ReadFile(path); string(b) != "old" {
-			t.Fatalf("%s: destination replaced: %q", what, b)
+	synctest.Test(t, func(t *testing.T) {
+		dir := t.TempDir()
+		path := filepath.Join(dir, "keep.tsv.zst")
+		if err := os.WriteFile(path, []byte("old"), 0o644); err != nil {
+			t.Fatal(err)
 		}
-		if ents, _ := os.ReadDir(dir); len(ents) != 1 {
-			t.Fatalf("%s: temporaries left: %v", what, ents)
+		check := func(what string) {
+			t.Helper()
+			if b, _ := os.ReadFile(path); string(b) != "old" {
+				t.Fatalf("%s: destination replaced: %q", what, b)
+			}
+			if ents, _ := os.ReadDir(dir); len(ents) != 1 {
+				t.Fatalf("%s: temporaries left: %v", what, ents)
+			}
 		}
-	}
-	base := runtime.NumGoroutine()
-	o, err := Open(Config{Format: TSV, Path: path, Compression: Zstd, Jobs: 4})
-	if err != nil {
-		t.Fatal(err)
-	}
-	k, err := NewSink(o, testSchema)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := k.Write(context.Background(), bigRows(150_000)); err != nil {
-		t.Fatal(err)
-	}
-	if runtime.NumGoroutine() <= base {
-		t.Fatal("no compression jobs running: the test proves nothing")
-	}
-	o.Abort()
-	settled(t, base)
-	check("abort")
-
-	var armed atomic.Bool
-	defer faults.SetIO(func(op, name string, b []byte) (int, error) {
-		if op == "write" && armed.Load() && strings.Contains(name, "keep.tsv.zst") {
-			return 0, errDisk
-		}
-		return 0, nil
-	})()
-	for _, jobs := range []int{1, 4} {
-		o, err := Open(Config{Format: TSV, Path: path, Compression: Zstd, Jobs: jobs})
+		o, err := Open(Config{Format: TSV, Path: path, Compression: Zstd, Jobs: 4})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -259,17 +226,43 @@ func TestAbortJoinsAndKeepsDestination(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := k.Write(context.Background(), bigRows(1000)); err != nil { // below one block: all of it waits for the commit
+		if err := k.Write(context.Background(), bigRows(150_000)); err != nil {
 			t.Fatal(err)
 		}
-		armed.Store(true)
-		if err := o.Commit(context.Background(), o.Rows()); !errors.Is(err, errDisk) {
-			t.Fatalf("jobs %d: commit %v, want the final flush's error", jobs, err)
+		synctest.Wait()
+		if o.Bytes() == 0 {
+			t.Fatal("no compression job has written: the test proves nothing")
 		}
-		armed.Store(false)
-		settled(t, base)
-		check(fmt.Sprintf("final flush, jobs %d", jobs))
-	}
+		o.Abort()
+		check("abort")
+
+		var armed atomic.Bool
+		defer faults.SetIO(func(op, name string, b []byte) (int, error) {
+			if op == "write" && armed.Load() && strings.Contains(name, "keep.tsv.zst") {
+				return 0, errDisk
+			}
+			return 0, nil
+		})()
+		for _, jobs := range []int{1, 4} {
+			o, err := Open(Config{Format: TSV, Path: path, Compression: Zstd, Jobs: jobs})
+			if err != nil {
+				t.Fatal(err)
+			}
+			k, err := NewSink(o, testSchema)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := k.Write(context.Background(), bigRows(1000)); err != nil { // below one block: all of it waits for the commit
+				t.Fatal(err)
+			}
+			armed.Store(true)
+			if err := o.Commit(context.Background(), o.Rows()); !errors.Is(err, errDisk) {
+				t.Fatalf("jobs %d: commit %v, want the final flush's error", jobs, err)
+			}
+			armed.Store(false)
+			check(fmt.Sprintf("final flush, jobs %d", jobs))
+		}
+	})
 }
 
 // BenchmarkSink is the order stage's cost of handing rows to a TSV file
