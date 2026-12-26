@@ -342,7 +342,7 @@ func (d *Delimited[P]) list(ctx context.Context, prefix string, held *int64) ([]
 	var malformed objhttp.MalformedRounds
 	for {
 		pg, err := d.l.ListFolder(ctx, prefix, token)
-		if err != nil && ctx.Err() != nil {
+		if err != nil && ctx.Err() != nil && !errors.Is(err, source.ErrProtocol) {
 			return nil, context.Cause(ctx)
 		}
 		err = malformed.Failed(err)

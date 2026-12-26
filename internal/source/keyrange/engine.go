@@ -435,12 +435,12 @@ func (p *Engine[P]) ResolvePrefixes(ctx context.Context, prefixes []string) erro
 	if err == nil {
 		return nil
 	}
+	if ctx.Err() != nil {
+		return context.Cause(ctx) // which may itself be an access_denied
+	}
 	if f := objhttp.Normalize(err); f != nil && f.Class == objhttp.ClassAccessDenied {
 		p.setMulti(prefixes)
 		return nil
-	}
-	if ctx.Err() != nil {
-		return context.Cause(ctx)
 	}
 	return err
 }
@@ -656,7 +656,7 @@ func (p *Engine[P]) listFollowing(ctx context.Context, in *Query, follow func() 
 			}
 			continue
 		}
-		if ctx.Err() != nil {
+		if ctx.Err() != nil && !errors.Is(err, source.ErrProtocol) {
 			return nil, context.Cause(ctx)
 		}
 		err = malformed.Failed(err)
