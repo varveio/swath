@@ -6,6 +6,7 @@ package keyrange
 import (
 	"cmp"
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"sync"
@@ -351,9 +352,10 @@ func (p *Engine[P]) expandSeed(ctx context.Context, e source.Emitter[Range, P]) 
 // start, the request the first tile would send). When that page is not
 // truncated (fits) the scope fits in one page: the delimiter requests still
 // in flight are cancelled and their error ignored, and the seed lists
-// nothing more. Otherwise the page is discarded (seed.first_page_discarded:
-// one request more) and the tiling is the seed's alone, from the scope's
-// start: emitting the page and starting the first tile after it left the
+// nothing more. A failed page cancels them too, and is the seed's failure.
+// Otherwise the page is discarded (seed.first_page_discarded: one request
+// more) and the tiling is the seed's alone, from the scope's start:
+// emitting the page and starting the first tile after it left the
 // 12.6M-key megascenes list with a serial tail (12 s to 20 s, mean active
 // 57 to 35) for the same requests and splits.
 func (p *Engine[P]) seedFirst(ctx context.Context, nodes []seedNode, b *seedBudget, start, after string) (chains []*seedChain, page *Page[P], fits bool, err error) {
@@ -365,13 +367,21 @@ func (p *Engine[P]) seedFirst(ctx context.Context, nodes []seedNode, b *seedBudg
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		page, ferr = p.list(ctx, q)
-		if ferr == nil && !page.Truncated {
+		page, ferr = p.list(sctx, q)
+		if ferr != nil || !page.Truncated {
 			cancel()
 		}
 	}()
 	chains, err = p.seedLevel(sctx, nodes, b)
+	if errors.Is(err, objhttp.ErrSyntax) {
+		// A folder that never parses ends the seed: the data page may be
+		// asked again without end.
+		cancel()
+	}
 	<-done
+	if errors.Is(ferr, context.Canceled) && ctx.Err() == nil {
+		ferr = err // cancelled just above
+	}
 	if ferr != nil {
 		return chains, nil, false, ferr
 	}
