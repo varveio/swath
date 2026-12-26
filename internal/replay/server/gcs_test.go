@@ -8,8 +8,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http/httptest"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/varveio/swath/internal/replay/latency"
@@ -252,22 +254,40 @@ func TestValidateProtocols(t *testing.T) {
 // TestGCSShapeCountsAndRejectionMeter: each page counts its objects and
 // prefixes under its shape, a structure probe's delay charges each
 // prefix returned, and a fixture row the API cannot represent counts its
-// reason under provider.path.
+// reason under provider.path. The handler answers without a connection, in
+// a synctest bubble, where a page takes exactly the delay it is charged.
 func TestGCSShapeCountsAndRejectionMeter(t *testing.T) {
+	synctest.Test(t, testGCSShapeCountsAndRejectionMeter)
+}
+
+func testGCSShapeCountsAndRejectionMeter(t *testing.T) {
+	server := func(cfg Config) *Server {
+		t.Helper()
+		s, err := New(cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return s
+	}
+	page := func(s *Server, query string, status int) time.Duration {
+		t.Helper()
+		began, w := time.Now(), httptest.NewRecorder()
+		s.ServeHTTP(w, httptest.NewRequest("GET", gcsList+query, nil))
+		if w.Code != status {
+			t.Fatalf("%q: %d %s, want %d", query, w.Code, w.Body, status)
+		}
+		return time.Since(began)
+	}
 	cfg := gcsConfig(memstore.Keys(memstore.Options{}, "a/1", "a/2", "b/1", "c"), ProtocolGCS)
 	cfg.Latency, _ = latency.Parse("worker_page=1ms,pivot_probe=1ms,structure_probe=1ms+60ms/cp", 0, 1)
-	s := start(t, cfg)
-	began := time.Now()
-	get(t, s, gcsList+"?delimiter=%2F&maxResults=1")
-	if took := time.Since(began); took < 61*time.Millisecond || took > 115*time.Millisecond {
-		t.Errorf("one prefix: %v", took)
+	s := server(cfg)
+	if took := page(s, "?delimiter=%2F&maxResults=1", 200); took != 61*time.Millisecond {
+		t.Errorf("one prefix: %v, want 61ms", took)
 	}
-	began = time.Now()
-	get(t, s, gcsList+"?delimiter=%2F")
-	if took := time.Since(began); took < 121*time.Millisecond {
-		t.Errorf("two prefixes: %v", took)
+	if took := page(s, "?delimiter=%2F", 200); took != 121*time.Millisecond {
+		t.Errorf("two prefixes: %v, want 121ms", took)
 	}
-	get(t, s, gcsList+"?maxResults=1")
+	page(s, "?maxResults=1", 200)
 	for _, c := range []struct {
 		def  metrics.Def
 		tags []string
@@ -282,8 +302,8 @@ func TestGCSShapeCountsAndRejectionMeter(t *testing.T) {
 			t.Errorf("%s %v: %d, want %d", c.def.Name, c.tags, got, c.want)
 		}
 	}
-	bad := start(t, gcsConfig(memstore.Keys(memstore.Options{}, "\xff"), ProtocolGCS))
-	get(t, bad, gcsList)
+	bad := server(gcsConfig(memstore.Keys(memstore.Options{}, "\xff"), ProtocolGCS))
+	page(bad, "", 500)
 	if count(bad, ProviderPath, "gcs", "fixture_rejected", "invalid_utf8_name") != 1 {
 		t.Errorf("rejection meter: %s", bad.reg.AppendMeters(nil))
 	}
