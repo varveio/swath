@@ -14,35 +14,43 @@ import (
 
 // TestDecisionMutexCounters: the decision mutex's wait and longest hold
 // move under contention (the scale gate's "decision-mutex wait"): one
-// goroutine holds it 50 ms while four others wait, so the summed wait is
-// at least 4 × 40 ms and the longest hold at least 50 ms, in Contention
-// and in the counter table (mutex.wait_ns, mutex.max_hold_ns); a real
-// listing also records them. Before, nothing recorded either.
+// goroutine holds it while four others ask for it, and the summed wait, in
+// Contention and in the counter table (mutex.wait_ns, mutex.max_hold_ns), is
+// all four's; a real listing also records them. Before, nothing recorded
+// either.
 func TestDecisionMutexCounters(t *testing.T) {
 	p, err := New(Options{Workers: 4}, Description[Object]{Target: "test", Listing: Listing}, fetchFrom(newSorted(keysN(3000), false, 1)))
 	if err != nil {
 		t.Fatal(err)
 	}
-	const hold = 50 * time.Millisecond
 	p.lock()
-	var wg, ready sync.WaitGroup
+	before, _ := p.Contention()
+	var wg, asking sync.WaitGroup
+	var asked time.Duration // the four's waits, each timed around its lock
 	for range 4 {
-		wg.Add(1)
-		ready.Add(1)
-		go func() {
-			defer wg.Done()
-			ready.Done()
+		asking.Add(1)
+		wg.Go(func() {
+			start := time.Now()
+			asking.Done()
 			p.lock()
+			asked += time.Since(start)
 			p.unlock()
-		}()
+		})
 	}
-	ready.Wait() // the hold begins once every waiter is about to wait: a goroutine started late waits less
-	time.Sleep(hold)
+	asking.Wait()
+	// Each of the four waits all of the hold, less what passes between its
+	// own clock readings and the lock's. The hold is long (spun, not slept):
+	// those moments sum to less than it, and a wait left out does not.
+	const hold = 100 * time.Millisecond
+	for from := time.Now(); time.Since(from) < hold; {
+		runtime.Gosched()
+	}
 	p.unlock()
 	wg.Wait()
 	wait, maxHold := p.Contention()
-	if wait < 4*(hold-10*time.Millisecond) || maxHold < hold {
-		t.Fatalf("wait %s, max hold %s", wait, maxHold)
+	wait -= before
+	if wait > asked || wait <= asked-hold || maxHold < hold {
+		t.Fatalf("wait %s, max hold %s; four waited %s in all for a hold of %s", wait, maxHold, asked, hold)
 	}
 	st := p.Stats() // takes the mutex itself: the counters can only have grown
 	if time.Duration(st.Get(cMutexWait)) < wait || time.Duration(st.Get(cMutexMaxHold)) < maxHold {

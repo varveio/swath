@@ -19,6 +19,7 @@ import (
 	"github.com/varveio/swath/internal/schema"
 	"github.com/varveio/swath/internal/source"
 	"github.com/varveio/swath/internal/source/keyrange"
+	"github.com/varveio/swath/internal/source/objhttp"
 )
 
 // FolderRange is a delimited listing's unit of work: one folder, named by
@@ -338,8 +339,10 @@ func (d *Delimited[P]) list(ctx context.Context, prefix string, held *int64) ([]
 	seen := map[string]struct{}{}
 	token, empty := "", 0
 	var wait time.Duration
+	var malformed objhttp.MalformedRounds
 	for {
 		pg, err := d.l.ListFolder(ctx, prefix, token)
+		err = malformed.Failed(err)
 		if d.opt.Requeue != nil && err != nil && ctx.Err() == nil && d.opt.Requeue(err) {
 			d.inc(cRequeues)
 			if err := keyrange.RequeueBackoff(ctx, &wait); err != nil {
@@ -353,7 +356,7 @@ func (d *Delimited[P]) list(ctx context.Context, prefix string, held *int64) ([]
 		if err != nil {
 			return nil, err
 		}
-		wait = 0
+		wait, malformed = 0, 0
 		for i := range pg.Objects {
 			entries = append(entries, entry[P]{row: pg.Objects[i]})
 		}

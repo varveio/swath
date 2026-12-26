@@ -167,9 +167,9 @@ func Open(_ context.Context, root string, opt Options) (*Opened, error) {
 		// A NameNode that has answered comes back, or its standby takes
 		// over: its pages are asked again until the stall timeout. One
 		// that never has is a wrong address, and the client's retries are
-		// enough. So they are for a body that is no page.
+		// enough, unless something there answers what does not parse.
 		Requeue: func(err error) bool {
-			return c.Answered() > 0 && !errors.Is(err, objhttp.ErrSyntax) && objhttp.Requeue(err)
+			return (c.Answered() > 0 || errors.Is(err, objhttp.ErrSyntax)) && objhttp.Requeue(err)
 		},
 		Skip: func(folder string, err error) (unread error, ok bool) {
 			switch {

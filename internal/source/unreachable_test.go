@@ -23,12 +23,15 @@ func TestUnreachable(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	host := ln.Addr().String()
-	ln.Close()
-	_, refused := http.Get("http://" + host + "/") // the platform's own error, wrapped as a client sees it
-	if refused == nil {
-		t.Skip("a closed port answered")
+	defer ln.Close()
+	// A connection's own port refuses others while the connection is open:
+	// it is taken, and nothing listens on it.
+	held, err := net.Dial("tcp", ln.Addr().String())
+	if err != nil {
+		t.Fatal(err)
 	}
+	defer held.Close()
+	_, refused := http.Get("http://" + held.LocalAddr().String() + "/") // the platform's own error, wrapped as a client sees it
 	dial := func(err error) error {
 		return &url.Error{Op: "Get", URL: "http://h/", Err: &net.OpError{Op: "dial", Net: "tcp", Err: err}}
 	}

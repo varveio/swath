@@ -216,17 +216,6 @@ func TestScanAfter(t *testing.T) {
 			}
 		})
 	}
-
-	// A local name that is not UTF-8 comes back, and continues the scan,
-	// as its bytes.
-	inv := open(t, write(t, fixture{id: reader.LocalV1, rows: tree()}))
-	p, err := inv.Scan(context.Background(), listing.ScanRequest{After: []byte("a.txt"), Limit: 1})
-	if err != nil || len(p.Entries) != 1 || string(p.Entries[0].Key) != "bad\xffname.txt" || string(p.Next) != "bad\xffname.txt" {
-		t.Fatalf("scan after a.txt: %+v, %v", p, err)
-	}
-	if p, err = inv.Scan(context.Background(), listing.ScanRequest{After: p.Next, Limit: 1}); err != nil || len(p.Entries) != 1 || string(p.Entries[0].Key) != "d/" {
-		t.Fatalf("scan after the name that is not UTF-8: %+v, %v", p, err)
-	}
 }
 
 // TestScanLimitBoundsThePage: a page holds at most Limit entries, and

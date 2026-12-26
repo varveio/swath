@@ -4,6 +4,7 @@
 package refresh
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -211,10 +212,23 @@ func TestMergeKeepsPlaces(t *testing.T) {
 		t.Fatalf("merged\n%q\nwant\n%q", got, want)
 	}
 
-	got = describe(mergeRefreshed(old, dated("t/x/", gaps{}), true, maxUnreadBytes))
-	if want := []string{`"t"-"t\x00"`, `"t/"-"t/\x00"`, `"t/\x00"-"t/x" truncated`, `"t/x"-"t/x\x00"`, `"t/x\x00"-"t/x/" truncated`, `"t/x/"-"t/x0"`,
-		`"t/x0"-"t0" truncated`, `"u/"-"u0" truncated3`}; !slices.Equal(got[len(got)-8:], want) {
-		t.Fatalf("a range of places counted alone, clipped: %q, want it to end %q", got, want)
+	// A clipped range's pieces keep its count only when that is 0 (every
+	// place a mount), which holds for any part of it.
+	for count, places := range map[int64]string{3: "truncated", 0: "truncated0"} {
+		alone := slices.Clone(old[len(old)-2:])
+		alone[0].Unreadable = &count
+		walked := dated("t/x/", gaps{})
+		merged := mergeRefreshed(alone, walked, true, maxUnreadBytes)
+		got = describe(merged)
+		if want := []string{`"t"-"t\x00"`, `"t/"-"t/\x00"`, `"t/\x00"-"t/x" ` + places, `"t/x"-"t/x\x00"`, `"t/x\x00"-"t/x/" ` + places, `"t/x/"-"t/x0"`,
+			`"t/x0"-"t0" ` + places, `"u/"-"u0" truncated3`}; !slices.Equal(got, want) {
+			t.Fatalf("a range of %d places counted alone, clipped: %q, want %q", count, got, want)
+		}
+		for i, r := range merged {
+			if want := slices.ContainsFunc(walked, func(w reader.RefreshedRange) bool { return bytes.Equal(w.StartKey, r.StartKey) }); r.added != want {
+				t.Errorf("%s: added %v, want %v: only the refresh's own ranges are", got[i], r.added, want)
+			}
+		}
 	}
 
 	defer func(n int) { maxUnreadBytes = n }(maxUnreadBytes)
@@ -437,37 +451,6 @@ func TestTruncatedCountIsTheListings(t *testing.T) {
 	got, err := r.run(context.Background())
 	if err != nil || !got.gaps.truncated || got.gaps.count != 1 {
 		t.Fatalf("%v, gaps %+v; want truncated with the listing's count of 1", err, got.gaps)
-	}
-}
-
-// TestClippedTruncatedCount: a later refresh that clips a range recorded
-// past the bound leaves each piece its count only when that count is 0
-// (every place a mount), which holds for any part of the range; another
-// count it cannot share out, and drops.
-func TestClippedTruncatedCount(t *testing.T) {
-	at := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
-	for _, n := range []int64{0, 3} {
-		old := []reader.RefreshedRange{{StartKey: []byte("a/"), EndKey: []byte("a0"), ListingStartedAt: at, ListingFinishedAt: at,
-			UnreadTruncated: true, Unreadable: new(n)}}
-		var ranges []reader.RefreshedRange
-		for _, kr := range entryKeys.replaced("a/x/") {
-			ranges = append(ranges, datedRange{keyRange: kr, window: window{at.Add(time.Hour), at.Add(time.Hour)}}.recorded())
-		}
-		var got []string
-		for _, r := range mergeRefreshed(old, ranges, true, maxUnreadBytes) {
-			if r.added {
-				continue
-			}
-			c := "unknown"
-			if r.Unreadable != nil {
-				c = fmt.Sprint(*r.Unreadable)
-			}
-			got = append(got, fmt.Sprintf("truncated %v count %s", r.UnreadTruncated, c))
-		}
-		want := "truncated true count " + map[int64]string{0: "0", 3: "unknown"}[n]
-		if len(got) < 2 || slices.ContainsFunc(got, func(s string) bool { return s != want }) {
-			t.Errorf("a range of count %d clipped by a/x/: pieces %q, want each %s", n, got, want)
-		}
 	}
 }
 

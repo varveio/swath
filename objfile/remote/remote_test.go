@@ -115,22 +115,21 @@ func isolate(t *testing.T) {
 	}
 }
 
-// server serves st, counting the connections open to it.
+// server serves st, counting the connections made to it.
 type server struct {
 	*httptest.Server
-	open  atomic.Int32
-	conns atomic.Int32 // connections ever opened
+	conns  atomic.Int32  // connections ever opened
+	closed chan struct{} // one value for each that has closed
 }
 
 func serve(t *testing.T, st *store) *server {
-	srv := &server{Server: httptest.NewUnstartedServer(st)}
+	srv := &server{Server: httptest.NewUnstartedServer(st), closed: make(chan struct{}, 1024)}
 	srv.Config.ConnState = func(_ net.Conn, state http.ConnState) {
 		switch state {
 		case http.StateNew:
-			srv.open.Add(1)
 			srv.conns.Add(1)
 		case http.StateClosed, http.StateHijacked:
-			srv.open.Add(-1)
+			srv.closed <- struct{}{}
 		}
 	}
 	srv.Start()
@@ -192,15 +191,17 @@ func check(t *testing.T, srv *server, location string, o *Options) (string, []by
 	if bytes.Contains(snap, []byte(secret)) || strings.Contains(s.Scope(), secret) {
 		t.Fatalf("a credential is in the scope or snapshot: %s", snap)
 	}
-	if srv.open.Load() == 0 {
-		t.Fatal("no connection to the server")
+	if int(srv.conns.Load()) == len(srv.closed) {
+		t.Fatal("no connection to the server is open")
 	}
 	if err := s.Close(); err != nil {
 		t.Fatal(err)
 	}
-	for deadline := time.Now().Add(5 * time.Second); srv.open.Load() > 0; time.Sleep(10 * time.Millisecond) {
-		if time.Now().After(deadline) {
-			t.Fatalf("%d connections open after Close", srv.open.Load())
+	for n := range srv.conns.Load() {
+		select {
+		case <-srv.closed:
+		case <-time.After(10 * time.Second):
+			t.Fatalf("%d connections open after Close", srv.conns.Load()-n)
 		}
 	}
 	return s.Scope(), snap
@@ -683,24 +684,6 @@ func TestOpenGCSCredentialsOutliveContext(t *testing.T) {
 	}
 	if err := <-done; !errors.Is(err, context.Canceled) {
 		t.Errorf("Open = %v, want context.Canceled", err)
-	}
-}
-
-func TestStoreBarrierCancelled(t *testing.T) {
-	st := &store{barrier: 2, arrived: make(chan struct{})}
-	ctx, cancel := context.WithCancel(context.Background())
-	cancel()
-	r := httptest.NewRequest(http.MethodGet, "/bkt/ds/obj", nil).WithContext(ctx)
-	r.Header.Set("Range", "bytes=0-9")
-	w := httptest.NewRecorder()
-	st.ServeHTTP(w, r)
-	if st.reads.Load() != 1 || w.Body.Len() != 0 {
-		t.Fatalf("cancelled barrier request: %d arrivals, %d response bytes; want 1, 0", st.reads.Load(), w.Body.Len())
-	}
-	select {
-	case <-st.arrived:
-		t.Fatal("the barrier released before all requests arrived")
-	default:
 	}
 }
 

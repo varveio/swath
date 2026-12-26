@@ -16,7 +16,6 @@ import (
 	"strings"
 	"testing"
 	"testing/synctest"
-	"time"
 
 	"github.com/varveio/swath/internal/bind"
 	"github.com/varveio/swath/internal/order"
@@ -199,7 +198,9 @@ func TestFoldedWalkRetriesDefaultHTTPPolicy(t *testing.T) {
 	}
 }
 
-func TestFoldedWalkStopsAfterHTTPJSONRetries(t *testing.T) {
+// TestFoldedWalkStopsAfterMalformedRounds: with the client's own retries, a
+// folder whose JSON never parses ends the walk after five rounds of them.
+func TestFoldedWalkStopsAfterMalformedRounds(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		retry := objhttp.Retry{}
 		retry.Defaults()
@@ -207,9 +208,9 @@ func TestFoldedWalkStopsAfterHTTPJSONRetries(t *testing.T) {
 		hc := &http.Client{Transport: listTransport(func(*http.Request) (*http.Response, error) {
 			calls++
 			body := "{\"blobs\":["
-			// The first request after the shared client's attempt budget
-			// would succeed if the folder walker erroneously requeued.
-			if calls > retry.MaxAttempts {
+			// The request after the folder's fifth round of the client's
+			// attempts would succeed if the walker asked again.
+			if calls > 5*retry.MaxAttempts {
 				body = "{\"blobs\":[],\"folders\":[],\"hasMore\":false}"
 			}
 			return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(body))}, nil
@@ -218,7 +219,7 @@ func TestFoldedWalkStopsAfterHTTPJSONRetries(t *testing.T) {
 		r := o.Report()
 		v := r.Stats.(*Stats).Counters.Value
 		if !errors.Is(err, objhttp.ErrSyntax) || len(rows) != 0 || r.Coverage.Complete ||
-			calls != retry.MaxAttempts || v("parse_failures") != int64(retry.MaxAttempts) || v("retries") != int64(retry.MaxAttempts-1) || v("tree.requeues") != 0 {
+			calls != 5*retry.MaxAttempts || v("parse_failures") != int64(calls) || v("retries") != int64(5*(retry.MaxAttempts-1)) || v("tree.requeues") != 4 {
 			t.Fatalf("rows %d, err %v, attempts %d, parse_failures %d, retries %d, requeues %d, coverage %+v",
 				len(rows), err, calls, v("parse_failures"), v("retries"), v("tree.requeues"), r.Coverage)
 		}
@@ -267,48 +268,50 @@ func TestFoldedWalkFolderLimit(t *testing.T) {
 }
 
 func TestFoldedWalkSharedStagingLimit(t *testing.T) {
-	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
-	defer cancel()
-	firstStaged := make(chan struct{})
-	blob := func(key string) wireBlob {
-		return wireBlob{key, 1, "2026-01-01T00:00:00Z", strings.Repeat("X", 600)}
-	}
-	hc := &http.Client{Transport: listTransport(func(r *http.Request) (*http.Response, error) {
-		q := r.URL.Query()
-		switch q.Get("prefix") {
-		case "a/":
-			if q.Get("cursor") == "" {
-				return response(wirePage{Blobs: []wireBlob{blob("a/x")}, Folders: []string{}, HasMore: true, Cursor: "next"})
-			}
-			close(firstStaged)
-			<-r.Context().Done()
-			return nil, r.Context().Err()
-		case "b/":
-			select {
-			case <-firstStaged:
-				return response(wirePage{Blobs: []wireBlob{blob("b/x")}, Folders: []string{}})
-			case <-r.Context().Done():
-				return nil, r.Context().Err()
-			}
-		default:
-			return nil, errors.New("unexpected folder")
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		firstStaged := make(chan struct{})
+		blob := func(key string) wireBlob {
+			return wireBlob{key, 1, "2026-01-01T00:00:00Z", strings.Repeat("X", 600)}
 		}
-	})}
-	o, err := Open(ctx, testRoot, Options{Token: testToken, Workers: 2, FolderBytes: 2 << 10, StagingBytes: 1 << 10, HTTPClient: hc})
-	if err != nil {
-		t.Fatal(err)
-	}
-	firstErr := make(chan error, 1)
-	go func() { firstErr <- o.Walker.Expand(ctx, tree.FolderRange{Prefix: "a/"}, rejectRows{}) }()
-	err = o.Walker.Expand(ctx, tree.FolderRange{Prefix: "b/"}, rejectRows{})
-	cancel()
-	if first := <-firstErr; !errors.Is(first, context.Canceled) {
-		t.Errorf("held folder = %v, want canceled", first)
-	}
-	var limit *tree.FolderLimitError
-	if !errors.As(err, &limit) || o.Folders.Staged() != 0 {
-		t.Fatalf("second folder = %v, staged %d", err, o.Folders.Staged())
-	}
+		hc := &http.Client{Transport: listTransport(func(r *http.Request) (*http.Response, error) {
+			q := r.URL.Query()
+			switch q.Get("prefix") {
+			case "a/":
+				if q.Get("cursor") == "" {
+					return response(wirePage{Blobs: []wireBlob{blob("a/x")}, Folders: []string{}, HasMore: true, Cursor: "next"})
+				}
+				close(firstStaged)
+				<-r.Context().Done()
+				return nil, r.Context().Err()
+			case "b/":
+				select {
+				case <-firstStaged:
+					return response(wirePage{Blobs: []wireBlob{blob("b/x")}, Folders: []string{}})
+				case <-r.Context().Done():
+					return nil, r.Context().Err()
+				}
+			default:
+				return nil, errors.New("unexpected folder")
+			}
+		})}
+		o, err := Open(ctx, testRoot, Options{Token: testToken, Workers: 2, FolderBytes: 2 << 10, StagingBytes: 1 << 10, HTTPClient: hc})
+		if err != nil {
+			t.Fatal(err)
+		}
+		firstErr := make(chan error, 1)
+		go func() { firstErr <- o.Walker.Expand(ctx, tree.FolderRange{Prefix: "a/"}, rejectRows{}) }()
+		err = o.Walker.Expand(ctx, tree.FolderRange{Prefix: "b/"}, rejectRows{})
+		cancel()
+		if first := <-firstErr; !errors.Is(first, context.Canceled) {
+			t.Errorf("held folder = %v, want canceled", first)
+		}
+		var limit *tree.FolderLimitError
+		if !errors.As(err, &limit) || o.Folders.Staged() != 0 {
+			t.Fatalf("second folder = %v, staged %d", err, o.Folders.Staged())
+		}
+	})
 }
 
 func TestObjectCodec(t *testing.T) {

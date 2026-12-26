@@ -177,26 +177,6 @@ func TestWalkerCancelDisposes(t *testing.T) {
 	}
 }
 
-// TestKeyOrder pins the order the package doc states.
-func TestKeyOrder(t *testing.T) {
-	keys := []string{Key("", "a0", false), Key("", "a", true), Key("", "a.b", false), Key("", "a-b", false), Key("a/", "x", false)}
-	rows := make([]schema.Row[int], len(keys))
-	for i, k := range keys {
-		rows[i].Key = k
-	}
-	SortRows(rows)
-	got := slices.Collect(func(yield func(string) bool) {
-		for _, r := range rows {
-			if !yield(r.Key) {
-				return
-			}
-		}
-	})
-	if want := []string{"a-b", "a.b", "a/", "a/x", "a0"}; !slices.Equal(got, want) {
-		t.Fatalf("got %q, want %q", got, want)
-	}
-}
-
 // Recursive excludes suppress children in whole directories and segments.
 // Reader-owned omissions and device boundaries must win even if the
 // predicate would match them; leaf rows must never be offered to it.

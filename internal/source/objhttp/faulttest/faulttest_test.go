@@ -126,27 +126,44 @@ func TestParseWindow(t *testing.T) {
 
 // TestAnsweredRequestLeavesTheCount: a client that sends one request at a
 // time, the next as soon as it has an answer, is never seen with two in
-// flight, even when the handler stalls after the answer is released (a
-// descheduled handler on a loaded host). Each fault ends a request
-// differently: a reset is visible to the client at once, a throttle and a
-// forwarded page when the handler's buffered answer is flushed.
+// flight, even when the handler has not returned after the answer is
+// released (a descheduled handler on a loaded host). A reset is visible to
+// the client at once: here every handler that reset stays until all
+// requests are answered. A throttle and a forwarded page are visible when
+// the handler returns and its buffered answer is flushed: until then the
+// client sends nothing, so the count is already zero.
 func TestAnsweredRequestLeavesTheCount(t *testing.T) {
 	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		io.WriteString(w, strings.Repeat("page ", 4000)) // more than one write buffer
 	}))
 	defer up.Close()
-	for _, f := range []Fault{Reset, Throttle, Latency} {
-		t.Run(f.String(), func(t *testing.T) {
-			p, err := New(up.URL, Plan{Seed: 3, Windows: []Window{{Fraction: 0.5, Fault: f, Delay: time.Millisecond}}})
+	for _, c := range []struct {
+		fault    Fault
+		fraction float64
+	}{{Reset, 1}, {Throttle, 0.5}, {Latency, 0.5}} {
+		t.Run(c.fault.String(), func(t *testing.T) {
+			p, err := New(up.URL, Plan{Seed: 3, Windows: []Window{{Fraction: c.fraction, Fault: c.fault, Delay: time.Millisecond}}})
 			if err != nil {
 				t.Fatal(err)
 			}
-			p.answered = func() { time.Sleep(20 * time.Millisecond) }
+			over := make(chan struct{})
+			p.answered = func() {
+				if c.fault == Reset {
+					<-over
+					return
+				}
+				p.mu.Lock()
+				defer p.mu.Unlock()
+				if p.active != 0 {
+					t.Errorf("%d in flight once the only request is answered", p.active)
+				}
+			}
 			srv := httptest.NewServer(p)
 			defer srv.Close()
-			c := &http.Client{Transport: &http.Transport{DisableKeepAlives: true}} // a reset is not retried by the transport
+			defer close(over)                                                       // before the server closes: it waits for its handlers
+			hc := &http.Client{Transport: &http.Transport{DisableKeepAlives: true}} // a reset is not retried by the transport
 			for range 20 {
-				resp, err := c.Get(srv.URL + "/b?list-type=2")
+				resp, err := hc.Get(srv.URL + "/b?list-type=2")
 				if err != nil {
 					continue
 				}
