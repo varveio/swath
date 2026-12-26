@@ -6,6 +6,7 @@ package command
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -104,23 +105,15 @@ func TestForcedExitCode(t *testing.T) {
 			t.Parallel()
 			dir := filepath.Join(t.TempDir(), "ds")
 			report := filepath.Join(t.TempDir(), "report.json")
-			var stderr syncBuffer
 			const hang = "journal-sync:1"
 			cmd := exec.Command(bin, append([]string{"list"}, s.args(dir, "--report", report)...)...)
-			cmd.Env = append(os.Environ(), "SWATH_TEST_HANG_AT="+hang)
-			cmd.Stderr = &stderr
-			if err := cmd.Start(); err != nil {
+			// Signaled once the sync hangs: before it, the run would stop
+			// gracefully.
+			done, stderr := startHeld(t, cmd, hang)
+			start := time.Now()
+			if err := cmd.Process.Signal(sig); err != nil {
 				t.Fatal(err)
 			}
-			done := make(chan error, 1)
-			go func() { done <- cmd.Wait() }()
-			// Signaled once the sync hangs: before, a fixed second could
-			// signal a slow start before it, and the run stopped gracefully.
-			for deadline := time.Now().Add(30 * time.Second); !strings.Contains(stderr.String(), hangMarker(hang)) && time.Now().Before(deadline); {
-				time.Sleep(5 * time.Millisecond)
-			}
-			start := time.Now()
-			cmd.Process.Signal(sig)
 			var err error
 			select {
 			case err = <-done:
@@ -264,6 +257,7 @@ func TestOneTerminalAccount(t *testing.T) {
 	// again with the deadline as the stop cause and returned 124 with a
 	// "deadline" report beside a "fatal" error.json of the same attempt.
 	t.Run("settlement crosses the deadline", func(t *testing.T) {
+		ctx := deadlineAt(t, "run-returned") // the run is settled
 		h := gcstest.Handler(gcstest.Keys(20000), 0)
 		var n atomic.Int64
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -276,24 +270,12 @@ func TestOneTerminalAccount(t *testing.T) {
 			h.ServeHTTP(w, r)
 		}))
 		t.Cleanup(srv.Close)
-		const deadline = 4 * time.Second // the 403 comes well before it, also under the race detector
-		var failedAt time.Time
-		restore := faults.Set(func(p string) error {
-			if p == "run-returned" {
-				failedAt = time.Now()
-				time.Sleep(deadline + 500*time.Millisecond) // the run is settled; the deadline passes
-			}
-			return nil
-		})
-		defer restore()
 		dir := filepath.Join(t.TempDir(), "ds")
 		report := filepath.Join(t.TempDir(), "report.json")
-		start := time.Now()
 		err := run(ctx, []string{"gs://bkt", "--endpoint-url", srv.URL + gcstest.Path, "--anonymous", "--workers", "1",
-			"--part-size", "4KiB", "--sort-buffer", "512KiB", "--max-duration", deadline.String(), "--report", report, "-o", dir}, io.Discard, false)
-		if time.Since(start) < deadline || failedAt.Sub(start) >= deadline {
-			t.Fatalf("the run failed after %s and the command returned after %s: not across the %s deadline",
-				failedAt.Sub(start), time.Since(start), deadline)
+			"--part-size", "4KiB", "--sort-buffer", "512KiB", "--report", report, "-o", dir}, io.Discard, false)
+		if !errors.Is(context.Cause(ctx), errDeadline) {
+			t.Fatal("the deadline did not pass before the command returned")
 		}
 		var rep inventory.Report
 		readJSON(t, report, &rep)

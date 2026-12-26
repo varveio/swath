@@ -110,30 +110,32 @@ func TestUnreachableEndpoint(t *testing.T) {
 }
 
 // TestUnreachableGraceRecovers: an endpoint that starts answering inside
-// the grace (an emulator still starting) is listed as if it had been up.
+// the grace (an emulator still starting), here once it has refused a
+// request, is listed as if it had been up.
 func TestUnreachableGraceRecovers(t *testing.T) {
-	captureSyncStderr(t)
+	stderr := watchStderr(t, `refused`)
 	s3test.NoCredentials(t)
-	shortGrace(t, 20*time.Second)
+	shortGrace(t, time.Minute)
 	port := porttest.Reserve(t)
 	srv := &http.Server{Handler: s3test.Handler(s3test.Backend(t, s3test.Keys(5, 1)))}
 	t.Cleanup(func() { srv.Close() })
 	started := make(chan error, 1)
-	time.AfterFunc(time.Second, func() {
+	go func() {
+		<-stderr.seen
 		ln, err := port.Listen()
 		started <- err
 		if err == nil {
-			go srv.Serve(ln)
+			_ = srv.Serve(ln)
 		}
-	})
+	}()
 	var out strings.Builder
 	err := run(context.Background(), []string{"s3://bkt/", "--endpoint-url", "http://" + port.Addr, "--s3-path-style", "--s3-region", "us-east-1", "--anonymous",
-		"--columns", "key", "--format", "tsv"}, &out, false)
-	if lerr := <-started; lerr != nil {
-		t.Fatal(lerr)
-	}
+		"--columns", "key", "--format", "tsv", "-vv"}, &out, false)
 	if err != nil {
-		t.Fatalf("a server that started inside the grace: %v", err)
+		t.Fatalf("a server that started inside the grace: %v\n%s", err, stderr)
+	}
+	if err := <-started; err != nil { // the run was answered: it has started
+		t.Fatal(err)
 	}
 	if n := strings.Count(out.String(), "\n"); n != 6 { // the header and five keys
 		t.Fatalf("%d lines: %q", n, out.String())
@@ -299,17 +301,8 @@ func TestOverwriteKeepsThePreviousDataset(t *testing.T) {
 	}
 	// Stopped by its deadline: the previous dataset stands beside the
 	// replacement's run, which a resume finishes and installs.
-	var slow atomic.Bool
-	slow.Store(true)
-	h := s3test.Handler(s3test.Backend(t, s3test.Keys(3000, 11)))
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if slow.Load() {
-			time.Sleep(400 * time.Millisecond)
-		}
-		h.ServeHTTP(w, r)
-	}))
-	t.Cleanup(srv.Close)
-	err = run(context.Background(), s3args(srv.URL, "--overwrite", "--workers", "1", "--part-size", "4KiB", "--part-interval", "0", "--max-duration", "1s"), io.Discard, false)
+	url := s3test.Bucket(t, s3test.Keys(3000, 11))
+	err = run(deadlineAt(t, "recorded"), s3args(url, "--overwrite", "--workers", "1", "--part-size", "4KiB", "--part-interval", "0"), io.Discard, false)
 	if code := exitCode(t, err); code != exitDeadline {
 		t.Fatalf("exit %d (%v)", code, err)
 	}
@@ -317,11 +310,8 @@ func TestOverwriteKeepsThePreviousDataset(t *testing.T) {
 	if err := show([]string{dir}, &now); err != nil || !strings.HasPrefix(now.String(), was.String()) || !strings.Contains(now.String(), "swath resume "+shellword.Quote(dir)+" continues it") {
 		t.Fatalf("show after the stopped overwrite: %v\n%s", err, now.String())
 	}
-	slow.Store(false)
 	report := filepath.Join(t.TempDir(), "report.json")
-	// --max-duration 0 lifts the recorded 1 s deadline, as the advice says:
-	// the resume is not timed (a slow Windows runner reached it).
-	if err := dispatch(context.Background(), []string{"resume", dir, "--max-duration", "0", "--report", report}, io.Discard); err != nil {
+	if err := dispatch(context.Background(), []string{"resume", dir, "--report", report}, io.Discard); err != nil {
 		t.Fatalf("resume: %v", err)
 	}
 	var rep inventory.Report

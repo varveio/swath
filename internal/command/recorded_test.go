@@ -12,7 +12,6 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/varveio/swath/internal/dataset"
 	"github.com/varveio/swath/internal/inventory"
@@ -28,7 +27,7 @@ import (
 // another's runs.
 func TestResumeRefusesRemovedFlag(t *testing.T) {
 	captureStderr(t)
-	url := slowBucket(t)
+	url := s3test.Bucket(t, s3test.Keys(3000, 7))
 	ctx := context.Background()
 	for _, removed := range []string{"--probe", "--seed-descent=false", "--memory=1MiB", "--gcs-endpoint=http://127.0.0.1:1/storage/v1/",
 		"--azblob-request-timeout=5s", "--endpoint=http://127.0.0.1:1", "--limiter=false", "--report-format=json"} {
@@ -38,7 +37,7 @@ func TestResumeRefusesRemovedFlag(t *testing.T) {
 			// The command an earlier build recorded (canonical: the flags,
 			// then SOURCE): the same run with a flag since removed.
 			recorded := []string{"diag", "list", "--endpoint-url=" + url, removed, "--anonymous", "--workers=2", "--part-size=4KiB", "--output=" + dir, "s3://bkt"}
-			err := runWith(ctx, command{diag: true}, append(args, "--max-duration", "200ms"), io.Discard, recorded, false, nil)
+			err := runWith(deadlineAt(t, "recorded"), command{diag: true}, args, io.Discard, recorded, false, nil)
 			if c := exitCode(t, err); c != exitDeadline {
 				t.Fatalf("first attempt: exit %d", c)
 			}
@@ -59,7 +58,7 @@ func TestResumeRefusesRemovedFlag(t *testing.T) {
 // the new name, and a --sort-buffer given to swath resume wins over it.
 func TestResumeRenamedFlag(t *testing.T) {
 	captureStderr(t)
-	url := slowBucket(t)
+	url := s3test.Bucket(t, s3test.Keys(3000, 7))
 	ctx := context.Background()
 	for name, tc := range map[string]struct {
 		override []string
@@ -73,12 +72,12 @@ func TestResumeRenamedFlag(t *testing.T) {
 			args := []string{"s3://bkt", "--endpoint-url", url, "--anonymous", "--workers", "2", "--part-size", "4KiB", "--sort-buffer", "3MiB", "-o", dir}
 			// The command a build before the rename recorded.
 			recorded := []string{"diag", "list", "--endpoint-url=" + url, "--anonymous", "--workers=2", "--part-size=4KiB", "--row-budget=3MiB", "--output=" + dir, "s3://bkt"}
-			err := runWith(ctx, command{diag: true}, append(args, "--max-duration", "200ms"), io.Discard, recorded, false, nil)
+			err := runWith(deadlineAt(t, "recorded"), command{diag: true}, args, io.Discard, recorded, false, nil)
 			if c := exitCode(t, err); c != exitDeadline {
 				t.Fatalf("first attempt: exit %d", c)
 			}
 			var out bytes.Buffer
-			if err := resume(ctx, append([]string{dir, "--max-duration", "0", "--report", "-"}, tc.override...), &out); err != nil {
+			if err := resume(ctx, append([]string{dir, "--report", "-"}, tc.override...), &out); err != nil {
 				t.Fatalf("resume: %v", err)
 			}
 			var r struct {
@@ -101,26 +100,20 @@ func TestResumeRenamedFlag(t *testing.T) {
 	}
 }
 
-// slowBucket is an S3 fake of 3,000 keys in 7 folders whose every answer
-// takes 50 ms, so a 200 ms deadline interrupts a run with parts published.
-func slowBucket(t *testing.T) string {
-	return s3test.Serve(t, s3test.Delayed(s3test.Handler(s3test.Backend(t, s3test.Keys(3000, 7))), 50*time.Millisecond))
-}
-
 // TestResumeTakesDiagnosticDiskFlags: a swath list run resumes with the
 // diagnostic disk overrides (--spill-reserve, --spill-compress), and the
 // report states the reserve in effect.
 func TestResumeTakesDiagnosticDiskFlags(t *testing.T) {
 	captureStderr(t)
-	url := slowBucket(t)
+	url := s3test.Bucket(t, s3test.Keys(3000, 7))
 	ctx := context.Background()
 	dir := filepath.Join(t.TempDir(), "ds")
 	args := []string{"s3://bkt", "--endpoint-url", url, "--anonymous", "--workers", "2", "--part-size", "4KiB", "-o", dir}
-	if c := exitCode(t, run(ctx, append(args, "--max-duration", "200ms"), io.Discard, false)); c != exitDeadline {
+	if c := exitCode(t, run(deadlineAt(t, "recorded"), args, io.Discard, false)); c != exitDeadline {
 		t.Fatalf("first attempt: exit %d", c)
 	}
 	var out bytes.Buffer
-	if err := resume(ctx, []string{dir, "--spill-reserve", "3MiB", "--spill-compress", "--max-duration", "0", "--report", "-"}, &out); err != nil {
+	if err := resume(ctx, []string{dir, "--spill-reserve", "3MiB", "--spill-compress", "--report", "-"}, &out); err != nil {
 		t.Fatalf("resume: %v", err)
 	}
 	var r struct {
