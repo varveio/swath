@@ -35,6 +35,7 @@ import (
 	"github.com/varveio/swath/internal/source/hdfs"
 	"github.com/varveio/swath/internal/source/hdfs/hdfstest"
 	"github.com/varveio/swath/internal/source/keyrange"
+	"github.com/varveio/swath/internal/source/keyrange/keyrangetest"
 	"github.com/varveio/swath/internal/source/localfs"
 	"github.com/varveio/swath/internal/source/s3"
 	s3client "github.com/varveio/swath/internal/source/s3/client"
@@ -59,7 +60,8 @@ func (routedS3) Route(bucket string) string { return "http://store.example/" + b
 var optional = map[string]func(any) bool{
 	"Advancing": is[source.Advancing], "Capable": is[source.Capable], "Contended": is[source.Contended], "Excluder": is[source.Excluder],
 	"Faulted": is[source.Faulted], "Fencing": is[source.Fencing], "Identified": is[source.Identified], "Live": is[source.Live],
-	"NoPrior": is[interface{ NoPrior() string }], "Priced": is[source.Priced], "Reporter": is[source.Reporter], "Requested": is[source.Requested],
+	"MultiPrefix": is[source.MultiPrefix],
+	"NoPrior":     is[interface{ NoPrior() string }], "Priced": is[source.Priced], "Reporter": is[source.Reporter], "Requested": is[source.Requested],
 	"Resumable": is[source.Resumable], "Reusing": is[source.Reusing], "SeedTimed": is[source.SeedTimed], "Seeded": is[source.Seeded],
 	"Traced": is[source.Traced],
 }
@@ -127,7 +129,7 @@ func TestRegisteredSources(t *testing.T) {
 	dirKeys := []string{"a-b", "a/", "a/x", "a/y/", "a/y/z", "b", "c/"}
 
 	walk := []string{"Advancing", "Capable", "Faulted", "Identified", "Live", "Reporter", "Requested"}
-	ranges := append([]string{"Contended", "Fencing", "Resumable", "Reusing", "SeedTimed", "Seeded", "Traced"}, walk...)
+	ranges := append([]string{"Contended", "Fencing", "MultiPrefix", "Resumable", "Reusing", "SeedTimed", "Seeded", "Traced"}, walk...)
 	with := func(have []string, more ...string) []string { return append(slices.Clone(have), more...) }
 	priced := with(ranges, "Priced")
 	parallel := source.Capabilities{Resume: true, Seek: source.SeekFabricable, Order: source.OrderBytes}
@@ -256,6 +258,49 @@ func checkListed(t *testing.T, src registry.Source, want, ids []string) {
 	}
 	if !slices.Equal(keys, want) || st.Rows != int64(len(want)) || src.Listed() != int64(len(want)) {
 		t.Errorf("listed %q (stats %+v, Listed %d), want %q", keys, st, src.Listed(), want)
+	}
+}
+
+// TestRegisteredRefusedPrefix: every store on the range engine that refuses
+// the listing of the includes' shared prefix is asked for it once, then
+// listed prefix by prefix, in full.
+func TestRegisteredRefusedPrefix(t *testing.T) {
+	s3test.NoCredentials(t)
+	t.Setenv("AWS_REGION", "us-east-1")
+	prefixes := []string{"r/a/", "r/b/", "r/c/"} // r/b/ holds nothing
+	var keys, want []string
+	for i := range 1500 { // more than a page each
+		want = append(want, fmt.Sprintf("r/a/%04d", i), fmt.Sprintf("r/c/%04d", i))
+		keys = append(keys, fmt.Sprintf("r/ab/%04d", i))
+	}
+	keys = append(keys, want...)
+	slices.Sort(keys)
+	slices.Sort(want)
+	for _, c := range []struct {
+		name, root string
+		store      http.Handler
+		options    func(endpoint string) any
+	}{
+		{"s3", "s3://bkt/r/", s3test.Handler(s3test.Backend(t, keys)), func(e string) any { return &s3.Options{Endpoint: e, Anonymous: true} }},
+		{"gcs", "gs://bkt/r/", gcstest.Handler(keys, 0), func(e string) any { return &gcs.Options{Endpoint: e + gcstest.Path, Anonymous: true} }},
+		{"azblob", "az://acct/c/r/", azblobtest.Handler(azblobtest.NewStore(keys), "acct", "c"), func(e string) any { return &azblob.Options{Endpoint: e, Anonymous: true, Flat: true} }},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			policy := keyrangetest.NewRestricted(prefixes...)
+			src, err := factory(t, c.root).Open(context.Background(), registry.Request{Root: c.root, Options: c.options(s3test.Serve(t, policy.Handler(c.store))), Workers: 2, Warn: func(string, string) {}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			_ = policy.Refused() // Azure's namespace probe
+			mp := src.(source.MultiPrefix)
+			if err := mp.ResolvePrefixes(context.Background(), prefixes); err != nil {
+				t.Fatal(err)
+			}
+			checkListed(t, src, want, nil)
+			if refused, listed := policy.Refused(), mp.ListedPrefixes(); !slices.Equal(refused, []string{"r/"}) || !slices.Equal(listed, prefixes) {
+				t.Errorf("refused %q, listed %q; want one request for r/, then %q", refused, listed, prefixes)
+			}
+		})
 	}
 }
 
