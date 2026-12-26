@@ -303,7 +303,7 @@ func testGCSOutageThenResume(t *testing.T) {
 	const stall = time.Minute // the retries are exhausted within it, and the page requeued
 	args := func(out string) []string {
 		return []string{"gs://bkt", "--endpoint-url", endpoint, "--anonymous", "--workers", "4",
-			"--part-size", "4KiB", "--sort-buffer", "512KiB", "--part-interval", "0", "--stall-timeout", stall.String(), "-o", out}
+			"--part-size", "4KiB", "--sort-buffer", "512KiB", "--part-interval", "0", "--no-progress", "--stall-timeout", stall.String(), "-o", out}
 	}
 	// A guard only, for a run that never stops.
 	ctx, cancel := context.WithTimeout(t.Context(), time.Hour)
@@ -560,7 +560,7 @@ func testQueuedHealthyWorkIsNotStuck(t *testing.T) {
 		var out bytes.Buffer
 		start := time.Now()
 		err := run(ctx, []string{"gs://bkt", "--endpoint-url", endpoint, "--anonymous", "--adaptive-limit", "--workers", "1", "--no-seed",
-			"--stall-timeout", stall.String(), "--report", "-", "-o", dir}, &out, true)
+			"--no-progress", "--stall-timeout", stall.String(), "--report", "-", "-o", dir}, &out, true)
 		took := time.Since(start)
 		if m == "healthy" {
 			if err != nil {

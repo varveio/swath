@@ -32,11 +32,12 @@ import (
 )
 
 // rowlessService is a GCS bucket of 20,000 keys that, in mode "empty",
-// lists the ranges that start before rowlessFrom (more rows than the row
-// budget holds, so parts are published) and answers every request of a later
-// one with an empty page continuing to a token never sent before, so which
-// requests are answered does not depend on the order they arrive in; in mode
-// "hung" it never answers; in mode "healthy" it is the bucket.
+// answers every page of the range that starts at rowlessFrom after its first
+// with an empty page continuing to a token never sent before, and lists
+// every other range (those before it are more rows than the row budget
+// holds, so parts are published): one chain of empty pages, whatever ranges
+// the worker and the drainer list at once; in mode "hung" it never answers;
+// in mode "healthy" it is the bucket.
 type rowlessService struct {
 	bucket http.Handler
 	mode   atomic.Value
@@ -45,6 +46,7 @@ type rowlessService struct {
 	url    string
 }
 
+// rowlessFrom is where the run's tiling starts a range.
 const rowlessFrom = "d05/"
 
 // newRowlessService serves the service on a socket.
@@ -86,7 +88,7 @@ func (s *rowlessService) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		<-r.Context().Done()
 		return
 	case "empty":
-		if r.URL.Query().Get("startOffset") >= rowlessFrom {
+		if q := r.URL.Query(); q.Get("startOffset") == rowlessFrom && q.Get("pageToken") != "" {
 			select {
 			case <-time.After(s.pace):
 			case <-r.Context().Done():
@@ -145,7 +147,7 @@ func testInfiniteEmptyPagesHonorsDeadline(t *testing.T) {
 	report := filepath.Join(t.TempDir(), "report.json")
 	s.set("empty")
 	start := time.Now()
-	err := run(ctx, s.args(dir, "--stall-timeout", "3s", "--max-duration", deadline.String(), "--report", report), io.Discard, false)
+	err := run(ctx, s.args(dir, "--no-progress", "--stall-timeout", "3s", "--max-duration", deadline.String(), "--report", report), io.Discard, false)
 	took := time.Since(start)
 	if c := exitCode(t, err); c != exitDeadline || !strings.HasSuffix(err.Error(), "--max-duration reached (swath resume "+shellOperand(dir)+" --max-duration 0 continues it without a deadline; a plain resume keeps the recorded one)") {
 		t.Fatalf("exit %d (%v), want %d naming swath resume\n%s", c, err, exitDeadline, stuckEvidence(dir))
@@ -240,7 +242,7 @@ func testEndlessEmptyPagesAreStuck(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
 	defer cancel()
 	start := time.Now()
-	err := run(ctx, s.args(dir, "--stall-timeout", stall.String(), "--report", report), io.Discard, false)
+	err := run(ctx, s.args(dir, "--no-progress", "--stall-timeout", stall.String(), "--report", report), io.Discard, false)
 	took := time.Since(start)
 	if c := exitCode(t, err); c != exitStuck {
 		t.Fatalf("exit %d (%v) after %d fresh empty pages, want %d", c, err, s.fresh.Load(), exitStuck)
@@ -261,7 +263,9 @@ func testEndlessEmptyPagesAreStuck(t *testing.T) {
 
 // stuckAfter is how long after its start a run in a synctest bubble is
 // stopped as stuck, its last progress made at last: the stall timeout after
-// the first of the watchdog's ticks past last (supervise).
+// the first of the watchdog's ticks past last. The run is given
+// --no-progress: a live display, which a terminal on stderr turns on, may
+// tick the watchdog sooner (supervise).
 func stuckAfter(last, stall time.Duration) time.Duration {
 	tick := min(progressEvery, stall/4)
 	return (last/tick+1)*tick + stall
