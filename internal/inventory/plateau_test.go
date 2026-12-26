@@ -11,6 +11,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/varveio/swath/internal/order"
@@ -106,7 +107,11 @@ func init() {
 // order.MaxSpillReaders, live spill within its cap, and the heap growth is
 // logged against a loose ceiling. Before child nodes were charged, every
 // node of the speculative tree was held at once.
-func TestDelayedFrontierPlateaus(t *testing.T) {
+// The delay is the bubble's: it ends once the rest of the run is blocked on
+// the held range, however long that takes.
+func TestDelayedFrontierPlateaus(t *testing.T) { synctest.Test(t, testDelayedFrontierPlateaus) }
+
+func testDelayedFrontierPlateaus(t *testing.T) {
 	ft := &frontierTree{siblings: 200, fanout: 10, rows: 100, delay: time.Second}
 	frontierMu.Lock()
 	frontierNext = ft

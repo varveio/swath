@@ -15,6 +15,7 @@ import (
 	"runtime"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/varveio/swath/internal/dataset"
@@ -56,6 +57,10 @@ func fileTree(t *testing.T, dir string) map[string]string {
 // impostor and renamed them over its published parts.
 func TestReplacedOutputIsNeverTouched(t *testing.T) {
 	noLiveReplacement(t)
+	synctest.Test(t, testReplacedOutputIsNeverTouched)
+}
+
+func testReplacedOutputIsNeverTouched(t *testing.T) {
 	var keys []string
 	for i := range 40000 {
 		keys = append(keys, fmt.Sprintf("k%06d", i))
@@ -85,12 +90,12 @@ func TestReplacedOutputIsNeverTouched(t *testing.T) {
 			Limits: Limits{PartSize: 2 << 10, Workers: 4, RowBudget: 128 << 10, PartInterval: -1}, Progress: pr})
 		done <- err
 	}()
-	deadline := time.Now().Add(10 * time.Second)
 	for pr.Snapshot().Parts < 2 {
-		if time.Now().After(deadline) {
-			t.Fatal("no part published")
+		select {
+		case err := <-done:
+			t.Fatalf("the run ended before the replacement: %v", err)
+		case <-time.After(time.Millisecond):
 		}
-		time.Sleep(time.Millisecond)
 	}
 	if err := os.Rename(out, moved); err != nil {
 		t.Fatal(err)
@@ -163,6 +168,10 @@ func copyTree(t *testing.T, dir, dst string) {
 // removed the impostor's spill directory.
 func TestReplacedOutputWithLiveWriters(t *testing.T) {
 	noLiveReplacement(t)
+	synctest.Test(t, testReplacedOutputWithLiveWriters)
+}
+
+func testReplacedOutputWithLiveWriters(t *testing.T) {
 	var keys []string
 	for i := range 40000 {
 		keys = append(keys, fmt.Sprintf("k%06d", i))
@@ -175,11 +184,12 @@ func TestReplacedOutputWithLiveWriters(t *testing.T) {
 	}
 	out, moved, imp := filepath.Join(base, "out"), filepath.Join(base, "moved"), filepath.Join(base, "impostor")
 	scriptMu.Lock()
-	// Every fourth range is slow: the ranges after it finish first and
-	// spill while it holds the frontier.
+	// Every fourth range is slow, each longer than the one before: the
+	// ranges after it finish first and spill while it holds the frontier,
+	// the parts before it published.
 	scriptNext = &scripted{keys: keys, chunk: chunk, slowAt: func(i int) time.Duration {
-		if i/chunk%4 == 0 {
-			return 300 * time.Millisecond
+		if n := i / chunk; n%4 == 0 {
+			return time.Duration(n/4+1) * 300 * time.Millisecond
 		}
 		return 0
 	}}
@@ -220,7 +230,6 @@ func TestReplacedOutputWithLiveWriters(t *testing.T) {
 			Limits: Limits{PartSize: 2 << 10, Workers: 4, RowBudget: 128 << 10, PartInterval: -1}, Progress: pr})
 		done <- err
 	}()
-	deadline := time.Now().Add(20 * time.Second)
 	for {
 		s := pr.Snapshot()
 		if s.Parts >= 1 && s.Order != nil && s.Order.SpillLiveBytes > 0 {
@@ -228,13 +237,9 @@ func TestReplacedOutputWithLiveWriters(t *testing.T) {
 		}
 		select {
 		case err := <-done:
-			t.Fatalf("the run ended before the replacement: %v", err)
-		default:
+			t.Fatalf("the run ended (%v) with no live spill beside a published part: %+v %+v", err, s, s.Order)
+		case <-time.After(time.Millisecond):
 		}
-		if time.Now().After(deadline) {
-			t.Fatalf("no live spill with a published part: %+v %+v", s, s.Order)
-		}
-		time.Sleep(time.Millisecond)
 	}
 	copyTree(t, out, imp)
 	if ents, _ := os.ReadDir(filepath.Join(imp, dataset.JournalDir, "spill")); len(ents) == 0 {

@@ -14,6 +14,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/varveio/swath/internal/dataset"
@@ -158,44 +159,48 @@ func TestBoundaryDefectNeverReachesTheJournal(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, defect := range []string{"repeat", "descent"} {
+		// In a bubble the pause before a range lasts until the rows before it
+		// are published.
 		t.Run(defect, func(t *testing.T) {
-			bad := append([]string(nil), keys...)
-			if defect == "repeat" {
-				bad[b] = bad[b-1]
-			} else {
-				bad[b] = bad[b-2]
-			}
-			if !sort.StringsAreSorted(bad[b : b+chunk]) {
-				t.Fatal("the range itself must stay ascending")
-			}
-			out := t.TempDir()
-			// The defective run, then a resume against the still broken
-			// provider (the resumed seam, after the recorded prefix).
-			for attempt, resume := range []bool{false, true} {
-				_, err := runScripted(t, &scripted{keys: bad, chunk: chunk, slow: 10 * time.Millisecond, big: big}, out, resume)
-				var ie *dataset.InvariantError
-				if !errors.As(err, &ie) {
-					t.Fatalf("attempt %d: err = %v, want an invariant error", attempt, err)
+			synctest.Test(t, func(t *testing.T) {
+				bad := append([]string(nil), keys...)
+				if defect == "repeat" {
+					bad[b] = bad[b-1]
+				} else {
+					bad[b] = bad[b-2]
 				}
-				st, rerr := journal.Read(out)
-				if rerr != nil {
-					t.Fatalf("attempt %d: the journal does not read back after the defect: %v", attempt, rerr)
+				if !sort.StringsAreSorted(bad[b : b+chunk]) {
+					t.Fatal("the range itself must stay ascending")
 				}
-				if len(st.Records) == 0 {
-					t.Fatal("no part was published before the defect: the test does not exercise early publication")
+				out := t.TempDir()
+				// The defective run, then a resume against the still broken
+				// provider (the resumed seam, after the recorded prefix).
+				for attempt, resume := range []bool{false, true} {
+					_, err := runScripted(t, &scripted{keys: bad, chunk: chunk, slow: 10 * time.Millisecond, big: big}, out, resume)
+					var ie *dataset.InvariantError
+					if !errors.As(err, &ie) {
+						t.Fatalf("attempt %d: err = %v, want an invariant error", attempt, err)
+					}
+					st, rerr := journal.Read(out)
+					if rerr != nil {
+						t.Fatalf("attempt %d: the journal does not read back after the defect: %v", attempt, rerr)
+					}
+					if len(st.Records) == 0 {
+						t.Fatal("no part was published before the defect: the test does not exercise early publication")
+					}
+					if last := st.Last(); string(last.Part.MaxKey) > big {
+						t.Fatalf("attempt %d: a recorded part reaches the defect: max %q", attempt, last.Part.MaxKey)
+					}
+					if _, err := os.Stat(filepath.Join(out, dataset.ManifestName)); err == nil {
+						t.Fatal("a manifest was published")
+					}
 				}
-				if last := st.Last(); string(last.Part.MaxKey) > big {
-					t.Fatalf("attempt %d: a recorded part reaches the defect: max %q", attempt, last.Part.MaxKey)
+				// The provider is fixed: the resume completes the dataset.
+				if _, err := runScripted(t, &scripted{keys: keys, chunk: chunk, big: big}, out, true); err != nil {
+					t.Fatal(err)
 				}
-				if _, err := os.Stat(filepath.Join(out, dataset.ManifestName)); err == nil {
-					t.Fatal("a manifest was published")
-				}
-			}
-			// The provider is fixed: the resume completes the dataset.
-			if _, err := runScripted(t, &scripted{keys: keys, chunk: chunk, big: big}, out, true); err != nil {
-				t.Fatal(err)
-			}
-			sameDataset(t, defect, clean, out)
+				sameDataset(t, defect, clean, out)
+			})
 		})
 	}
 }
@@ -206,11 +211,13 @@ func TestBoundaryDefectNeverReachesTheJournal(t *testing.T) {
 // while rows are still listed), so the recovery point is never the run's
 // start for long; by size only, the one part closes at the end and the
 // recovery point's age (part_age_ms) grows with the run. Both datasets
-// hold the same rows. The ages are logged, not compared: closing a part
-// takes as long as the runner's syncs (on Windows CI the interval run's
-// age reached 1,063 ms with two time cuts, over half the size-only run's
-// 2,038 ms).
+// hold the same rows. The times are the bubble's: publishing a part takes
+// none.
 func TestPartIntervalBoundsRecoveryPointAge(t *testing.T) {
+	synctest.Test(t, testPartIntervalBoundsRecoveryPointAge)
+}
+
+func testPartIntervalBoundsRecoveryPointAge(t *testing.T) {
 	var keys []string
 	for i := range 50 {
 		keys = append(keys, fmt.Sprintf("k%04d", i))
@@ -255,7 +262,7 @@ func TestPartIntervalBoundsRecoveryPointAge(t *testing.T) {
 	if ages[0] < 1500 || cuts[0] != 0 || during[0] != 0 {
 		t.Fatalf("by size only: age %d ms, %d time cuts, %d parts published while listing", ages[0], cuts[0], during[0])
 	}
-	if cuts[1] == 0 || during[1] == 0 { // 8 time cuts on Linux, 2 on a Windows runner whose syncs took a second
-		t.Fatalf("with the interval: %d time cuts, %d parts published while listing", cuts[1], during[1])
+	if cuts[1] == 0 || during[1] == 0 || ages[1] > 250 { // the interval, and a range's 40 ms
+		t.Fatalf("with the interval: age %d ms, %d time cuts, %d parts published while listing", ages[1], cuts[1], during[1])
 	}
 }

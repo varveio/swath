@@ -150,7 +150,8 @@ func TestRemoteDelayedCommit(t *testing.T) {
 			}()
 			select {
 			case <-entered:
-			case <-time.After(5 * time.Second):
+			case <-time.After(time.Minute):
+				t.Error("the detached commit never reached the server")
 			}
 			return nil, io.ErrUnexpectedEOF
 		})
