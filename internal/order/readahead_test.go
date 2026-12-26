@@ -14,6 +14,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/varveio/swath/internal/schema"
@@ -246,43 +247,37 @@ func TestReadAheadMemoryIsBounded(t *testing.T) {
 
 // TestReadAheadCancelMidReplay: a run cancelled while the workers read
 // ahead returns the cause, closes every read descriptor, removes its spill
-// files and leaves no goroutine behind.
+// files and leaves no goroutine behind (the bubble would not end).
 func TestReadAheadCancelMidReplay(t *testing.T) {
-	withAhead(t)
-	base := runtime.NumGoroutine()
-	f := &frontier{slowPages: 2, siblings: 60, sibPages: 6, rows: 100}
-	f.hold, f.left = make(chan struct{}), &atomic.Int64{}
-	f.left.Store(int64(f.siblings))
-	ctx, cancel := context.WithCancelCause(context.Background())
-	var reads atomic.Int64
-	hookReadAt = func(*spillFile, spillAt, bool) {
-		if reads.Add(1) == 20 {
-			cancel(errors.New("stop mid-replay"))
+	synctest.Test(t, func(t *testing.T) {
+		withAhead(t)
+		f := &frontier{slowPages: 2, siblings: 60, sibPages: 6, rows: 100}
+		f.hold, f.left = make(chan struct{}), &atomic.Int64{}
+		f.left.Store(int64(f.siblings))
+		ctx, cancel := context.WithCancelCause(context.Background())
+		var reads atomic.Int64
+		hookReadAt = func(*spillFile, spillAt, bool) {
+			if reads.Add(1) == 20 {
+				cancel(errors.New("stop mid-replay"))
+			}
 		}
-	}
-	t.Cleanup(func() { hookReadAt = nil })
-	dir := t.TempDir()
-	g := &Gauges{}
-	_, err := Run[fr, tp](ctx, f, &collect{}, &testSchema, Options{Workers: 16, Budget: 500, SpillDir: dir, Gauges: g})
-	if err == nil || err.Error() != "stop mid-replay" {
-		t.Fatalf("err %v, want the cause", err)
-	}
-	if reads.Load() < 20 {
-		t.Fatalf("only %d frames read ahead: the cancellation was not mid-replay", reads.Load())
-	}
-	if n := g.readers.n.Load(); n != 0 {
-		t.Fatalf("%d spill descriptors open after the run", n)
-	}
-	if ents := readDir(t, dir); len(ents) != 0 {
-		t.Fatalf("spill files left: %d", len(ents))
-	}
-	deadline := time.Now().Add(5 * time.Second)
-	for runtime.NumGoroutine() > base && time.Now().Before(deadline) {
-		time.Sleep(10 * time.Millisecond)
-	}
-	if n := runtime.NumGoroutine(); n > base {
-		t.Fatalf("%d goroutines after the run, %d before", n, base)
-	}
+		t.Cleanup(func() { hookReadAt = nil })
+		dir := t.TempDir()
+		g := &Gauges{}
+		_, err := Run[fr, tp](ctx, f, &collect{}, &testSchema, Options{Workers: 16, Budget: 500, SpillDir: dir, Gauges: g})
+		if err == nil || err.Error() != "stop mid-replay" {
+			t.Fatalf("err %v, want the cause", err)
+		}
+		if reads.Load() < 20 {
+			t.Fatalf("only %d frames read ahead: the cancellation was not mid-replay", reads.Load())
+		}
+		if n := g.readers.n.Load(); n != 0 {
+			t.Fatalf("%d spill descriptors open after the run", n)
+		}
+		if ents := readDir(t, dir); len(ents) != 0 {
+			t.Fatalf("spill files left: %d", len(ents))
+		}
+	})
 }
 
 // TestReadAheadCorruptFrame: a planned frame fails its CRC.
@@ -371,50 +366,54 @@ func TestFetchWaitWakes(t *testing.T) {
 	withAhead(t)
 	for _, event := range []string{"read", "cancel"} {
 		t.Run(event, func(t *testing.T) {
-			ws := waitsAt(t, waitFetch)
-			gate := make(chan struct{})
-			var once sync.Once
-			hookReadAt = func(_ *spillFile, _ spillAt, drainer bool) {
-				if drainer {
-					// Slow the drainer's own reads, so workers claim frames
-					// even on one processor.
-					time.Sleep(time.Millisecond)
+			synctest.Test(t, func(t *testing.T) {
+				ws := waitsAt(t, waitFetch)
+				gate := make(chan struct{})
+				var stalled atomic.Bool
+				hookReadAt = func(_ *spillFile, _ spillAt, drainer bool) {
+					if drainer {
+						// The bubble's clock: the workers claim every frame they
+						// can before the drainer's own read.
+						time.Sleep(time.Millisecond)
+						return
+					}
+					if stalled.CompareAndSwap(false, true) {
+						<-gate // the first worker read stalls
+					}
+				}
+				t.Cleanup(func() { hookReadAt = nil })
+				f := &frontier{slowPages: 1, siblings: 20, sibPages: 3, rows: 100}
+				f.hold = make(chan struct{})
+				var released sync.Once
+				defer SetDurableEvents(func(e string) {
+					if e == "one-range-open" {
+						released.Do(func() { close(f.hold) })
+					}
+				})()
+				ctx, cancel := context.WithCancelCause(context.Background())
+				defer cancel(nil)
+				done := make(chan error, 1)
+				c := &collect{}
+				go func() {
+					_, err := Run[fr, tp](ctx, f, c, &testSchema, Options{Workers: 8, Budget: 500, SpillDir: t.TempDir()})
+					done <- err
+				}()
+				expectWait(t, ws, waitFetch)
+				if event == "cancel" {
+					cancel(errors.New("stop"))
+				}
+				close(gate)
+				err := expect(t, done, event)
+				if event == "cancel" {
+					if err == nil {
+						t.Fatal("a cancelled drain succeeded")
+					}
 					return
 				}
-				once.Do(func() { <-gate }) // the first worker read stalls
-			}
-			t.Cleanup(func() { hookReadAt = nil })
-			f := &frontier{slowPages: 1, siblings: 20, sibPages: 3, rows: 100}
-			f.hold = make(chan struct{})
-			var released sync.Once
-			defer SetDurableEvents(func(e string) {
-				if e == "one-range-open" {
-					released.Do(func() { close(f.hold) })
+				if err != nil || !slices.Equal(c.keys, f.keys()) {
+					t.Fatalf("err %v, %d keys", err, len(c.keys))
 				}
-			})()
-			ctx, cancel := context.WithCancelCause(context.Background())
-			defer cancel(nil)
-			done := make(chan error, 1)
-			c := &collect{}
-			go func() {
-				_, err := Run[fr, tp](ctx, f, c, &testSchema, Options{Workers: 8, Budget: 500, SpillDir: t.TempDir()})
-				done <- err
-			}()
-			expectWait(t, ws, waitFetch)
-			if event == "cancel" {
-				cancel(errors.New("stop"))
-			}
-			close(gate)
-			err := expect(t, done, event)
-			if event == "cancel" {
-				if err == nil {
-					t.Fatal("a cancelled drain succeeded")
-				}
-				return
-			}
-			if err != nil || !slices.Equal(c.keys, f.keys()) {
-				t.Fatalf("err %v, %d keys", err, len(c.keys))
-			}
+			})
 		})
 	}
 }
