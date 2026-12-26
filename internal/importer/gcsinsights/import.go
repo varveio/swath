@@ -29,10 +29,12 @@ import (
 	"github.com/varveio/swath/internal/importer"
 	"github.com/varveio/swath/internal/importer/gcsobject"
 	"github.com/varveio/swath/internal/importer/sorted"
+	"github.com/varveio/swath/internal/jsontime"
 	"github.com/varveio/swath/internal/registry"
 	"github.com/varveio/swath/internal/schema"
 	"github.com/varveio/swath/internal/source/objhttp"
 	"github.com/varveio/swath/internal/textout"
+	"github.com/varveio/swath/reader"
 )
 
 // DefaultMaxBytesBilled is --max-bytes-billed's default.
@@ -117,10 +119,11 @@ type job struct {
 	bq      *bq
 	schema  *schema.Schema[Object]
 	staging *staging // nil: the rows are read from the query's result
-	// Set before the output is made: how many rows to import, and the
-	// finished query of them, nil when there are none.
-	want int64
-	rows *result
+	// Set before the output is made: the snapshot's time, how many rows to
+	// import, and the finished query of them, nil when there are none.
+	snapshot time.Time
+	want     int64
+	rows     *result
 }
 
 // Run imports opt.Bucket's rows of opt.Source into opt.Out. The report
@@ -245,6 +248,7 @@ func (im *job) ask(ctx context.Context) error {
 	} else {
 		n.NoncurrentSkipped = s.noncurrent
 	}
+	im.snapshot = s.snapshot
 	im.rep.SnapshotTime = s.snapshot.Format(time.RFC3339Nano)
 	im.log("reading %d rows of bucket %s from its snapshot of %s", im.want, im.opt.Bucket, im.rep.SnapshotTime)
 	if im.want == 0 { // an empty dataset, at no more cost
@@ -329,12 +333,16 @@ func (im *job) convert(ctx context.Context, enc *sorted.Encoder[Object]) ([]data
 
 // meta is the manifest's description of the dataset: the bucket (or the
 // prefix it holds) as the source, as a GCS listing records it, complete for
-// its scope, without listing times (no listing made it), and its origin.
+// its scope, without listing times (no listing made it), its origin, and
+// the snapshot's time.
 func (im *job) meta(parts []dataset.Part) (dataset.Meta, error) {
-	return importer.Meta(dataset.Source{Kind: "gcs", URI: "gs://" + im.opt.Bucket, Container: im.opt.Bucket}, im.opt.Prefix, im.schema.Info, parts, struct {
+	m, err := importer.Meta(dataset.Source{Kind: "gcs", URI: "gs://" + im.opt.Bucket, Container: im.opt.Bucket}, im.opt.Prefix, im.schema.Info, parts, struct {
 		Kind string `json:"kind"`
 		DatasetID
 		SnapshotTime string `json:"snapshot_time"`
 		JobID        string `json:"job_id,omitempty"`
 	}{Name, im.rep.Dataset, im.rep.SnapshotTime, im.rep.JobID})
+	m.Coverage.Consistency = reader.ConsistencyEventual
+	m.SourceTime = &dataset.SourceTime{Basis: reader.SourceTimeReport, At: jsontime.Of(im.snapshot)}
+	return m, err
 }

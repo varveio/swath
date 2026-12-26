@@ -23,7 +23,8 @@ of one bucket and writes the dataset a listing of the bucket would: the live obj
 ## How current the dataset is
 
 The snapshot is usually one to two days old. The dataset is the bucket as the snapshot has it, and the manifest
-records the snapshot's time under `origin`, not a listing time.
+records the snapshot's time as `source_time` and under `origin`, not as a listing time, and the dataset as
+`eventual`: a key that is missing may have been written since.
 
 ## Source
 

@@ -126,6 +126,9 @@ func TestExport(t *testing.T) {
 			if m, w := compact(t, manifest(t, dir)["origin"]), strings.Replace(compact(t, manifest(t, paged)["origin"]), "job_1", rep.JobID, 1); m != w {
 				t.Errorf("origin %s, want %s", m, w)
 			}
+			if st := compact(t, manifest(t, dir)["source_time"]); st != snapshotSourceTime {
+				t.Errorf("source_time %s, want %s", st, snapshotSourceTime)
+			}
 		})
 	}
 }
