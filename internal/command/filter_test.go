@@ -16,6 +16,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -177,10 +178,13 @@ func TestMultiPrefixThroughTheCommand(t *testing.T) {
 			fmt.Sprintf("raw/2024/ignored-%03d", i), fmt.Sprintf("raw/20255/gap-%03d", i), fmt.Sprintf("raw/2025/skip/drop-%d", i))
 	}
 	store := s3test.Handler(s3test.Backend(t, keys)) // one, for one last_modified per object
-	var probes atomic.Int64
+	var mu sync.Mutex
+	var probes []string // the prefixes asked for whole, for one key: a listing's own requests start after a key
 	open := s3test.Serve(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if q := r.URL.Query(); q.Get("prefix") == "raw/202" && q.Get("max-keys") == "1" && !q.Has("start-after") {
-			probes.Add(1)
+		if q := r.URL.Query(); q.Get("max-keys") == "1" && !q.Has("start-after") {
+			mu.Lock()
+			probes = append(probes, q.Get("prefix"))
+			mu.Unlock()
 		}
 		store.ServeHTTP(w, r)
 	}))
@@ -243,16 +247,25 @@ func TestMultiPrefixThroughTheCommand(t *testing.T) {
 	}
 
 	t.Run("ordinary bucket", func(t *testing.T) {
-		probes.Store(0)
+		probed := func(prefix string) (n int) {
+			mu.Lock()
+			defer mu.Unlock()
+			for _, p := range probes {
+				if p == prefix {
+					n++
+				}
+			}
+			return n
+		}
 		rows(t, []string{"s3://bkt", "--endpoint-url", open, "--anonymous", "--include", "raw/2025/**"})
-		if n := probes.Load(); n != 0 {
-			t.Errorf("%d requests for the shared prefix of one folder, want 0", n)
+		if n := probed("raw/2025/"); n != 0 {
+			t.Errorf("%d requests ask whether the one folder is listed, want 0", n)
 		}
 		path := filepath.Join(t.TempDir(), "report.json")
 		if got := rows(t, args(open, "--report", path)); got != want {
 			t.Error("the rows differ from the sequential listing's")
 		}
-		if n := probes.Load(); n != 1 {
+		if n := probed("raw/202"); n != 1 {
 			t.Errorf("%d requests ask whether raw/202 is listed, want 1", n)
 		}
 		r, counters := readReport(t, path)
@@ -438,38 +451,42 @@ func TestMultiPrefixThroughTheCommand(t *testing.T) {
 // TestStopDuringTheProbe: a run stopped while the store has not answered the
 // request for the includes' shared prefix ends as one stopped later does, with
 // what stopped it and, for the stall timeout, what the service answered. The
-// stop is an interrupt or a deadline once that request is held, or the stall
-// timeout of a service that answers only throttles (3 s: a slower start would
-// be stuck_no_rows, as in TestEndlessEmptyPagesAreStuck).
+// stop is an interrupt once that request is held, the deadline while it is, or
+// the stall timeout of a service that answers only throttles (3 s: a slower
+// start would be stuck_no_rows, as in TestEndlessEmptyPagesAreStuck).
 func TestStopDuringTheProbe(t *testing.T) {
 	s3test.NoCredentials(t)
 	for _, c := range []struct {
 		name  string
-		stop  error // nil: the stall timeout
+		flag  []string
 		class string
 		want  string
 	}{
-		{"interrupt", &signalError{os.Interrupt}, inventory.ClassInterrupted, "stopped by interrupt"},
-		{"deadline", errDeadline, inventory.ClassDeadline, "deadline: --max-duration reached"},
-		{"stall", nil, inventory.ClassStuck, "stuck: no progress within the stall timeout (stuck_throttle)"},
+		{"interrupt", nil, inventory.ClassInterrupted, "stopped by interrupt"},
+		{"deadline", []string{"--max-duration", "2s"}, inventory.ClassDeadline, "deadline: --max-duration reached"},
+		{"stall", []string{"--stall-timeout", "3s"}, inventory.ClassStuck, "stuck: no progress within the stall timeout (stuck_throttle)"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			captureStderr(t)
 			ctx, cancel := context.WithCancelCause(context.Background())
 			defer cancel(nil)
+			var asked atomic.Bool
 			endpoint := s3test.Serve(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				if c.stop == nil {
+				asked.Store(true)
+				switch c.name {
+				case "stall":
 					w.WriteHeader(http.StatusServiceUnavailable)
 					return
+				case "interrupt":
+					cancel(&signalError{os.Interrupt})
 				}
-				cancel(c.stop)
 				<-r.Context().Done()
 			}))
 			report := filepath.Join(t.TempDir(), "report.json")
-			err := run(ctx, []string{"s3://bkt", "--endpoint-url", endpoint, "--anonymous", "--stall-timeout", "3s",
-				"--include", "a/1/**", "--include", "a/2/**", "-o", filepath.Join(t.TempDir(), "ds"), "--report", report}, io.Discard, false)
-			if err == nil || !strings.HasPrefix(err.Error(), c.want) {
-				t.Errorf("error %v, want %q", err, c.want)
+			err := run(ctx, append([]string{"s3://bkt", "--endpoint-url", endpoint, "--anonymous",
+				"--include", "a/1/**", "--include", "a/2/**", "-o", filepath.Join(t.TempDir(), "ds"), "--report", report}, c.flag...), io.Discard, false)
+			if err == nil || !strings.HasPrefix(err.Error(), c.want) || !asked.Load() {
+				t.Errorf("error %v (the store was asked: %v), want %q", err, asked.Load(), c.want)
 			}
 			var rep inventory.Report
 			readJSON(t, report, &rep)
