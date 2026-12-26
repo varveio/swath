@@ -341,3 +341,35 @@ func stall(h http.Handler, stalled chan<- struct{}) http.Handler {
 		<-r.Context().Done()
 	})
 }
+
+// RunRootWriter checks an objfile.RootWriter over w: names are checked and
+// written under the prefix, where stored reports the object, and the
+// receipt names it as the caller did. The object uploaded is size bytes.
+func RunRootWriter(t *testing.T, w objfile.Writer, stored func(name string) bool, size int) {
+	ctx := context.Background()
+	rw := objfile.RootWriter(w, "ds/x")
+	u, err := rw.NewWriter(ctx, "data/p.parquet", objfile.CreateOnly)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := u.Write(Data(size, 1)); err != nil {
+		t.Fatal(err)
+	}
+	if err := u.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if r, ok := u.Receipt(); !ok || r.Name != "data/p.parquet" {
+		t.Fatalf("receipt %v names %q", ok, r.Name)
+	}
+	if _, err := rw.PutIfAbsent(ctx, "m.json", []byte("{}")); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"ds/x/data/p.parquet", "ds/x/m.json"} {
+		if !stored(name) {
+			t.Errorf("no object %s", name)
+		}
+	}
+	if _, err := rw.NewWriter(ctx, "../escape", objfile.CreateOnly); !errors.Is(err, fs.ErrInvalid) {
+		t.Fatalf("a path CheckPath refuses: %v", err)
+	}
+}

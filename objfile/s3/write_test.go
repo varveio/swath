@@ -817,24 +817,9 @@ func TestDeleteIf(t *testing.T) {
 	})
 }
 
-// TestRootWriter: names are checked and written under the prefix; the
-// receipt names the object as the caller did.
 func TestRootWriter(t *testing.T) {
 	x := newFixture(t, false, nil, s3.WriteOptions{})
-	rw := objfile.RootWriter(x.w, "ds/x")
-	r, err := upload(t, rw, "data/p.parquet", objfiletest.Data(2*part+1, 1))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if r.Name != "data/p.parquet" {
-		t.Fatalf("receipt names %q", r.Name)
-	}
-	if _, ok := x.f.Get("ds/x/data/p.parquet"); !ok {
-		t.Fatalf("objects: %v", x.f.Names())
-	}
-	if _, err := rw.NewWriter(context.Background(), "../escape", objfile.CreateOnly); !errors.Is(err, fs.ErrInvalid) {
-		t.Fatalf("a path CheckPath refuses: %v", err)
-	}
+	objfiletest.RunRootWriter(t, x.w, func(name string) bool { _, ok := x.f.Get(name); return ok }, 2*part+1)
 }
 
 // TestUnresolvedSticks: a creating request refused (403) after an attempt

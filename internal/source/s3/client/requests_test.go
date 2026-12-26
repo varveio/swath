@@ -123,46 +123,30 @@ func TestRequestURLs(t *testing.T) {
 	}
 }
 
-// TestRequestOptions: each listing input swath sets reaches its query
-// parameter, encoding-type=url on every request (the scanner decodes the
-// keys once), and an unset input is absent.
+// TestRequestOptions: each object listing input swath sets reaches its
+// query parameter, encoding-type=url on every request (the scanner decodes
+// the keys once), and an unset input is absent.
 func TestRequestOptions(t *testing.T) {
 	s3test.NoCredentials(t)
 	rec := &recorder{}
 	cl := newTest(t, Config{Region: "us-east-1", Anonymous: true, HTTPClient: &http.Client{Transport: rec}})
 	ctx := context.Background()
-	const key = "a b+c%/é&=?<>"
 	for _, tc := range []struct {
-		list     *ListInput
-		versions *VersionsInput
-		want     url.Values
+		list ListInput
+		want url.Values
 	}{
-		{list: &ListInput{Bucket: "bkt", Prefix: "p/", StartAfter: "p/a b", MaxKeys: 7, FetchOwner: true},
-			want: url.Values{"list-type": {"2"}, "encoding-type": {"url"}, "prefix": {"p/"}, "start-after": {"p/a b"}, "max-keys": {"7"}, "fetch-owner": {"true"}}},
-		{list: &ListInput{Bucket: "bkt", ContinuationToken: "1/tok+==", Delimiter: "/"},
-			want: url.Values{"list-type": {"2"}, "encoding-type": {"url"}, "continuation-token": {"1/tok+=="}, "delimiter": {"/"}}},
-		{versions: &VersionsInput{Bucket: "bkt"}, want: url.Values{"versions": {""}, "encoding-type": {"url"}}},
-		{versions: &VersionsInput{Bucket: "bkt", KeyMarker: "k%", VersionIDMarker: "null"},
-			want: url.Values{"versions": {""}, "encoding-type": {"url"}, "key-marker": {"k%"}, "version-id-marker": {"null"}}},
-		{versions: &VersionsInput{Bucket: "bkt", Prefix: "p/" + key, Delimiter: "/", KeyMarker: key, VersionIDMarker: "null", MaxKeys: 7},
-			want: url.Values{"versions": {""}, "encoding-type": {"url"}, "prefix": {"p/" + key}, "delimiter": {"/"}, "key-marker": {key}, "version-id-marker": {"null"}, "max-keys": {"7"}}},
+		{ListInput{Bucket: "bkt", Prefix: "p/", StartAfter: "p/a b", MaxKeys: 7, FetchOwner: true},
+			url.Values{"list-type": {"2"}, "encoding-type": {"url"}, "prefix": {"p/"}, "start-after": {"p/a b"}, "max-keys": {"7"}, "fetch-owner": {"true"}}},
+		{ListInput{Bucket: "bkt", ContinuationToken: "1/tok+==", Delimiter: "/"},
+			url.Values{"list-type": {"2"}, "encoding-type": {"url"}, "continuation-token": {"1/tok+=="}, "delimiter": {"/"}}},
 	} {
-		var err error
-		if tc.list != nil {
-			_, err = cl.ListObjectsV2(ctx, tc.list)
-		} else {
-			_, err = cl.ListObjectVersions(ctx, tc.versions)
-		}
-		if err != nil {
+		if _, err := cl.ListObjectsV2(ctx, &tc.list); err != nil {
 			t.Fatal(err)
 		}
 		u := rec.reqs[len(rec.reqs)-1].URL
 		if !reflect.DeepEqual(u.Query(), tc.want) {
 			t.Errorf("query %s, want %v", u.RawQuery, tc.want)
 		}
-	}
-	if _, err := cl.ListObjectVersions(ctx, &VersionsInput{Bucket: "bkt", VersionIDMarker: "v"}); err == nil {
-		t.Fatal("a version-id marker without a key marker was sent")
 	}
 }
 

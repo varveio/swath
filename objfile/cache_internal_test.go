@@ -98,11 +98,6 @@ func TestByteCacheBound(t *testing.T) {
 	if !dropped || used > 1000 {
 		t.Fatalf("dropped %v, %d bytes: the read entry must stay counted and the bound kept", dropped, used)
 	}
-	c.mu.Lock()
-	if e.readers--; e.readers == 0 && e.dropped {
-		c.used -= int64(len(e.data))
-	}
-	c.mu.Unlock()
 }
 
 // TestByteCacheConcurrentBound: a pending admission's bytes count against
