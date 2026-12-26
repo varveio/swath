@@ -140,37 +140,45 @@ func TestWalkEachEntryOnce(t *testing.T) {
 	}
 }
 
-// holding serves walkKeys, and stops a walk at its second batch with a
-// request of another range in flight: once the first batch is out it answers
-// one more request, and holds the others until their client gives up. It is
-// outside the synctest bubble its client is in: no connection is kept, whose
-// reads would never be idle to the bubble, so synctest.Wait returns once
-// every request has ended.
+// holding serves walkKeys, and can stop a walk at its second batch with a
+// request of another range in flight (emitted): once the first batch is out
+// it answers one more request, and holds the others until their client gives
+// up. It is outside the synctest bubble its client is in: no connection is
+// kept, whose reads would never be idle to the bubble, so synctest.Wait
+// returns once every request has ended.
 type holding struct {
-	endpoint string
+	*httptest.Server
+	requests atomic.Int64  // received
 	answers  atomic.Int64  // requests still answered
 	held     chan struct{} // closed once one is held
+	overdue  chan struct{} // closed when the test has run far too long
 	batches  int64         // emitted
 }
 
 func hold(t *testing.T) *holding {
 	t.Helper()
-	s := &holding{held: make(chan struct{})}
+	s := &holding{held: make(chan struct{}), overdue: make(chan struct{})}
 	s.answers.Store(math.MaxInt64)
 	var once sync.Once
 	h := s3test.Handler(s3test.Backend(t, walkKeys()))
-	srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	s.Server = httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		s.requests.Add(1)
 		if s.answers.Add(-1) < 0 {
 			once.Do(func() { close(s.held) })
-			<-r.Context().Done()
+			select {
+			case <-r.Context().Done():
+			case <-s.overdue:
+			}
 			return
 		}
 		h.ServeHTTP(w, r)
 	}))
-	srv.Config.SetKeepAlivesEnabled(false)
-	srv.Start()
-	t.Cleanup(srv.Close)
-	s.endpoint = srv.URL
+	s.Config.SetKeepAlivesEnabled(false)
+	s.Start()
+	t.Cleanup(s.Close)
+	// On the real clock: the bubble's stands still while a request is out.
+	watchdog := time.AfterFunc(30*time.Second, func() { close(s.overdue) })
+	t.Cleanup(func() { watchdog.Stop() })
 	return s
 }
 
@@ -180,8 +188,27 @@ func (s *holding) emitted() bool {
 		s.answers.Store(1)
 		return false
 	}
-	<-s.held
+	select {
+	case <-s.held:
+	case <-s.overdue:
+	}
 	return true
+}
+
+// ended fails the test if the watchdog ended the walk.
+func (s *holding) ended(t *testing.T) {
+	t.Helper()
+	select {
+	case <-s.overdue:
+	default:
+		return
+	}
+	select {
+	case <-s.held:
+		t.Fatal("the walk did not give up the request held")
+	default:
+		t.Fatal("the hold never engaged")
+	}
 }
 
 // tally counts the requests a call begins, and those not ended yet.
@@ -197,44 +224,59 @@ func (n *tally) BatchPlanned(int64, int64, int64) {}
 
 func (n *tally) CacheHit(int64) {}
 
-// TestWalkStopsAtEmitError: an error from emit is returned unchanged; the
-// walk gives up the requests in flight and begins at most one more per
-// worker, all of them ended when Walk returns, and emits nothing more.
+// TestWalkStopsAtEmitError: an error from emit, at the first batch or with
+// another range's request in flight, is returned unchanged; the walk gives up
+// the requests in flight and begins at most one more per worker, all of them
+// ended when Walk returns, and emits and sends nothing more.
 func TestWalkStopsAtEmitError(t *testing.T) {
 	s3test.NoCredentials(t)
-	srv := hold(t)
-	synctest.Test(t, func(t *testing.T) {
-		src := open(t, srv.endpoint, s3test.Name)
-		const workers = 8
-		failed := errors.New("the caller's own failure")
-		var requests tally
-		var before int64
-		_, err := src.Walk(objfile.WithObserver(t.Context(), &requests), listing.WalkRequest{Workers: workers}, func(listing.WalkBatch) error {
-			if !srv.emitted() {
-				return nil
+	for _, c := range []struct {
+		name string
+		at   int64 // the batch emit fails at
+	}{{"first batch", 1}, {"request in flight", 2}} {
+		t.Run(c.name, func(t *testing.T) {
+			srv := hold(t)
+			synctest.Test(t, func(t *testing.T) {
+				src := open(t, srv.URL, s3test.Name)
+				const workers = 8
+				failed := errors.New("the caller's own failure")
+				var requests tally
+				var batches, before int64
+				_, err := src.Walk(objfile.WithObserver(t.Context(), &requests), listing.WalkRequest{Workers: workers}, func(listing.WalkBatch) error {
+					batches++
+					if c.at == 2 && !srv.emitted() {
+						return nil
+					}
+					before = requests.begun.Load()
+					return failed
+				})
+				srv.ended(t)
+				if err != failed {
+					t.Fatalf("err %v, want the emit's own", err)
+				}
+				open, sent := requests.open.Load(), requests.begun.Load()
+				time.Sleep(time.Minute) // a retry or a requeued range would be sent by then
+				synctest.Wait()
+				if batches != c.at || open != 0 || sent-before > workers || requests.begun.Load() != sent {
+					t.Errorf("%d batches; %d requests begun after emit failed; as Walk returned %d in flight, %d begun after", batches, sent-before, open, requests.begun.Load()-sent)
+				}
+			})
+			srv.Close() // every request sent has been counted
+			if n := srv.requests.Load(); n > 16 {
+				t.Errorf("the store was sent %d requests, want at most 16", n)
 			}
-			before = requests.begun.Load()
-			return failed
 		})
-		if err != failed {
-			t.Fatalf("err %v, want the emit's own", err)
-		}
-		open, sent := requests.open.Load(), requests.begun.Load()
-		synctest.Wait() // whatever the walk left running has ended or is blocked
-		if srv.batches != 2 || open != 0 || sent-before > workers || requests.begun.Load() != sent {
-			t.Errorf("%d batches; %d requests begun after emit failed; as Walk returned %d in flight, %d begun after", srv.batches, sent-before, open, requests.begun.Load()-sent)
-		}
-	})
+	}
 }
 
 // TestWalkCancelled: a walk whose context ends returns the context's
 // error, with a summary that counts what emit took and says the walk did
-// not finish, no request of its own in flight, and emits nothing more.
+// not finish, no request of its own in flight, and emits and sends nothing more.
 func TestWalkCancelled(t *testing.T) {
 	s3test.NoCredentials(t)
 	srv := hold(t)
 	synctest.Test(t, func(t *testing.T) {
-		src := open(t, srv.endpoint, s3test.Name)
+		src := open(t, srv.URL, s3test.Name)
 		ctx, cancel := context.WithCancel(t.Context())
 		defer cancel()
 		var requests tally
@@ -246,10 +288,12 @@ func TestWalkCancelled(t *testing.T) {
 			}
 			return nil
 		})
-		open, returned := requests.open.Load(), srv.batches
-		synctest.Wait() // whatever the walk left running has ended or is blocked
-		if !errors.Is(err, context.Canceled) || open != 0 || srv.batches != returned || sum.Entries != took || sum.Evidence.Unlocated != nil {
-			t.Fatalf("err %v, %d requests in flight as Walk returned, %d batches after, %+v", err, open, srv.batches-returned, sum)
+		srv.ended(t)
+		open, sent, returned := requests.open.Load(), requests.begun.Load(), srv.batches
+		time.Sleep(time.Minute) // a retry or a requeued range would be sent by then
+		synctest.Wait()
+		if !errors.Is(err, context.Canceled) || open != 0 || requests.begun.Load() != sent || srv.batches != returned || sum.Entries != took || sum.Evidence.Unlocated != nil {
+			t.Fatalf("err %v, %d requests in flight as Walk returned, %d requests and %d batches after, %+v", err, open, requests.begun.Load()-sent, srv.batches-returned, sum)
 		}
 	})
 }
