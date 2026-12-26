@@ -239,6 +239,7 @@ func (o *Opened[P]) Report() source.Report {
 func (p *provider[P]) report(st *Stats) source.Report {
 	r := keyrange.Report("azure", p.target(), p.opt.Prefix, st, st.Counters)
 	r.Collected = source.Collected(p.opt.columns()...)
+	r.Namespace = p.established
 	return r
 }
 

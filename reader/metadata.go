@@ -293,6 +293,11 @@ type SourceInfo struct {
 	Kind      *string `json:"kind"`      // "s3", "gcs", "azure", "vercel", "local", "hdfs", "external"
 	URI       *string `json:"uri"`       // s3://bucket/prefix, gs://…, az://account/container/…, or the absolute root path
 	Container *string `json:"container"` // the bucket or container name; absent for a filesystem
+	// Namespace is the namespace of the Azure storage account listed, "flat"
+	// or "hierarchical". Nil for any other source, when the account did not
+	// tell the listing, and in a manifest written before listings recorded
+	// it: never read as flat.
+	Namespace *string `json:"namespace,omitempty"`
 }
 
 // Scope is the part of the source the listing was asked for.

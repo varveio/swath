@@ -92,7 +92,7 @@ func TestWalkEachEntryOnce(t *testing.T) {
 		if !slices.Equal(got, want) {
 			t.Fatalf("%q at %d: %d keys, want %d", c.prefix, c.workers, len(got), len(want))
 		}
-		if ev := sum.Evidence; sum.Entries != int64(len(got)) || unread != 0 || ev.Unlocated == nil || *ev.Unlocated != 0 {
+		if ev := sum.Evidence; sum.Namespace != "flat" || sum.Entries != int64(len(got)) || unread != 0 || ev.Unlocated == nil || *ev.Unlocated != 0 {
 			t.Errorf("%q at %d: %+v, unread %d", c.prefix, c.workers, sum, unread)
 		}
 
@@ -138,7 +138,7 @@ func TestWalkHierarchical(t *testing.T) {
 				}
 				return nil
 			})
-			if err != nil || !sum.Complete {
+			if err != nil || !sum.Complete || sum.Namespace != "hierarchical" {
 				t.Fatalf("%q at %d: %v, %+v", prefix, workers, err, sum)
 			}
 			slices.Sort(got)

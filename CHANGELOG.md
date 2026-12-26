@@ -7,6 +7,9 @@ Notable changes per release. The human summary of the current release is in the
 
 ### Added
 
+- An Azure dataset's manifest says whether the storage account's namespace is `flat` or `hierarchical`
+  (`source.namespace`, `reader.SourceInfo.Namespace`), and so does a live walk's `listing.WalkSummary.Namespace`
+  (experimental). Both leave it out when the account did not say, `--azure-assume-flat` included.
 - `swath list` and `swath du` read a live HDFS namespace (experimental): `hdfs://NAMESERVICE[/path]` with
   `--hdfs-namenode URL` for each NameNode, over WebHDFS. The rows are those of `swath import hdfs-fsimage`, but for
   `block_count` and, through an HttpFS gateway, `link_target`, which holds the last name of a link's target alone. A user

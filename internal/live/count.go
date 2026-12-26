@@ -30,6 +30,9 @@ type Walk struct {
 	// for as long as ctx lives, instead of failing the walk
 	// (listing.WalkRequest.RequeueExhausted).
 	RequeueExhausted bool
+	// Namespace, when not nil, takes the namespace the store's account told
+	// the walk (listing.WalkSummary.Namespace), before the walk returns.
+	Namespace func(listing.Namespace)
 }
 
 // Sink takes a walk's entries and the places it could not read. Its
