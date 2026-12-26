@@ -12,6 +12,7 @@ import (
 	"github.com/varveio/swath/internal/live"
 	"github.com/varveio/swath/internal/order"
 	"github.com/varveio/swath/internal/source/keyrange"
+	"github.com/varveio/swath/internal/source/objhttp"
 	"github.com/varveio/swath/reader/listing"
 )
 
@@ -43,14 +44,14 @@ func (l *Live) Walk(ctx context.Context, w live.Walk, sink live.Sink) error {
 	p, own, hns, err := admitted(ctx, Options{Account: l.account, Container: l.container, Prefix: string(w.Prefix), Workers: workers, Client: l.client,
 		RefuseHNS: l.refuseHNS, Flat: l.assumeFlat, Policy: keyrange.Policy{FailExhausted: !w.RequeueExhausted}})
 	if err != nil {
-		return failure(ctx, err)
+		return objhttp.CallError(ctx, err)
 	}
 	if hns {
 		return walkTree(ctx, p, own, sink)
 	}
 	p.opt.Sequential = workers == 1
 	if err := p.flat(own); err != nil {
-		return failure(ctx, err)
+		return objhttp.CallError(ctx, err)
 	}
 	b, err := bind.Provider[Range, Object](p, &Schema)
 	if err != nil {
@@ -58,7 +59,7 @@ func (l *Live) Walk(ctx context.Context, w live.Walk, sink live.Sink) error {
 	}
 
 	if err := live.Count(ctx, b, order.Options{Workers: workers}, entries, sink); err != nil {
-		return failure(ctx, err)
+		return objhttp.CallError(ctx, err)
 	}
 	return nil
 }
@@ -81,16 +82,16 @@ func walkTree(ctx context.Context, p *Provider, own bool, sink live.Sink) error 
 	}
 	o, err := openTree(p, own, "")
 	if err != nil {
-		return failure(ctx, err)
+		return objhttp.CallError(ctx, err)
 	}
 
 	if prefix != "" {
 		self, err := o.Lookup(ctx, strings.TrimSuffix(prefix, "/"))
 		switch {
 		case err != nil:
-			return failure(ctx, err)
+			return objhttp.CallError(ctx, err)
 		case self.State == listing.LookupUnknown:
-			return failure(ctx, self.Reason)
+			return objhttp.CallError(ctx, self.Reason)
 		case self.State == listing.LookupAbsent:
 			return nil
 		}
@@ -99,7 +100,7 @@ func walkTree(ctx context.Context, p *Provider, own bool, sink live.Sink) error 
 		}
 	}
 	if err := live.Count(ctx, o.Bound(), order.Options{Workers: p.opt.Workers}, entries, sink); err != nil {
-		return failure(ctx, err)
+		return objhttp.CallError(ctx, err)
 	}
 	return nil
 }

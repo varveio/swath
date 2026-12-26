@@ -57,3 +57,8 @@ func Objects[P any](rows []schema.Row[P], of func(*P) (size, micros int64, class
 	}
 	return out
 }
+
+// Unknown is a lookup that could not tell what is at the key, for reason.
+func Unknown(reason error) listing.LookupResult {
+	return listing.LookupResult{State: listing.LookupUnknown, Reason: reason}
+}

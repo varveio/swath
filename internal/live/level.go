@@ -24,3 +24,28 @@ func After(sorted []listing.Entry, last []byte, max int) (entries []listing.Entr
 	n := min(len(sorted), max)
 	return sorted[:n], n < len(sorted)
 }
+
+// Split is entries, in byte order, as a level: its objects and its common
+// prefixes.
+func Split(entries []listing.Entry) *Level {
+	lvl := &Level{}
+	for _, e := range entries {
+		if e.Kind == listing.KindPrefix {
+			lvl.Prefixes = append(lvl.Prefixes, e.Key)
+			continue
+		}
+		lvl.Objects = append(lvl.Objects, e)
+	}
+	return lvl
+}
+
+// FirstDescent is the keys of the first two neighboring entries that
+// descend, or nil. A key listed twice is no descent: it is refused later.
+func FirstDescent(entries []listing.Entry) [][]byte {
+	for i := 1; i < len(entries); i++ {
+		if bytes.Compare(entries[i-1].Key, entries[i].Key) > 0 {
+			return [][]byte{entries[i-1].Key, entries[i].Key}
+		}
+	}
+	return nil
+}
