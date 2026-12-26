@@ -14,8 +14,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"strings"
-	"sync"
 	"syscall"
 	"testing"
 	"time"
@@ -25,11 +23,9 @@ import (
 	"github.com/varveio/swath/internal/source/gcs/gcstest"
 )
 
-// waitExit waits for cmd at most limit, then kills it and fails.
-func waitExit(t *testing.T, cmd *exec.Cmd, start time.Time, limit time.Duration) (code int, took time.Duration) {
+// waitExit waits for cmd's exit, which done delivers, at most limit, then kills it and fails.
+func waitExit(t *testing.T, cmd *exec.Cmd, done <-chan error, start time.Time, limit time.Duration) (code int, took time.Duration) {
 	t.Helper()
-	done := make(chan error, 1)
-	go func() { done <- cmd.Wait() }()
 	var err error
 	select {
 	case err = <-done:
@@ -88,27 +84,6 @@ func sawLine(r io.Reader, marker string) bool {
 	return false
 }
 
-// holdWatch is a child's stderr that closes held once the hang point
-// spec's marker line (hangMarker) is written: the run is then held there.
-type holdWatch struct {
-	syncBuffer
-	marker string
-	held   chan struct{}
-	once   sync.Once
-}
-
-func newHoldWatch(spec string) *holdWatch {
-	return &holdWatch{marker: hangMarker(spec) + "\n", held: make(chan struct{})}
-}
-
-func (h *holdWatch) Write(p []byte) (int, error) {
-	n, err := h.syncBuffer.Write(p)
-	if strings.Contains(h.String(), h.marker) {
-		h.once.Do(func() { close(h.held) })
-	}
-	return n, err
-}
-
 // gateGrace gives cmd's process the grace gate (SWATH_TEST_GRACE_GATE): its
 // grace starts only once the returned open is called, when the test's state
 // is built, however long the run took to reach it.
@@ -152,8 +127,8 @@ func TestForcedExitWithFullStderr(t *testing.T) {
 		class string
 		wait  time.Duration // the stop's own time before the grace
 	}{
-		{"deadline", []string{"--max-duration", "1s"}, exitDeadline, "deadline", time.Second},
-		{"stall", []string{"--stall-timeout", "1s"}, exitStuck, "stuck", time.Second},
+		{"deadline", []string{"--max-duration", "3s"}, exitDeadline, "deadline", 3 * time.Second},
+		{"stall", []string{"--stall-timeout", "3s"}, exitStuck, "stuck", 3 * time.Second},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			r, w, err := os.Pipe()
@@ -234,25 +209,9 @@ func TestForcedExitAfterCommit(t *testing.T) {
 	s := newRowlessService(t)
 	dir := filepath.Join(t.TempDir(), "ds")
 	report := filepath.Join(t.TempDir(), "report.json")
-	const hang = "run-report:1"
-	stderr := newHoldWatch(hang)
 	cmd := exec.Command(bin, append([]string{"list"}, s.args(dir, "--report", report)...)...)
-	cmd.Env = graceEnv(hang)
-	cmd.Stderr = stderr
-	if err := cmd.Start(); err != nil {
-		t.Fatal(err)
-	}
-	done := make(chan error, 1)
-	go func() { done <- cmd.Wait() }()
-	select {
-	case <-stderr.held:
-	case err := <-done:
-		t.Fatalf("exited (%v) before the run report hung: %s", err, stderr.String())
-	case <-time.After(30 * time.Second):
-		cmd.Process.Kill()
-		<-done
-		t.Fatalf("the run report did not hang within 30 s: %s", stderr.String())
-	}
+	cmd.Env = append(os.Environ(), "SWATH_TEST_GRACE="+testGrace.String())
+	done, _ := startHeld(t, cmd, "run-report:1")
 	if _, err := os.Stat(filepath.Join(dir, "manifest.json")); err != nil {
 		cmd.Process.Kill()
 		<-done
@@ -328,20 +287,18 @@ func TestForcedExitAtCommit(t *testing.T) {
 			t.Parallel()
 			dir := filepath.Join(t.TempDir(), "ds")
 			report := filepath.Join(t.TempDir(), "report.json")
-			const deadline = 3 * time.Second
+			const deadline = 10 * time.Second // the run is at its commit well before it
 			args := append(append(tc.command, "gs://bkt", "--endpoint-url", url, "--anonymous", "-o", dir,
 				"--max-duration", deadline.String(), "--report", report), tc.flags...)
 			cmd := exec.Command(bin, args...)
-			cmd.Env = append(os.Environ(), "SWATH_TEST_HANG_AT=manifest:1")
+			cmd.Env = append(os.Environ(), "SWATH_TEST_GRACE="+testGrace.String())
 			start := time.Now()
-			if err := cmd.Start(); err != nil {
-				t.Fatal(err)
-			}
-			code, took := waitExit(t, cmd, start, deadline+shutdownGrace+forcedAllowance)
+			done, _ := startHeld(t, cmd, "manifest:1")
+			code, took := waitExit(t, cmd, done, start, deadline+testGrace+forcedAllowance)
 			if code != tc.code {
 				t.Fatalf("exit %d, want %d", code, tc.code)
 			}
-			if took < deadline+shutdownGrace {
+			if took < deadline+testGrace {
 				t.Fatalf("exited after %s: not forced", took)
 			}
 			if !dataset.Committed(dir) {
@@ -375,28 +332,17 @@ func TestForcedExitBackstopFirst(t *testing.T) {
 	s := newRowlessService(t)
 	s.set("hung")
 	dir := filepath.Join(t.TempDir(), "ds")
-	const deadline, hang = time.Second, "classify:1"
-	stderr := newHoldWatch(hang)
+	const deadline = time.Second
 	cmd := exec.Command(bin, append([]string{"list"}, s.args(dir, "--max-duration", deadline.String())...)...)
-	cmd.Env = graceEnv(hang)
-	cmd.Stderr = stderr
+	cmd.Env = append(os.Environ(), "SWATH_TEST_GRACE="+testGrace.String())
 	open := gateGrace(t, cmd)
+	done, _ := startHeld(t, cmd, "classify:1")
+	limit := testGrace + forcedAllowance + 3*time.Second
 	start := time.Now()
-	if err := cmd.Start(); err != nil {
-		t.Fatal(err)
-	}
-	limit := deadline + testGrace + forcedAllowance + 3*time.Second
-	select {
-	case <-stderr.held:
-		open()
-	case <-time.After(limit + 10*time.Second):
-		cmd.Process.Kill()
-		cmd.Wait()
-		t.Fatalf("the classification never hung: %s", stderr.String())
-	}
-	code, took := waitExit(t, cmd, start, limit)
-	if code != exitDeadline || took < deadline+testGrace || took > limit {
-		t.Fatalf("exit %d after %s, want %d between %s and %s", code, took.Round(time.Millisecond), exitDeadline, deadline+testGrace, limit)
+	open()
+	code, took := waitExit(t, cmd, done, start, limit)
+	if code != exitDeadline || took < testGrace || took > limit {
+		t.Fatalf("exit %d %s after the grace began, want %d between %s and %s", code, took.Round(time.Millisecond), exitDeadline, testGrace, limit)
 	}
 	if _, err := os.Stat(filepath.Join(dir, errorName)); !os.IsNotExist(err) {
 		t.Fatalf("an outcome written without the run's result: %v", err)

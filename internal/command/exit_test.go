@@ -19,6 +19,7 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"syscall"
 	"testing"
@@ -41,24 +42,18 @@ func TestExitCodes(t *testing.T) {
 	}
 	bin := buildSwath(t)
 	h := s3test.Handler(s3test.Backend(t, s3test.Keys(3000, 11)))
-	var hang atomic.Bool // after the first request, hold every request (no progress)
-	var served atomic.Int64
-	var slow atomic.Bool // 300 ms per request: a run long enough to signal
+	var hold atomic.Pointer[requestHold]
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if hang.Load() && served.Add(1) > 1 {
-			select {
-			case <-r.Context().Done():
-				return
-			case <-time.After(30 * time.Second):
-			}
+		if g := hold.Load(); g == nil || g.pass(r) {
+			h.ServeHTTP(w, r)
 		}
-		if slow.Load() {
-			time.Sleep(300 * time.Millisecond)
-		}
-		time.Sleep(20 * time.Millisecond)
-		h.ServeHTTP(w, r)
 	}))
 	t.Cleanup(srv.Close)
+	holdRequests := func() *requestHold {
+		g := &requestHold{held: make(chan struct{}), release: make(chan struct{})}
+		hold.Store(g)
+		return g
+	}
 	s3args := func(bucket, out string, extra ...string) []string {
 		return append([]string{"list", "s3://" + bucket, "--endpoint-url", srv.URL, "--s3-path-style", "--anonymous", "--workers", "4",
 			"--part-size", "4KiB", "-o", out}, extra...)
@@ -111,11 +106,14 @@ func TestExitCodes(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(part, errorName)); !os.IsNotExist(err) {
 		t.Fatalf("partial: error.json beside the committed dataset: %v", err)
 	}
-	// 124: the deadline, resumable.
+	// 124: the deadline, resumable. The service holds the run, so only the
+	// deadline ends it.
 	dl := filepath.Join(t.TempDir(), "deadline")
-	if c := code(exec.Command(bin, s3args("bkt", dl, "--max-duration", "50ms")...).Run()); c != exitDeadline {
+	holdRequests()
+	if c := code(exec.Command(bin, s3args("bkt", dl, "--max-duration", "5s")...).Run()); c != exitDeadline {
 		t.Fatalf("deadline: exit %d", c)
 	}
+	hold.Store(nil)
 	if o := outcome(dl); o.Class != "deadline" || !o.Resumable {
 		t.Fatalf("deadline: %+v", o)
 	}
@@ -132,7 +130,6 @@ func TestExitCodes(t *testing.T) {
 		// shell loop stops; before, it exited with the code, and a hangup (a
 		// dropped SSH session) killed it with no outcome. The interrupted run is
 		// traced: its trace parses and ends in run_end with the outcome.
-		slow.Store(true)
 		for sig, want := range map[syscall.Signal]int{syscall.SIGTERM: exitTerminated, syscall.SIGINT: exitInterrupted, syscall.SIGHUP: exitHangup} {
 			dir := filepath.Join(t.TempDir(), "sig")
 			args := s3args("bkt", dir)
@@ -141,24 +138,16 @@ func TestExitCodes(t *testing.T) {
 				args = append(append([]string{"diag"}, args...), "--trace", trace)
 			}
 			cmd := exec.Command(bin, args...)
-			if err := cmd.Start(); err != nil {
+			// Signaled once the service holds a range's request: the run owns
+			// its output, has traced its seed, and cannot end before the
+			// signal.
+			holdRequests().start(t, cmd)
+			if _, err := os.Stat(filepath.Join(dir, journal.Dir, journal.Name)); err != nil {
+				t.Fatalf("%v: a run that lists has no journal: %v", sig, err)
+			}
+			if err := cmd.Process.Signal(sig); err != nil {
 				t.Fatal(err)
 			}
-			// Signaled once it lists into its journaled output, and once its
-			// trace holds an event past run_start: before, a fixed 700 ms
-			// could end a slow start before the process owned its output (no
-			// error.json) or traced anything.
-			ready := func() bool {
-				if _, err := os.Stat(filepath.Join(dir, journal.Dir, journal.Name)); err != nil {
-					return false
-				}
-				b, _ := os.ReadFile(trace)
-				return sig != syscall.SIGINT || bytes.Count(b, []byte("\n")) >= 2
-			}
-			for deadline := time.Now().Add(30 * time.Second); !ready() && time.Now().Before(deadline); {
-				time.Sleep(5 * time.Millisecond)
-			}
-			cmd.Process.Signal(sig)
 			if c, signaled := exitStatus(t, cmd.Wait()); c != want || !signaled {
 				t.Fatalf("%v: exit %d (by the signal: %v), want %d by the signal", sig, c, signaled, want)
 			}
@@ -189,18 +178,18 @@ func TestExitCodes(t *testing.T) {
 		// nothing: the run completes.
 		nohup := filepath.Join(t.TempDir(), "nohup")
 		cmd := exec.Command("sh", append([]string{"-c", `trap "" HUP; exec "$0" "$@"`, bin}, s3args("bkt", nohup)...)...)
-		if err := cmd.Start(); err != nil {
+		g := holdRequests()
+		g.start(t, cmd)
+		if err := cmd.Process.Signal(syscall.SIGHUP); err != nil {
 			t.Fatal(err)
 		}
-		time.Sleep(700 * time.Millisecond)
-		cmd.Process.Signal(syscall.SIGHUP)
+		close(g.release)
 		if c, _ := exitStatus(t, cmd.Wait()); c != exitOK || !dataset.Committed(nohup) {
 			t.Fatalf("nohup: exit %d, committed %v", c, dataset.Committed(nohup))
 		}
 	}
 	// 75: stuck, when nothing progresses for the stall timeout.
-	slow.Store(false)
-	hang.Store(true)
+	holdRequests()
 	stuck := filepath.Join(t.TempDir(), "stuck")
 	if c := code(exec.Command(bin, s3args("bkt", stuck, "--stall-timeout", "1s")...).Run()); c != exitStuck {
 		t.Fatalf("stuck: exit %d", c)
@@ -212,6 +201,42 @@ func TestExitCodes(t *testing.T) {
 	var p inventory.ProgressSnapshot
 	if b := readJSON(t, filepath.Join(stuck, progressName), &p); !bytes.Contains(b, []byte(`"advance"`)) || !bytes.Contains(b, []byte(`"max_mutex_hold_ns"`)) || p.State != inventory.StateFailed {
 		t.Fatalf("progress file: %s", b)
+	}
+}
+
+// requestHold is an S3 service that answers a run's seed and holds the
+// requests of its ranges until release closes or their client is gone; held
+// closes at the first one held.
+type requestHold struct {
+	once          sync.Once
+	held, release chan struct{}
+}
+
+// pass reports whether r is to be answered, once it is.
+func (g *requestHold) pass(r *http.Request) bool {
+	if !r.URL.Query().Has("start-after") {
+		return true
+	}
+	g.once.Do(func() { close(g.held) })
+	select {
+	case <-r.Context().Done():
+		return false
+	case <-g.release:
+		return true
+	}
+}
+
+// start starts cmd and returns once the service holds one of its requests.
+func (g *requestHold) start(t *testing.T, cmd *exec.Cmd) {
+	t.Helper()
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-g.held:
+	case <-time.After(time.Minute): // a guard
+		cmd.Process.Kill()
+		t.Fatalf("no request held within a minute: %v", cmd.Wait())
 	}
 }
 
