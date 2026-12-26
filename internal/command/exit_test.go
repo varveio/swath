@@ -23,6 +23,7 @@ import (
 	"sync/atomic"
 	"syscall"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/varveio/swath/internal/dataset"
@@ -276,15 +277,19 @@ func exitStatus(t *testing.T, err error) (code int, signaled bool) {
 // every request three quarters through a run stops the run as stuck (75,
 // resumable: retry exhaustion requeues, it never fails the run); once the
 // outage ends, swath resume completes it with the dataset of an
-// uninterrupted run byte for byte. The reference run and the resume must
-// complete: they run with a 10-minute stall timeout (the resume would
-// inherit the outage run's). The outage run's is 3 s: before the outage it
-// lists and publishes, which on a loaded Windows runner went over 1 s
-// without progress (a journal sync) and stopped the run as stuck_no_rows.
+// uninterrupted run byte for byte. The outage run's last progress is its
+// last answered request's (no part closes by its age: --part-interval 0),
+// and it stops the stall timeout after that.
 func TestGCSOutageThenResume(t *testing.T) {
+	synctest.Test(t, testGCSOutageThenResume)
+}
+
+func testGCSOutageThenResume(t *testing.T) {
+	captureStderr(t)
 	h := gcstest.Handler(gcstest.Keys(20000), 20*time.Millisecond)
 	var served, failed, after atomic.Int64 // after: the outage begins after this many requests (0: never)
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	var answered atomic.Int64              // when the last request before the outage was answered, Unix nanoseconds
+	endpoint := inMemoryGCS(t, func(w http.ResponseWriter, r *http.Request) {
 		if n := served.Add(1); after.Load() > 0 && n > after.Load() {
 			failed.Add(1)
 			w.Header().Set("Content-Type", "application/json")
@@ -293,15 +298,18 @@ func TestGCSOutageThenResume(t *testing.T) {
 			return
 		}
 		h.ServeHTTP(w, r)
-	}))
-	t.Cleanup(srv.Close)
-	args := func(out, stall string) []string {
-		return []string{"gs://bkt", "--endpoint-url", srv.URL + gcstest.Path, "--anonymous", "--workers", "4",
-			"--part-size", "4KiB", "--sort-buffer", "512KiB", "--stall-timeout", stall, "-o", out}
+		answered.Store(time.Now().UnixNano())
+	})
+	const stall = time.Minute // the retries are exhausted within it, and the page requeued
+	args := func(out string) []string {
+		return []string{"gs://bkt", "--endpoint-url", endpoint, "--anonymous", "--workers", "4",
+			"--part-size", "4KiB", "--sort-buffer", "512KiB", "--part-interval", "0", "--no-progress", "--stall-timeout", stall.String(), "-o", out}
 	}
-	ctx := context.Background()
+	// A guard only, for a run that never stops.
+	ctx, cancel := context.WithTimeout(t.Context(), time.Hour)
+	defer cancel()
 	ref := filepath.Join(t.TempDir(), "ref")
-	if err := run(ctx, args(ref, "10m"), io.Discard, false); err != nil {
+	if err := run(ctx, args(ref), io.Discard, false); err != nil {
 		t.Fatalf("%v\n%s", err, stuckEvidence(ref))
 	}
 	total := served.Load()
@@ -309,10 +317,15 @@ func TestGCSOutageThenResume(t *testing.T) {
 	served.Store(0)
 	after.Store(total * 3 / 4)
 	out := filepath.Join(t.TempDir(), "ds")
-	err := run(ctx, args(out, "3s"), io.Discard, false)
+	start := time.Now()
+	err := run(ctx, args(out), io.Discard, false)
+	took := time.Since(start)
 	var ee *exitError
 	if !errors.As(err, &ee) || ee.code != exitStuck {
 		t.Fatalf("outage: %v, want exit %d", err, exitStuck)
+	}
+	if want := stuckAfter(time.Unix(0, answered.Load()).Sub(start), stall); took != want {
+		t.Fatalf("outage: stopped after %s, want %s", took, want)
 	}
 	var o outcome
 	b, _ := os.ReadFile(filepath.Join(out, errorName))
@@ -320,7 +333,7 @@ func TestGCSOutageThenResume(t *testing.T) {
 		t.Fatalf("outage outcome: %s", b)
 	}
 	if _, err := os.Stat(filepath.Join(out, "manifest.json")); err == nil {
-		t.Skip("the run finished before the outage")
+		t.Fatal("the run finished before the outage")
 	}
 	if failed.Load() == 0 {
 		t.Fatal("no request met the outage")
@@ -330,7 +343,7 @@ func TestGCSOutageThenResume(t *testing.T) {
 		t.Fatal("no part was published before the outage")
 	}
 	after.Store(0)
-	if err := resume(ctx, []string{out, "--stall-timeout", "10m"}, io.Discard); err != nil {
+	if err := resume(ctx, []string{out}, io.Discard); err != nil {
 		t.Fatalf("resume after the outage: %v\n%s", err, stuckEvidence(out))
 	}
 	sameParts(t, "after the outage", ref, out)
@@ -487,20 +500,21 @@ func stuckEvidence(dir string) string {
 // row (--no-seed: the seed would stop following them at its budgets,
 // TestSeedChargesEmptyPages): the run completes (before, it stopped as stuck with 75 while the
 // service answered every request). A source that hangs, or answers only
-// 503, still stops as stuck (durability review). The healthy run's stall
-// timeout is 3 s: its start and its publication show no progress, and on
-// a loaded Windows runner they went over 1 s (a journal sync) and stopped
-// it as stuck; its 150 empty pages, 50 ms apart, last over twice that.
-// The hanging and 503 sources keep 1 s: the source holds them from their
-// first request, so a slower start only stops them sooner.
+// 503, still stops as stuck, the stall timeout after the watchdog's first
+// tick (durability review).
 func TestQueuedHealthyWorkIsNotStuck(t *testing.T) {
+	synctest.Test(t, testQueuedHealthyWorkIsNotStuck)
+}
+
+func testQueuedHealthyWorkIsNotStuck(t *testing.T) {
 	const stall = 3 * time.Second
+	captureStderr(t)
 	h := gcstest.Handler(gcstest.Keys(2000), 0)
 	var mode atomic.Value // "healthy", "hung" or "503"
 	var served atomic.Int64
 	var firstEmpty, lastEmpty atomic.Int64 // unix nanoseconds
-	const empties = 150
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	const empties, pace = 150, 50 * time.Millisecond
+	endpoint := inMemoryGCS(t, func(w http.ResponseWriter, r *http.Request) {
 		served.Add(1)
 		m := mode.Load().(string)
 		if m == "hung" {
@@ -524,7 +538,7 @@ func TestQueuedHealthyWorkIsNotStuck(t *testing.T) {
 			return
 		}
 		if k > 0 {
-			time.Sleep(50 * time.Millisecond)
+			time.Sleep(pace)
 		}
 		if k < empties {
 			w.Header().Set("Content-Type", "application/json")
@@ -535,36 +549,38 @@ func TestQueuedHealthyWorkIsNotStuck(t *testing.T) {
 		q.Del("pageToken") // the chain's real first page
 		r.URL.RawQuery = q.Encode()
 		h.ServeHTTP(w, r)
-	}))
-	t.Cleanup(srv.Close)
-	ctx := context.Background()
+	})
+	// A guard only, for a run that never stops.
+	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+	defer cancel()
 	for _, m := range []string{"healthy", "hung", "503"} {
 		mode.Store(m)
 		served.Store(0)
 		dir := filepath.Join(t.TempDir(), "ds")
 		var out bytes.Buffer
-		start, timeout := time.Now(), stall
-		if m != "healthy" {
-			timeout = time.Second
-		}
-		err := run(ctx, []string{"gs://bkt", "--endpoint-url", srv.URL + gcstest.Path, "--anonymous", "--adaptive-limit", "--workers", "1", "--no-seed",
-			"--stall-timeout", timeout.String(), "--report", "-", "-o", dir}, &out, true)
+		start := time.Now()
+		err := run(ctx, []string{"gs://bkt", "--endpoint-url", endpoint, "--anonymous", "--adaptive-limit", "--workers", "1", "--no-seed",
+			"--no-progress", "--stall-timeout", stall.String(), "--report", "-", "-o", dir}, &out, true)
+		took := time.Since(start)
 		if m == "healthy" {
 			if err != nil {
 				t.Fatalf("healthy work at one permit: %v (after %s, %d requests served)\n%s\n%s",
-					err, time.Since(start).Round(time.Millisecond), served.Load(), out.String(), stuckEvidence(dir))
+					err, took, served.Load(), out.String(), stuckEvidence(dir))
 			}
 			if !strings.Contains(out.String(), `"limiter.limit": 1`) {
 				t.Fatalf("the limit was not one: %s", out.String())
 			}
-			if d := time.Duration(lastEmpty.Load() - firstEmpty.Load()); d < 2*stall {
-				t.Fatalf("the rowless stretch lasted %s, not over twice the stall timeout", d)
+			if d := time.Duration(lastEmpty.Load() - firstEmpty.Load()); d != empties*pace || d < 2*stall {
+				t.Fatalf("the rowless stretch lasted %s, want %s, over twice the stall timeout", d, empties*pace)
 			}
 			continue
 		}
 		var ee *exitError
 		if !errors.As(err, &ee) || ee.code != exitStuck {
 			t.Fatalf("%s source: %v, want exit %d", m, err, exitStuck)
+		}
+		if want := stuckAfter(0, stall); took != want {
+			t.Fatalf("%s source: stopped after %s, want %s", m, took, want)
 		}
 	}
 }

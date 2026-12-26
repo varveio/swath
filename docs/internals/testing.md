@@ -564,7 +564,10 @@ runs without it, behind `SWATH_HEAP_GATES` in `go-nonrace`; lighter heap checks 
 the default arm of `TestWriterAdmissionCoversHeap`) run in every tier. A test that flakes is fixed in the test: a barrier or a
 deterministic assertion replaces the sleep, the spin or the ratio (#276, #291, #296, #300, #306, #309, #313, #319, #321, #325, #326, #332, #333, #607, #609, #611, #826), not a retry or a silently
 widened bound. Where all of a run is in the test's process (a scripted provider, a sink, a text output), it goes in a
-`testing/synctest` bubble: its times are exact, and a goroutine left behind fails it. A run over HTTP cannot, and a
+`testing/synctest` bubble: its times are exact, and a goroutine left behind fails it. So does an in-process run of
+the command on GCS or Vercel Blob whose requests are answered in memory (`gcs.CommandHTTPClient`,
+`vercel.CommandHTTPClient`; `objhttptest.InMemory` turns a handler into such a client): its `--stall-timeout`,
+`--max-duration` and retries take the bubble's time. A run over a socket cannot, and a
 child process cannot: the test holds a request or a fault point, and fails if the run never reaches it. A test that needs a refused connection takes its address from `internal/porttest`, which keeps the
 port in use: one freed by closing a listener may be given to another test's server. The test runs of `go-race`, `go-nonrace`, `go-xos`, `go-race-nightly` and `go-stress.yml` pass an
 explicit `-timeout`, so a hang ends in a goroutine dump; `go-fixtures` and the shard check's `go test -list` do not.
@@ -925,7 +928,8 @@ gofakes3 bucket `bkt` whose bodies are the keys: `Backend` populates, `Handler` 
 latency, `Serve` owns the server's lifecycle, `NoCredentials` hides the host's AWS credentials) and
 `internal/source/gcs/gcstest` (`Strict`, the objects.list fake with opaque page tokens bound to their query,
 empty and short pages and a fields selector, which the GCS provider's protocol tests run against; `Bucket`
-and `Handler` serve it for run-level tests). For the Azure Blob provider, `internal/source/azblob/azblobtest`
+and `Handler` serve it for run-level tests; an in-process command test in a bubble reaches a handler through
+`gcs.CommandHTTPClient`). For the Azure Blob provider, `internal/source/azblob/azblobtest`
 holds `Keys` (the hostile corpus for UTF-16 order, with long names and a 5,000-name filler), `Serve`
 (swath-replay in-process with its S3 and Azure routes over any keys, optionally an HNS account), `PinVersion`
 (for SDK oracles against the replay), `CompareUTF16` (an independent UTF-16 comparator for fakes) and `Store` (an in-memory List Blobs for the byte-order adapter and the provider's engine tests: keys in `CompareUTF16` order, inclusive `startFrom`, markers bound to their query, `maxresults`, roll-ups by Azure's rule, injected short, empty continuing and failed responses, every request recorded). For Vercel Blob,

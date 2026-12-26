@@ -10,6 +10,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
 	"strings"
 	"time"
 
@@ -42,6 +43,7 @@ type Options struct {
 	Workers         int
 	Warn            func(code, msg string) // one-time warnings for the user (registry.Request.Warn); may be nil
 	Client          API                    // optional; built from the options above when nil
+	HTTPClient      *http.Client           // the built client's; nil: its own pool
 	// AllVersions lists every generation (versions=true, NewGenerations)
 	// instead of the live objects.
 	AllVersions bool
@@ -51,6 +53,13 @@ type Options struct {
 	// supplied Client has its own.
 	Admission objhttp.Admission
 }
+
+// CommandHTTPClient, when not nil, is the HTTP client of every GCS source
+// the command opens from its flags (internal/cli): a test that runs the
+// command in process answers its requests without a connection through it,
+// so the run can go in a synctest bubble. Only tests set it; a program
+// outside this module cannot reach it.
+var CommandHTTPClient *http.Client
 
 // ParseURL splits gs://bucket[/prefix].
 func ParseURL(u string) (bucket, prefix string, err error) {
@@ -169,7 +178,7 @@ func connect[P any](ctx context.Context, opt Options) (*provider[P], bool, error
 	if own {
 		lim, rate := opt.Admission.New(opt.Workers)
 		c, err := client.New(ctx, client.Config{Retry: objhttp.Retry{Limiter: lim, Rate: rate}, Endpoint: opt.Endpoint, Anonymous: opt.Anonymous,
-			CredentialsFile: opt.CredentialsFile, UserProject: opt.UserProject, RequestTimeout: opt.Timeout, Trust: opt.Trust, Workers: opt.Workers})
+			CredentialsFile: opt.CredentialsFile, UserProject: opt.UserProject, RequestTimeout: opt.Timeout, Trust: opt.Trust, HTTPClient: opt.HTTPClient, Workers: opt.Workers})
 		if err != nil {
 			return nil, false, fmt.Errorf("GCS client: %w", err)
 		}
