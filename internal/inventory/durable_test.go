@@ -345,13 +345,12 @@ func TestDurableResumeAcrossPermissionChange(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			var refused []string
+			var listed []string
 			if split {
-				refused = []string{"d0"}
+				listed = prefixes
 			}
-			// Compacted: a request of the killed run may reach the store late.
-			if got := slices.Compact(policy.Refused()); !slices.Equal(got, refused) {
-				t.Errorf("the resume was refused %q, want %q", got, refused)
+			if got := sum.Invocation.NarrowedPrefixes; !slices.Equal(got, listed) {
+				t.Errorf("the resume listed %q apart, want %q", got, listed)
 			}
 			sameDataset(t, tc.name, ref, out)
 			d := sum.Resources.Spill.Durable
