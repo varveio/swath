@@ -4,6 +4,7 @@
 package refresh
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -216,10 +217,17 @@ func TestMergeKeepsPlaces(t *testing.T) {
 	for count, places := range map[int64]string{3: "truncated", 0: "truncated0"} {
 		alone := slices.Clone(old[len(old)-2:])
 		alone[0].Unreadable = &count
-		got = describe(mergeRefreshed(alone, dated("t/x/", gaps{}), true, maxUnreadBytes))
+		walked := dated("t/x/", gaps{})
+		merged := mergeRefreshed(alone, walked, true, maxUnreadBytes)
+		got = describe(merged)
 		if want := []string{`"t"-"t\x00"`, `"t/"-"t/\x00"`, `"t/\x00"-"t/x" ` + places, `"t/x"-"t/x\x00"`, `"t/x\x00"-"t/x/" ` + places, `"t/x/"-"t/x0"`,
 			`"t/x0"-"t0" ` + places, `"u/"-"u0" truncated3`}; !slices.Equal(got, want) {
 			t.Fatalf("a range of %d places counted alone, clipped: %q, want %q", count, got, want)
+		}
+		for i, r := range merged {
+			if want := slices.ContainsFunc(walked, func(w reader.RefreshedRange) bool { return bytes.Equal(w.StartKey, r.StartKey) }); r.added != want {
+				t.Errorf("%s: added %v, want %v: only the refresh's own ranges are", got[i], r.added, want)
+			}
 		}
 	}
 

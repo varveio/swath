@@ -181,16 +181,19 @@ func TestLaterPageFirst(t *testing.T) {
 // again for ever, and one of more rows has the next page's too.
 func TestRowsAskedFor(t *testing.T) {
 	row := strings.TrimSuffix(strings.TrimPrefix(oneRow("k"), `{"rows":[`), `]}`)
-	for body, want := range map[string]string{
-		`{"jobComplete":true}`:               "BigQuery answered none",
-		`{"rows":[` + row + `,` + row + `]}`: "BigQuery answered 2, asked for 1",
+	for _, c := range []struct {
+		total      int64
+		body, want string
+	}{
+		{2, `{"jobComplete":true}`, "BigQuery answered none"}, // the last row, which no later page would miss
+		{3, `{"rows":[` + row + `,` + row + `]}`, "BigQuery answered 2, asked for 1"},
 	} {
-		p := testPages(t, 3, func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, body) })
+		p := testPages(t, c.total, func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, c.body) })
 		if _, err := p.Read(); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := p.Read(); err == nil || !strings.Contains(err.Error(), "the rows from 1 on") || !strings.Contains(err.Error(), want) {
-			t.Errorf("%s: %v", body, err)
+		if _, err := p.Read(); err == nil || !strings.Contains(err.Error(), "the rows from 1 on") || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%s: %v", c.body, err)
 		}
 	}
 }
