@@ -573,11 +573,17 @@ func TestEmitUnreadHeldBound(t *testing.T) {
 	defer func(n int) { maxPendingUnread = n }(maxPendingUnread)
 	maxPendingUnread = 4
 	const n = 4
-	in, release := make(chan struct{}), make(chan struct{})
-	var once sync.Once
-	e := &emitter{prefix: "p/", emit: func(b listing.WalkBatch) error {
-		if len(b.Unread) > 0 {
-			once.Do(func() { close(in); <-release })
+	in := make(chan struct{})
+	var e *emitter
+	var calls, free int
+	e = &emitter{prefix: "p/", emit: func(listing.WalkBatch) error {
+		if calls++; calls == 1 {
+			close(in)
+		}
+		// A place is taken under mu: free here, another could be.
+		if e.mu.TryLock() {
+			e.mu.Unlock()
+			free++
 		}
 		return nil
 	}}
@@ -586,25 +592,18 @@ func TestEmitUnreadHeldBound(t *testing.T) {
 	}
 
 	var wg sync.WaitGroup
-	defer wg.Wait()
 	wg.Go(func() {
 		for i := range n {
 			e.unreadAt(place(i)) // the last fills the bound: Emit waits
 		}
 	})
 	<-in // Emit holds the first batch
-	var taken atomic.Int64
-	wg.Go(func() {
-		for i := range n {
-			e.unreadAt(place(n + i))
-			taken.Add(1)
-		}
-	})
-	time.Sleep(100 * time.Millisecond)
-	got := taken.Load()
-	close(release)
-	if got != 0 {
-		t.Fatalf("%d more places taken while Emit held a full batch, want none", got)
+	for i := range n {
+		e.unreadAt(place(n + i))
+	}
+	wg.Wait()
+	if calls != 2*n || free != 0 {
+		t.Fatalf("%d calls of Emit, during %d of which a place could be taken; want %d, during none", calls, free, 2*n)
 	}
 }
 
