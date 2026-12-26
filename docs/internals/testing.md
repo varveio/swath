@@ -43,6 +43,41 @@ workflows are in `.github/workflows/`. The one required check is `ci.yml` `ci-ga
 | CodeQL (external check) | static analysis; languages and schedule are repository settings | as the setting says (on 2026-11-08: PR, push to `main`, weekly) | GitHub-hosted | code-scanning default setup, not configured in this repository (`gh api repos/varveio/swath/code-scanning/default-setup`); not in `ci-gate` |
 | CodeRabbit (external check) | review comments | pull requests, by the installed app | CodeRabbit | not configured in this repository (no `.coderabbit.yaml`); not in `ci-gate` |
 
+## The standard for a test
+
+- **It covers behavior at a boundary someone depends on**: the command line, a dataset, a report, a public
+  package, an interface between packages. A change comes with tests for the behavior it could regress. A test
+  does not repeat the implementation.
+- **One contract suite per interface, run for every implementation.** A provider's own test file holds only
+  what is particular to that provider. The suites are [below](#shared-suites).
+- **Each row of a table takes a different branch.**
+- **It is deterministic by construction.** Build the state; do not wait for it: no sleeps, and no retries to
+  obtain an interleaving. Every interleaving a test needs is made by a barrier or a hold, and the test fails if
+  it never engages. Where all of a run is in the test's process (a scripted provider, a sink, a text
+  output, requests answered in memory), it goes in a `testing/synctest` bubble: its times are exact, and a
+  goroutine left behind fails it. A run over a socket cannot, and a child process cannot: the test holds a
+  request or a fault point. A test of a watchdog, a deadline or a grace
+  period blocks at a fault point and lets the timer fire.
+- **It fails for the reason it names**, not because a fixture, a port or an earlier step broke.
+- **It has been seen to fail, by breaking the product.** For a fix, run the test without the fix; for new
+  behavior, break that behavior. The same test executes, fails because the targeted behavior is broken, then
+  passes with the intended code. The pull request records the change and the failing assertion's output.
+
+### Shared suites
+
+| Piece | What it holds |
+|---|---|
+| `internal/cli` `TestRegistered*` (`registered_test.go`) | every listing mode of every registered source: optional interfaces, capabilities, schema, order, restart; the object stores' locators and endpoint refusals |
+| `internal/cli` `checkResumes` (`resume_matrix_test.go`) | a folder walk's dataset run, crashed at each fault point and resumed |
+| `source/all` `TestLiveParity`, `TestProtocols*`, `TestTokenBinding` | every store the live library opens: registration, options, page tokens |
+| `internal/source/objhttp/objhttptest` | `Contract`, the retries and failure classes of every object-store client; `Snapshot`, its requests; `InMemory`, a handler as an HTTP client without a connection |
+| `objfile/internal/objfiletest` | `Run`, what every store's `Opener` does; `RunBudget`, the requests it sends; `RunRootWriter`, a `Writer` under a prefix |
+| `internal/source/keyrange/keyrangetest` | a listing API over sorted keys, with the fixture and hostile keyspaces every range-engine law runs over |
+| `gcs.CommandHTTPClient`, `vercel.CommandHTTPClient` | the HTTP client of an in-process run of the command: with `InMemory`, or `verceltest`'s own client, its `--stall-timeout`, `--max-duration` and retries take the bubble's time |
+| `internal/porttest` | a test that needs a refused connection takes its address from `porttest.Refused(t)`, which keeps the port in use: a port freed by closing a listener may be given to another test's server |
+
+The fake stores are under [the fake bucket](#the-fake-bucket).
+
 ## Running tests locally
 
 ```bash
@@ -556,20 +591,14 @@ Dependabot raises the Go modules and the `Dockerfile`'s pinned images weekly; [C
 
 ## Flakes
 
-**Policy.** A per-push test asserts structure (keys, order, bytes, counts, the events a barrier waits for),
-not time or heap. Where a timing or memory number is the point, the bound sits about ten times from the
+**Policy.** Besides [the standard](#the-standard-for-a-test), a per-push test asserts structure (keys, order,
+bytes, counts, the events a barrier waits for), not time or heap. Where a timing or memory number is the point, the bound sits about ten times from the
 measured value, with the measurement beside it in the test, so it fails on an order-of-magnitude regression
 and never on runner variance; the shape suite's bounds follow this rule. A heap bound that `-race` distorts
 runs without it, behind `SWATH_HEAP_GATES` in `go-nonrace`; lighter heap checks (`inventory` `memory_test.go`,
 the default arm of `TestWriterAdmissionCoversHeap`) run in every tier. A test that flakes is fixed in the test: a barrier or a
 deterministic assertion replaces the sleep, the spin or the ratio (#276, #291, #296, #300, #306, #309, #313, #319, #321, #325, #326, #332, #333, #607, #609, #611, #826), not a retry or a silently
-widened bound. Where all of a run is in the test's process (a scripted provider, a sink, a text output), it goes in a
-`testing/synctest` bubble: its times are exact, and a goroutine left behind fails it. So does an in-process run of
-the command on GCS or Vercel Blob whose requests are answered in memory (`gcs.CommandHTTPClient`,
-`vercel.CommandHTTPClient`; `objhttptest.InMemory` turns a handler into such a client): its `--stall-timeout`,
-`--max-duration` and retries take the bubble's time. A run over a socket cannot, and a
-child process cannot: the test holds a request or a fault point, and fails if the run never reaches it. A test that needs a refused connection takes its address from `internal/porttest`, which keeps the
-port in use: one freed by closing a listener may be given to another test's server. The test runs of `go-race`, `go-nonrace`, `go-xos`, `go-race-nightly` and `go-stress.yml` pass an
+widened bound. The test runs of `go-race`, `go-nonrace`, `go-xos`, `go-race-nightly` and `go-stress.yml` pass an
 explicit `-timeout`, so a hang ends in a goroutine dump; `go-fixtures` and the shard check's `go test -list` do not.
 
 **Triage a red leg.**

@@ -413,44 +413,6 @@ func TestInvalidPages(t *testing.T) {
 	}
 }
 
-// TestTokenBinding: a token works only for the level it was issued for:
-// on another prefix, or through another endpoint with a container of the
-// same name, it is ErrInvalidToken, before any request; so is a token that
-// is not one.
-func TestTokenBinding(t *testing.T) {
-	noCredentials(t)
-	keys := []string{"a/1", "a/2", "b/1", "b/2"}
-	endpoint, sent := fake(t, azblobtest.NewStore(keys))
-	other, otherSent := fake(t, azblobtest.NewStore(keys))
-	src, elsewhere := open(t, endpoint), open(t, other)
-	ctx := context.Background()
-	p, err := src.Page(ctx, listing.PageRequest{Prefix: []byte("a/"), Limit: 1})
-	if err != nil || p.Next == "" {
-		t.Fatalf("%+v, %v", p, err)
-	}
-	if _, err := src.Page(ctx, listing.PageRequest{Prefix: []byte("a/"), Limit: 1, Token: p.Next}); err != nil {
-		t.Fatalf("the token on its own level: %v", err)
-	}
-
-	before := len(sent.list())
-	for _, c := range []struct {
-		name string
-		src  *source.Source
-		req  listing.PageRequest
-	}{
-		{"another prefix", src, listing.PageRequest{Prefix: []byte("b/"), Limit: 1, Token: p.Next}},
-		{"another endpoint", elsewhere, listing.PageRequest{Prefix: []byte("a/"), Limit: 1, Token: p.Next}},
-		{"no token", src, listing.PageRequest{Prefix: []byte("a/"), Limit: 1, Token: "live1.x.y.z"}},
-	} {
-		if _, err := c.src.Page(ctx, c.req); !errors.Is(err, listing.ErrInvalidToken) {
-			t.Errorf("%s: %v, want ErrInvalidToken", c.name, err)
-		}
-	}
-	if n := len(sent.list()) - before; n != 0 || len(otherSent.list()) != 0 {
-		t.Errorf("%d and %d requests after the refused tokens", n, len(otherSent.list()))
-	}
-}
-
 // TestLookup: a present key is its entry, as Get Blob Properties answers
 // it; a missing key is absent only after a listing shows the container is
 // there; in a missing container it is unknown (ErrNotFound), and a page of

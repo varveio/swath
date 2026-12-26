@@ -249,35 +249,6 @@ func TestInvalidPages(t *testing.T) {
 	}
 }
 
-// TestTokenBinding: a token works only for the level it was issued for:
-// on another prefix, or through another endpoint with a bucket of the
-// same name, it is ErrInvalidToken, before any request.
-func TestTokenBinding(t *testing.T) {
-	keys := []string{"a/1", "a/2", "b/1", "b/2"}
-	endpoint, sent := fake(t, keys...)
-	other, otherSent := fake(t, keys...)
-	src, elsewhere := open(t, endpoint, "bkt"), open(t, other, "bkt")
-	ctx := context.Background()
-	page, err := src.Page(ctx, listing.PageRequest{Prefix: []byte("a/"), Limit: 1})
-	if err != nil || page.Next == "" {
-		t.Fatalf("%+v, %v", page, err)
-	}
-	if _, err := src.Page(ctx, listing.PageRequest{Prefix: []byte("a/"), Limit: 1, Token: page.Next}); err != nil {
-		t.Fatalf("the token on its own level: %v", err)
-	}
-
-	before := len(sent.list())
-	if _, err := src.Page(ctx, listing.PageRequest{Prefix: []byte("b/"), Limit: 1, Token: page.Next}); !errors.Is(err, listing.ErrInvalidToken) {
-		t.Errorf("another prefix: %v, want ErrInvalidToken", err)
-	}
-	if _, err := elsewhere.Page(ctx, listing.PageRequest{Prefix: []byte("a/"), Limit: 1, Token: page.Next}); !errors.Is(err, listing.ErrInvalidToken) {
-		t.Errorf("another endpoint: %v, want ErrInvalidToken", err)
-	}
-	if n := len(sent.list()) - before; n != 0 || len(otherSent.list()) != 0 {
-		t.Errorf("%d and %d requests after the refused tokens", n, len(otherSent.list()))
-	}
-}
-
 // TestLookup: a present key is its entry; a missing key is absent only
 // after buckets.get shows the bucket is there; in a missing bucket it is
 // unknown (ErrNotFound), and a page of it is ErrNotFound. Every answer's

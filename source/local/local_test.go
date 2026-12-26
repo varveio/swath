@@ -547,33 +547,6 @@ func TestConcurrentPages(t *testing.T) {
 	}
 }
 
-// TestTokens: a token continues only the level of the source and prefix
-// it was issued for.
-func TestTokens(t *testing.T) {
-	a, b := t.TempDir(), t.TempDir()
-	for _, root := range []string{a, b} {
-		for i := range 5 {
-			write(t, root, fmt.Sprintf("d/f%d", i))
-			write(t, root, fmt.Sprintf("e/f%d", i))
-		}
-	}
-	src := open(t, hold(t, a))
-	other := open(t, hold(t, b))
-	ctx := context.Background()
-	page, err := src.Page(ctx, listing.PageRequest{Prefix: []byte("d/"), Limit: 2})
-	if err != nil || page.Next == "" {
-		t.Fatalf("%+v %v", page, err)
-	}
-	for name, c := range map[string]struct {
-		src    *source.Source
-		prefix string
-	}{"another prefix": {src, "e/"}, "another root": {other, "d/"}} {
-		if _, err := c.src.Page(ctx, listing.PageRequest{Prefix: []byte(c.prefix), Limit: 2, Token: page.Next}); !errors.Is(err, listing.ErrInvalidToken) {
-			t.Errorf("%s: %v, want ErrInvalidToken", name, err)
-		}
-	}
-}
-
 // observed records the requests an objfile.Observer is told of.
 type observed struct {
 	mu   sync.Mutex
