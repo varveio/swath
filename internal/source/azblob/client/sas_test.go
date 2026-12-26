@@ -15,6 +15,7 @@ import (
 	"net/url"
 	"slices"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -148,7 +149,13 @@ func TestSASRedacted(t *testing.T) {
 	defer srv.Close()
 	c := newTestClient(t, Config{Endpoint: srv.URL, SAS: testSAS, Retry: objhttp.Retry{MaxAttempts: 1}})
 	slow := newTestClient(t, Config{Endpoint: srv.URL, SAS: testSAS, Retry: objhttp.Retry{MaxAttempts: 1}, RequestTimeout: 100 * time.Millisecond})
-	down := newTestClient(t, Config{Endpoint: "http://127.0.0.1:1", SAS: testSAS, Retry: objhttp.Retry{MaxAttempts: 1}})
+	dials := 0
+	refuse := func(context.Context, string, string) (net.Conn, error) {
+		dials++
+		return nil, &net.OpError{Op: "dial", Net: "tcp", Err: syscall.ECONNREFUSED}
+	}
+	down := newTestClient(t, Config{Endpoint: "http://down.example", SAS: testSAS, Retry: objhttp.Retry{MaxAttempts: 1},
+		HTTPClient: &http.Client{Transport: &http.Transport{DialContext: refuse}}})
 	for _, x := range []struct {
 		c      *Client
 		prefix string
@@ -156,6 +163,9 @@ func TestSASRedacted(t *testing.T) {
 		_, err := x.c.List(context.Background(), &ListInput{Container: "c", Prefix: x.prefix})
 		if err == nil {
 			t.Fatalf("%s: no error", x.prefix)
+		}
+		if x.prefix == "refused" && (dials != 1 || !errors.Is(err, syscall.ECONNREFUSED)) {
+			t.Errorf("refused: %v after %d dials, want the one dial's refusal", err, dials)
 		}
 		if msg := err.Error(); sasLeak(msg) != "" || strings.Contains(msg, "elsewhere") {
 			t.Errorf("%s: the SAS (%q) or a redirect target leaks: %s", x.prefix, sasLeak(msg), msg)

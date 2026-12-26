@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"strings"
 	"sync"
@@ -28,11 +29,11 @@ import (
 // entraServer is a local Microsoft Entra ID (instance discovery, tenant
 // metadata, the v2.0 token endpoint issuing tok-N for a client secret,
 // valid for expires seconds) and a blob endpoint answering each listing
-// with one blob, recording each request's Authorization. It answers every
-// request in memory whatever its host, so the authority (login.test),
-// Microsoft's discovery host and the storage endpoint are all this server.
+// with one blob, recording each request's Authorization. Every request
+// reaches it whatever its host (serve, or in memory), so the authority
+// (login.test), Microsoft's discovery host and the storage endpoint are all
+// this server.
 type entraServer struct {
-	client  *http.Client
 	tokens  atomic.Int64 // token requests
 	expires int
 	delay   time.Duration // before a token answer
@@ -43,50 +44,66 @@ type entraServer struct {
 
 const tenant = "tenant1"
 
-func newEntraServer(expires int) *entraServer {
-	es := &entraServer{expires: expires}
-	es.client = objhttptest.InMemory(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		auth := "https://login.test/" + tenant
-		switch {
-		case r.URL.Path == "/common/discovery/instance":
-			fmt.Fprintf(w, `{"tenant_discovery_endpoint":%q,"api-version":"1.1","metadata":[{"preferred_network":"login.test","preferred_cache":"login.test","aliases":["login.test"]}]}`,
-				auth+"/v2.0/.well-known/openid-configuration")
-		case r.URL.Path == "/"+tenant+"/v2.0/.well-known/openid-configuration":
-			fmt.Fprintf(w, `{"token_endpoint":%q,"authorization_endpoint":%q,"issuer":%q}`, auth+"/oauth2/v2.0/token", auth+"/oauth2/v2.0/authorize", auth+"/v2.0")
-		case r.URL.Path == "/"+tenant+"/oauth2/v2.0/token":
-			n := es.tokens.Add(1)
-			if err := r.ParseForm(); err != nil || r.Form.Get("client_secret") != "cs" || !strings.Contains(r.Form.Get("scope"), storageScope) {
-				w.WriteHeader(400)
-				fmt.Fprint(w, `{"error":"invalid_request"}`)
-				return
-			}
-			select {
-			case <-time.After(es.delay):
-			case <-r.Context().Done():
-				return
-			}
-			if es.status != 0 {
-				w.WriteHeader(es.status)
-				fmt.Fprint(w, `{"error":"invalid_client","error_description":"AADSTS7000215: Invalid client secret provided."}`)
-				return
-			}
-			fmt.Fprintf(w, `{"token_type":"Bearer","expires_in":%d,"ext_expires_in":%d,"access_token":"tok-%d"}`, es.expires, es.expires, n)
-		case strings.HasPrefix(r.URL.Path, "/acct/"):
-			es.mu.Lock()
-			es.auths = append(es.auths, r.Header.Get(headerAuthorization))
-			es.mu.Unlock()
-			if r.Header.Get(headerAuthorization) == "" {
-				azureError(w, 401, codeNoAuthentication)
-				return
-			}
-			w.Header().Set("Content-Type", "application/xml")
-			fmt.Fprint(w, page("", "a"))
-		default:
-			http.NotFound(w, r)
+// serve starts es over TLS, and returns a client that reaches it.
+func (es *entraServer) serve(t *testing.T) *http.Client {
+	srv := httptest.NewTLSServer(http.HandlerFunc(es.answer))
+	t.Cleanup(srv.Close)
+	u, _ := url.Parse(srv.URL)
+	return &http.Client{Transport: rewrite{u.Host, srv.Client().Transport}}
+}
+
+func (es *entraServer) answer(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "application/json")
+	auth := "https://login.test/" + tenant
+	switch {
+	case r.URL.Path == "/common/discovery/instance":
+		fmt.Fprintf(w, `{"tenant_discovery_endpoint":%q,"api-version":"1.1","metadata":[{"preferred_network":"login.test","preferred_cache":"login.test","aliases":["login.test"]}]}`,
+			auth+"/v2.0/.well-known/openid-configuration")
+	case r.URL.Path == "/"+tenant+"/v2.0/.well-known/openid-configuration":
+		fmt.Fprintf(w, `{"token_endpoint":%q,"authorization_endpoint":%q,"issuer":%q}`, auth+"/oauth2/v2.0/token", auth+"/oauth2/v2.0/authorize", auth+"/v2.0")
+	case r.URL.Path == "/"+tenant+"/oauth2/v2.0/token":
+		n := es.tokens.Add(1)
+		if err := r.ParseForm(); err != nil || r.Form.Get("client_secret") != "cs" || !strings.Contains(r.Form.Get("scope"), storageScope) {
+			w.WriteHeader(400)
+			fmt.Fprint(w, `{"error":"invalid_request"}`)
+			return
 		}
-	})
-	return es
+		select {
+		case <-time.After(es.delay):
+		case <-r.Context().Done():
+			return
+		}
+		if es.status != 0 {
+			w.WriteHeader(es.status)
+			fmt.Fprint(w, `{"error":"invalid_client","error_description":"AADSTS7000215: Invalid client secret provided."}`)
+			return
+		}
+		fmt.Fprintf(w, `{"token_type":"Bearer","expires_in":%d,"ext_expires_in":%d,"access_token":"tok-%d"}`, es.expires, es.expires, n)
+	case strings.HasPrefix(r.URL.Path, "/acct/"):
+		es.mu.Lock()
+		es.auths = append(es.auths, r.Header.Get(headerAuthorization))
+		es.mu.Unlock()
+		if r.Header.Get(headerAuthorization) == "" {
+			azureError(w, 401, codeNoAuthentication)
+			return
+		}
+		w.Header().Set("Content-Type", "application/xml")
+		fmt.Fprint(w, page("", "a"))
+	default:
+		http.NotFound(w, r)
+	}
+}
+
+// rewrite sends every request to the test server, whatever its host.
+type rewrite struct {
+	host string
+	next http.RoundTripper
+}
+
+func (r rewrite) RoundTrip(req *http.Request) (*http.Response, error) {
+	req = req.Clone(req.Context())
+	req.URL.Scheme, req.URL.Host = "https", r.host
+	return r.next.RoundTrip(req)
 }
 
 func (es *entraServer) seen() []string {
@@ -106,14 +123,14 @@ func clearEntra(t *testing.T) {
 }
 
 // entraEnv configures the environment credential (a client secret) against
-// es, and returns a client config whose HTTP client reaches es.
-func entraEnv(t *testing.T, es *entraServer) Config {
+// the entraServer hc reaches, and returns a client config of it.
+func entraEnv(t *testing.T, hc *http.Client) Config {
 	clearEntra(t)
 	t.Setenv("AZURE_TENANT_ID", tenant)
 	t.Setenv("AZURE_CLIENT_ID", "cid")
 	t.Setenv("AZURE_CLIENT_SECRET", "cs")
 	t.Setenv("AZURE_AUTHORITY_HOST", "https://login.test/")
-	return Config{Endpoint: "https://storage.test", Account: "acct", HTTPClient: es.client}
+	return Config{Endpoint: "https://storage.test", Account: "acct", HTTPClient: hc}
 }
 
 // fixed is an Entra ID source that builds cred, or fails with err.
@@ -146,8 +163,8 @@ func newEntraClient(t *testing.T, cfg Config, cred azcore.TokenCredential) *Clie
 // fresh one when it expires, although the context New ran under has
 // ended; the listing carries it as a bearer token.
 func TestEntraEnvironmentCredential(t *testing.T) {
-	es := newEntraServer(1)
-	cfg := entraEnv(t, es)
+	es := &entraServer{expires: 1}
+	cfg := entraEnv(t, es.serve(t))
 	cfg.MaxAttempts = 1
 	ctx, cancel := context.WithCancel(context.Background())
 	c, err := New(ctx, cfg)
@@ -177,9 +194,8 @@ func TestEntraEnvironmentCredential(t *testing.T) {
 // credential timeout, and no listing request goes out unauthenticated.
 func TestEntraSlowRefreshBounded(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		es := newEntraServer(3600)
-		es.delay = 10 * time.Second
-		cfg := entraEnv(t, es)
+		es := &entraServer{expires: 3600, delay: 10 * time.Second}
+		cfg := entraEnv(t, objhttptest.InMemory(es.answer))
 		cfg.RequestTimeout, cfg.MaxAttempts, cfg.BaseBackoff = 150*time.Millisecond, 2, time.Millisecond
 		c, err := New(context.Background(), cfg)
 		if err != nil {
@@ -211,9 +227,8 @@ func TestEntraSlowRefreshBounded(t *testing.T) {
 // secret) stops the request at once: one token request, not retried, no
 // listing request, class auth.
 func TestEntraRefusedGrant(t *testing.T) {
-	es := newEntraServer(3600)
-	es.status = 401
-	cfg := entraEnv(t, es)
+	es := &entraServer{expires: 3600, status: 401}
+	cfg := entraEnv(t, es.serve(t))
 	cfg.BaseBackoff = time.Millisecond
 	c, err := New(context.Background(), cfg)
 	if err != nil {
@@ -234,8 +249,8 @@ func TestEntraRefusedGrant(t *testing.T) {
 // but that cannot work (a client id without its secret or tenant) is a
 // credential error at the first request, never anonymity.
 func TestEntraConfiguredButBroken(t *testing.T) {
-	es := newEntraServer(3600)
-	cfg := entraEnv(t, es)
+	es := &entraServer{expires: 3600}
+	cfg := entraEnv(t, es.serve(t))
 	os.Unsetenv("AZURE_CLIENT_SECRET")
 	os.Unsetenv("AZURE_TENANT_ID")
 	t.Setenv("AZURE_TOKEN_CREDENTIALS", "EnvironmentCredential")
