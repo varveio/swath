@@ -46,6 +46,9 @@ func (l *Live) Walk(ctx context.Context, w live.Walk, sink live.Sink) error {
 	if err != nil {
 		return objhttp.CallError(ctx, err)
 	}
+	if w.Namespace != nil {
+		w.Namespace(p.established)
+	}
 	if hns {
 		return walkTree(ctx, p, own, sink)
 	}

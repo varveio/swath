@@ -1023,6 +1023,7 @@ func manifestMeta(s schema.Info, loc source.Locator, rep *source.Report, started
 		m.Coverage.StopReason = "unreported" // a source without a report claims nothing
 		return m
 	}
+	m.Source.Namespace = string(rep.Namespace)
 	if f := rep.Filesystem; f != nil {
 		m.Filesystem = &dataset.FilesystemSpace{TotalBytes: f.TotalBytes, FreeBytes: f.FreeBytes, AvailableBytes: f.AvailableBytes, MeasuredAt: jsontime.Of(f.MeasuredAt)}
 	}

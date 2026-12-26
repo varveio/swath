@@ -369,6 +369,9 @@ type Source struct {
 	Kind      string `json:"kind"`                // "s3", "gcs", "azure", "vercel", "local", "hdfs", "external"
 	URI       string `json:"uri"`                 // s3://bucket/prefix, or the absolute root path
 	Container string `json:"container,omitempty"` // the bucket
+	// Namespace is the storage account's, for "azure" alone, and absent
+	// when the account did not tell.
+	Namespace string `json:"namespace,omitempty"`
 }
 
 // Scope is the part of the source the listing was asked for.

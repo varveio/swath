@@ -912,6 +912,12 @@ func TestPrepareBucketHierarchical(t *testing.T) {
 	fresh := listBucket(t, p, b)
 	compareRows(t, "the refreshed version", rawRows(t, openDataset(t, ds, version), ""), rawRows(t, openDataset(t, fresh, initialDigest(t, fresh)), ""))
 
+	for _, digest := range []string{first, version} {
+		if ns := openDataset(t, ds, digest).Metadata().Source.Namespace; ns == nil || *ns != "hierarchical" {
+			t.Fatalf("version %s: source.namespace %v, want hierarchical, which a refresh keeps", digest, ns)
+		}
+	}
+
 	_, err := refresh.Prepare(ctx, refresh.Request{Source: src, DatasetDir: ds, BaseManifestSHA256: first, Prefix: []byte("d/su")})
 	if !errors.Is(err, listing.ErrUnsupported) {
 		t.Fatalf("a prefix that ends inside a name: %v, want listing.ErrUnsupported", err)

@@ -13,6 +13,7 @@ import (
 
 	"github.com/varveio/swath/internal/runtrace"
 	"github.com/varveio/swath/reader"
+	"github.com/varveio/swath/reader/listing"
 )
 
 // Locator says what a source lists, for the dataset's metadata.
@@ -290,6 +291,10 @@ type Report struct {
 	// root opened by its path, and when no fact could be read. It goes
 	// into the manifest.
 	RootDirectory *RootDirectory
+	// Namespace is the namespace an Azure storage account told admission it
+	// has; "" for any other source and when only the user asserted it. It
+	// goes into the manifest.
+	Namespace listing.Namespace
 }
 
 // RootDirectory is the facts of a listed root directory itself, each nil
