@@ -229,19 +229,11 @@ func serveSorted(children []listing.Entry, last []byte, max int) (*live.Level, e
 			return nil, twice(children[i].Key)
 		}
 	}
-	if last != nil {
-		at, found := slices.BinarySearchFunc(children, last, func(e listing.Entry, k []byte) int { return bytes.Compare(e.Key, k) })
-		if found {
-			at++
-		}
-		children = children[at:]
-	}
-
-	n := min(len(children), max)
-	lvl := split(children[:n])
-	if n < len(children) {
+	page, more := live.After(children, last, max)
+	lvl := split(page)
+	if more {
 		lvl.Truncated = true
-		lvl.Next, _ = cursor{form: sortedCursor, last: children[n-1].Key}.encode() // a sorted cursor always encodes
+		lvl.Next, _ = cursor{form: sortedCursor, last: page[len(page)-1].Key}.encode() // a sorted cursor always encodes
 	}
 	return lvl, nil
 }
@@ -275,21 +267,18 @@ func serveChain(prefix []byte, cur cursor, next string, children []listing.Entry
 		}
 		prev = e.Key
 	}
+	var served []byte // the answer's keys up to it were served before
 	if cur.form == againCursor {
-		at := 0
-		for at < len(children) && bytes.Compare(children[at].Key, cur.last) <= 0 {
-			at++
-		}
-		children = children[at:]
+		served = cur.last
 	}
 
-	n := min(len(children), max)
-	lvl := split(children[:n])
+	page, more := live.After(children, served, max)
+	lvl := split(page)
 	c := cursor{form: nextCursor, from: next, last: cur.last}
-	if n > 0 {
-		c.last = children[n-1].Key
+	if len(page) > 0 {
+		c.last = page[len(page)-1].Key
 	}
-	if n < len(children) {
+	if more {
 		c.form, c.from = againCursor, cur.from
 	}
 	if c.form == againCursor || next != "" {

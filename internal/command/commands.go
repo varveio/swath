@@ -637,7 +637,8 @@ func writeSummary(w io.Writer, name string, m *dataset.Manifest, width int, verb
 // datasetNouns are the nouns of a dataset's rows, by its schema.
 func datasetNouns(schemaID string) nouns {
 	spec, _ := reader.Schema(reader.SchemaID(schemaID))
-	return rowNouns(treeSchema(schemaID), spec.Versions.ID != "")
+	info, _ := registry.SchemaInfo(schemaID)
+	return rowNouns(treeRows(info), spec.Versions.ID != "")
 }
 
 // originText is what an imported dataset was made from, as the kind that

@@ -3,7 +3,7 @@
 
 // Package cli is what the command line composes providers with: the flag
 // table (Flag, Define, Described and the flag values), the help groups,
-// the flag groups the providers share (StoreGroup, EngineGroup), which
+// the flag groups the providers share (groups.go), which
 // fill the plain configuration of package source and of the range engine,
 // and each provider's registration, one file each (s3.go, gcs.go,
 // azblob.go, localfs.go). A registration defines the provider's own flags

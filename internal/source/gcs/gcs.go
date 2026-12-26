@@ -47,7 +47,7 @@ type Options struct {
 	AllVersions bool
 	// Policy is the range engine's (the shared engine flags).
 	keyrange.Policy
-	// Admission is the built-in client's (the shared engine flags); a
+	// Admission is the built-in client's (the shared admission flags); a
 	// supplied Client has its own.
 	Admission objhttp.Admission
 }

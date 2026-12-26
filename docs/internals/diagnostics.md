@@ -50,11 +50,11 @@ Diagnostics:
                               Every range made, claimed, paged, split and ended, with its keys;
                               tools/explainer reads it. Events the file cannot keep up with are
                               dropped, never waited for (trace.dropped).
-      --page-size N         ask for pages of N entries (1 to 1000; default the provider's)
       --seed-from-tile-pages N
                             a counted --seed-from's tiles hold N pages (default 32)
       --seed-from-window-rows N
                             a counted --seed-from's window holds N rows (0: 8,000,000)
+      --page-size N         ask for pages of N entries (1 to 1000; default the provider's)
 ```
 <!-- diag-list:end -->
 
@@ -78,11 +78,11 @@ Diagnostics:
                        Every range made, claimed, paged, split and ended, with its keys;
                        tools/explainer reads it. Events the file cannot keep up with are dropped,
                        never waited for (trace.dropped).
-      --page-size N  ask for pages of N entries (1 to 1000; default the provider's)
       --seed-from-tile-pages N
                      a counted --seed-from's tiles hold N pages (default 32)
       --seed-from-window-rows N
                      a counted --seed-from's window holds N rows (0: 8,000,000)
+      --page-size N  ask for pages of N entries (1 to 1000; default the provider's)
 ```
 <!-- diag-count:end -->
 

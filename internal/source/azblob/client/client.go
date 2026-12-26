@@ -494,9 +494,9 @@ func (c *Client) NamespaceInfo(ctx context.Context, container string) (bool, err
 	}
 	u := url.URL{Scheme: "https", Host: c.cfg.Account + dfsSuffix, Path: "/" + container,
 		RawQuery: encodeQuery(url.Values{"resource": {"filesystem"}})}
-	op := &observed{request: objfile.Request{Kind: objfile.MetadataRequest}}
+	r := &objfile.Request{Kind: objfile.MetadataRequest}
 	return objhttp.Do(ctx, c.Retry, &c.Tally, func(ctx context.Context) (_ bool, err error) {
-		end := op.begin(ctx)
+		end := observer.Begin(ctx, r, false)
 		defer func() { end(0, err) }()
 
 		hdr, err := c.head(ctx, &u)
