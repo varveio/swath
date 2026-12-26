@@ -8,6 +8,7 @@ import (
 	"errors"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/varveio/swath/internal/source/objhttp"
@@ -19,9 +20,6 @@ import (
 // either way round, and the steps of the end check's ladder.
 func TestMalformedPageEndsItsSiblings(t *testing.T) {
 	defer SetRequeueBackoff(time.Microsecond, time.Microsecond)()
-	exhausted := func(err error) error {
-		return &objhttp.ExhaustedError{Attempts: 1, Err: objhttp.Normalize(err)}
-	}
 	seed := func(ctx context.Context, p *Engine[Object]) error { return p.Expand(ctx, p.Root(), &tileRec{}) }
 	for _, tc := range []struct {
 		name      string
@@ -43,7 +41,7 @@ func TestMalformedPageEndsItsSiblings(t *testing.T) {
 			fetch := func(ctx context.Context, q *Query) (*Page[Object], error) {
 				if tc.malformed(q) {
 					<-asked
-					return nil, exhausted(objhttp.ErrSyntax)
+					return nil, exhaustedBy(objhttp.ErrSyntax)
 				}
 				switch busy.Add(1) {
 				case 1:
@@ -51,7 +49,7 @@ func TestMalformedPageEndsItsSiblings(t *testing.T) {
 				case 10_000: // the malformed page's end reached no one
 					cancel()
 				}
-				return nil, exhausted(&objhttp.Failure{Class: objhttp.ClassThrottle, Status: 503, Transient: true, Cause: errors.New("busy")})
+				return nil, exhaustedBy(errBusy)
 			}
 			p, err := New(Options{Seed: true, SeedFirstPage: true, Workers: 8}, Description[Object]{Target: "test", Listing: Listing, Unbounded: true, Requeue: objhttp.Requeue}, fetch)
 			if err != nil {
@@ -62,4 +60,41 @@ func TestMalformedPageEndsItsSiblings(t *testing.T) {
 			}
 		})
 	}
+}
+
+// TestSeedFailureOutlastsBusyPage: a delimiter page that never parses is the
+// seed's failure also when it cancels the data page between that page's busy
+// answer and its next request.
+func TestSeedFailureOutlastsBusyPage(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var data context.Context // the data page's
+		fetch := func(ctx context.Context, q *Query) (*Page[Object], error) {
+			if q.Delimiter != "" {
+				return nil, exhaustedBy(objhttp.ErrSyntax)
+			}
+			data = ctx
+			return nil, exhaustedBy(errBusy)
+		}
+		requeue := func(err error) bool {
+			if errors.Is(err, errBusy) {
+				<-data.Done()
+			}
+			return objhttp.Requeue(err)
+		}
+		p, err := New(Options{Seed: true, SeedFirstPage: true, Workers: 8}, Description[Object]{Target: "test", Listing: Listing, Requeue: requeue}, fetch)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := p.Expand(t.Context(), p.Root(), &tileRec{}); !errors.Is(err, objhttp.ErrSyntax) {
+			t.Fatalf("%v, want the malformed page's failure", err)
+		}
+	})
+}
+
+// errBusy is a store's 503.
+var errBusy = &objhttp.Failure{Class: objhttp.ClassThrottle, Status: 503, Transient: true, Cause: errors.New("busy")}
+
+// exhaustedBy is the failure of a request whose attempts all ended in err.
+func exhaustedBy(err error) error {
+	return &objhttp.ExhaustedError{Attempts: 1, Err: objhttp.Normalize(err)}
 }

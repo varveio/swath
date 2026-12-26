@@ -361,28 +361,28 @@ func (p *Engine[P]) expandSeed(ctx context.Context, e source.Emitter[Range, P]) 
 func (p *Engine[P]) seedFirst(ctx context.Context, nodes []seedNode, b *seedBudget, start, after string) (chains []*seedChain, page *Page[P], fits bool, err error) {
 	q := p.query()
 	q.After = start
-	sctx, cancel := context.WithCancel(ctx)
-	defer cancel()
+	sctx, cancel := context.WithCancelCause(ctx)
+	defer cancel(nil)
 	var ferr error
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
 		page, ferr = p.list(sctx, q)
 		if ferr != nil || !page.Truncated {
-			cancel()
+			cancel(ferr)
 		}
 	}()
 	chains, err = p.seedLevel(sctx, nodes, b)
 	if errors.Is(err, objhttp.ErrSyntax) {
 		// A folder that never parses ends the seed: the data page may be
 		// asked again without end.
-		cancel()
+		cancel(err)
 	}
 	<-done
-	if errors.Is(ferr, context.Canceled) && ctx.Err() == nil {
-		ferr = err // cancelled just above
-	}
 	if ferr != nil {
+		if ctx.Err() == nil {
+			ferr = context.Cause(sctx) // the first of the two failures
+		}
 		return chains, nil, false, ferr
 	}
 	if !page.Truncated && start != "" && p.endChecks() {
