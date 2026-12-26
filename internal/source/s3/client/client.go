@@ -236,9 +236,12 @@ var (
 
 // ListObjectsV2 sends one ListObjectsV2 request, retrying retryable
 // failures with full-jitter exponential backoff (objhttp.Do).
+// The prefix is sent even when empty: a policy can allow s3:ListBucket only
+// under a condition on s3:prefix, a key a request without the parameter
+// does not carry, so it is refused.
 func (c *Client) ListObjectsV2(ctx context.Context, in *ListInput) (*Page, error) {
 	req := &awss3.ListObjectsV2Input{Bucket: aws.String(in.Bucket), EncodingType: types.EncodingTypeUrl,
-		Prefix: str(in.Prefix), StartAfter: str(in.StartAfter), ContinuationToken: str(in.ContinuationToken), Delimiter: str(in.Delimiter)}
+		Prefix: aws.String(in.Prefix), StartAfter: str(in.StartAfter), ContinuationToken: str(in.ContinuationToken), Delimiter: str(in.Delimiter)}
 	if in.MaxKeys > 0 {
 		req.MaxKeys = aws.Int32(int32(in.MaxKeys))
 	}
@@ -267,7 +270,7 @@ func (c *Client) ListObjectVersions(ctx context.Context, in *VersionsInput) (*Ve
 		return nil, errors.New("ListObjectVersions: a version-id marker without a key marker")
 	}
 	req := &awss3.ListObjectVersionsInput{Bucket: aws.String(in.Bucket), EncodingType: types.EncodingTypeUrl,
-		Prefix: str(in.Prefix), Delimiter: str(in.Delimiter), KeyMarker: str(in.KeyMarker)}
+		Prefix: aws.String(in.Prefix), Delimiter: str(in.Delimiter), KeyMarker: str(in.KeyMarker)}
 	if in.KeyMarker != "" {
 		req.VersionIdMarker = str(in.VersionIDMarker)
 	}
