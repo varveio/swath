@@ -701,6 +701,31 @@ func TestModes(t *testing.T) {
 	}
 }
 
+// TestCSVMixedCompression: a report's CSV files may be gzipped or plain, each
+// read as it is, whatever its name.
+func TestCSVMixedCompression(t *testing.T) {
+	bin := importertest.DuckDB(t)
+	src := writeInventory(t, t.TempDir(), currentCols, []string{cur("a", 1), cur("d", 4)}, nil, []string{cur("c", 3)})
+	if err := os.WriteFile(filepath.Join(src, "data", "f001.csv.gz"), []byte(cur("b", 2)+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for _, mode := range sortModes {
+		t.Run(mode, func(t *testing.T) {
+			out, _, err := importInto(t, src, Options{Mode: mode, DuckDB: bin})
+			if err != nil {
+				t.Fatal(err)
+			}
+			var got []string
+			for _, r := range scan(t, out, "size") {
+				got = append(got, fmt.Sprint(r.key, r.values["size"]))
+			}
+			if want := []string{"a1", "b2", "c3", "d4"}; !slices.Equal(got, want) {
+				t.Errorf("%q, want %q", got, want)
+			}
+		})
+	}
+}
+
 // TestSeedFrom: a dataset's cuts.txt routes a later range import.
 func TestSeedFrom(t *testing.T) {
 	bin := importertest.DuckDB(t)

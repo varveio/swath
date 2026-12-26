@@ -200,6 +200,8 @@ Notable changes per release. The human summary of the current release is in the
 - `swath import s3-inventory` and `gcs-inventory` refuse a local report at a path with `*`, `?` or `[` where `duckdb` is to
   read it (to sort, or an ORC report). `duckdb` takes such a path as a pattern: beside `report1/`, the files of `report[1]/`
   were not the ones imported.
+- `swath import s3-inventory` sorts a CSV report by range also when only some of its files are gzipped. `duckdb` was told that
+  all of them were as the first one is, and the import failed. Reading them in order already took each as it is.
 - An endpoint URL with a port and no host name (`https://:9000`) is refused as a bad `--endpoint-url`, before any request.
 - A listing no longer fails when the store lets it list the bucket and denies one folder in it, as an S3 bucket policy
   can. At its start a run asks for a few folders ahead of time, to share out the work; a denied one ended the run

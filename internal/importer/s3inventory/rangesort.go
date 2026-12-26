@@ -11,10 +11,15 @@ import (
 // its rows checked and filtered by sourceSQL and again by the rules as the
 // sorted files are read back.
 func (im *job) source(paths []string, r *rules) (src sorted.Source[Object], err error) {
-	gz := false
+	var gz []bool
 	switch im.inv.Format {
 	case FormatCSV:
-		gz, err = gzipped(paths[0])
+		gz = make([]bool, len(paths))
+		for i, p := range paths {
+			if gz[i], err = gzipped(p); err != nil {
+				return src, err
+			}
+		}
 	case FormatParquet:
 		for i, f := range im.inv.fieldAt {
 			if f >= 0 {
@@ -24,5 +29,5 @@ func (im *job) source(paths []string, r *rules) (src sorted.Source[Object], err 
 	}
 	src.Select = sourceSQL(im.inv, paths, gz, r)
 	src.Open = func(path string) (sorted.File[Object], error) { return openParquet(path, r, nil) }
-	return src, err
+	return src, nil
 }
