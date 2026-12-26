@@ -26,9 +26,11 @@ import (
 	"github.com/varveio/swath/internal/dataset"
 	"github.com/varveio/swath/internal/importer"
 	"github.com/varveio/swath/internal/importer/sorted"
+	"github.com/varveio/swath/internal/jsontime"
 	"github.com/varveio/swath/internal/registry"
 	"github.com/varveio/swath/internal/schema"
 	"github.com/varveio/swath/internal/source"
+	"github.com/varveio/swath/reader"
 )
 
 // Options configure an import: the shared ones (importer.Common) and the
@@ -262,11 +264,17 @@ func (im *job) convert(ctx context.Context, out importer.Output, scratch string)
 
 // meta is the manifest's description of the dataset: the bucket (or the
 // prefix it holds) as the source, complete for its scope, without listing
-// times (no listing made it), and its origin, the table and the snapshot.
+// times (no listing made it), its origin, the table and the snapshot, and
+// when AWS committed it.
 func (im *job) meta(parts []dataset.Part) (dataset.Meta, error) {
-	return importer.Meta(dataset.Source{Kind: "s3", URI: "s3://" + im.table.bucket, Container: im.table.bucket}, im.opt.Prefix, im.schema.Info, parts, struct {
+	m, err := importer.Meta(dataset.Source{Kind: "s3", URI: "s3://" + im.table.bucket, Container: im.table.bucket}, im.opt.Prefix, im.schema.Info, parts, struct {
 		Kind string `json:"kind"`
 		TableID
 		*SnapshotID
 	}{Name, im.rep.Table, im.rep.Snapshot})
+	m.Coverage.Consistency = reader.ConsistencyEventual
+	if im.pinned != nil {
+		m.SourceTime = &dataset.SourceTime{Basis: reader.SourceTimeReport, At: jsontime.Of(im.pinned.committed)}
+	}
+	return m, err
 }

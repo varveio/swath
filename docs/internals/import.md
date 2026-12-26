@@ -101,8 +101,9 @@ A kind is one package, `internal/importer/KIND`; `gcsinventory` is the smallest.
    reduces a key's rows, and hands them on.
 5. **A `sorted.Source`** for the range sort: the SELECT of the same rows, how a key's rows are sorted, and the reader of
    the sorted files.
-6. **A `Produce`** that calls `Encoder.Convert`, reconciles its counts and describes the dataset with `importer.Meta`; run
-   it with `Result.Publish`.
+6. **A `Produce`** that calls `Encoder.Convert`, reconciles its counts and describes the dataset with `importer.Meta`, to
+   which it adds `Coverage.Consistency` and, when the source states one, `SourceTime`, never the wall clock; run it with
+   `Result.Publish`.
 
 For objects of Cloud Storage, `gcsobject.Reader` supplies 3 and 5, and the kind sets `Encoder.Order` to
 `gcsobject.Checked` for 4. An input that is one sorted stream needs only a `Reader` and an `Order`, and calls `Encode`.
@@ -121,7 +122,8 @@ Outside the package, for a kind whose rows have a schema there is:
   its examples in `internal/command/import_docs_test.go`;
 - its rows in [swath import](../commands/swath-import.md), in [the table above](#the-kinds) and in
   [architecture.md](architecture.md#packages);
-- a SOURCE for it in `TestImportKinds` (`internal/command/import_test.go`).
+- a SOURCE for it in `TestImportKinds` (`internal/command/import_test.go`), which fails for a kind without a
+  `source_time` unless the test names why.
 
 A new schema also touches:
 

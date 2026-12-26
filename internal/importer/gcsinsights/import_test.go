@@ -36,6 +36,9 @@ import (
 
 var snapshot = time.Date(2026, 12, 1, 2, 3, 4, 567891000, time.UTC)
 
+// snapshotSourceTime is the manifest's source_time of its rows.
+const snapshotSourceTime = `{"basis":"report","at":"2026-12-01T02:03:04.567891Z"}`
+
 func at(s string) time.Time {
 	t, err := time.Parse(time.RFC3339Nano, s)
 	if err != nil {
@@ -185,7 +188,8 @@ func TestImport(t *testing.T) {
 	for member, want := range map[string]string{
 		"source":                 `{"kind":"gcs","uri":"gs://logs","container":"logs"}`,
 		"scope":                  `{"kind":"whole"}`,
-		"coverage":               `{"complete":true,"stop_reason":"end_of_scope","unreadable":0,"exclusions":[],"filters":[]}`,
+		"coverage":               `{"complete":true,"stop_reason":"end_of_scope","unreadable":0,"exclusions":[],"filters":[],"consistency":"eventual"}`,
+		"source_time":            snapshotSourceTime,
 		"committed_object_bytes": "20",
 		"origin":                 `{"kind":"gcs-insights","project":"my-project","dataset":"my_insights","view":"object_attributes_latest_snapshot_view","snapshot_time":"2026-12-01T02:03:04.567891Z","job_id":"job_1"}`,
 	} {
@@ -344,6 +348,9 @@ func TestImportEmpty(t *testing.T) {
 		}
 		if rows := importertest.Scan(t, dir, nil); len(rows) != 0 || rep.SnapshotTime != "2026-12-01T02:03:04.567891Z" || rep.JobID != "" || strings.Join(asked, " ") != name {
 			t.Errorf("%s: rows %q, queries %q, report %+v", name, rows, asked, rep)
+		}
+		if st := compact(t, manifest(t, dir)["source_time"]); st != snapshotSourceTime {
+			t.Errorf("%s: source_time %s, want %s", name, st, snapshotSourceTime)
 		}
 	}
 }
