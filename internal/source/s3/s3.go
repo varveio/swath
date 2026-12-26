@@ -19,6 +19,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
 	"slices"
 	"strings"
 	"time"
@@ -91,13 +92,20 @@ type Options struct {
 	// being read at once (0: tree.DefaultFolderBytes,
 	// tree.DefaultStagingBytes).
 	TreeFolderBytes, TreeStagingBytes int64
-	Client                            API // optional; built from the options above when nil
+	Client                            API          // optional; built from the options above when nil
+	HTTPClient                        *http.Client // the built client's; nil: its own pool
 	// Policy is the range engine's (the shared engine flags).
 	keyrange.Policy
 	// Admission is the built-in client's (the shared admission flags); a
 	// supplied Client has its own.
 	Admission objhttp.Admission
 }
+
+// CommandHTTPClient, when not nil, is the HTTP client of every S3 source
+// the command opens from its flags (internal/cli), as
+// gcs.CommandHTTPClient is of every GCS source. Only tests set it; a
+// program outside this module cannot reach it.
+var CommandHTTPClient *http.Client
 
 // ParseURL splits s3://bucket/prefix.
 func ParseURL(u string) (bucket, prefix string, err error) {
@@ -286,7 +294,7 @@ func connect[P any](ctx context.Context, opt Options) (*provider[P], bool, error
 		cc := client.Config{Retry: objhttp.Retry{Limiter: lim, Rate: rate},
 			Region: opt.Region, Endpoint: opt.Endpoint, PathStyle: opt.PathStyle, FIPS: opt.FIPS, DualStack: opt.DualStack,
 			Profile: opt.Profile, CredentialsFile: opt.CredentialsFile, Anonymous: opt.Anonymous, RequestTimeout: opt.Timeout, RequestPayer: opt.RequestPayer,
-			Trust: opt.Trust,
+			Trust: opt.Trust, HTTPClient: opt.HTTPClient,
 		}
 		if opt.BearerCommand != "" {
 			cc.Bearer = client.NewBearerToken(opt.BearerCommand, opt.BearerRefresh)

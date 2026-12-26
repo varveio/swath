@@ -10,6 +10,7 @@ import (
 	"math/rand/v2"
 	"runtime"
 	"slices"
+	"sync"
 	"testing"
 
 	"golang.org/x/sys/unix"
@@ -72,7 +73,9 @@ func TestSortRunsEqualsSerial(t *testing.T) {
 // TestHugeDirectorySortsInParallel: a directory above parallelSortMin is
 // sorted in parallel runs and presized, both counted, and its listing still
 // equals the sorted oracle (TestListingEqualsSortedOracle covers the
-// 5,000-entry directory, below both thresholds).
+// 5,000-entry directory, below both thresholds). Each listing starts with
+// an empty scratch pool: buffers an earlier one left in it may already be
+// large enough, and are then not presized.
 func TestHugeDirectorySortsInParallel(t *testing.T) {
 	if testing.Short() {
 		t.Skip("creates 33,000 files")
@@ -94,6 +97,7 @@ func TestHugeDirectorySortsInParallel(t *testing.T) {
 	}
 	for _, fields := range []Fields{Names, Stat} {
 		t.Run(fields.String(), func(t *testing.T) {
+			scratchPool = sync.Pool{New: scratchPool.New}
 			rows, st := list(t, root, Options{Fields: fields}, 4, 1<<20)
 			want := oracle(t, root, true)
 			keys := make([]string, len(rows))

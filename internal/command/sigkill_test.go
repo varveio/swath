@@ -553,8 +553,9 @@ func selfKilled(ps *os.ProcessState) bool {
 // directory (a test's working directory).
 const swathMain = "../../cmd/swath"
 
-// buildSwath builds the command for the subprocess tests.
-func buildSwath(t *testing.T) string {
+// buildSwath builds the command for the subprocess tests, with go build's
+// flags besides its own.
+func buildSwath(t *testing.T, flags ...string) string {
 	t.Helper()
 	if testing.Short() {
 		t.Skip("builds the binary")
@@ -563,7 +564,8 @@ func buildSwath(t *testing.T) string {
 	if runtime.GOOS == "windows" {
 		bin += ".exe" // os/exec runs a file there only by an executable extension
 	}
-	if out, err := exec.Command("go", "build", "-tags", "swathtest", "-o", bin, swathMain).CombinedOutput(); err != nil {
+	args := append([]string{"build", "-tags", "swathtest", "-o", bin}, flags...)
+	if out, err := exec.Command("go", append(args, swathMain)...).CombinedOutput(); err != nil {
 		t.Fatalf("build: %v\n%s", err, out)
 	}
 	return bin
