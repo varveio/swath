@@ -23,6 +23,7 @@ func (h handler) RoundTrip(r *http.Request) (*http.Response, error) {
 	if req.Body == nil {
 		req.Body = http.NoBody
 	}
+	defer req.Body.Close() // a RoundTripper closes the body, on errors too
 	rec := httptest.NewRecorder()
 	h(rec, req)
 	if err := r.Context().Err(); err != nil {

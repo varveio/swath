@@ -279,6 +279,7 @@ func TestLimiterAdmission(t *testing.T) {
 		if err := <-done; !errors.Is(err, context.Canceled) {
 			t.Fatalf("cancelled waiter: %v", err)
 		}
+		time.Sleep(20 * time.Millisecond) // no wait ends by itself
 		synctest.Wait()
 		if l.waiting() != 2 || len(got) != 0 {
 			t.Fatalf("after a waiter left: %d waiting, %d admitted above the limit", l.waiting(), len(got))

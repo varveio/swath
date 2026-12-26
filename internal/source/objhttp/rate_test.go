@@ -103,7 +103,8 @@ func TestRateWaitCancels(t *testing.T) {
 
 // TestTinyRateStillCaps: a positive rate whose interval overflows a
 // time.Duration is the minimum cap, never no cap (the conversion wrapped
-// to a negative interval, clamped to 1 ns: every attempt went at once).
+// to a negative interval, clamped to 1 ns: every attempt went at once). A
+// wait that long still ends with its context.
 func TestTinyRateStillCaps(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		r := NewRate(1e-12)
@@ -115,6 +116,13 @@ func TestTinyRateStillCaps(t *testing.T) {
 		}
 		if d := time.Since(start); d != 1000*time.Second {
 			t.Fatalf("the second attempt went after %s, want the minimum cap's 1000 s", d)
+		}
+		const patience = 20 * time.Millisecond
+		ctx, cancel := context.WithTimeout(t.Context(), patience)
+		defer cancel()
+		start = time.Now()
+		if err := r.Wait(ctx); !errors.Is(err, context.DeadlineExceeded) || time.Since(start) != patience {
+			t.Fatalf("the third attempt: %v after %s, want its context's end after %s", err, time.Since(start), patience)
 		}
 	})
 }
