@@ -37,6 +37,12 @@ var Kind = importer.Kind{
 		},
 	},
 	Define: define,
+	Inputs: func(_ string, f *pflag.FlagSet) []string {
+		if version := f.Lookup("hdfs-version-file").Value.String(); version != "" {
+			return []string{version}
+		}
+		return nil
+	},
 	Origin: origin,
 }
 

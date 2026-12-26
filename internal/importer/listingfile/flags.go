@@ -37,6 +37,10 @@ var Kind = importer.Kind{
 		},
 	},
 	Define: define,
+	Inputs: func(source string, _ *pflag.FlagSet) []string { // those in a directory may be links
+		files, _ := find(source)
+		return files
+	},
 	// The origin records no time: source_time has --listed-at's.
 	Origin: func(json.RawMessage) (string, time.Time) { return "a listing another tool made", time.Time{} },
 }

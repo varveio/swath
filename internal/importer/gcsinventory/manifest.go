@@ -13,6 +13,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/spf13/pflag"
+
 	"github.com/varveio/swath/internal/importer"
 	"github.com/varveio/swath/internal/importer/gcsobject"
 	"github.com/varveio/swath/internal/registry"
@@ -92,6 +94,28 @@ func parseManifest(b []byte, name string) (*inventory, error) {
 	return inv, nil
 }
 
+// shardPath is where the shard named key of the local manifest is: beside it.
+func shardPath(manifest, key string) string {
+	return filepath.Join(filepath.Dir(manifest), filepath.Base(key))
+}
+
+// inputs are the shards of the local manifest source (importer.Kind.Inputs).
+func inputs(source string, _ *pflag.FlagSet) []string {
+	b, err := importer.ReadManifest(source)
+	if err != nil {
+		return nil
+	}
+	inv, err := parseManifest(b, source)
+	if err != nil {
+		return nil
+	}
+	var out []string
+	for _, f := range inv.shards {
+		out = append(out, shardPath(source, f.Key))
+	}
+	return out
+}
+
 // load reads the manifest src names: a local one, whose shards are beside
 // it, found by their names' last element, or an object of bucket, at root,
 // which has its shards too.
@@ -136,7 +160,7 @@ func load(ctx context.Context, src, root string, bucket objfile.Opener) (*invent
 		}
 		// Errors and progress name the local file, not its URI, which may
 		// hold user information.
-		f.Key, f.Path = at, filepath.Join(filepath.Dir(src), at)
+		f.Key, f.Path = at, shardPath(src, f.Key)
 		fi, err := os.Stat(f.Path)
 		if err != nil {
 			return nil, fmt.Errorf("manifest %s: a shard is not beside it: %w", src, err)

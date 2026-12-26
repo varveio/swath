@@ -94,7 +94,7 @@ A kind is one package, `internal/importer/KIND`; `gcsinventory` is the smallest.
 1. **A `Kind`**: name, help, URL schemes, `Origin` for `swath show`, and `Define`, which adds its flags to the shared
    ones, which come to its run checked and with their defaults set (`Common.Resolve`). `sorted.DefineMode`, `DefineSeedFrom` and `DefineDuckDB` are the flags of the ordering.
 2. **The manifest**, read into `[]importer.File`. `sorted.NewFiles` makes the `Files`, with the `Fetcher` when they are in
-   a bucket.
+   a bucket. `Kind.Inputs` names the local ones, for the command to keep `--report` off them.
 3. **A row reader**, `Files.Open`. For Parquet it is `sorted.OpenParquet` with a setter for each column; call
    `ReadFooters` first.
 4. **An `Order`**: `sorted.Ascending` when each key has one row. Else it checks the keys ascend (`importer.OrderError` when not, which is what is repaired), arranges or

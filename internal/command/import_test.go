@@ -203,6 +203,83 @@ func TestImportReportSidePath(t *testing.T) {
 	}
 }
 
+// TestImportReportInputs: --report is refused where it would replace a file an
+// import reads that SOURCE does not name or hold, and the file is left as it
+// was, with nothing at OUT. The import may fail before it knows the file.
+func TestImportReportInputs(t *testing.T) {
+	captureStderr(t)
+	link := func(t *testing.T, file, name string) {
+		t.Helper()
+		if err := os.Symlink(file, name); err != nil {
+			t.Skip(err)
+		}
+	}
+	const line = `"bkt","a","1","2026-11-30T10:00:00.000Z"`
+	for name, input := range map[string]func(t *testing.T) (report string, args []string){
+		"s3-inventory, a file beside the SOURCE directory": func(t *testing.T) (string, []string) {
+			dir := csvInventory(t, line)
+			src := filepath.Join(dir, "2026-12-01T01-00Z")
+			manifest, err := os.ReadFile(filepath.Join(dir, "manifest.json"))
+			// Its first file is not there, so the import would fail.
+			manifest = bytes.Replace(manifest, []byte(`"files":[`), []byte(`"files":[{"key":"inv/data/gone.csv.gz","size":1},`), 1)
+			if err = errors.Join(err, os.Mkdir(src, 0o755), os.WriteFile(filepath.Join(src, "manifest.json"), manifest, 0o644)); err != nil {
+				t.Fatal(err)
+			}
+			return filepath.Join(dir, "data", "f.csv.gz"), []string{"s3-inventory", src}
+		},
+		"s3-inventory, a file that is a link": func(t *testing.T) (string, []string) {
+			dir := csvInventory(t, line)
+			file, moved := filepath.Join(dir, "data", "f.csv.gz"), filepath.Join(t.TempDir(), "f")
+			if err := os.Rename(file, moved); err != nil {
+				t.Fatal(err)
+			}
+			link(t, moved, file)
+			return file, []string{"s3-inventory", filepath.Join(dir, "manifest.json")}
+		},
+		"gcs-inventory": func(t *testing.T) (string, []string) {
+			manifest := inventorytest.Local(t, gcsInventory(t, "a", "b"))
+			shards, err := filepath.Glob(filepath.Join(filepath.Dir(manifest), "*.parquet"))
+			if err != nil || len(shards) != 2 {
+				t.Fatal(shards, err)
+			}
+			return shards[1], []string{"gcs-inventory", manifest}
+		},
+		"listing, a link's file": func(t *testing.T) (string, []string) {
+			src, file := t.TempDir(), listingFile(t, filepath.Join(t.TempDir(), "l"))
+			link(t, file, filepath.Join(src, "l.parquet"))
+			return file, []string{"listing", src, "--source-uri", "https://example.org/pub/"}
+		},
+		"hdfs-fsimage, the VERSION file": func(t *testing.T) (string, []string) {
+			b, err := os.ReadFile(filepath.Join(filepath.Dir(hdfsImage), "VERSION"))
+			version := filepath.Join(t.TempDir(), "VERSION")
+			if err = errors.Join(err, os.WriteFile(version, b, 0o644)); err != nil {
+				t.Fatal(err)
+			}
+			return version, []string{"hdfs-fsimage", hdfsImage, "--hdfs-nameservice", "ns", "--hdfs-version-file", version}
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			report, args := input(t)
+			before, err := os.ReadFile(report)
+			if err != nil {
+				t.Fatal(err)
+			}
+			out := filepath.Join(t.TempDir(), "ds")
+			err = dispatch(context.Background(), slices.Concat([]string{"import"}, args, []string{"-o", out, "-q", "--report", report}), &bytes.Buffer{})
+			var u usageError
+			if !errors.As(err, &u) || !strings.Contains(err.Error(), "--report "+report+": is the local source") {
+				t.Errorf("%v, want a usage error", err)
+			}
+			if after, err := os.ReadFile(report); err != nil || !bytes.Equal(after, before) {
+				t.Errorf("the file was replaced (%v): %.200s", err, after)
+			}
+			if _, err := os.Stat(out); !os.IsNotExist(err) {
+				t.Errorf("left %s (%v)", out, err)
+			}
+		})
+	}
+}
+
 // TestImportRedacted: credentials in SOURCE, a form the kind refuses as a
 // usage error, reach neither the error nor stderr, and no report is
 // written (s3inventory's TestRedacted checks the report Run returns).

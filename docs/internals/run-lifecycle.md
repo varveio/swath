@@ -147,7 +147,8 @@ inside the source directory, including inside `-o`. New names inside the source 
 non-regular streams. A descriptor such as `/dev/stderr` that reaches a regular file inside the source is
 refused; the diagnostic names the resolved target. Every operand naming a local path, including a
 `file://` URL, is protected even when extra operands or an unsupported source cause an early refusal;
-a safe report of that refusal is still written.
+a safe report of that refusal is still written. `swath import` protects SOURCE so for its `--report`, and with it the
+other local files the kind reads (`importer.Kind.Inputs`): the files a report's manifest names, and `--hdfs-version-file`.
 
 A held local root is compared by its open directory's identity, without resolving its label as a path.
 Before `swath resume` writes even a completion or refusal report, it checks local source paths recorded

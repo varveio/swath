@@ -154,10 +154,14 @@ func runImport(ctx context.Context, k importer.Kind, args []string, stdout io.Wr
 	if c.Report != "" && c.Report != "-" { // - is stdout
 		// As swath list's --report (checkSidePaths): never a file of the
 		// local output (written after its commit, it would replace it),
-		// nor inside another dataset, nor the local SOURCE or an existing
-		// file inside it; a bucket -o has no local output.
+		// nor inside another dataset, nor the local SOURCE, an existing
+		// file inside it or another the import reads; a bucket -o has no
+		// local output.
 		side := options{}
 		side.protectLocalOperands(p.operands)
+		if _, err := os.Lstat(c.Report); err == nil && k.Inputs != nil { // else it is no input
+			side.protectLocalOperands(k.Inputs(p.operands[0], f))
+		}
 		if c.Remote == nil {
 			side.out = c.Out
 		}
