@@ -18,12 +18,12 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
-	"runtime"
 	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	seekparquet "github.com/varveio/seekparquet/go"
@@ -58,6 +58,35 @@ func (s *syncBuffer) String() string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.b.String()
+}
+
+// watchedBuffer is a syncBuffer that closes seen once what it holds matches
+// want.
+type watchedBuffer struct {
+	syncBuffer
+	want *regexp.Regexp
+	seen chan struct{}
+	once sync.Once
+}
+
+func watchFor(want string) *watchedBuffer {
+	return &watchedBuffer{want: regexp.MustCompile(want), seen: make(chan struct{})}
+}
+
+func (w *watchedBuffer) Write(p []byte) (int, error) {
+	n, err := w.syncBuffer.Write(p)
+	if w.want.MatchString(w.String()) {
+		w.once.Do(func() { close(w.seen) })
+	}
+	return n, err
+}
+
+// watchStderr is captureSyncStderr for a test that waits for want there.
+func watchStderr(t *testing.T, want string) *watchedBuffer {
+	captureSyncStderr(t)
+	w := watchFor(want)
+	errOut = w
+	return w
 }
 
 func captureSyncStderr(t *testing.T) *syncBuffer {
@@ -466,27 +495,36 @@ func TestJSONProgress(t *testing.T) {
 	}
 }
 
-// blockedWriter is a stderr nobody drains: every write blocks until
-// release closes.
-type blockedWriter struct{ release chan struct{} }
+// blockedWriter is a stderr nobody drains: every write, counted, blocks
+// until release closes.
+type blockedWriter struct {
+	writes  atomic.Int64
+	release chan struct{}
+}
 
-func (b blockedWriter) Write(p []byte) (int, error) {
+func (b *blockedWriter) Write(p []byte) (int, error) {
+	b.writes.Add(1)
 	<-b.release
 	return len(p), nil
 }
 
 // TestBlockedStderrBounded: a stderr that does not drain holds bounded
-// work. Thousands of request events from many goroutines leave one writer
-// goroutine and at most the queue's lines, the rest dropped and counted;
-// only the first event waits (diagWait), and the outcome line still gets
-// its bounded attempt (two waits: before and after the kept lines ahead
-// of it are shed).
+// work. Thousands of request events from many goroutines leave one write
+// under way and the queue's lines, the rest dropped and counted; only the
+// events sent before the first wait ends wait (diagWait, together), and the
+// outcome line still gets its bounded attempt (two waits: before and after
+// the kept lines ahead of it are shed). The bubble ends only once every
+// goroutine the lines started has.
 func TestBlockedStderrBounded(t *testing.T) {
-	b := blockedWriter{make(chan struct{})}
+	synctest.Test(t, testBlockedStderrBounded)
+}
+
+func testBlockedStderrBounded(t *testing.T) {
+	b := &blockedWriter{release: make(chan struct{})}
 	errOut = b
 	t.Cleanup(func() { close(b.release); errOut = os.Stderr; logs.Store(nil) })
 	setLog(termOptions{logFormat: logJSON, verbose: 3}, "a")
-	before, base := runtime.NumGoroutine(), dropped.Load()
+	base := dropped.Load()
 	start := time.Now()
 	var wg sync.WaitGroup
 	const workers, each = 64, 100
@@ -500,27 +538,20 @@ func TestBlockedStderrBounded(t *testing.T) {
 		}()
 	}
 	wg.Wait()
-	if d := time.Since(start); d > 4*diagWait {
-		t.Errorf("%d events took %s", workers*each, d)
+	if d := time.Since(start); d != diagWait {
+		t.Errorf("%d events took %s, want one diagWait", workers*each, d)
 	}
-	// A goroutine past wg.Done may not have exited yet: the count settles.
-	n := runtime.NumGoroutine()
-	for deadline := time.Now().Add(5 * time.Second); n > before+2 && time.Now().Before(deadline); n = runtime.NumGoroutine() {
-		time.Sleep(time.Millisecond)
+	if n := b.writes.Load(); n != 1 {
+		t.Errorf("%d writes under way, want one", n)
 	}
-	if n > before+2 {
-		t.Errorf("%d goroutines, %d before", n, before)
-	}
-	if n := dropped.Load() - base; n < workers*each-diagQueue-1 {
-		t.Errorf("%d dropped of %d", n, workers*each)
+	if n := dropped.Load() - base; n != workers*each-diagQueue-1 {
+		t.Errorf("%d dropped of %d, want all but the queue's %d and the one being written", n, workers*each, diagQueue)
 	}
 	start = time.Now()
 	conclude(errors.New("boom"))
 	// Its wait, then one more once the kept lines ahead of it are shed;
-	// not one per kept line (diagQueue of them). Timers fire late on a
-	// loaded runner, so the ceiling is far below diagQueue waits rather
-	// than a quarter second above two.
-	if d := time.Since(start); d < 2*diagWait || d > 8*diagWait {
+	// not one per kept line (diagQueue of them).
+	if d := time.Since(start); d != 2*diagWait {
 		t.Errorf("the outcome line waited %s, want two diagWaits", d)
 	}
 }
@@ -573,6 +604,10 @@ func (s *slowReader) Write(p []byte) (int, error) {
 // the queued events (which are dropped, counted) and is written by the
 // time the command concludes: the last line the reader received.
 func TestOutcomeBeforeBacklog(t *testing.T) {
+	synctest.Test(t, testOutcomeBeforeBacklog)
+}
+
+func testOutcomeBeforeBacklog(t *testing.T) {
 	r := &slowReader{}
 	errOut = r
 	t.Cleanup(func() { errOut = os.Stderr; logs.Store(nil) })
@@ -605,7 +640,7 @@ func TestOutcomeBeforeBacklog(t *testing.T) {
 // progress-line coordinator, and warnings, kept, are bounded too: 1,200
 // of each leave at most diagQueue of each class queued.
 func TestStatusRecordsStayDisposable(t *testing.T) {
-	b := blockedWriter{make(chan struct{})}
+	b := &blockedWriter{release: make(chan struct{})}
 	coord := &stderrCoord{w: b, line: "listing ..."}
 	errOut = coord
 	t.Cleanup(func() { close(b.release); errOut = os.Stderr; logs.Store(nil) })

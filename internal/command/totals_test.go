@@ -563,6 +563,14 @@ type failingWriter struct{ err error }
 
 func (w failingWriter) Write([]byte) (int, error) { return 0, w.err }
 
+// stoppingWriter passes its run's deadline at each write.
+type stoppingWriter struct{ stop context.CancelCauseFunc }
+
+func (w stoppingWriter) Write(p []byte) (int, error) {
+	w.stop(errDeadline)
+	return len(p), nil
+}
+
 // slowWriter takes delay over its first write.
 type slowWriter struct {
 	delay time.Duration
@@ -615,24 +623,21 @@ func TestDuWriteFailure(t *testing.T) {
 }
 
 // TestDuStopDuringOutput: a stop that comes while the rows are written
-// (here --max-duration, behind a slow reader) is the run's: it exits as a
-// stopped run does, never 0, and its report agrees; the report's times
+// (here the deadline, at the first write) is the run's: it exits as a
+// stopped run does, never 0, and its report agrees. The report's times
 // include the writing.
 func TestDuStopDuringOutput(t *testing.T) {
 	root, _ := depthTree(t)
 	report := filepath.Join(t.TempDir(), "r.json")
-	w := &slowWriter{delay: 600 * time.Millisecond}
-	err := runDu(context.Background(), []string{root, "--format=tsv", "--no-stats", "--max-duration=300ms", "--report", report}, w)
+	ctx, stop := context.WithCancelCause(context.Background())
+	err := runDu(ctx, []string{root, "--format=tsv", "--no-stats", "--report", report}, stoppingWriter{stop})
 	var r inventory.Report
 	readJSON(t, report, &r)
 	if exitOf(err) != exitDeadline || r.Outcome.ExitCode != exitDeadline || r.Outcome.Complete {
 		t.Fatalf("exit %d (%v), outcome %+v", exitOf(err), err, r.Outcome)
 	}
-	if r.Timings.WallMs < 600 {
-		t.Fatalf("wall %d ms leaves out the writing", r.Timings.WallMs)
-	}
-	// A slow reader within the deadline: complete, and timed.
-	w = &slowWriter{delay: 300 * time.Millisecond}
+	// A slow reader, no deadline: complete, and timed.
+	w := &slowWriter{delay: 300 * time.Millisecond}
 	if err := runDu(context.Background(), []string{root, "--format=tsv", "--no-stats", "--report", report}, w); err != nil {
 		t.Fatal(err)
 	}
