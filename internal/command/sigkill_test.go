@@ -577,18 +577,14 @@ func startHeld(t *testing.T, cmd *exec.Cmd, spec string) (done <-chan error, std
 	stderr = watchFor(regexp.QuoteMeta(hangMarker(spec)) + "\n")
 	cmd.Stderr = stderr
 	cmd.Env = append(cmd.Environ(), "SWATH_TEST_HANG_AT="+spec)
-	if err := cmd.Start(); err != nil {
-		t.Fatal(err)
-	}
+	wait := startProcess(t, cmd)
 	exited := make(chan error, 1)
-	go func() { exited <- cmd.Wait() }()
+	go func() { exited <- wait() }()
 	select {
 	case <-stderr.seen:
 	case err := <-exited:
 		t.Fatalf("exited (%v) before %s: %s", err, spec, stderr)
 	case <-time.After(time.Minute): // a guard
-		cmd.Process.Kill()
-		<-exited
 		t.Fatalf("%s not reached within a minute: %s", spec, stderr)
 	}
 	return exited, stderr

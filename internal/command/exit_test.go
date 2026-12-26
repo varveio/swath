@@ -141,14 +141,14 @@ func TestExitCodes(t *testing.T) {
 			// Signaled once the service holds a range's request: the run owns
 			// its output, has traced its seed, and cannot end before the
 			// signal.
-			holdRequests().start(t, cmd)
+			wait := holdRequests().start(t, cmd)
 			if _, err := os.Stat(filepath.Join(dir, journal.Dir, journal.Name)); err != nil {
 				t.Fatalf("%v: a run that lists has no journal: %v", sig, err)
 			}
 			if err := cmd.Process.Signal(sig); err != nil {
 				t.Fatal(err)
 			}
-			if c, signaled := exitStatus(t, cmd.Wait()); c != want || !signaled {
+			if c, signaled := exitStatus(t, wait()); c != want || !signaled {
 				t.Fatalf("%v: exit %d (by the signal: %v), want %d by the signal", sig, c, signaled, want)
 			}
 			if o := outcome(dir); o.ExitCode != want || !o.Resumable || sig == syscall.SIGHUP && (o.Class != inventory.ClassTerminated || o.StopSource != "sighup") {
@@ -179,12 +179,12 @@ func TestExitCodes(t *testing.T) {
 		nohup := filepath.Join(t.TempDir(), "nohup")
 		cmd := exec.Command("sh", append([]string{"-c", `trap "" HUP; exec "$0" "$@"`, bin}, s3args("bkt", nohup)...)...)
 		g := holdRequests()
-		g.start(t, cmd)
+		wait := g.start(t, cmd)
 		if err := cmd.Process.Signal(syscall.SIGHUP); err != nil {
 			t.Fatal(err)
 		}
 		close(g.release)
-		if c, _ := exitStatus(t, cmd.Wait()); c != exitOK || !dataset.Committed(nohup) {
+		if c, _ := exitStatus(t, wait()); c != exitOK || !dataset.Committed(nohup) {
 			t.Fatalf("nohup: exit %d, committed %v", c, dataset.Committed(nohup))
 		}
 	}
@@ -226,18 +226,33 @@ func (g *requestHold) pass(r *http.Request) bool {
 	}
 }
 
-// start starts cmd and returns once the service holds one of its requests.
-func (g *requestHold) start(t *testing.T, cmd *exec.Cmd) {
+// start is startProcess, once the service holds one of cmd's requests.
+func (g *requestHold) start(t *testing.T, cmd *exec.Cmd) (wait func() error) {
+	t.Helper()
+	wait = startProcess(t, cmd)
+	select {
+	case <-g.held:
+	case <-time.After(time.Minute): // a guard
+		t.Fatal("no request held within a minute")
+	}
+	return wait
+}
+
+// startProcess starts cmd. wait returns its exit, from any goroutine and
+// however often it is called. A process still running when t ends, as after
+// a failed assertion, is killed and waited for: a server of the test that
+// holds its request could not close before.
+func startProcess(t *testing.T, cmd *exec.Cmd) (wait func() error) {
 	t.Helper()
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
 	}
-	select {
-	case <-g.held:
-	case <-time.After(time.Minute): // a guard
-		cmd.Process.Kill()
-		t.Fatalf("no request held within a minute: %v", cmd.Wait())
-	}
+	wait = sync.OnceValue(cmd.Wait)
+	t.Cleanup(func() {
+		_ = cmd.Process.Kill() // it may have ended
+		_ = wait()
+	})
+	return wait
 }
 
 // exitStatus is a finished process's exit code, as a shell reports it: 128
