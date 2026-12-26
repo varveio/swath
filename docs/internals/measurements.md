@@ -3414,9 +3414,10 @@ to answer a request and 0.15 ms more a row at every concurrency tried. The row c
 nine columns equalled the same figures computed in BigQuery.
 
 Then on a VM in the data's region (`c4d-standard-16`, us-central1), the runs below, to a local directory. The larger
-bucket is a synthetic one, the rows of the real one 17 times under 17 prefixes: 99,319,491 rows. "Export" is not a
-way `swath` has: a script ran `EXPORT DATA` to unsorted Parquet in a temporary bucket, downloaded the files, and
-converted them with `swath import gcs-inventory`. Seconds in all, the query cached unless said:
+bucket is a synthetic one, the rows of the real one 17 times under 17 prefixes: 99,319,491 rows. "Export" is not
+`swath import gcs-insights --staging`, which has BigQuery export sorted rows to a bucket and imports the files: a
+script ran `EXPORT DATA` to unsorted Parquet in a temporary bucket, downloaded the files, and converted them with
+`swath import gcs-inventory`. Seconds in all, the query cached unless said:
 
 | | 5.8 million | 99 million |
 |---|---:|---:|

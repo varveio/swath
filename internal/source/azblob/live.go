@@ -101,8 +101,10 @@ func OpenLive(ctx context.Context, opt Options) (*Live, error) {
 // over the source's client, with the columns the saved listing collected.
 // A hierarchical account's listing of a directory holds no row for the
 // directory itself, which its lookup reads (bind.Keyed,
-// OpenedTree.Lookup). A page or an admission call whose client retries
-// are exhausted fails the listing.
+// OpenedTree.Lookup). An account whose namespace is no longer the one the
+// saved listing recorded, as after an upgrade, is live.ErrNotAsListed. A
+// page or an admission call whose client retries are exhausted fails the
+// listing.
 func (l *Live) OpenListing(ctx context.Context, prefix string, workers int, as reader.Metadata) (bind.Listing, error) {
 	columns, err := live.ObjectsOf(as, Schema.ID, "azure", "az://"+l.account+"/"+l.container, l.container)
 	if err != nil {
@@ -119,6 +121,9 @@ func (l *Live) OpenListing(ctx context.Context, prefix string, workers int, as r
 	o, err := openScope(ctx, opt, "")
 	if err != nil {
 		return nil, objhttp.CallError(ctx, err)
+	}
+	if saved, now := as.Source.Namespace, o.Report().Namespace; saved != nil && now != "" && *saved != string(now) {
+		return nil, fmt.Errorf("%w: the account's namespace was %s and is now %s", live.ErrNotAsListed, *saved, now)
 	}
 	t := bind.Typed[Object]{Entries: entries, Report: o.Report, Workers: workers}
 	if tree, ok := o.(*OpenedTree); ok {

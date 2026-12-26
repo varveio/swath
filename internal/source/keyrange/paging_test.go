@@ -13,11 +13,13 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/varveio/swath/internal/dataset"
 	"github.com/varveio/swath/internal/order"
 	"github.com/varveio/swath/internal/source"
+	"github.com/varveio/swath/internal/source/objhttp"
 )
 
 // script is a provider that answers a fixed chain of pages: the first
@@ -466,6 +468,102 @@ func TestCancelDuringRequeueBackoff(t *testing.T) {
 			}
 			if n := fetches.Load(); n != 1 {
 				t.Fatalf("%d requests, want 1: the page was asked again after the stop", n)
+			}
+		})
+	}
+}
+
+// TestStopWhileRequestFails (#509): a stop that ends the context before a
+// failed request's error is looked at ends the listing with the stop's
+// cause, not with the request's failure and not with the context's bare
+// error; nothing is requeued.
+func TestStopWhileRequestFails(t *testing.T) {
+	stop := errors.New("the stop's cause")
+	for name, stopped := range map[string]func(context.Context) (context.Context, context.CancelFunc){
+		"canceled": func(ctx context.Context) (context.Context, context.CancelFunc) {
+			ctx, cancel := context.WithCancelCause(ctx)
+			time.AfterFunc(time.Second, func() { cancel(stop) })
+			return ctx, func() { cancel(nil) }
+		},
+		"deadline": func(ctx context.Context) (context.Context, context.CancelFunc) {
+			return context.WithTimeoutCause(ctx, time.Second, stop)
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				fetches := 0
+				fetch := func(ctx context.Context, _ *Query) (*Page[Object], error) {
+					fetches++
+					<-ctx.Done()
+					return nil, errors.New("503 SlowDown: the client's retries exhausted")
+				}
+				p, err := New(Options{Workers: 1}, Description[Object]{Target: "test", Listing: Listing, Requeue: func(error) bool { return true }}, fetch)
+				if err != nil {
+					t.Fatal(err)
+				}
+				ctx, cancel := stopped(t.Context())
+				defer cancel()
+				err = p.Expand(ctx, Range{open: true, id: 1}, &direct{&collect{}})
+				if !errors.Is(err, stop) || fetches != 1 || p.Set().Load(cRequeues) != 0 {
+					t.Fatalf("Expand: %v after %d requests, %d requeues; want the stop's cause after one", err, fetches, p.Set().Load(cRequeues))
+				}
+			})
+		})
+	}
+}
+
+// TestStopKeepsViolation: a page that broke the listing contract ends the
+// listing with that violation also when a stop has ended the context: it
+// says that a resume would meet it again, which the stop's cause does not.
+func TestStopKeepsViolation(t *testing.T) {
+	ctx, cancel := context.WithCancelCause(t.Context())
+	fetch := func(context.Context, *Query) (*Page[Object], error) {
+		cancel(errors.New("the stop's cause"))
+		return nil, source.Violation(errors.New("an object without a size"))
+	}
+	p, err := New(Options{Workers: 1}, Description[Object]{Target: "test", Listing: Listing, Requeue: objhttp.Requeue}, fetch)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := p.Expand(ctx, Range{open: true, id: 1}, &direct{&collect{}}); !errors.Is(err, source.ErrProtocol) {
+		t.Fatalf("Expand: %v, want the violation", err)
+	}
+}
+
+// TestStopCauseIsNoDenial: a stop whose cause is itself an access_denied (of
+// another place) is not taken for the store's refusal of the request it
+// interrupted: neither the shared prefix's probe nor a folder of the seed.
+func TestStopCauseIsNoDenial(t *testing.T) {
+	stop := &objhttp.Failure{Class: objhttp.ClassAccessDenied, Status: 403, Cause: errors.New("the stop's cause")}
+	for name, c := range map[string]struct {
+		opt  Options
+		list func(context.Context, *Engine[Object]) error
+	}{
+		"probe": {Options{Prefix: "raw/"}, func(ctx context.Context, p *Engine[Object]) error {
+			return p.ResolvePrefixes(ctx, []string{"raw/a/", "raw/b/"})
+		}},
+		"seed": {Options{Seed: true}, func(ctx context.Context, p *Engine[Object]) error {
+			return p.Expand(ctx, p.Root(), &direct{&collect{}})
+		}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			ctx, cancel := context.WithCancelCause(t.Context())
+			fetch := func(ctx context.Context, q *Query) (*Page[Object], error) {
+				if name == "seed" && q.Prefix == "" {
+					return &Page[Object]{Prefixes: []string{"a/", "b/"}}, nil
+				}
+				cancel(stop)
+				<-ctx.Done()
+				return nil, ctx.Err()
+			}
+			c.opt.Workers = 8
+			p, err := New(c.opt, Description[Object]{Target: "test", Listing: Listing}, fetch)
+			if err != nil {
+				t.Fatal(err)
+			}
+			err = c.list(ctx, p)
+			if st := p.Stats(); !errors.Is(err, stop) || len(p.ListedPrefixes()) != 0 || st.Get(cSeedRefused) != 0 {
+				t.Fatalf("ended with %v, listing prefixes %q, %d folders refused; want the stop's cause", err, p.ListedPrefixes(), st.Get(cSeedRefused))
 			}
 		})
 	}

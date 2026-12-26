@@ -539,7 +539,7 @@ func (p *Engine[P]) seedLevel(ctx context.Context, nodes []seedNode, b *seedBudg
 func (p *Engine[P]) seedPage(ctx context.Context, c *seedChain, follow func() bool) error {
 	out, err := p.listFollowing(ctx, c.q, follow)
 	if err != nil {
-		if c.q.Prefix != p.opt.Prefix && objhttp.Normalize(err).Class == objhttp.ClassAccessDenied {
+		if ctx.Err() == nil && c.q.Prefix != p.opt.Prefix && objhttp.Normalize(err).Class == objhttp.ClassAccessDenied {
 			c.refused = true
 			return nil
 		}
