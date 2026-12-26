@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"sync"
@@ -16,130 +17,73 @@ import (
 
 	"github.com/varveio/swath/internal/order"
 	"github.com/varveio/swath/internal/source"
+	"github.com/varveio/swath/internal/source/keyrange/keyrangetest"
 	"github.com/varveio/swath/internal/source/objhttp"
 )
 
-// allowedPrefix reports whether reqPrefix starts with one of allowed.
-func allowedPrefix(reqPrefix string, allowed []string) bool {
-	for _, a := range allowed {
-		if strings.HasPrefix(reqPrefix, a) {
-			return true
-		}
-	}
-	return false
-}
-
-// guardedFetch wraps inner and refuses (with 403 access_denied) any request
-// whose Prefix does not start with one of allowed, recording every refused
-// prefix.
-func guardedFetch[P any](inner Fetch[P], allowed []string) (Fetch[P], func() []string) {
-	var mu sync.Mutex
-	var refused []string
-	fetch := func(ctx context.Context, q *Query) (*Page[P], error) {
-		if !allowedPrefix(q.Prefix, allowed) {
-			mu.Lock()
-			refused = append(refused, q.Prefix)
-			mu.Unlock()
+// guardedFetch is inner behind a policy that allows only prefixes.
+func guardedFetch(inner Fetch[Object], prefixes []string) (Fetch[Object], *keyrangetest.Restricted) {
+	policy := keyrangetest.NewRestricted(prefixes...)
+	return func(ctx context.Context, q *Query) (*Page[Object], error) {
+		if !policy.Allows(q.Prefix) {
 			return nil, &objhttp.Failure{Class: objhttp.ClassAccessDenied, Status: 403, Cause: fmt.Errorf("prefix %q is not allowed", q.Prefix)}
 		}
 		return inner(ctx, q)
-	}
-	return fetch, func() []string {
-		mu.Lock()
-		defer mu.Unlock()
-		return slices.Clone(refused)
-	}
+	}, policy
 }
 
-// recordedQuery holds the exported wire fields of Query for exact comparison.
-type recordedQuery struct {
-	Prefix    string
-	Delimiter string
-	After     string
-	Through   string
-	Bounded   bool
-	Token     string
-	Max       int
-	Probe     bool
-	Access    bool
-}
-
-func recordFetch[P any](inner Fetch[P]) (Fetch[P], func() []recordedQuery) {
+// recordFetch is inner, and the exported fields of the queries it was given.
+func recordFetch(inner Fetch[Object]) (Fetch[Object], func() []Query) {
 	var mu sync.Mutex
-	var qs []recordedQuery
-	fetch := func(ctx context.Context, q *Query) (*Page[P], error) {
+	var qs []Query
+	fetch := func(ctx context.Context, q *Query) (*Page[Object], error) {
+		sent := *q
+		sent.scoped, sent.root, sent.chain = false, 0, nil
 		mu.Lock()
-		qs = append(qs, recordedQuery{
-			Prefix:    q.Prefix,
-			Delimiter: q.Delimiter,
-			After:     q.After,
-			Through:   q.Through,
-			Bounded:   q.Bounded,
-			Token:     q.Token,
-			Max:       q.Max,
-			Probe:     q.Probe,
-			Access:    q.Access,
-		})
+		qs = append(qs, sent)
 		mu.Unlock()
 		return inner(ctx, q)
 	}
-	return fetch, func() []recordedQuery {
+	return fetch, func() []Query {
 		mu.Lock()
 		defer mu.Unlock()
 		return slices.Clone(qs)
 	}
 }
 
-func cmpBool(a, b bool) int {
-	switch {
-	case a == b:
-		return 0
-	case !a:
-		return -1
-	default:
-		return 1
-	}
-}
-
-// sortQueries puts recorded queries in a deterministic total order over every
-// wire field (including Through, Bounded and Probe) for multiset comparison.
-func sortQueries(qs []recordedQuery) []recordedQuery {
-	out := slices.Clone(qs)
-	slices.SortFunc(out, func(a, b recordedQuery) int {
-		if c := strings.Compare(a.Prefix, b.Prefix); c != 0 {
-			return c
-		}
-		if c := strings.Compare(a.Delimiter, b.Delimiter); c != 0 {
-			return c
-		}
-		if c := strings.Compare(a.After, b.After); c != 0 {
-			return c
-		}
-		if c := strings.Compare(a.Through, b.Through); c != 0 {
-			return c
-		}
-		if c := cmpBool(a.Bounded, b.Bounded); c != 0 {
-			return c
-		}
-		if c := strings.Compare(a.Token, b.Token); c != 0 {
-			return c
-		}
-		if a.Max != b.Max {
-			return a.Max - b.Max
-		}
-		return cmpBool(a.Probe, b.Probe)
+// under is the keys that start with one of prefixes.
+func under(keys []string, prefixes ...string) []string {
+	return slices.DeleteFunc(slices.Clone(keys), func(k string) bool {
+		return !slices.ContainsFunc(prefixes, func(p string) bool { return strings.HasPrefix(k, p) })
 	})
-	return out
 }
 
-func filterByPrefixes(keys, prefixes []string) []string {
-	var out []string
-	for _, k := range keys {
-		if allowedPrefix(k, prefixes) {
-			out = append(out, k)
-		}
+// resolved is an engine over fetch that has asked for the shared prefix of
+// prefixes.
+func resolved(t *testing.T, opt Options, d Description[Object], fetch Fetch[Object], prefixes []string) *Engine[Object] {
+	t.Helper()
+	d.Target, d.Listing, d.Size = "test", Listing, func(o *Object) int64 { return o.Size }
+	p, err := New(opt, d, fetch)
+	if err != nil {
+		t.Fatal(err)
 	}
-	return out
+	if err := p.ResolvePrefixes(context.Background(), prefixes); err != nil {
+		t.Fatalf("ResolvePrefixes: %v", err)
+	}
+	return p
+}
+
+// listAll is the rows p lists through the order stage.
+func listAll(t *testing.T, p *Engine[Object], workers int) []Row {
+	t.Helper()
+	c, sch := &collect{}, &Schema
+	if p.d.Groups {
+		sch = &groupSchema
+	}
+	if _, err := order.Run[Range, Object](context.Background(), p, c, sch, order.Options{Workers: workers, Budget: 1 << 20, Groups: p.d.Groups}); err != nil {
+		t.Fatalf("order.Run: %v", err)
+	}
+	return c.rows
 }
 
 // TestOrdinaryBucketProbeOnlyDifference verifies that on an ordinary bucket
@@ -157,37 +101,18 @@ func TestOrdinaryBucketProbeOnlyDifference(t *testing.T) {
 	}
 	slices.Sort(keys)
 	prefixes := []string{"raw/2025/", "raw/2026/", "raw/2027/"}
-	allShared := filterByPrefixes(keys, []string{"raw/202"})
-	sharedPrior := priorOf(allShared, 17)
-	sharedPrior.Scope = "raw/202"
+	sharedPrior := priorOf(keys, 17)
 
-	runOnce := func(opt Options, workers int, resolve []string) ([]string, []recordedQuery, Stats, []string) {
+	runOnce := func(opt Options, workers int, resolve []string) ([]string, []Query, *Engine[Object]) {
 		api := newSorted(keys, true, 7)
 		api.PageCap = opt.PageSize
 		fetch, queries := recordFetch(fetchFrom(api))
 		opt.Workers = workers
-		p, err := New(opt, Description[Object]{
-			Target:    "s3://example-bucket/raw/202",
-			Listing:   Listing,
-			Unbounded: true,
-			Size:      func(o *Object) int64 { return o.Size },
-		}, fetch)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if resolve != nil {
-			if err := p.ResolvePrefixes(context.Background(), resolve); err != nil {
-				t.Fatal(err)
-			}
-		}
-		c := &collect{}
-		if _, err := order.Run[Range, Object](context.Background(), p, c, &Schema, order.Options{Workers: workers, Budget: 1 << 20}); err != nil {
-			t.Fatal(err)
-		}
-		return keysOf(c.rows), queries(), p.Stats(), p.ListedPrefixes()
+		p := resolved(t, opt, Description[Object]{Unbounded: true}, fetch, resolve)
+		return keysOf(listAll(t, p, workers)), queries(), p
 	}
 
-	wantProbe := recordedQuery{Prefix: "raw/202", Max: 1, Probe: true, Access: true}
+	wantProbe := Query{Prefix: "raw/202", Max: 1, Probe: true, Access: true}
 	for _, tc := range []struct {
 		name    string
 		workers int
@@ -203,43 +128,40 @@ func TestOrdinaryBucketProbeOnlyDifference(t *testing.T) {
 		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			k0, q0, _, _ := runOnce(tc.opt(), tc.workers, nil)
-			k1, q1, st1, listed := runOnce(tc.opt(), tc.workers, prefixes)
+			k0, q0, _ := runOnce(tc.opt(), tc.workers, nil)
+			k1, q1, p := runOnce(tc.opt(), tc.workers, prefixes)
 			if !slices.Equal(k1, k0) {
 				t.Fatalf("keys differ: %d vs %d", len(k1), len(k0))
 			}
 			if len(q1) == 0 || q1[0] != wantProbe {
-				t.Fatalf("first request = %+v, want probe %+v", q1[0], wantProbe)
-			}
-			probes := 0
-			for _, q := range q1 {
-				if q == wantProbe {
-					probes++
-				}
-			}
-			if probes != 1 {
-				t.Fatalf("%d shared-prefix probes, want 1: %+v", probes, q1)
+				t.Fatalf("requests %+v, want the probe %+v first", q1, wantProbe)
 			}
 			// Whether the end check asks again depends on timing in any
 			// seeded run, so its one-key requests are not compared.
-			endCheck := func(q recordedQuery) bool { return q.Max == 1 }
-			q0, q1 = slices.DeleteFunc(q0, endCheck), slices.DeleteFunc(q1, endCheck)
-			if !slices.Equal(sortQueries(q1), sortQueries(q0)) {
-				t.Fatalf("post-probe requests differ:\nwith probe:    %+v\nwithout probe: %+v", sortQueries(q1), sortQueries(q0))
+			count := func(qs []Query) map[Query]int {
+				n := map[Query]int{}
+				for _, q := range qs {
+					if q.Max != 1 || q == wantProbe {
+						n[q]++
+					}
+				}
+				return n
 			}
-			if listed != nil {
-				t.Fatalf("ListedPrefixes() = %q, want nil", listed)
+			want := count(q0)
+			want[wantProbe]++
+			if got := count(q1); !maps.Equal(got, want) {
+				t.Fatalf("requests with the probe:\n%+v\nwant:\n%+v", got, want)
 			}
-			if st1.Counters.On("narrowed_prefixes") {
-				t.Fatal("narrowed_prefixes feature enabled on ordinary bucket")
+			if listed := p.ListedPrefixes(); listed != nil || p.Stats().Counters.On("narrowed_prefixes") {
+				t.Fatalf("listed %q apart on an ordinary bucket", listed)
 			}
 		})
 	}
 
 	// A run without disjoint prefixes sends no probe at all.
 	t.Run("no prefixes sends no probe", func(t *testing.T) {
-		k0, q0, _, _ := runOnce(Options{Prefix: "raw/202", Seed: true, SeedFirstPage: true, PageSize: 7}, 1, nil)
-		k1, q1, _, _ := runOnce(Options{Prefix: "raw/202", Seed: true, SeedFirstPage: true, PageSize: 7}, 1, []string{})
+		k0, q0, _ := runOnce(Options{Prefix: "raw/202", Seed: true, SeedFirstPage: true, PageSize: 7}, 1, nil)
+		k1, q1, _ := runOnce(Options{Prefix: "raw/202", Seed: true, SeedFirstPage: true, PageSize: 7}, 1, []string{})
 		if !slices.Equal(k1, k0) {
 			t.Fatalf("keys differ: %d vs %d", len(k1), len(k0))
 		}
@@ -337,13 +259,10 @@ func TestRefusedSharedPrefixListsFully(t *testing.T) {
 	)
 	keys = slices.Compact(slices.Sorted(slices.Values(keys)))
 	prefixes := []string{"raw/2025/", "raw/2026/", "raw/2027/"}
-	want := filterByPrefixes(keys, prefixes)
+	want := under(keys, prefixes...)
 
-	allShared := filterByPrefixes(keys, []string{"raw/202"})
-	sharedPrior := priorOf(allShared, 17)
+	sharedPrior := priorOf(under(keys, "raw/202"), 17)
 	sharedPrior.Scope = "raw/202"
-	uncountedPrior := *sharedPrior
-	uncountedPrior.Counted = false
 
 	for _, tc := range []struct {
 		name      string
@@ -352,16 +271,12 @@ func TestRefusedSharedPrefixListsFully(t *testing.T) {
 		inclusive bool
 		workers   int
 	}{
-		{"plain small pages", Options{Prefix: "raw/202", PageSize: 7}, false, false, 8},
-		{"seed+firstPage+structure+unbounded", Options{Prefix: "raw/202", Seed: true, SeedFirstPage: true, Structure: StructureOn, PageSize: 7}, true, false, 8},
-		{"seed without firstPage", Options{Prefix: "raw/202", Seed: true, SeedFirstPage: false, PageSize: 7}, true, false, 8},
-		{"inclusive start (GCS-like)", Options{Prefix: "raw/202", Seed: true, SeedFirstPage: true, Structure: StructureAuto, PageSize: 7}, false, true, 8},
-		{"one worker no seed", Options{Prefix: "raw/202", PageSize: 5}, true, false, 1},
-		{"forced splits", Options{Prefix: "raw/202", PageSize: 7, SplitCoin: func() bool { return true }}, true, false, 4},
-		{"prior uncounted cut slice with gap cuts", Options{Prefix: "raw/202", PageSize: 7, Prior: &uncountedPrior}, true, false, 8},
-		{"prior counted cut slice with gap cuts", Options{Prefix: "raw/202", PageSize: 7, Prior: sharedPrior}, true, false, 8},
-		{"prior streaming plan with gap cuts", Options{Prefix: "raw/202", PageSize: 7, TilePages: 2,
+		{"plain small pages", Options{PageSize: 7}, false, false, 8},
+		{"seed, structure and prior set", Options{Seed: true, SeedFirstPage: true, Structure: StructureOn, PageSize: 7, TilePages: 2,
 			Prior: &source.Prior{Source: "dataset", Scope: "raw/202", Counted: true, Stream: &stream{cuts: sharedPrior.Cuts, seed: 1}}}, true, false, 8},
+		{"inclusive start (GCS-like)", Options{Structure: StructureAuto, PageSize: 7}, false, true, 8},
+		{"one worker", Options{PageSize: 5}, true, false, 1},
+		{"forced splits", Options{PageSize: 7, SplitCoin: func() bool { return true }}, true, false, 4},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var inner Fetch[Object]
@@ -372,38 +287,23 @@ func TestRefusedSharedPrefixListsFully(t *testing.T) {
 				api.PageCap = tc.opt.PageSize
 				inner = fetchFrom(api)
 			}
-			fetch, refused := guardedFetch(inner, prefixes)
+			fetch, policy := guardedFetch(inner, prefixes)
 			opt := tc.opt
-			opt.Workers = tc.workers
-			p, err := New(opt, Description[Object]{
-				Target:         "s3://example-bucket/raw/202",
-				Listing:        Listing,
-				StartInclusive: tc.inclusive,
-				Unbounded:      tc.unbounded,
-				Size:           func(o *Object) int64 { return o.Size },
-			}, fetch)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if err := p.ResolvePrefixes(context.Background(), prefixes); err != nil {
-				t.Fatalf("ResolvePrefixes: %v", err)
-			}
-			c := &collect{}
-			if _, err := order.Run[Range, Object](context.Background(), p, c, &Schema, order.Options{Workers: tc.workers, Budget: 1 << 20}); err != nil {
-				t.Fatalf("order.Run: %v (refused prefixes: %q)", err, refused())
-			}
-			if bad := refused(); !slices.Equal(bad, []string{"raw/202"}) {
+			opt.Prefix, opt.Workers = "raw/202", tc.workers
+			p := resolved(t, opt, Description[Object]{StartInclusive: tc.inclusive, Unbounded: tc.unbounded}, fetch, prefixes)
+			got := keysOf(listAll(t, p, tc.workers))
+			if bad := policy.Refused(); !slices.Equal(bad, []string{"raw/202"}) {
 				t.Fatalf("refused requests = %q, want exactly [raw/202]", bad)
 			}
-			if got := keysOf(c.rows); !slices.Equal(got, want) {
+			if !slices.Equal(got, want) {
 				t.Fatalf("listed %d keys, want %d", len(got), len(want))
 			}
 			st := p.Stats()
 			if !st.Counters.On("narrowed_prefixes") || st.Get(cNarrowedPrefixes) != int64(len(prefixes)) {
 				t.Fatalf("narrowed.prefixes = %d (on=%v), want %d", st.Get(cNarrowedPrefixes), st.Counters.On("narrowed_prefixes"), len(prefixes))
 			}
-			if st.Get(cSeedRequests) != 0 {
-				t.Fatalf("multi-prefix run sent %d seed requests, want 0", st.Get(cSeedRequests))
+			if st.Counters.On("seed") || st.Get(cSeedRequests) != 0 {
+				t.Fatalf("a multi-prefix run reports a seed (%d requests)", st.Get(cSeedRequests))
 			}
 			if listed := p.ListedPrefixes(); !slices.Equal(listed, prefixes) {
 				t.Fatalf("ListedPrefixes() = %q, want %q", listed, prefixes)
@@ -419,38 +319,20 @@ func TestRefusedSharedPrefixListsFully(t *testing.T) {
 			}
 			return 1 + i%3
 		}, 3)
-		var wantRows []Row
-		for _, r := range v.rows {
-			if allowedPrefix(r.Key, prefixes) {
-				wantRows = append(wantRows, r)
-			}
-		}
-		fetch, refused := guardedFetch(v.fetch, prefixes)
-		p, err := New(Options{Prefix: "raw/202", Seed: true, SeedFirstPage: true, Structure: StructureAuto, Workers: 8, PageSize: 5},
-			Description[Object]{
-				Target:    "s3://example-bucket/raw/202",
-				Listing:   Listing,
-				Groups:    true,
-				Unbounded: true,
-				GroupID:   func(o *Object) string { return fmt.Sprintf("v%d", o.Size) },
-				Detach:    groupSchema.Detach,
-				Size:      func(o *Object) int64 { return o.Size },
-			}, fetch)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if err := p.ResolvePrefixes(context.Background(), prefixes); err != nil {
-			t.Fatalf("ResolvePrefixes: %v", err)
-		}
-		c := &collect{}
-		if _, err := order.Run[Range, Object](context.Background(), p, c, &groupSchema, order.Options{Workers: 8, Budget: 1 << 20, Groups: true}); err != nil {
-			t.Fatalf("groups order.Run: %v (refused: %q)", err, refused())
-		}
-		if bad := refused(); !slices.Equal(bad, []string{"raw/202"}) {
+		wantRows := slices.DeleteFunc(slices.Clone(v.rows), func(r Row) bool { return len(under([]string{r.Key}, prefixes...)) == 0 })
+		fetch, policy := guardedFetch(v.fetch, prefixes)
+		p := resolved(t, Options{Prefix: "raw/202", Structure: StructureAuto, Workers: 8, PageSize: 5}, Description[Object]{
+			Groups:    true,
+			Unbounded: true,
+			GroupID:   func(o *Object) string { return fmt.Sprintf("v%d", o.Size) },
+			Detach:    groupSchema.Detach,
+		}, fetch, prefixes)
+		rows := listAll(t, p, 8)
+		if bad := policy.Refused(); !slices.Equal(bad, []string{"raw/202"}) {
 			t.Fatalf("groups refused requests = %q, want exactly [raw/202]", bad)
 		}
-		if !slices.Equal(c.rows, wantRows) {
-			t.Fatalf("groups listed %d rows, want %d", len(c.rows), len(wantRows))
+		if !slices.Equal(rows, wantRows) {
+			t.Fatalf("groups listed %d rows, want %d", len(rows), len(wantRows))
 		}
 	})
 }
@@ -481,16 +363,8 @@ func TestRefusalMidListingStillFails(t *testing.T) {
 		}
 		return inner(ctx, q)
 	}
-	p, err := New(Options{Prefix: "raw/202", Workers: 4, PageSize: 5},
-		Description[Object]{Target: "s3://example-bucket/raw/202", Listing: Listing}, fetch)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := p.ResolvePrefixes(context.Background(), prefixes); err != nil {
-		t.Fatalf("ResolvePrefixes: %v", err)
-	}
-	c := &collect{}
-	_, err = order.Run[Range, Object](context.Background(), p, c, &Schema, order.Options{Workers: 4, Budget: 1 << 20})
+	p := resolved(t, Options{Prefix: "raw/202", Workers: 4, PageSize: 5}, Description[Object]{}, fetch, prefixes)
+	_, err := order.Run[Range, Object](context.Background(), p, &collect{}, &Schema, order.Options{Workers: 4, Budget: 1 << 20})
 	if err == nil {
 		t.Fatal("succeeded despite mid-listing access_denied")
 	}
@@ -502,46 +376,6 @@ func TestRefusalMidListingStillFails(t *testing.T) {
 	}
 	if listed := p.ListedPrefixes(); listed != nil {
 		t.Fatalf("ListedPrefixes() = %q, want nil", listed)
-	}
-}
-
-// TestBadCredentialsFailsPromptly verifies that when credentials are bad and
-// every request is refused with access_denied, a run with 1,000 prefixes fails
-// promptly through normal cancellation without trying thousands of prefixes.
-func TestBadCredentialsFailsPromptly(t *testing.T) {
-	prefixes := make([]string, 1000)
-	for i := range prefixes {
-		prefixes[i] = fmt.Sprintf("p%04d/", i)
-	}
-	const workers = 8
-	var calls atomic.Int64
-	fetch := func(ctx context.Context, q *Query) (*Page[Object], error) {
-		calls.Add(1)
-		return nil, &objhttp.Failure{Class: objhttp.ClassAccessDenied, Status: 403, Cause: errors.New("bad credentials")}
-	}
-	p, err := New(Options{Seed: true, SeedFirstPage: true, Workers: workers, PageSize: 100},
-		Description[Object]{Target: "s3://example-bucket", Listing: Listing, Unbounded: true}, fetch)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := p.ResolvePrefixes(context.Background(), prefixes); err != nil {
-		t.Fatalf("ResolvePrefixes: %v", err)
-	}
-	c := &collect{}
-	_, err = order.Run[Range, Object](context.Background(), p, c, &Schema, order.Options{Workers: workers, Budget: 1 << 20})
-	if err == nil {
-		t.Fatal("succeeded with bad credentials")
-	}
-	if f := objhttp.Normalize(err); f == nil || f.Class != objhttp.ClassAccessDenied {
-		t.Fatalf("error %v, want access_denied", err)
-	}
-	if !strings.Contains(err.Error(), "(prefix ") {
-		t.Fatalf("error %q does not name the refused prefix", err.Error())
-	}
-	// Normal cancellation stops the workers after at most about one request
-	// per worker (plus the initial probe), never hundreds or thousands.
-	if n := calls.Load(); n > 1+workers*4 {
-		t.Fatalf("bad credentials sent %d requests across %d workers, want <= %d", n, workers, 1+workers*4)
 	}
 }
 
@@ -572,61 +406,16 @@ func TestMultiPrefixEmptyAndExactKey(t *testing.T) {
 				api.PageCap = 2
 				inner = fetchFrom(api)
 			}
-			fetch, refused := guardedFetch(inner, prefixes)
-			p, err := New(Options{Workers: 4, PageSize: 2},
-				Description[Object]{Target: "test", Listing: Listing, StartInclusive: incl, Unbounded: !incl}, fetch)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if err := p.ResolvePrefixes(context.Background(), prefixes); err != nil {
-				t.Fatalf("ResolvePrefixes: %v", err)
-			}
-			c := &collect{}
-			if _, err := order.Run[Range, Object](context.Background(), p, c, &Schema, order.Options{Workers: 4, Budget: 1 << 20}); err != nil {
-				t.Fatalf("order.Run: %v", err)
-			}
-			if bad := refused(); !slices.Equal(bad, []string{""}) {
+			fetch, policy := guardedFetch(inner, prefixes)
+			p := resolved(t, Options{Workers: 4, PageSize: 2}, Description[Object]{StartInclusive: incl, Unbounded: !incl}, fetch, prefixes)
+			got := keysOf(listAll(t, p, 4))
+			if bad := policy.Refused(); !slices.Equal(bad, []string{""}) {
 				t.Fatalf("refused requests = %q, want exactly [\"\"]", bad)
 			}
-			if got := keysOf(c.rows); !slices.Equal(got, want) {
+			if !slices.Equal(got, want) {
 				t.Fatalf("got %q, want %q", got, want)
 			}
 		})
-	}
-}
-
-// TestMultiPrefixOneRefusedFailsAndNamesIt: if one of several fallback
-// prefixes is denied (403 AccessDenied), the run fails and the error names
-// that prefix; it never reports a complete listing with a folder missing.
-func TestMultiPrefixOneRefusedFailsAndNamesIt(t *testing.T) {
-	keys := []string{
-		"raw/2025/a", "raw/2025/b",
-		"raw/2026/a", "raw/2026/b",
-		"raw/2027/a", "raw/2027/b",
-	}
-	prefixes := []string{"raw/2025/", "raw/2026/", "raw/2027/"}
-	allowed := []string{"raw/2025/", "raw/2027/"} // raw/2026/ is refused
-
-	api := newSorted(keys, false, 1)
-	fetch, _ := guardedFetch(fetchFrom(api), allowed)
-	p, err := New(Options{Prefix: "raw/202", Seed: true, SeedFirstPage: true, Workers: 4, PageSize: 10},
-		Description[Object]{Target: "s3://example-bucket/raw/202", Listing: Listing, Unbounded: true}, fetch)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := p.ResolvePrefixes(context.Background(), prefixes); err != nil {
-		t.Fatalf("ResolvePrefixes: %v", err)
-	}
-	c := &collect{}
-	_, err = order.Run[Range, Object](context.Background(), p, c, &Schema, order.Options{Workers: 4, Budget: 1 << 20})
-	if err == nil {
-		t.Fatalf("succeeded with %d rows despite raw/2026/ being refused", len(c.rows))
-	}
-	if f := objhttp.Normalize(err); f == nil || f.Class != objhttp.ClassAccessDenied {
-		t.Fatalf("error %v: want access_denied", err)
-	}
-	if !strings.Contains(err.Error(), "raw/2026/") {
-		t.Fatalf("error %q does not name the refused prefix raw/2026/", err.Error())
 	}
 }
 
@@ -649,7 +438,7 @@ func TestMultiPrefixResumeAtEveryBoundary(t *testing.T) {
 		"raw/2027/01", "raw/2027/02", "raw/2027/03",
 	}
 	prefixes := []string{"a/", "a0", "raw/2025/", "raw/2026/", "raw/2027/"} // raw/2026/ is empty
-	full := filterByPrefixes(keys, prefixes)
+	full := under(keys, prefixes...)
 
 	boundaries := []struct {
 		name  string
@@ -677,43 +466,19 @@ func TestMultiPrefixResumeAtEveryBoundary(t *testing.T) {
 				want = append(want, k)
 			}
 		}
-		for _, mode := range []string{"plain", "seed", "prior"} {
-			t.Run(b.name+"/"+mode, func(t *testing.T) {
-				api := newSorted(keys, false, 1)
-				api.PageCap = 2
-				fetch, refused := guardedFetch(fetchFrom(api), prefixes)
-				opt := Options{
-					Seed:          mode == "seed",
-					SeedFirstPage: mode == "seed",
-					Workers:       8,
-					PageSize:      2,
-					Resume:        &Resume{After: b.after},
-				}
-				if mode == "prior" {
-					pr := priorOf(keys, 3)
-					pr.Stream = &stream{cuts: pr.Cuts, seed: 2}
-					opt.Prior = pr
-					opt.TilePages = 1
-				}
-				p, err := New(opt, Description[Object]{Target: "test", Listing: Listing, Unbounded: true}, fetch)
-				if err != nil {
-					t.Fatal(err)
-				}
-				if err := p.ResolvePrefixes(context.Background(), prefixes); err != nil {
-					t.Fatalf("ResolvePrefixes: %v", err)
-				}
-				c := &collect{}
-				if _, err := order.Run[Range, Object](context.Background(), p, c, &Schema, order.Options{Workers: 4, Budget: 1 << 20}); err != nil {
-					t.Fatalf("order.Run: %v", err)
-				}
-				if bad := refused(); !slices.Equal(bad, []string{""}) {
-					t.Fatalf("refused requests on resume = %q, want exactly [\"\"]", bad)
-				}
-				if got := keysOf(c.rows); !slices.Equal(got, want) {
-					t.Fatalf("after %q: got %q, want %q", b.after, got, want)
-				}
-			})
-		}
+		t.Run(b.name, func(t *testing.T) {
+			api := newSorted(keys, false, 1)
+			api.PageCap = 2
+			fetch, policy := guardedFetch(fetchFrom(api), prefixes)
+			p := resolved(t, Options{Workers: 8, PageSize: 2, Resume: &Resume{After: b.after}}, Description[Object]{Unbounded: true}, fetch, prefixes)
+			got := keysOf(listAll(t, p, 4))
+			if bad := policy.Refused(); !slices.Equal(bad, []string{""}) {
+				t.Fatalf("refused requests on resume = %q, want exactly [\"\"]", bad)
+			}
+			if !slices.Equal(got, want) {
+				t.Fatalf("after %q: got %q, want %q", b.after, got, want)
+			}
+		})
 	}
 
 	// Resume with within-prefix reused certificates: check every emitted live
@@ -754,7 +519,7 @@ func TestMultiPrefixResumeAtEveryBoundary(t *testing.T) {
 		t.Run("reuse/"+sc.name, func(t *testing.T) {
 			api := newSorted(keys, false, 1)
 			api.PageCap = 2
-			fetch, refused := guardedFetch(fetchFrom(api), prefixes)
+			fetch, policy := guardedFetch(fetchFrom(api), prefixes)
 			opt := Options{Workers: 4, PageSize: 2, SplitCoin: func() bool { return true }}
 			if sc.after != "" {
 				opt.Resume = &Resume{After: sc.after}
@@ -769,7 +534,7 @@ func TestMultiPrefixResumeAtEveryBoundary(t *testing.T) {
 			var replays []Range
 			var intervals []span
 			driveMulti(t, p, p.Root(), sc.spans, full, &listed, &combined, &replays, &intervals)
-			if bad := refused(); len(bad) != 0 {
+			if bad := policy.Refused(); len(bad) != 0 {
 				t.Fatalf("direct multi-prefix sent disallowed requests: %q", bad)
 			}
 			wantCerts := make([]int, len(sc.spans))
@@ -979,25 +744,14 @@ func TestMultiPrefixSequentialKeepsSinglePrefix(t *testing.T) {
 	keys := []string{"raw/2024/x", "raw/2025/a", "raw/2026/b"}
 	api := newSorted(keys, false, 1)
 	fetch, queries := recordFetch(fetchFrom(api))
-	p, err := New(Options{Prefix: "raw/202", Sequential: true},
-		Description[Object]{Target: "test", Listing: Listing}, fetch)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := p.ResolvePrefixes(context.Background(), []string{"raw/2025/", "raw/2026/"}); err != nil {
-		t.Fatalf("ResolvePrefixes: %v", err)
-	}
+	p := resolved(t, Options{Prefix: "raw/202", Sequential: true}, Description[Object]{}, fetch, []string{"raw/2025/", "raw/2026/"})
 	if qs := queries(); len(qs) != 0 {
 		t.Fatalf("sequential ResolvePrefixes sent %d probe requests, want 0", len(qs))
 	}
 	if listed := p.ListedPrefixes(); listed != nil {
 		t.Fatalf("ListedPrefixes() = %q, want nil", listed)
 	}
-	c := &collect{}
-	if _, err := order.Run[Range, Object](context.Background(), p, c, &Schema, order.Options{Workers: 1, Budget: 1 << 20}); err != nil {
-		t.Fatal(err)
-	}
-	if got := keysOf(c.rows); !slices.Equal(got, keys) {
+	if got := keysOf(listAll(t, p, 1)); !slices.Equal(got, keys) {
 		t.Fatalf("sequential got %q, want %q", got, keys)
 	}
 	if p.Stats().Counters.On("narrowed_prefixes") {

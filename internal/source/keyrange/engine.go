@@ -404,7 +404,7 @@ func (p *Engine[P]) setMulti(prefixes []string) {
 		p.seen[i] = &witnesses{}
 	}
 	p.multi = true
-	p.opt.Seed, p.opt.SeedFirstPage, p.opt.Prior = false, false, nil
+	p.opt.Seed, p.opt.Prior = false, nil
 	p.c.Set(cNarrowedPrefixes, int64(len(p.roots)))
 }
 
