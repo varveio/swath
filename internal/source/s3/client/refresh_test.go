@@ -190,17 +190,23 @@ func TestExpiredAnswerBounded(t *testing.T) {
 // identity through STS) are refreshed ahead of their expiry: ones valid for
 // 4 seconds are replaced after 3.
 func TestCredentialChainRefreshesAhead(t *testing.T) {
+	var clock bubbleClock
+	var n atomic.Int32
+	webIdentityProfile(t, func(w http.ResponseWriter, r *http.Request) {
+		answerWebIdentity(w, fmt.Sprint("AK", n.Add(1)), clock.Load().Add(4*time.Second))
+	})
 	synctest.Test(t, func(t *testing.T) {
-		var n atomic.Int32
+		clock.set()
 		var key atomic.Value
-		c := webIdentityClient(t, func(w http.ResponseWriter, r *http.Request) {
-			answerWebIdentity(w, fmt.Sprint("AK", n.Add(1)), 4*time.Second)
-		}, func(w http.ResponseWriter, r *http.Request) {
+		cfg := chainConfig(func(w http.ResponseWriter, r *http.Request) {
 			key.Store(signedKey(r))
 			io.WriteString(w, okPage)
 		})
+		cfg.Profile = "web"
+		c := newTest(t, cfg)
 		list := func() string {
 			t.Helper()
+			clock.set()
 			if _, err := c.ListObjectsV2(t.Context(), &ListInput{Bucket: "b"}); err != nil {
 				t.Fatal(err)
 			}
