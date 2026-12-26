@@ -99,11 +99,12 @@ where one range can hold a whole bucket:
 2. **The drainer streams what it expands.** When the drainer expands the range it needs itself, rows up to
    that range's first child are next in global order and go straight to the sink.
 
-**Metadata is charged too.** A child node counts its node and item (`childUnits`, about 150 bytes) and a
+**Metadata is charged too.** A child node counts its node and item (`childUnits`, 176 bytes) and a
 spill marker its item (`markerUnits`) against the same budget, as metadata: a publish of only children and
 markers waits once the metadata in memory would fill the budget by itself, so a provider emitting many
 children, or a deep speculative tree behind a slow frontier, is bounded (`TestDelayedFrontierPlateaus`:
-2,201 ranges, outstanding nodes peak at 929 under a 128 KiB budget; without the charge all 2,201 are held).
+2,201 ranges, outstanding nodes peak at about 710 under a 128 KiB budget; without the charge at about 1,620, where
+the spill markers fill it).
 
 **Batches are bounded.** An emitter publishes after `publishRows` (1,024) rows or 1,024 items, and a single
 `Rows` call larger than that is published in pieces of at most 1,024 rows, so one producer batch never exceeds
