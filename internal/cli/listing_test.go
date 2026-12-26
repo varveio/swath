@@ -94,7 +94,7 @@ func TestListingFlag(t *testing.T) {
 // existed); folder by folder when it records the folder walk. A resume
 // with no journal to read (a header that never became durable) continues
 // nothing and lists as a new run does, never by key ranges on R2 unasked.
-// A recorded --s3-listing is kept, and a new run there walks folders.
+// A recorded --s3-listing is kept.
 func TestResumeListsByRanges(t *testing.T) {
 	s3test.NoCredentials(t)
 	t.Setenv("AWS_ENDPOINT_URL", "")
@@ -112,7 +112,6 @@ func TestResumeListsByRanges(t *testing.T) {
 		tree     bool
 		warn     string
 	}{
-		{"new run", false, nil, nil, true, source.WarnTreeListing},
 		{"new run ignores a record", false, []string{"--s3-listing", "tree"}, ranged, true, ""},
 		{"resume, journal unread", true, nil, nil, true, source.WarnTreeListing},
 		{"resume, a range journal", true, nil, ranged, false, source.WarnUnorderedRange},
@@ -214,37 +213,6 @@ func TestTreeFolderLimitNamesRange(t *testing.T) {
 		t.Fatalf("run: %v, want a folder_limit that names --s3-listing range", err)
 	}
 }
-
-// TestTreeSourceInterfaces: the folder walk's registered source has the
-// live run's interfaces and its own capabilities, resume among them, and
-// none of the range engine's others (no seed, reuse, fences or trace).
-func TestTreeSourceInterfaces(t *testing.T) {
-	s3test.NoCredentials(t)
-	src, err := openS3(context.Background(), registry.Request{Root: "s3://bkt", Workers: 2, Warn: func(string, string) {},
-		Options: &s3.Options{Endpoint: "http://127.0.0.1:1", Anonymous: true, Region: "us-east-1", Listing: s3.ListingTree}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	for name, ok := range map[string]bool{
-		"Identified": is[source.Identified](src), "Reporter": is[source.Reporter](src), "Live": is[source.Live](src),
-		"Advancing": is[source.Advancing](src), "Requested": is[source.Requested](src), "Faulted": is[source.Faulted](src),
-		"Priced":    is[source.Priced](src),
-		"Resumable": is[source.Resumable](src), "not Seeded": !is[source.Seeded](src), "not Traced": !is[source.Traced](src),
-		"not Fencing": !is[source.Fencing](src), "not Reusing": !is[source.Reusing](src),
-	} {
-		if !ok {
-			t.Errorf("the tree source: %s does not hold", name)
-		}
-	}
-	if c := src.(source.Capable).Capabilities(); c != (source.Capabilities{Resume: true, Seek: source.SeekTokenOnly, Order: source.OrderNone}) {
-		t.Fatalf("capabilities %+v", c)
-	}
-	if v := identityField(src.(source.Identified).Identity(), "listing"); v != "tree" {
-		t.Fatalf("identity listing %q", v)
-	}
-}
-
-func is[I any](v any) bool { _, ok := v.(I); return ok }
 
 // TestTreeIncludeNarrowingAlias: an --include narrowing is the folder
 // walk's scope, kept by raw bytes; a common prefix outside it that could

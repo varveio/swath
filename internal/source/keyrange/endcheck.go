@@ -675,7 +675,9 @@ type flight struct {
 	done     chan struct{}
 }
 
-// climb runs the ladder for a claim after l in root's scope (confirm).
+// climb runs the ladder for a claim after l in root's scope (confirm). A
+// step's failure cancels the others, which may be asked again without end,
+// and is climb's.
 func (p *Engine[P]) climb(ctx context.Context, root int, l string) (string, error) {
 	sw := p.seen[root]
 	steps := ladder(l, p.rootPrefix(root))
@@ -683,6 +685,8 @@ func (p *Engine[P]) climb(ctx context.Context, root int, l string) (string, erro
 	p.c.Add(cEndLadderRequests, int64(len(steps)))
 	found := make([]string, len(steps))
 	errs := make([]error, len(steps))
+	sctx, cancel := context.WithCancelCause(ctx)
+	defer cancel(nil)
 	var wg sync.WaitGroup
 	for i := range steps {
 		wg.Go(func() {
@@ -693,9 +697,9 @@ func (p *Engine[P]) climb(ctx context.Context, root int, l string) (string, erro
 			if q.After != "" && !p.safe(q.After) {
 				// A refused bound: after its accepted prefix, a page at a
 				// time, the keys up to it dropped.
-				out, err = p.listAfter(ctx, &Query{root: root, Prefix: q.Prefix, Max: p.opt.PageSize}, q.After)
+				out, err = p.listAfter(sctx, &Query{root: root, Prefix: q.Prefix, Max: p.opt.PageSize}, q.After)
 			} else {
-				out, err = p.list(ctx, q)
+				out, err = p.list(sctx, q)
 			}
 			if err == nil && len(out.Rows) > 0 {
 				if p.old(&out.Rows[0]) {
@@ -704,13 +708,19 @@ func (p *Engine[P]) climb(ctx context.Context, root int, l string) (string, erro
 					// A young key is a witness, which never keeps a chain
 					// going (checkEnd), and may hide an older one.
 					raise(&sw.young, out.Rows[0].Key)
-					found[i], err = p.older(ctx, root, searchLadder, q.Prefix, q.After)
+					found[i], err = p.older(sctx, root, searchLadder, q.Prefix, q.After)
 				}
+			}
+			if err != nil && err != errYoung {
+				cancel(err)
 			}
 			errs[i] = err
 		})
 	}
 	wg.Wait()
+	if err := context.Cause(sctx); err != nil && ctx.Err() == nil {
+		return "", err
+	}
 	// A step past young keys unsettled (errYoung) leaves the claim
 	// unconfirmed unless another step found a key: never a floor.
 	unsettled := slices.Contains(errs, errYoung)

@@ -352,7 +352,7 @@ var Counters = table([numCounters]counters.Def{
 	cMaxQueued:                    d("peak_queued", counters.Max, "ranges", "peak ranges queued for a worker", "split"),
 	cBusyNs:                       d("busy_ns", counters.Count, "ns", "sum of Expand wall time"),
 	cSinkWaitNs:                   d("sink_wait_ns", counters.Count, "ns", "time Expand spent handing rows to the order stage (backpressure)"),
-	cRequeues:                     d("requeues", counters.Count, "requests", "pages asked again after the client's retries were exhausted (the run never fails on that)"),
+	cRequeues:                     d("requeues", counters.Count, "requests", "pages asked again after the client's retries were exhausted on a transient failure"),
 	cStructureRequests:            d("structure.requests", counters.Count, "requests", "delimiter probes (max-keys 32) after a cursor, one per folder level; also counted in requests", "structure"),
 	cStructureZero:                d("structure.zero_fanout", counters.Count, "probes", "probes that found no folder at any level", "structure"),
 	cStructureNoBoundary:          d("structure.no_boundary", counters.Count, "probes", "probes whose folders all lay outside the range", "structure"),

@@ -5,6 +5,7 @@ package inventory
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -26,10 +27,23 @@ import (
 // TestVerifierFixtures writes real Go Parquet parts for the independent
 // Python verifier tests. Mutations preserve profile stamps, manifest bounds,
 // digests and all other columns, so each refusal exercises the schema check.
+// Beside them, schemas.json holds the columns of every reader schema.
 func TestVerifierFixtures(t *testing.T) {
 	base := os.Getenv("SWATH_VERIFIER_FIXTURES")
 	if base == "" {
 		t.Skip("Python verifier fixtures not requested")
+	}
+	columns := map[reader.SchemaID][]string{}
+	for _, id := range reader.SchemaIDs() {
+		s, _ := reader.Schema(id)
+		columns[id] = append([]string{s.Key.Name}, s.ColumnNames()...)
+	}
+	b, err := json.Marshal(columns)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(base, "schemas.json"), b, 0o644); err != nil {
+		t.Fatal(err)
 	}
 	writeVerifierFixtures(t, filepath.Join(base, "current"), "gcs", gcs.Schema, gcs.Object{Size: 7, Mtime: 10, Generation: 2, TimeCreated: 5})
 	writeVerifierFixtures(t, filepath.Join(base, "generations"), "gcs", gcs.GenerationSchema,

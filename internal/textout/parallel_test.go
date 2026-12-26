@@ -11,10 +11,10 @@ import (
 	"math/rand/v2"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/klauspost/compress/zstd"
@@ -120,68 +120,67 @@ func TestParallelFormatEqualsSerial(t *testing.T) {
 }
 
 // TestParallelAbortAndFailure: an output aborted with batches queued and
-// formatters busy joins them and the compressor, leaves the destination as
+// formatters busy joins them and the compressor (the bubble would not end), leaves the destination as
 // it was and releases every charged byte; a destination failing
 // mid-stream fails a later Write or the commit with its error, with the
 // same guarantees.
 func TestParallelAbortAndFailure(t *testing.T) {
-	segs := bigRows(150_000)
-	dir := t.TempDir()
-	path := filepath.Join(dir, "keep.tsv.zst")
-	if err := os.WriteFile(path, []byte("old"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	base := runtime.NumGoroutine()
-	var b balance
-	o, err := Open(Config{Format: TSV, Path: path, Compression: Zstd, Jobs: 4, Formatters: 4, Account: b.add})
-	if err != nil {
-		t.Fatal(err)
-	}
-	k, err := NewSink(o, testSchema)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, seg := range segs {
-		if err := k.Write(context.Background(), [][]schema.Row[obj]{seg}); err != nil {
+	synctest.Test(t, func(t *testing.T) {
+		segs := bigRows(150_000)
+		dir := t.TempDir()
+		path := filepath.Join(dir, "keep.tsv.zst")
+		if err := os.WriteFile(path, []byte("old"), 0o644); err != nil {
 			t.Fatal(err)
 		}
-	}
-	o.Abort()
-	settled(t, base)
-	if got, _ := os.ReadFile(path); string(got) != "old" {
-		t.Fatalf("destination replaced: %d bytes", len(got))
-	}
-	if ents, _ := os.ReadDir(dir); len(ents) != 1 || b.n.Load() != 0 {
-		t.Fatalf("left %v, %d bytes charged", ents, b.n.Load())
-	}
-
-	fail := &failWriter{limit: 1 << 20}
-	var fb balance
-	o, err = Open(Config{Format: TSV, Stdout: fail, Formatters: 4, Account: fb.add})
-	if err != nil {
-		t.Fatal(err)
-	}
-	k, _ = NewSink(o, testSchema)
-	err = nil
-	var rows int64
-	for _, seg := range segs {
-		if err = k.Write(context.Background(), [][]schema.Row[obj]{seg}); err != nil {
-			break
+		var b balance
+		o, err := Open(Config{Format: TSV, Path: path, Compression: Zstd, Jobs: 4, Formatters: 4, Account: b.add})
+		if err != nil {
+			t.Fatal(err)
 		}
-		rows += int64(len(seg))
-	}
-	if err == nil {
-		err = o.Commit(context.Background(), rows)
-	} else {
+		k, err := NewSink(o, testSchema)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, seg := range segs {
+			if err := k.Write(context.Background(), [][]schema.Row[obj]{seg}); err != nil {
+				t.Fatal(err)
+			}
+		}
 		o.Abort()
-	}
-	if !errors.Is(err, errDisk) {
-		t.Fatalf("err %v, want the writer's", err)
-	}
-	settled(t, base)
-	if fb.n.Load() != 0 {
-		t.Fatalf("%d bytes left charged after a failure", fb.n.Load())
-	}
+		if got, _ := os.ReadFile(path); string(got) != "old" {
+			t.Fatalf("destination replaced: %d bytes", len(got))
+		}
+		if ents, _ := os.ReadDir(dir); len(ents) != 1 || b.n.Load() != 0 {
+			t.Fatalf("left %v, %d bytes charged", ents, b.n.Load())
+		}
+
+		fail := &failWriter{limit: 1 << 20}
+		var fb balance
+		o, err = Open(Config{Format: TSV, Stdout: fail, Formatters: 4, Account: fb.add})
+		if err != nil {
+			t.Fatal(err)
+		}
+		k, _ = NewSink(o, testSchema)
+		err = nil
+		var rows int64
+		for _, seg := range segs {
+			if err = k.Write(context.Background(), [][]schema.Row[obj]{seg}); err != nil {
+				break
+			}
+			rows += int64(len(seg))
+		}
+		if err == nil {
+			err = o.Commit(context.Background(), rows)
+		} else {
+			o.Abort()
+		}
+		if !errors.Is(err, errDisk) {
+			t.Fatalf("err %v, want the writer's", err)
+		}
+		if fb.n.Load() != 0 {
+			t.Fatalf("%d bytes left charged after a failure", fb.n.Load())
+		}
+	})
 }
 
 // TestParallelFailureReportedAtOnce: the sequencer's write fails while no
@@ -189,35 +188,37 @@ func TestParallelAbortAndFailure(t *testing.T) {
 // receives the failure at once, and Failed keeps it after Abort, so the
 // run reports the output's error rather than whatever stops it later.
 func TestParallelFailureReportedAtOnce(t *testing.T) {
-	got := make(chan error, 2)
-	w := &failWriter{}
-	w.armed.Store(true)
-	o, err := Open(Config{Format: TSV, Stdout: w, Formatters: 2, Fail: func(err error) { got <- err }})
-	if err != nil {
-		t.Fatal(err)
-	}
-	k, err := NewSink(o, testSchema)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := k.Write(context.Background(), bigRows(30_000)[:1]); err != nil {
-		t.Fatal(err)
-	}
-	select {
-	case err := <-got:
-		if !errors.Is(err, errDisk) {
-			t.Fatalf("Fail got %v, want the writer's", err)
+	synctest.Test(t, func(t *testing.T) {
+		got := make(chan error, 2)
+		w := &failWriter{}
+		w.armed.Store(true)
+		o, err := Open(Config{Format: TSV, Stdout: w, Formatters: 2, Fail: func(err error) { got <- err }})
+		if err != nil {
+			t.Fatal(err)
 		}
-	case <-time.After(10 * time.Second):
-		t.Fatal("the write failure was not reported while no batch followed")
-	}
-	o.Abort()
-	if err := o.Failed(); !errors.Is(err, errDisk) {
-		t.Fatalf("Failed after Abort: %v", err)
-	}
-	if len(got) != 0 {
-		t.Fatal("Fail called twice")
-	}
+		k, err := NewSink(o, testSchema)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := k.Write(context.Background(), bigRows(30_000)[:1]); err != nil {
+			t.Fatal(err)
+		}
+		select {
+		case err := <-got:
+			if !errors.Is(err, errDisk) {
+				t.Fatalf("Fail got %v, want the writer's", err)
+			}
+		case <-time.After(10 * time.Second):
+			t.Fatal("the write failure was not reported while no batch followed")
+		}
+		o.Abort()
+		if err := o.Failed(); !errors.Is(err, errDisk) {
+			t.Fatalf("Failed after Abort: %v", err)
+		}
+		if len(got) != 0 {
+			t.Fatal("Fail called twice")
+		}
+	})
 }
 
 // TestIdleCompressorFailureReported: a .zst file with two compression
@@ -226,66 +227,65 @@ func TestParallelFailureReportedAtOnce(t *testing.T) {
 // the drainer waiting for a page). Config.Fail receives the disk's own
 // error at once, and Failed keeps it after Abort, not the abort's.
 func TestIdleCompressorFailureReported(t *testing.T) {
-	dir := t.TempDir()
-	release := make(chan struct{})
-	var writes atomic.Int64
-	defer faults.SetIO(func(op, name string, b []byte) (int, error) {
-		// The frame header, written by the sequencer's own call, passes;
-		// the jobs' output (the flusher's) stalls, then fails: every
-		// write is handed on before the failure.
-		if op == "write" && strings.Contains(name, "idle.tsv.zst") && writes.Add(1) > 1 {
-			<-release
-			return 0, errDisk
-		}
-		return 0, nil
-	})()
-	got := make(chan error, 4)
-	o, err := Open(Config{Format: TSV, Path: filepath.Join(dir, "idle.tsv.zst"), Compression: Zstd, Jobs: 2, Formatters: 2,
-		Fail: func(err error) { got <- err }})
-	if err != nil {
-		t.Fatal(err)
-	}
-	k, err := NewSink(o, testSchema)
-	if err != nil {
-		t.Fatal(err)
-	}
-	// About 2 MiB: one 1 MiB section handed to a job (its output stalls
-	// at the disk), the rest fitting inside the compressor's ring buffer
-	// (n+2 jobs = 4 MiB for Jobs: 2); every Write returns.
-	wrote := make(chan error, 1)
-	go func() {
-		for _, seg := range bigRows(18_000) {
-			if err := k.Write(context.Background(), [][]schema.Row[obj]{seg}); err != nil {
-				wrote <- err
-				return
+	synctest.Test(t, func(t *testing.T) {
+		dir := t.TempDir()
+		release := make(chan struct{})
+		var writes atomic.Int64
+		defer faults.SetIO(func(op, name string, b []byte) (int, error) {
+			// The frame header, written by the sequencer's own call, passes;
+			// the jobs' output (the flusher's) stalls, then fails: every
+			// write is handed on before the failure.
+			if op == "write" && strings.Contains(name, "idle.tsv.zst") && writes.Add(1) > 1 {
+				<-release
+				return 0, errDisk
 			}
-		}
-		wrote <- nil
-	}()
-	select {
-	case err := <-wrote:
+			return 0, nil
+		})()
+		got := make(chan error, 4)
+		o, err := Open(Config{Format: TSV, Path: filepath.Join(dir, "idle.tsv.zst"), Compression: Zstd, Jobs: 2, Formatters: 2,
+			Fail: func(err error) { got <- err }})
 		if err != nil {
 			t.Fatal(err)
 		}
-	case <-time.After(10 * time.Second):
-		close(release)
-		t.Fatal("the writes blocked behind the stalled disk: the test proves nothing")
-	}
-	for prev := int64(-1); prev != o.in.n.Load(); { // the sequencer has handed everything on and is idle
-		prev = o.in.n.Load()
-		time.Sleep(50 * time.Millisecond)
-	}
-	close(release)
-	select {
-	case err := <-got:
-		if !errors.Is(err, errDisk) {
-			t.Fatalf("Fail got %v, want the disk's", err)
+		k, err := NewSink(o, testSchema)
+		if err != nil {
+			t.Fatal(err)
 		}
-	case <-time.After(10 * time.Second):
-		t.Fatal("the compressor's write failure was not reported while nothing more was written")
-	}
-	o.Abort()
-	if err := o.Failed(); !errors.Is(err, errDisk) {
-		t.Fatalf("Failed after Abort: %v, want the disk's error", err)
-	}
+		// About 2 MiB: one 1 MiB section handed to a job (its output stalls
+		// at the disk), the rest fitting inside the compressor's ring buffer
+		// (n+2 jobs = 4 MiB for Jobs: 2); every Write returns.
+		wrote := make(chan error, 1)
+		go func() {
+			for _, seg := range bigRows(18_000) {
+				if err := k.Write(context.Background(), [][]schema.Row[obj]{seg}); err != nil {
+					wrote <- err
+					return
+				}
+			}
+			wrote <- nil
+		}()
+		select {
+		case err := <-wrote:
+			if err != nil {
+				t.Fatal(err)
+			}
+		case <-time.After(10 * time.Second):
+			close(release)
+			t.Fatal("the writes blocked behind the stalled disk: the test proves nothing")
+		}
+		synctest.Wait() // the sequencer has handed everything on and is idle
+		close(release)
+		select {
+		case err := <-got:
+			if !errors.Is(err, errDisk) {
+				t.Fatalf("Fail got %v, want the disk's", err)
+			}
+		case <-time.After(10 * time.Second):
+			t.Fatal("the compressor's write failure was not reported while nothing more was written")
+		}
+		o.Abort()
+		if err := o.Failed(); !errors.Is(err, errDisk) {
+			t.Fatalf("Failed after Abort: %v, want the disk's error", err)
+		}
+	})
 }

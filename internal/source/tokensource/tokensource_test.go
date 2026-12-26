@@ -10,6 +10,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"golang.org/x/oauth2"
@@ -128,34 +129,42 @@ func TestSharedKeepsExpiryMargin(t *testing.T) {
 
 // Abandoned waits do not start another refresh or cancel the shared one.
 func TestAbandonedWaitsShareRefresh(t *testing.T) {
-	c := &counting{release: make(chan struct{})}
-	defer close(c.release)
-	s := NewShared(c)
-	var wg sync.WaitGroup
-	for range 32 {
-		wg.Go(func() {
-			ctx, cancel := context.WithTimeout(t.Context(), 20*time.Millisecond)
-			defer cancel()
-			if tok, err := s.Token(ctx); tok != nil || !errors.Is(err, context.DeadlineExceeded) {
-				t.Errorf("abandoned wait: %v, %v", tok, err)
-			}
-		})
-	}
-	wg.Wait()
-	if got := c.n.Load(); got != 1 {
-		t.Fatalf("%d outstanding refreshes, want 1", got)
-	}
-	// A live waiter receives the outstanding refresh's result.
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		if tok, err := s.Token(t.Context()); err != nil || tok.AccessToken != "t1" {
-			t.Errorf("live wait: %v, %v", tok, err)
+	synctest.Test(t, func(t *testing.T) {
+		c := &counting{release: make(chan struct{})}
+		defer close(c.release)
+		s := NewShared(c)
+		start := time.Now()
+		var wg sync.WaitGroup
+		for range 32 {
+			wg.Go(func() {
+				ctx, cancel := context.WithTimeout(t.Context(), 20*time.Millisecond)
+				defer cancel()
+				if tok, err := s.Token(ctx); tok != nil || !errors.Is(err, context.DeadlineExceeded) {
+					t.Errorf("abandoned wait: %v, %v", tok, err)
+				}
+			})
 		}
-	}()
-	c.release <- struct{}{}
-	<-done
-	if got := c.n.Load(); got != 1 {
-		t.Fatalf("%d refreshes, want 1", got)
-	}
+		synctest.Wait() // no time passes: every one waits on the one refresh
+		if got := c.n.Load(); got != 1 {
+			t.Fatalf("%d refreshes for overlapping waits, want 1", got)
+		}
+		wg.Wait()
+		if got := c.n.Load(); got != 1 || time.Since(start) != 20*time.Millisecond {
+			t.Fatalf("%d outstanding refreshes after %s, want 1 at the waits' deadline", got, time.Since(start))
+		}
+		// A live waiter receives the outstanding refresh's result.
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			if tok, err := s.Token(t.Context()); err != nil || tok.AccessToken != "t1" {
+				t.Errorf("live wait: %v, %v", tok, err)
+			}
+		}()
+		synctest.Wait() // it has joined the refresh
+		c.release <- struct{}{}
+		<-done
+		if got := c.n.Load(); got != 1 {
+			t.Fatalf("%d refreshes, want 1", got)
+		}
+	})
 }

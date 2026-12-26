@@ -19,6 +19,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/varveio/swath/internal/dataset"
@@ -67,8 +68,8 @@ type versionsGate struct {
 	// then ends inside the frontier's range, the sealed files ahead of it.
 	last     bool
 	lastSeen atomic.Bool
-	// hold, if set, never releases the frontier: the run is killed while
-	// it holds, every certificate sealed above K.
+	// hold, if set, leaves the frontier's release to the test: a run killed
+	// while it holds has every certificate sealed above K.
 	hold bool
 }
 
@@ -282,29 +283,25 @@ func TestVersionsDurableSpill(t *testing.T) {
 			name += "+" + kill.resumeKill
 		}
 		t.Run(name, func(t *testing.T) {
-			// The journal-append case's point: the claimed part after K
-			// starts inside a live certificate, so the resume reproduces it
-			// from replayed rows and listed ones together. Whether the
-			// twelfth record's K is inside one is the schedule's: the range
-			// there may have been drained without spilling (a third of
-			// kills at the twelfth record on a shared box; six in a row on
-			// CI). The run is therefore killed at the first append from the
-			// twelfth on whose K is inside a live certificate; a run where
-			// none is completes, and is run again on a fresh output, at
-			// most six times: the case never passes on listed rows alone.
-			var out string
-			for attempt := 1; ; attempt++ {
-				out = filepath.Join(t.TempDir(), "ds")
-				if kill.point != "journal-append" {
-					crashDurable(t, hotVersionsConfig(api, out, false), kill.point, kill.nth)
-					break
-				}
-				if killInsideCert(t, hotVersionsConfig(api, out, false), out, kill.nth) && claimInsideCert(t, out) {
-					break
-				}
-				if attempt == 6 {
-					t.Fatalf("%d runs, none with a record's K inside a live certificate from the %dth record on", attempt, kill.nth)
-				}
+			out := filepath.Join(t.TempDir(), "ds")
+			if kill.point != "journal-append" {
+				crashDurable(t, hotVersionsConfig(api, out, false), kill.point, kill.nth)
+			} else {
+				// The case's point: the claimed part after K starts inside a
+				// live certificate, so the resume reproduces it from
+				// replayed rows and listed ones together. In a bubble the
+				// frontier's hold ends once nothing else can go on: the
+				// ranges ahead of it are spilled and sealed. The run is
+				// killed at the first append from the twelfth on whose K is
+				// inside one of their certificates.
+				synctest.Test(t, func(t *testing.T) {
+					cfg := hotVersionsConfig(api, out, false)
+					g := &versionsGate{release: make(chan struct{}), hold: true}
+					api.gate.Store(g)
+					time.AfterFunc(time.Minute, func() { close(g.release) })
+					killInsideCert(t, cfg, out, kill.nth)
+				})
+				claimInsideCert(t, out)
 			}
 			if kill.resumeKill != "" {
 				crashDurable(t, hotVersionsConfig(api, out, true), kill.resumeKill, 2)
@@ -346,10 +343,10 @@ func TestVersionsDurableSpill(t *testing.T) {
 	}
 }
 
-// claimInsideCert reports whether out, killed at a journal append, has a
-// claimed part to reproduce (failing if not) whose start, after K, lies
-// inside a live certificate.
-func claimInsideCert(t *testing.T, out string) bool {
+// claimInsideCert requires that out, killed at a journal append, has a
+// claimed part to reproduce whose start, after K, lies inside a live
+// certificate.
+func claimInsideCert(t *testing.T, out string) {
 	t.Helper()
 	st, err := journal.Read(out)
 	if err != nil {
@@ -368,18 +365,17 @@ func claimInsideCert(t *testing.T, out string) bool {
 	for _, c := range liveVersionCerts(t, out) {
 		if c.cs <= k && (c.open || k < c.ce) {
 			t.Logf("the claimed part after K %q starts inside the certificate (%q, %q]: replayed", k, c.cs, c.ce)
-			return true
+			return
 		}
 	}
-	t.Logf("K %q is inside no live certificate: killed again", k)
-	return false
+	t.Fatalf("K %q is inside no live certificate", k)
 }
 
 // killInsideCert runs cfg, writing to out, and kills it at the first
 // journal append from the nth on whose K (the last recorded part's last
-// key) lies inside a live certificate. It reports false when the run
-// completed without one.
-func killInsideCert(t *testing.T, cfg Config, out string, nth int64) bool {
+// key) lies inside a live certificate, failing if the run completes without
+// one.
+func killInsideCert(t *testing.T, cfg Config, out string, nth int64) {
 	t.Helper()
 	var seen atomic.Int64
 	inside := func() bool {
@@ -412,14 +408,9 @@ func killInsideCert(t *testing.T, cfg Config, out string, nth int64) bool {
 	}))
 	_, err := Run(context.Background(), cfg)
 	restore()
-	if err == nil {
-		t.Logf("completed with no record's K inside a live certificate (%d appends): run again", seen.Load())
-		return false
-	}
 	if !errors.Is(err, faults.ErrCrash) {
-		t.Fatalf("killed inside a certificate: %v", err)
+		t.Fatalf("%v after %d appends, none from the %dth on with K inside a live certificate", err, seen.Load(), nth)
 	}
-	return true
 }
 
 // versionsK is the last key of the last part the journal in out records.

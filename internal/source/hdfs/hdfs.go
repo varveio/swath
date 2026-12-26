@@ -13,11 +13,9 @@ import (
 	"os/user"
 	"slices"
 	"strings"
-	"sync/atomic"
 	"time"
 	"unicode/utf8"
 
-	"github.com/varveio/swath/internal/bind"
 	"github.com/varveio/swath/internal/counters"
 	"github.com/varveio/swath/internal/filter"
 	"github.com/varveio/swath/internal/source"
@@ -115,14 +113,11 @@ var (
 // Opened is the listing of a directory bound to Schema.
 type Opened struct {
 	objhttp.Activity
-	bound      bind.Bound[Entry]
-	walk       *tree.Walker[struct{}, struct{}, Entry]
-	folders    *tree.Delimited[Entry]
+	*tree.DelimitedView[Entry]
 	counts     *counters.Set
 	off        []string // admission features the run has off
 	ns, prefix string
-	stats      Stats       // all but its counters
-	ended      atomic.Bool // an earlier attempt ended the walk (Ended)
+	stats      Stats // all but its counters
 	unreadable func(prefix string)
 }
 
@@ -166,15 +161,15 @@ func Open(_ context.Context, root string, opt Options) (*Opened, error) {
 	}
 
 	o := &Opened{Activity: objhttp.Observe(c), counts: set, off: opt.Admission.Off(true), ns: ns, prefix: prefix}
-	o.folders = tree.NewDelimited(lister{c}, tree.DelimitedOptions[Entry]{
+	o.DelimitedView, err = tree.NewDelimitedView(lister{c}, tree.DelimitedOptions[Entry]{
 		Select: prefix, ExactPrefixes: true, Bytes: entryHeap,
 		FolderBytes: folderBytes, StagingBytes: stagingBytes,
 		// A NameNode that has answered comes back, or its standby takes
 		// over: its pages are asked again until the stall timeout. One
 		// that never has is a wrong address, and the client's retries are
-		// enough. So they are for a body that is no page.
+		// enough, unless something there answers what does not parse.
 		Requeue: func(err error) bool {
-			return c.Answered() > 0 && !errors.Is(err, objhttp.ErrSyntax) && objhttp.Requeue(err)
+			return (c.Answered() > 0 || errors.Is(err, objhttp.ErrSyntax)) && objhttp.Requeue(err)
 		},
 		Skip: func(folder string, err error) (unread error, ok bool) {
 			switch {
@@ -193,9 +188,8 @@ func Open(_ context.Context, root string, opt Options) (*Opened, error) {
 			return nil, false
 		},
 		Counters: set, Base: treeBase,
-	})
-	o.walk = tree.NewWalker(o.folders.Root(), o.folders, tree.Options[Entry]{Size: func(e *Entry) int64 { return e.Size }})
-	if o.bound, err = bind.Provider[tree.FolderRange, Entry](o.walk, &Schema); err != nil {
+	}, func(e *Entry) int64 { return e.Size }, &Schema)
+	if err != nil {
 		return nil, err
 	}
 	o.stats = Stats{Authentication: auth.kind(), NoVerifySSL: opt.Trust.NoVerify}
@@ -257,9 +251,6 @@ func parseNameNodes(addrs []string) ([]*url.URL, error) {
 	return out, nil
 }
 
-// Bound is the listing bound to its row schema.
-func (o *Opened) Bound() bind.Bound[Entry] { return o.bound }
-
 // PruneDirectories leaves the directories whose every descendant spec
 // excludes unread. It is called before the listing starts.
 func (o *Opened) PruneDirectories(spec *filter.Spec) error {
@@ -267,18 +258,9 @@ func (o *Opened) PruneDirectories(spec *filter.Spec) error {
 	if err != nil {
 		return err
 	}
-	o.walk.SetPruneDirectories(prune)
+	o.Walker.SetPruneDirectories(prune)
 	return nil
 }
-
-// Listed is the number of rows handed to the listing so far.
-func (o *Opened) Listed() int64 {
-	w := o.walk.Stats()
-	return w.Files + w.Dirs
-}
-
-// Frontier reports progress from validated directory pages.
-func (o *Opened) Frontier() (advanced, emptyChained int64) { return o.folders.Frontier() }
 
 // ObserveUnreadable has see told the key prefix of each directory the user
 // may not list, from the walk's workers at once. It is called before the
@@ -300,21 +282,11 @@ func (o *Opened) Identity() source.Identity {
 }
 
 // Capabilities describes the directory walk. A dataset run resumes
-// (Restart).
+// (Restart): its journal has the directories before the last published key
+// that an earlier attempt could not read.
 func (o *Opened) Capabilities() source.Capabilities {
 	return source.Capabilities{Resume: true, Seek: source.SeekTokenOnly, Order: source.OrderNone}
 }
-
-// Restart continues after the last published key (source.Resumable): the
-// walk reads whole again the directories on the path to after, and leaves
-// those wholly before it unread. The run's journal has the ones among them
-// that an earlier attempt could not read.
-func (o *Opened) Restart(after string) error { return o.folders.Restart(after) }
-
-// Ended tells the walk that an earlier attempt of the run reached the end
-// of the scope and saved its last part (registry.Env.Empty): this attempt
-// lists nothing.
-func (o *Opened) Ended() { o.ended.Store(true) }
 
 // Stats describes the listing. The user is not in it.
 type Stats struct {
@@ -330,14 +302,10 @@ func (o *Opened) Report() source.Report {
 	o.Activity.Store(o.counts, 0)
 	st := o.stats
 	st.Counters = o.counts.Snapshot(o.off...)
-	w := o.walk.Stats()
+	w := o.Walker.Stats()
 	v := st.Counters.Value
 	unreadable, vanished := v("hdfs.unreadable_dirs"), v("hdfs.vanished_dirs")
-	cov := source.Coverage{Target: Root(o.ns, o.prefix), Prefix: o.prefix, Unreadable: unreadable}
-	if o.ended.Load() || v("tree.folders_completed")+unreadable+vanished == 1+w.Dirs-w.Excluded+w.Folders {
-		cov.Complete, cov.StopReason = unreadable == 0, source.StopEndOfScope
-	}
-	return source.Report{Name: "hdfs", Stats: &st, Coverage: cov,
+	return source.Report{Name: "hdfs", Stats: &st, Coverage: o.Coverage(Root(o.ns, o.prefix), w, v("tree.folders_completed"), unreadable, vanished),
 		Brief: fmt.Sprintf("files=%d dirs=%d bytes=%d unreadable_dirs=%d vanished_dirs=%d pages=%d requests=%d retries=%d failovers=%d max_folder_entries=%d peak_staged_bytes=%d",
 			w.Files, w.Dirs, w.Bytes, unreadable, vanished, v("tree.pages"), v("attempts"), v("retries"), v("hdfs.failovers"), v("tree.max_folder_entries"), v("tree.peak_staged_bytes"))}
 }

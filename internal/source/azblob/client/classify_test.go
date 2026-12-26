@@ -16,6 +16,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/Azure/azure-sdk-for-go/sdk/azcore"
@@ -23,6 +24,7 @@ import (
 	"github.com/Azure/azure-sdk-for-go/sdk/azidentity"
 
 	"github.com/varveio/swath/internal/source/objhttp"
+	"github.com/varveio/swath/internal/source/objhttp/objhttptest"
 )
 
 // Literal wire codes independently pin the SDK constants used in classification.
@@ -194,27 +196,28 @@ func TestRetryAfter(t *testing.T) {
 			t.Errorf("Retry-After %q: %s, want %s", v, got, want)
 		}
 	}
-	var n atomic.Int64
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if n.Add(1) == 1 {
-			w.Header().Set(headerRetryAfter, "1")
-			azureError(w, 503, codeServerBusy)
-			return
+	synctest.Test(t, func(t *testing.T) {
+		var n atomic.Int64
+		hc := objhttptest.InMemory(func(w http.ResponseWriter, r *http.Request) {
+			if n.Add(1) == 1 {
+				w.Header().Set(headerRetryAfter, "1")
+				azureError(w, 503, codeServerBusy)
+				return
+			}
+			fmt.Fprint(w, page("", "a"))
+		})
+		c := newTestClient(t, Config{Endpoint: "http://store.example", HTTPClient: hc, Anonymous: true, Retry: objhttp.Retry{BaseBackoff: time.Millisecond, MaxBackoff: time.Millisecond}})
+		start := time.Now()
+		if _, err := c.List(t.Context(), &ListInput{Container: "c"}); err != nil {
+			t.Fatal(err)
 		}
-		fmt.Fprint(w, page("", "a"))
-	}))
-	defer srv.Close()
-	c := newTestClient(t, Config{Endpoint: srv.URL, Anonymous: true, Retry: objhttp.Retry{BaseBackoff: time.Millisecond, MaxBackoff: time.Millisecond}})
-	start := time.Now()
-	if _, err := c.List(context.Background(), &ListInput{Container: "c"}); err != nil {
-		t.Fatal(err)
-	}
-	if d := time.Since(start); d < time.Second {
-		t.Fatalf("retried after %s, before the 1 s Retry-After", d)
-	}
-	if got := c.Counters(); got.Attempts != 2 || got.Throttles != 1 || got.Retries != 1 {
-		t.Fatalf("counters %+v", got)
-	}
+		if d := time.Since(start); d != time.Second {
+			t.Fatalf("retried after %s, want the 1 s Retry-After", d)
+		}
+		if got := c.Counters(); got.Attempts != 2 || got.Throttles != 1 || got.Retries != 1 {
+			t.Fatalf("counters %+v", got)
+		}
+	})
 }
 
 // TestInvalidPage: a parsed page that breaks the contract is an invalid
@@ -270,25 +273,25 @@ func TestConfigRefused(t *testing.T) {
 // requeued.
 func TestRetryAfterCapped(t *testing.T) {
 	for _, v := range []string{"86400", "9223372036854775807", "Fri, 31 Dec 9999 23:59:59 GMT"} {
-		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			w.Header().Set(headerRetryAfter, v)
-			azureError(w, 503, codeServerBusy)
-		}))
-		c := newTestClient(t, Config{Endpoint: srv.URL, Anonymous: true, Retry: objhttp.Retry{MaxAttempts: 3, BaseBackoff: time.Millisecond, MaxBackoff: time.Millisecond}, RequestTimeout: 200 * time.Millisecond})
-		start := time.Now()
-		_, err := c.List(context.Background(), &ListInput{Container: "c"})
-		d := time.Since(start)
-		srv.Close()
-		var ex *objhttp.ExhaustedError
-		if !errors.As(err, &ex) || ex.Attempts != 3 || !objhttp.Requeue(err) {
-			t.Errorf("%s: %v, want three attempts exhausted and requeued", v, err)
-		}
-		if d < 400*time.Millisecond || d > 3*time.Second {
-			t.Errorf("%s: took %s, want two waits of the 200 ms timeout", v, d)
-		}
-		if n := c.RetryAfterCapped(); n != 3 {
-			t.Errorf("%s: retry_after_capped %d, want 3", v, n)
-		}
+		synctest.Test(t, func(t *testing.T) {
+			hc := objhttptest.InMemory(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set(headerRetryAfter, v)
+				azureError(w, 503, codeServerBusy)
+			})
+			c := newTestClient(t, Config{Endpoint: "http://store.example", HTTPClient: hc, Anonymous: true, Retry: objhttp.Retry{MaxAttempts: 3, BaseBackoff: time.Millisecond, MaxBackoff: time.Millisecond}, RequestTimeout: 200 * time.Millisecond})
+			start := time.Now()
+			_, err := c.List(t.Context(), &ListInput{Container: "c"})
+			var ex *objhttp.ExhaustedError
+			if !errors.As(err, &ex) || ex.Attempts != 3 || !objhttp.Requeue(err) {
+				t.Errorf("%s: %v, want three attempts exhausted and requeued", v, err)
+			}
+			if d := time.Since(start); d != 400*time.Millisecond {
+				t.Errorf("%s: took %s, want two waits of the 200 ms timeout", v, d)
+			}
+			if n := c.RetryAfterCapped(); n != 3 {
+				t.Errorf("%s: retry_after_capped %d, want 3", v, n)
+			}
+		})
 	}
 }
 

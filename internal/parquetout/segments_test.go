@@ -10,7 +10,7 @@ import (
 	"slices"
 	"sync"
 	"testing"
-	"time"
+	"testing/synctest"
 
 	"github.com/varveio/swath/internal/dataset"
 )
@@ -18,7 +18,7 @@ import (
 // segmentRun writes rows through a router: serially until the ratio is
 // frozen and half of the open part is written, then the rest as segments
 // along the serial run's own boundaries (base), the later segments written
-// and closed first, the first last and slowly. It returns the parts and
+// and encoded first, the first last. It runs in a bubble and returns the parts and
 // the published ordinals in order; abortFirst leaves the first segment
 // unfinished and aborts instead.
 func segmentRun(t *testing.T, rows []row, base []dataset.Part, abortFirst bool) ([]dataset.Part, []int, error) {
@@ -75,7 +75,7 @@ func segmentRun(t *testing.T, rows []row, base []dataset.Part, abortFirst bool) 
 	}
 	for j := len(segs) - 1; j >= 0; j-- { // the last part first: it is fast, the first slow
 		if j == 0 {
-			time.Sleep(50 * time.Millisecond)
+			synctest.Wait() // the later segments are encoded
 			if abortFirst {
 				_ = segs[0].Write(ctx, [][]row{rows[spans[0][0] : spans[0][0]+10]})
 				r.Abort()
@@ -117,21 +117,23 @@ func segmentFixture(t *testing.T) ([]row, []dataset.Part) {
 // first, are the serial run's byte for byte, published in ordinal order.
 func TestSegmentsAreTheSerialParts(t *testing.T) {
 	rows, base := segmentFixture(t)
-	parts, published, err := segmentRun(t, rows, base, false)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(parts) != len(base) {
-		t.Fatalf("%d parts vs %d", len(parts), len(base))
-	}
-	for i := range parts {
-		if parts[i].SHA256 != base[i].SHA256 || parts[i].Rows != base[i].Rows {
-			t.Fatalf("part %d differs", i)
+	synctest.Test(t, func(t *testing.T) {
+		parts, published, err := segmentRun(t, rows, base, false)
+		if err != nil {
+			t.Fatal(err)
 		}
-	}
-	if !slices.IsSorted(published) || len(published) != len(base) {
-		t.Fatalf("published %v", published)
-	}
+		if len(parts) != len(base) {
+			t.Fatalf("%d parts vs %d", len(parts), len(base))
+		}
+		for i := range parts {
+			if parts[i].SHA256 != base[i].SHA256 || parts[i].Rows != base[i].Rows {
+				t.Fatalf("part %d differs", i)
+			}
+		}
+		if !slices.IsSorted(published) || len(published) != len(base) {
+			t.Fatalf("published %v", published)
+		}
+	})
 }
 
 // TestSegmentAbortPublishesNoPartialPart: the first segment is written in
@@ -139,10 +141,12 @@ func TestSegmentsAreTheSerialParts(t *testing.T) {
 // it, although they were complete and encoded first.
 func TestSegmentAbortPublishesNoPartialPart(t *testing.T) {
 	rows, base := segmentFixture(t)
-	_, published, _ := segmentRun(t, rows, base, true)
-	for _, o := range published {
-		if o >= 1 {
-			t.Fatalf("published %v: part %d after the unfinished part 1", published, o)
+	synctest.Test(t, func(t *testing.T) {
+		_, published, _ := segmentRun(t, rows, base, true)
+		for _, o := range published {
+			if o >= 1 {
+				t.Fatalf("published %v: part %d after the unfinished part 1", published, o)
+			}
 		}
-	}
+	})
 }

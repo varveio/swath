@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"slices"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/varveio/swath/internal/dataset"
@@ -110,31 +111,33 @@ func TestGroupedRowCutsWaitForTheGroup(t *testing.T) {
 // TestGroupedIntervalWaitsForTheGroup: the interval asks for a cut while
 // a key's rows are still arriving; the cut lands at the next key.
 func TestGroupedIntervalWaitsForTheGroup(t *testing.T) {
-	rows := groupedRows(400)
-	out := t.TempDir()
-	if err := os.MkdirAll(filepath.Join(out, dataset.DataDir), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	r, err := NewRouter(Options{Out: out, PartSize: 64 << 20, Encoders: 2, Interval: 5 * time.Millisecond}, &groupedSchema)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for i := range rows {
-		if err := r.Write(context.Background(), [][]row{rows[i : i+1]}); err != nil {
+	synctest.Test(t, func(t *testing.T) {
+		rows := groupedRows(400)
+		out := t.TempDir()
+		if err := os.MkdirAll(filepath.Join(out, dataset.DataDir), 0o755); err != nil {
 			t.Fatal(err)
 		}
-		if i%50 == 0 {
-			time.Sleep(10 * time.Millisecond)
+		r, err := NewRouter(Options{Out: out, PartSize: 64 << 20, Encoders: 2, Interval: 5 * time.Millisecond}, &groupedSchema)
+		if err != nil {
+			t.Fatal(err)
 		}
-	}
-	parts, err := r.Close()
-	if err != nil {
-		t.Fatal(err)
-	}
-	checkGroupBoundaries(t, parts, rows)
-	if r.TimeCuts() == 0 || len(parts) < 2 {
-		t.Fatalf("%d time cuts, %d parts: the interval did not engage", r.TimeCuts(), len(parts))
-	}
+		for i := range rows {
+			if err := r.Write(context.Background(), [][]row{rows[i : i+1]}); err != nil {
+				t.Fatal(err)
+			}
+			if i%50 == 0 {
+				time.Sleep(10 * time.Millisecond)
+			}
+		}
+		parts, err := r.Close()
+		if err != nil {
+			t.Fatal(err)
+		}
+		checkGroupBoundaries(t, parts, rows)
+		if r.TimeCuts() == 0 || len(parts) < 2 {
+			t.Fatalf("%d time cuts, %d parts: the interval did not engage", r.TimeCuts(), len(parts))
+		}
+	})
 }
 
 // TestGroupedPinnedAmbiguousTail: a claimed part whose recorded row count
@@ -209,45 +212,41 @@ func TestDeferredRowCutCalibratesBySize(t *testing.T) {
 }
 
 func TestDeferredTimerCutPromotedBySize(t *testing.T) {
-	r, err := NewRouter(Options{Out: t.TempDir(), PartSize: 100, Encoders: 1, Interval: time.Millisecond}, &groupedSchema)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer r.Abort()
-	rows := groupedRows(4)
-	// The fourth key is hot. Start just that group, and let the real
-	// ticker request a cut before it reaches the size target.
-	group := rows[len(rows)-40:]
-	if err := r.Write(context.Background(), [][]row{group[:1]}); err != nil {
-		t.Fatal(err)
-	}
-	deadline := time.Now().Add(2 * time.Second)
-	for {
+	synctest.Test(t, func(t *testing.T) {
+		r, err := NewRouter(Options{Out: t.TempDir(), PartSize: 100, Encoders: 1, Interval: time.Millisecond}, &groupedSchema)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer r.Abort()
+		rows := groupedRows(4)
+		// The fourth key is hot. Start just that group, and let the
+		// ticker request a cut before it reaches the size target.
+		group := rows[len(rows)-40:]
+		if err := r.Write(context.Background(), [][]row{group[:1]}); err != nil {
+			t.Fatal(err)
+		}
+		time.Sleep(10 * time.Millisecond)
 		r.mu.Lock()
 		pending := r.full && r.byTime
 		r.mu.Unlock()
-		if pending {
-			break
-		}
-		if time.Now().After(deadline) {
+		if !pending {
 			t.Fatal("ticker did not engage")
 		}
-		time.Sleep(time.Millisecond)
-	}
-	if err := r.Write(context.Background(), [][]row{group[1:]}); err != nil {
-		t.Fatal(err)
-	}
-	next := group[0]
-	next.Key += "z"
-	if err := r.Write(context.Background(), [][]row{{next}}); err != nil {
-		t.Fatal(err)
-	}
-	var parts []dataset.Part
-	parts, err = r.Close()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(parts) != 2 || !r.parts[0].bySize || r.parts[0].limit == 0 || r.TimeCuts() != 0 || r.DeferredRows() != 39 {
-		t.Fatalf("parts=%d bySize=%v limit=%d timerCuts=%d deferred=%d", len(parts), r.parts[0].bySize, r.parts[0].limit, r.TimeCuts(), r.DeferredRows())
-	}
+		if err := r.Write(context.Background(), [][]row{group[1:]}); err != nil {
+			t.Fatal(err)
+		}
+		next := group[0]
+		next.Key += "z"
+		if err := r.Write(context.Background(), [][]row{{next}}); err != nil {
+			t.Fatal(err)
+		}
+		var parts []dataset.Part
+		parts, err = r.Close()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(parts) != 2 || !r.parts[0].bySize || r.parts[0].limit == 0 || r.TimeCuts() != 0 || r.DeferredRows() != 39 {
+			t.Fatalf("parts=%d bySize=%v limit=%d timerCuts=%d deferred=%d", len(parts), r.parts[0].bySize, r.parts[0].limit, r.TimeCuts(), r.DeferredRows())
+		}
+	})
 }

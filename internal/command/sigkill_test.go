@@ -14,6 +14,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"slices"
 	"strings"
@@ -44,8 +45,7 @@ func TestSIGKILLResume(t *testing.T) {
 	}
 	bin := buildSwath(t)
 	t.Parallel()
-	// Slow enough to kill mid-run.
-	url := s3test.Serve(t, s3test.Delayed(s3test.Handler(s3test.Backend(t, s3test.Keys(6000, 11))), 20*time.Millisecond))
+	url := s3test.Serve(t, s3test.Handler(s3test.Backend(t, s3test.Keys(6000, 11))))
 	args := func(out string, extra ...string) []string {
 		return append([]string{"list", "s3://bkt", "--endpoint-url", url, "--s3-path-style", "--anonymous", "--workers", "8",
 			"--part-size", "4KiB", "--sort-buffer", "512KiB", "-o", out}, extra...)
@@ -55,27 +55,16 @@ func TestSIGKILLResume(t *testing.T) {
 		t.Fatalf("reference run: %v\n%s", err, out)
 	}
 	out := filepath.Join(t.TempDir(), "ds")
+	// The one committer blocks with the fourth part published: the run cannot
+	// go on to its commit.
 	cmd := exec.Command(bin, args(out)...)
-	if err := cmd.Start(); err != nil {
-		t.Fatal(err)
-	}
-	deadline := time.Now().Add(30 * time.Second)
-	for {
-		if _, err := os.Stat(filepath.Join(out, "data", "part-00003.parquet")); err == nil {
-			break
-		}
-		if time.Now().After(deadline) {
-			cmd.Process.Kill()
-			t.Fatal("no part published in time")
-		}
-		time.Sleep(2 * time.Millisecond)
-	}
+	done, _ := startHeld(t, cmd, "renamed:4")
 	if err := cmd.Process.Kill(); err != nil {
 		t.Fatal(err)
 	}
-	cmd.Wait()
-	if _, err := os.Stat(filepath.Join(out, "_SUCCESS")); err == nil {
-		t.Skip("the run finished before the kill")
+	<-done
+	if kept, _ := filepath.Glob(filepath.Join(out, "data", "*.parquet")); len(kept) != 4 || dataset.Committed(out) {
+		t.Fatalf("killed with %d parts published, committed %v; want 4, uncommitted", len(kept), dataset.Committed(out))
 	}
 	// Only runtime flags may change on resume: a frozen one is a usage error.
 	if o, err := exec.Command(bin, "resume", out, "--part-size", "8KiB").CombinedOutput(); err == nil || !bytes.Contains(o, []byte("--part-size is fixed for the run")) {
@@ -578,6 +567,27 @@ func buildSwath(t *testing.T) string {
 		t.Fatalf("build: %v\n%s", err, out)
 	}
 	return bin
+}
+
+// startHeld starts cmd, a process of buildSwath's binary, with
+// SWATH_TEST_HANG_AT=spec and returns once it is held there; done delivers
+// its exit. It fails the test if the process ends without reaching spec.
+func startHeld(t *testing.T, cmd *exec.Cmd, spec string) (done <-chan error, stderr *watchedBuffer) {
+	t.Helper()
+	stderr = watchFor(regexp.QuoteMeta(hangMarker(spec)) + "\n")
+	cmd.Stderr = stderr
+	cmd.Env = append(cmd.Environ(), "SWATH_TEST_HANG_AT="+spec)
+	wait := startProcess(t, cmd)
+	exited := make(chan error, 1)
+	go func() { exited <- wait() }()
+	select {
+	case <-stderr.seen:
+	case err := <-exited:
+		t.Fatalf("exited (%v) before %s: %s", err, spec, stderr)
+	case <-time.After(time.Minute): // a guard
+		t.Fatalf("%s not reached within a minute: %s", spec, stderr)
+	}
+	return exited, stderr
 }
 
 // ledgerCert is a sealed certificate's interval (cs, ce].

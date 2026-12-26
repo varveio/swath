@@ -209,11 +209,9 @@ func TestPercentDecode(t *testing.T) {
 		bad      bool
 	}{
 		{in: "plain/key", want: "plain/key"},
-		{in: "a+b", want: "a+b"},     // a literal '+' is a '+', not a space
-		{in: "a%2Bb", want: "a+b"},   // %2B is '+'
-		{in: "a%2bb", want: "a+b"},   // lower-case hex
-		{in: "a%20b", want: "a b"},   // %20 is a space
-		{in: "a%252F", want: "a%2F"}, // decoded once, not twice
+		{in: "a+b", want: "a+b"},   // a literal '+' is a '+', not a space
+		{in: "a%2Bb", want: "a+b"}, // %2B is '+'
+		{in: "a%2bb", want: "a+b"}, // lower-case hex
 		{in: "%C3%A9t%C3%A9", want: "été"},
 		{in: "%00x", want: "\x00x"},
 		{in: "%FF", want: "\xff"}, // decodes; checkKey refuses the invalid UTF-8

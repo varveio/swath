@@ -12,6 +12,6 @@ func SetMaxParts(n int) func() {
 	return func() { maxParts = old }
 }
 
-// Cancelled says an upload of NewWriter's has been cancelled (Abort's
-// first step).
-func Cancelled(u objfile.Upload) bool { return u.(*upload).ctx.Err() != nil }
+// Cancelled is closed once an upload of NewWriter's has been cancelled
+// (Abort's first step).
+func Cancelled(u objfile.Upload) <-chan struct{} { return u.(*upload).ctx.Done() }

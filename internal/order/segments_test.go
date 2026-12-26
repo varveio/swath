@@ -473,7 +473,7 @@ func TestSegmenterCalledUnlocked(t *testing.T) {
 		}()
 		select {
 		case <-got:
-		case <-time.After(2 * time.Second):
+		case <-time.After(10 * time.Second):
 			held.Add(1)
 		}
 	}

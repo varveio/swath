@@ -56,7 +56,7 @@ func treeList(t *testing.T, root string, opt Options, workers int) ([]Row, *Open
 		t.Fatalf("opened %T, want the folder walk", inv)
 	}
 	c := &collect{}
-	_, err = order.Run[tree.FolderRange, Object](context.Background(), o.t, c, &Schema, order.Options{Workers: workers, Budget: 64 << 20})
+	_, err = order.Run[tree.FolderRange, Object](context.Background(), o.Walker, c, &Schema, order.Options{Workers: workers, Budget: 64 << 20})
 	return c.rows, o, err
 }
 
@@ -134,10 +134,10 @@ func TestTreeListsR2Exact(t *testing.T) {
 				t.Fatalf("page %d, workers %d: %v", page, workers, err)
 			}
 			sameRows(t, fmt.Sprintf("page %d, workers %d", page, workers), rows, want)
-			st := o.t.Stats()
+			st := o.stats()
 			if st.Listing != "tree" || st.ListingReason != reasonExplicitTree || st.Counters.Value("tree.objects") != int64(len(keys)) ||
-				st.Counters.Value("tree.markers") == 0 || o.t.d.Staged() != 0 || o.Listed() != int64(len(keys)) || !o.Report().Coverage.Complete {
-				t.Fatalf("stats %+v, staged %d", st, o.t.d.Staged())
+				st.Counters.Value("tree.markers") == 0 || o.Folders.Staged() != 0 || o.Listed() != int64(len(keys)) || !o.Report().Coverage.Complete {
+				t.Fatalf("stats %+v, staged %d", st, o.Folders.Staged())
 			}
 		}
 	}
@@ -186,7 +186,7 @@ func TestTreeMarkersOnR2(t *testing.T) {
 		t.Fatal(err)
 	}
 	sameRows(t, "auto on R2", rows, want)
-	if st := o.t.Stats(); st.ListingReason != reasonR2Endpoint || !st.R2Endpoint {
+	if st := o.stats(); st.ListingReason != reasonR2Endpoint || !st.R2Endpoint {
 		t.Fatalf("stats %+v", st)
 	}
 	if len(warned) != 1 || !strings.HasPrefix(warned[0], source.WarnTreeListing+": Cloudflare R2 does not list keys in byte order") {
@@ -249,7 +249,7 @@ func TestTreeAliasFolders(t *testing.T) {
 	if !errors.Is(err, source.ErrProtocol) {
 		t.Fatalf("err %v", err)
 	}
-	if v := o.t.Stats().Counters.Value("tree.violations.raw_prefix"); v != 1 {
+	if v := o.stats().Counters.Value("tree.violations.raw_prefix"); v != 1 {
 		t.Fatalf("raw-prefix violations %d (%v)", v, err)
 	}
 	// The two spellings read apart in the message (%+q), and a stopped
@@ -290,7 +290,7 @@ func TestTreeScopeAlias(t *testing.T) {
 			if !errors.Is(err, source.ErrProtocol) || !strings.Contains(err.Error(), fmt.Sprintf("%+q", tc.folder)) {
 				t.Fatalf("err %v, rows %q", err, keysOf(rows))
 			}
-			if v := o.t.Stats().Counters.Value("tree.violations.scope_alias"); v != 1 {
+			if v := o.stats().Counters.Value("tree.violations.scope_alias"); v != 1 {
 				t.Fatalf("scope_alias violations %d (%v)", v, err)
 			}
 			for _, q := range f.Log() {
@@ -335,7 +335,7 @@ func TestTreeRetainedBytes(t *testing.T) {
 	if err != nil || len(rows) != len(keys) {
 		t.Fatalf("%d rows, %v", len(rows), err)
 	}
-	if v := o.t.Stats().Counters.Value("tree.max_folder_bytes"); v < encoded {
+	if v := o.stats().Counters.Value("tree.max_folder_bytes"); v < encoded {
 		t.Fatalf("folder p/ charged %d bytes, below its %d bytes of URL-encoded keys", v, encoded)
 	}
 }
@@ -365,7 +365,7 @@ func TestListingFromRoute(t *testing.T) {
 		t.Fatal(err)
 	}
 	sameRows(t, "routed to R2", rows, r2Rows(keys))
-	if st := o.t.Stats(); st.ListingReason != reasonR2Endpoint || !st.R2Endpoint {
+	if st := o.stats(); st.ListingReason != reasonR2Endpoint || !st.R2Endpoint {
 		t.Fatalf("stats %+v", st)
 	}
 	inv, err := Open(context.Background(), "s3://bkt", Options{Client: c})
@@ -412,7 +412,7 @@ func TestTreeMalformed(t *testing.T) {
 			if !errors.Is(err, source.ErrProtocol) {
 				t.Fatalf("err %v, rows %q", err, keysOf(rows))
 			}
-			if v := o.t.Stats().Counters.Value(tc.counter); v != 1 {
+			if v := o.stats().Counters.Value(tc.counter); v != 1 {
 				t.Fatalf("%s = %d (%v)", tc.counter, v, err)
 			}
 		})
@@ -472,8 +472,8 @@ func TestTreeFolderLimit(t *testing.T) {
 	if !errors.As(err, &le) || le.Folder != "big/" || le.Class() != "folder_limit" {
 		t.Fatalf("err %v", err)
 	}
-	if o.t.d.Staged() != 0 || o.t.Stats().Counters.Value("tree.budget_refusals") != 1 {
-		t.Fatalf("staged %d, counters %+v", o.t.d.Staged(), o.t.Stats().Counters)
+	if o.Folders.Staged() != 0 || o.stats().Counters.Value("tree.budget_refusals") != 1 {
+		t.Fatalf("staged %d, counters %+v", o.Folders.Staged(), o.stats().Counters)
 	}
 }
 
@@ -503,7 +503,7 @@ func TestTreeCancel(t *testing.T) {
 	defer cancel() // a fatal exit below releases the held request
 	done := make(chan error, 1)
 	go func() {
-		_, err := order.Run[tree.FolderRange, Object](ctx, o.t, &collect{}, &Schema, order.Options{Workers: 2, Budget: 1 << 20})
+		_, err := order.Run[tree.FolderRange, Object](ctx, o.Walker, &collect{}, &Schema, order.Options{Workers: 2, Budget: 1 << 20})
 		done <- err
 	}()
 	select {
@@ -513,15 +513,15 @@ func TestTreeCancel(t *testing.T) {
 	case <-time.After(30 * time.Second):
 		t.Fatal("the listing did not reach the held page in 30 s")
 	}
-	if o.t.d.Staged() == 0 {
+	if o.Folders.Staged() == 0 {
 		t.Fatal("the held folder stages nothing: the barrier tests no release")
 	}
 	cancel()
 	if err := <-done; !errors.Is(err, context.Canceled) {
 		t.Fatalf("err %v", err)
 	}
-	if o.t.d.Staged() != 0 {
-		t.Fatalf("staged %d after the cancellation", o.t.d.Staged())
+	if o.Folders.Staged() != 0 {
+		t.Fatalf("staged %d after the cancellation", o.Folders.Staged())
 	}
 }
 
@@ -624,7 +624,7 @@ func TestListingSelection(t *testing.T) {
 		var st Stats
 		switch o := inv.(type) {
 		case *OpenedTree:
-			st = o.t.Stats()
+			st = o.stats()
 		case *Opened[Object]:
 			st = o.p.Stats()
 		}
@@ -768,7 +768,7 @@ func TestTreeScopeNoProbe(t *testing.T) {
 		t.Fatal(err)
 	}
 	sameRows(t, "scope a", rows, r2Rows(keys)[:2])
-	if n := o.t.Stats().Counters.Value("tree.violations.scope_alias"); n != 0 {
+	if n := o.stats().Counters.Value("tree.violations.scope_alias"); n != 0 {
 		t.Fatalf("%d refusals", n)
 	}
 	for _, q := range f.Log() {

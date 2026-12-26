@@ -79,3 +79,7 @@ func retryAfter(value string, now time.Time, cap time.Duration) time.Duration {
 	}
 	return min(max(0, when.Sub(now)), cap)
 }
+
+// observer reports the client's attempts, their errors without a service
+// code.
+var observer = objhttp.AttemptObserver{Provider: "Vercel Blob"}

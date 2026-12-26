@@ -4,10 +4,13 @@
 package refresh
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"runtime"
+	"runtime/pprof"
 	"slices"
 	"strings"
 	"sync"
@@ -211,10 +214,23 @@ func TestMergeKeepsPlaces(t *testing.T) {
 		t.Fatalf("merged\n%q\nwant\n%q", got, want)
 	}
 
-	got = describe(mergeRefreshed(old, dated("t/x/", gaps{}), true, maxUnreadBytes))
-	if want := []string{`"t"-"t\x00"`, `"t/"-"t/\x00"`, `"t/\x00"-"t/x" truncated`, `"t/x"-"t/x\x00"`, `"t/x\x00"-"t/x/" truncated`, `"t/x/"-"t/x0"`,
-		`"t/x0"-"t0" truncated`, `"u/"-"u0" truncated3`}; !slices.Equal(got[len(got)-8:], want) {
-		t.Fatalf("a range of places counted alone, clipped: %q, want it to end %q", got, want)
+	// A clipped range's pieces keep its count only when that is 0 (every
+	// place a mount), which holds for any part of it.
+	for count, places := range map[int64]string{3: "truncated", 0: "truncated0"} {
+		alone := slices.Clone(old[len(old)-2:])
+		alone[0].Unreadable = &count
+		walked := dated("t/x/", gaps{})
+		merged := mergeRefreshed(alone, walked, true, maxUnreadBytes)
+		got = describe(merged)
+		if want := []string{`"t"-"t\x00"`, `"t/"-"t/\x00"`, `"t/\x00"-"t/x" ` + places, `"t/x"-"t/x\x00"`, `"t/x\x00"-"t/x/" ` + places, `"t/x/"-"t/x0"`,
+			`"t/x0"-"t0" ` + places, `"u/"-"u0" truncated3`}; !slices.Equal(got, want) {
+			t.Fatalf("a range of %d places counted alone, clipped: %q, want %q", count, got, want)
+		}
+		for i, r := range merged {
+			if want := slices.ContainsFunc(walked, func(w reader.RefreshedRange) bool { return bytes.Equal(w.StartKey, r.StartKey) }); r.added != want {
+				t.Errorf("%s: added %v, want %v: only the refresh's own ranges are", got[i], r.added, want)
+			}
+		}
 	}
 
 	defer func(n int) { maxUnreadBytes = n }(maxUnreadBytes)
@@ -440,37 +456,6 @@ func TestTruncatedCountIsTheListings(t *testing.T) {
 	}
 }
 
-// TestClippedTruncatedCount: a later refresh that clips a range recorded
-// past the bound leaves each piece its count only when that count is 0
-// (every place a mount), which holds for any part of the range; another
-// count it cannot share out, and drops.
-func TestClippedTruncatedCount(t *testing.T) {
-	at := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
-	for _, n := range []int64{0, 3} {
-		old := []reader.RefreshedRange{{StartKey: []byte("a/"), EndKey: []byte("a0"), ListingStartedAt: at, ListingFinishedAt: at,
-			UnreadTruncated: true, Unreadable: new(n)}}
-		var ranges []reader.RefreshedRange
-		for _, kr := range entryKeys.replaced("a/x/") {
-			ranges = append(ranges, datedRange{keyRange: kr, window: window{at.Add(time.Hour), at.Add(time.Hour)}}.recorded())
-		}
-		var got []string
-		for _, r := range mergeRefreshed(old, ranges, true, maxUnreadBytes) {
-			if r.added {
-				continue
-			}
-			c := "unknown"
-			if r.Unreadable != nil {
-				c = fmt.Sprint(*r.Unreadable)
-			}
-			got = append(got, fmt.Sprintf("truncated %v count %s", r.UnreadTruncated, c))
-		}
-		want := "truncated true count " + map[int64]string{0: "0", 3: "unknown"}[n]
-		if len(got) < 2 || slices.ContainsFunc(got, func(s string) bool { return s != want }) {
-			t.Errorf("a range of count %d clipped by a/x/: pieces %q, want each %s", n, got, want)
-		}
-	}
-}
-
 // TestAllowOtherDevice: with AllowOtherDevice and without AllowUnread, a
 // read whose only places are directories on another device under the
 // prefix records them (other_device), past the bound by a count of 0
@@ -574,10 +559,14 @@ func TestEmitUnreadHeldBound(t *testing.T) {
 	maxPendingUnread = 4
 	const n = 4
 	in, release := make(chan struct{}), make(chan struct{})
-	var once sync.Once
+	var calls int
 	e := &emitter{prefix: "p/", emit: func(b listing.WalkBatch) error {
-		if len(b.Unread) > 0 {
-			once.Do(func() { close(in); <-release })
+		if len(b.Unread) == 0 {
+			return nil
+		}
+		if calls++; calls == 1 {
+			close(in)
+			<-release
 		}
 		return nil
 	}}
@@ -586,26 +575,46 @@ func TestEmitUnreadHeldBound(t *testing.T) {
 	}
 
 	var wg sync.WaitGroup
-	defer wg.Wait()
 	wg.Go(func() {
 		for i := range n {
 			e.unreadAt(place(i)) // the last fills the bound: Emit waits
 		}
 	})
-	<-in // Emit holds the first batch
-	var taken atomic.Int64
+	<-in // Emit holds the first place
+	var taken atomic.Bool
 	wg.Go(func() {
 		for i := range n {
 			e.unreadAt(place(n + i))
-			taken.Add(1)
+			taken.Store(true)
 		}
 	})
-	time.Sleep(100 * time.Millisecond)
-	got := taken.Load()
-	close(release)
-	if got != 0 {
-		t.Fatalf("%d more places taken while Emit held a full batch, want none", got)
+	for !taken.Load() && !unreadAtWaits(t) {
+		runtime.Gosched()
 	}
+	if taken.Load() {
+		t.Error("a place was taken while Emit held a full bound")
+	}
+	close(release)
+	wg.Wait()
+	if calls != 2*n {
+		t.Fatalf("%d calls of Emit with a place, want %d", calls, 2*n)
+	}
+}
+
+// unreadAtWaits reports whether a goroutine waits in unreadAt for a lock.
+func unreadAtWaits(t *testing.T) bool {
+	t.Helper()
+	var stacks bytes.Buffer
+	if err := pprof.Lookup("goroutine").WriteTo(&stacks, 2); err != nil {
+		t.Fatal(err)
+	}
+	for g := range strings.SplitSeq(stacks.String(), "\n\n") {
+		state, frames, _ := strings.Cut(g, "\n")
+		if strings.Contains(state, "[sync.Mutex.Lock") && strings.Contains(frames, ".(*emitter).unreadAt(") {
+			return true
+		}
+	}
+	return false
 }
 
 // TestLeaveOutOwnOutput: the walked range less the listing's own output,

@@ -429,14 +429,15 @@ func TestNoProgressAmongRows(t *testing.T) {
 		du    bool
 		drawn bool
 	}{{nil, false, false}, {[]string{"-v"}, false, false}, {nil, true, true}} {
-		errs := captureSyncStderr(t)
+		errs := watchStderr(t, record)
+		wait := 3 * time.Second
+		if tc.drawn {
+			wait = time.Minute // a guard
+		}
 		hold := func() {
-			if !tc.drawn {
-				time.Sleep(3 * time.Second)
-				return
-			}
-			for end := time.Now().Add(time.Minute); !strings.Contains(errs.String(), record) && time.Now().Before(end); {
-				time.Sleep(10 * time.Millisecond)
+			select {
+			case <-errs.seen:
+			case <-time.After(wait):
 			}
 		}
 		endpoint := s3test.Serve(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { hold(); h.ServeHTTP(w, r) }))

@@ -7,7 +7,8 @@ start after any key the caller makes up, as S3's `start-after` and GCS's `startO
 page ascends in unsigned byte order and continues the last). A listing sorted in another order (UTF-16 code
 units put U+10000 before U+E000, the reverse of byte order, and the disorder can cross pages) or unsorted does
 not qualify, even if the provider sorts its output: it normalizes behind `source.Provider` instead. A source
-with a token-only seek is listed as one sequential chain per root; one with no seek reads each range whole and
+with a token-only seek is listed as one sequential token chain: per root by the range engine's `--sequential`, per
+folder by a [delimited walk](tree-sources.md#token-only-delimited-folders). One with no seek reads each range whole and
 sorts it inside the provider. Each provider declares this in `source.Capabilities` (`Seek`: `fabricable`,
 `token_only`, `none`; `Order`: `bytes`, `other`, `none`; `RankOracle`; `RangeEngine()` is the test, and
 `keyrange.New` refuses a `Description.Listing` that fails it): S3 and GCS are fabricable and byte-ordered without a
@@ -68,37 +69,49 @@ authenticated; secrets are operational without being listed). The S3 factory, fo
 registry.Register(registry.Factory{
 	EncoderBytes: parquetout.EncoderBytes(&s3.Schema), Schemas: []schema.Info{s3.Schema.Info, s3.VersionsSchema.Info}, Classify: objhttp.Label,
 	Scheme: "s3", KeyPrefix: s3.KeyPrefix, WithPrefix: s3.WithPrefix, Suggest: s3Suggest,
-	Flags: s3Flags, Shared: []*registry.FlagGroup{StoreGroup, EngineGroup}, Defaults: s3Defaults, Open: openS3,
+	Flags: s3Flags, Shared: engineStoreGroups, Defaults: s3Defaults, Open: openS3,
 	Secrets:     []registry.Secret{{Flag: "s3-bearer-token-command"}},
 	Operational: []string{"s3-profile", "s3-credentials-file", "s3-bearer-token-refresh-interval"},
 	Title:       "S3", Example: "s3://bucket/logs/", Usage: "s3://bucket[/prefix]"})
 ```
+
+<a id="shared-flag-groups"></a>
 
 **Shared flag groups.** Flags several providers take alike are a `registry.FlagGroup` the providers name in
 `Shared`: the command registers each group once (`registry.Groups`, in the order the factories by scheme first
 name them), passes its value to every provider that names it (`registry.SharedValues`, keyed by the group's
 address, so two groups never alias by name; a provider reads it with `registry.Shared[T]`, which panics on a group
 it did not name or a value of another type: a programming error, not a dropped flag), and records each of its flags as
-owned by those providers, so it is accepted for any of their roots and refused for any other (a local tree).
+owned by those providers. A flag given for a root whose provider does not own it is a usage error, whatever its
+value, so a provider names exactly the groups whose flags it takes and refuses no other's by hand.
 A group declares its own `Operational` flags and `URLs` (flags whose value a recorded command line
-redacts when it carries user information, `registry.RedactArgv`) once, not per provider. Two groups exist.
-The store group (`cli.StoreGroup`, value `*source.Store`), named by S3, GCS, Azure Blob and Vercel Blob (which refuses
-`--endpoint-url` and `--anonymous`), supplies `--endpoint-url`
-(the provider's own service replaced; part of each provider's resume identity, `endpoint` with its canonical
-route), `--request-timeout` and `--anonymous` (the only way a request goes unauthenticated); the
-last two are operational.
+redacts when it carries user information, `registry.RedactArgv`) once, not per provider. The groups
+(`internal/cli/groups.go`):
 
-The range engine's group (`cli.EngineGroup`, value `*keyrange.Common`) holds a `keyrange.Policy`,
-an `objhttp.Admission` and version-mode selection. It registers the policy comparisons and
-slow start only when `diag` is true; the ordinary help shows the supported controls. The generated CLI
+| Group | Value | Flags (*diagnostic*) | Named by |
+|---|---|---|---|
+| `StoreGroup` | `source.Store` | `--endpoint-url` (the provider's own service replaced; part of each provider's resume identity, `endpoint` with its canonical route), `--anonymous` (the only way a request goes unauthenticated) | S3, GCS, Azure Blob |
+| `TransportGroup` | `source.Transport` | `--request-timeout`, `--ca-bundle`, `--no-verify-ssl` | those, Vercel Blob, HDFS |
+| `AdmissionGroup` | `objhttp.Admission` | `--request-rate`, `--no-adaptive-limit`, *`--adaptive-limit-slow-start`* | those, Vercel Blob, HDFS |
+| `EngineGroup` | `keyrange.Common` | `--all-versions`, *the policy comparisons, `--trace`, `--seed-from-tile-pages`, `--seed-from-window-rows`* | S3, GCS, Azure Blob |
+| `PageSizeGroup` | `int` | *`--page-size`* | those, Vercel Blob |
+
+All but `--endpoint-url` of the first three are operational. A diagnostic flag is registered only when `diag` is
+true; the ordinary help shows the supported controls. A store on the range engine names all five
+(`engineStoreGroups`) and reads them as `engineStore.values`, which puts the admission and the page size into the
+engine's `keyrange.Common`. `--seed-from` is the command's own flag, and it is owned by the providers that name
+`EngineGroup`. A provider on the engine that lists another way in some mode (S3's folder walk, an Azure
+hierarchical namespace) owns the engine's flags and refuses in its own package those the mode cannot serve.
+
+The generated CLI
 help ([commands/](../commands/swath.md)) owns option syntax and defaults. A provider's own flags keep its prefix (`--gcs-credentials-file`, `--azure-sas-token`; S3's
 are unprefixed, the Java tool's names). Each factory's `Open` reads the group values, with the provider's own
 flags and the environment variables they stand for, into the provider's typed options (`s3Flagged.options`,
 `gcsFlagged.options`, ...), refusing the combinations that conflict. A test
 or a benchmark registers one provider with its groups on a flag set of its own (`Factory.RegisterFlags`).
 The flags are written in package `cli`'s flag table (`cli.Flag`, `cli.Define` and its values: `cli.Switch`,
-`cli.Text`, ...), which also holds the two groups; `internal/source`, `keyrange` and the providers keep only
-the plain configuration the flags fill (`source.Store`, `keyrange.Common`, each provider's `Options`) and import
+`cli.Text`, ...), which also holds the groups; `internal/source`, `keyrange` and the providers keep only
+the plain configuration the flags fill (`source.Store`, `source.Transport`, `keyrange.Common`, each provider's `Options`) and import
 no flag package.
 
 The command imports no provider: it imports `internal/cli`, whose `init` registers them, and passes the options
@@ -158,7 +171,8 @@ and checks the interfaces and capabilities.
 
 A source that is not resumable (or declines `Resume`) runs without a journal; it still takes the output lock
 like every run with an output. `swath resume` on it is an error. S3's folder walk (`--s3-listing tree`) is
-resumable off the range engine: `s3.OpenedTree` is a view of its own, with the live interfaces (`Live`,
+resumable off the range engine: `s3.OpenedTree` embeds
+[`tree.DelimitedView`](tree-sources.md#the-view-of-a-delimited-walk), and has the live interfaces (`Live`,
 `Advancing`, `Requested`, `Faulted`), `Identified`, `Capable`, `Reporter`, `Priced` and `Resumable`
 ([its restart](tree-sources.md#resume-of-a-delimited-walk)), and none of the range engine's others.
 
@@ -178,8 +192,9 @@ The provider exports typed openers: `Open(ctx, root, Options)`, and `OpenVersion
 parse the root into the options, construct the provider and bind it to its row schema (`bind.Provider`),
 returning its opened view (`Opened[P]`). A range-engine view embeds `keyrange.Registered` set to that same
 provider, and supplies `Bound`, `Locator`, `Identity`, `Capabilities`, `Report` and, where known, `Tariff`,
-with compile-time interface assertions for each row type. The provider exports the root's own syntax too:
-`ParseURL`, `KeyPrefix` and `WithPrefix`. It imports no flag package, registry or writer, and does not
+with compile-time interface assertions for each row type. A source listed folder by folder with tokens only embeds
+[`tree.DelimitedView`](tree-sources.md#the-view-of-a-delimited-walk) instead, which supplies `Bound`.
+The provider exports the root's own syntax too: `ParseURL`, `KeyPrefix` and `WithPrefix`. It imports no flag package, registry or writer, and does not
 register itself (`cli` `TestProviderImportBoundary`).
 
 Its file in `internal/cli` (`s3.go`, `gcs.go`, `azblob.go`, `localfs.go`, `vercel.go`, `hdfs.go`) registers the factory described above
@@ -198,12 +213,12 @@ These integrations still require work outside the provider directory:
 | Touch point | When needed |
 |---|---|
 | `internal/cli/<provider>.go`, `internal/cli/<provider>_test.go` | The registration: flags, options, the factory and the joined source; the tests of its flags, environment variables and conflicts. The command's spelling guard discovers the registered roster; it needs no provider import. |
-| `command/list.go` | A `ListOptions` field for each flag the provider adds to `swath list` (`TestListOptionsCoverFlags` fails until it has one), and the provider's root form in `ListOptions`' documentation. |
+| `command/list.go` | One owner for each flag the provider adds to `swath list`: a `ListOptions` field, or a `source.Options` field that `Connection` maps to it in `command/connection.go` (`TestListOptionsCoverFlags` fails on a flag with neither or both); and the provider's root form in `ListOptions`' documentation. |
 | `reader/schema.go` | A public dataset schema specification, including version roles when applicable. A directly declared producer schema can list without reader support. |
-| `reader/rows.go` | Current-object projection in `objectColumns` and any new typed row decoder. |
+| `reader/rows.go` | Any new typed row decoder. `reader/view` needs no edit: it projects size, modification time and storage class from the schema specification (`shapeOf`). |
 | `dataset_schema.py`, `verify.py` | Independent schema and verifier support. |
 | `internal/command/flagcheck_test.go` | Exact expected owners for another provider that takes a shared flag group. |
-| `internal/cli/registered_test.go` | Central registration, interface, restart, locator and client-reporting coverage. |
+| `internal/cli/registered_test.go` | A row for each listing mode in `TestRegisteredSources` (which fails on a registered scheme without one): the exact optional interfaces, capabilities, keys and restart; and locator and client-reporting coverage. |
 | `internal/inventory/producerschema_test.go` | Producer schema golden coverage (`testdata/producer-schema-*.golden`). |
 | `internal/inventory/reader_fixtures_test.go`, `scripts/ci/seekparquet-conformance.sh`, `scripts/ci/seekparquet_conformance.py` | When adding conformance support: produce the schema's fixture in `TestSeekParquetFixtures`, select it in the shell runner and declare projected columns in Python's `COLUMNS`. The scripts live at the repository root. |
 | `internal/replay/store/sorted.go` | When adding replay support: register the schema projection in `objectProjections`; unknown schema IDs currently replay keys only. |
@@ -220,7 +235,7 @@ the library registers a scheme `source.Open` does not take, or when an allowlist
 | Touch point | What it holds |
 |---|---|
 | `internal/source/<provider>/live.go` | `OpenLive`, the provider's `live.Store` (`Location`, `List`, `Lookup`, `Walk`, `Close`) over a client built as `Open` builds it, and `OpenListing`, its `live.Lister`: the listing `Open` would open, for `refresh`. |
-| `internal/source/<provider>/walk.go` | The store's `Walk`: every entry under a prefix, as package `listing` states. |
+| `internal/source/<provider>/walk.go` | The store's `Walk`: every entry under a prefix, as package `listing` states. `live.Objects` makes an object store's rows entries. |
 | `source/<provider>/` | The public package: typed `Options` and `Open`, and an `init` that registers the address scheme with `live.Register`. |
 | `source/open.go` | The address forms in `Open`'s documentation and refusal, and any field the provider reads in `source.Options`. |
 | `source/protocol.go` | The provider's entry in `protocols`: its scheme, package, address parts, source kind and schema, and an option for each field of `source.Options` it reads, with its class. `source/all`'s `TestProtocolsMatchCommand` compares it with the command's flags and datasets; `TestProtocolSensitiveOptions` lists what a host must not take from someone else. |
@@ -230,13 +245,13 @@ the library registers a scheme `source.Open` does not take, or when an allowlist
 | `source/deps_test.go` | The package's import checks: none of the command, and of the cloud SDKs only its own. |
 | `docs/library.md` | The provider's section, and what of it is not in the library yet. |
 
-Shared help in `internal/cli/groups.go` (the store's and the range engine's groups) contains provider examples;
+Shared help in `internal/cli/groups.go` contains provider examples;
 updating them is an optional wording change. Documentation and generated help blocks also need review.
 No command branch or pipeline import of the provider is needed.
 
 The three object stores compose `keyrange.Engine` and `Registered`, [`objhttp` client plumbing](clients.md),
 and the [schema bindings](parquet-output.md#schemas) and [payload codec helpers](ordering.md#payload-delta-codec);
-their registrations compose `cli.StoreGroup` and `cli.EngineGroup`. Explicit provider ownership remains important:
+their registrations name the same [flag groups](#shared-flag-groups). Explicit provider ownership remains important:
 credential selection and warnings, endpoint grammar and identity, namespace admission, accepted bounds,
 wire request and row mapping, status/code precedence, decoding checks, report shape, pool-size probes and
 pricing. The shared helpers do not choose these policies.

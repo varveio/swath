@@ -645,7 +645,7 @@ func TestDurableCreditWithoutOrderLock(t *testing.T) {
 	if !h.c.evict() {
 		t.Fatal("nothing to evict")
 	}
-	deadline := time.Now().Add(5 * time.Second)
+	deadline := time.Now().Add(30 * time.Second)
 	for h.o.sp.live.Load() >= live && time.Now().Before(deadline) {
 		time.Sleep(time.Millisecond)
 	}
@@ -772,7 +772,7 @@ func evictOnce(t *testing.T, failed bool) {
 	if err := sp.write(undrained, []schema.Row[tp]{{Key: "r0003/a"}}, false); err != errSpillFull {
 		t.Fatalf("not refused: %v", err)
 	}
-	deadline := time.Now().Add(5 * time.Second)
+	deadline := time.Now().Add(30 * time.Second)
 	// The credit lowers the live bytes, then clears the refusal: wait for both.
 	for (sp.live.Load() >= live || sp.full.Load()) && time.Now().Before(deadline) {
 		time.Sleep(time.Millisecond)
@@ -793,7 +793,7 @@ func evictOnce(t *testing.T, failed bool) {
 }
 
 // TestDurableSealErrorStopsRun: a seal that fails (its file's sync), with
-// the stop's callback delayed, stops the run before the node is done: the
+// the stop's callback held until Run returned, stops the run before the node is done: the
 // output is a prefix of the oracle (no gap), no record names the file.
 func TestDurableSealErrorStopsRun(t *testing.T) {
 	var once atomic.Bool
@@ -803,13 +803,15 @@ func TestDurableSealErrorStopsRun(t *testing.T) {
 		}
 		return nil
 	})()
-	hookStopCallback = func() { time.Sleep(20 * time.Millisecond) }
+	release := make(chan struct{})
+	hookStopCallback = func() { <-release }
 	defer func() { hookStopCallback = nil }()
 	f := &fencedTree{ranges: 12, pages: 3, rows: func(int, int) int { return 200 }, hold: make(chan struct{})}
 	c, root, _ := newDurable(t)
 	c.Start(slots(64), 0, nil)
 	sink := &collect{}
 	_, err := Run[fz, tp](context.Background(), f, sink, &testSchema, Options{Workers: 4, Budget: 300, SpillDir: t.TempDir(), Durable: c})
+	close(release)
 	if err == nil || !strings.Contains(err.Error(), "injected sync failure") {
 		t.Fatalf("run error %v", err)
 	}

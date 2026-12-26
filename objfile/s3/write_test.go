@@ -240,19 +240,24 @@ func TestCreateOnly(t *testing.T) {
 	}
 	t.Run("race", func(t *testing.T) {
 		x := newFixture(t, false, nil, s3.WriteOptions{})
-		var once atomic.Bool
-		x.f.SetFault(func(op, name string, after bool) int {
-			if op == s3fake.OpChunk && after && once.CompareAndSwap(false, true) {
-				go x.f.Put(name, []byte("theirs")) // the fake's lock is held: put after this answer
-			}
-			return 0
-		})
-		if _, err := upload(t, x.w, "obj", objfiletest.Data(3*part, 1)); !errors.Is(err, objfile.ErrExists) {
+		u, err := x.w.NewWriter(context.Background(), "obj", objfile.CreateOnly)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := u.Write(objfiletest.Data(3*part, 1)); err != nil {
+			t.Fatal(err)
+		}
+		if x.f.Count(s3fake.OpChunk) == 0 {
+			t.Fatal("nothing sent before Close")
+		}
+		x.f.Put("obj", []byte("theirs"))
+		if err := u.Close(); !errors.Is(err, objfile.ErrExists) {
 			t.Fatalf("upload that lost a race: %v, want ErrExists", err)
 		}
 		if o, _ := x.f.Get("obj"); string(o.Data) != "theirs" || len(x.f.Uploads()) != 0 {
 			t.Fatalf("the racing object was replaced, or the upload is open: %v", x.f.Uploads())
 		}
+		_ = u.Abort()
 	})
 }
 
@@ -650,10 +655,7 @@ func TestAbort(t *testing.T) {
 				if r.URL.Query().Get("partNumber") == "2" {
 					_, _ = io.Copy(io.Discard, r.Body) // the server notices a closed connection only after the body
 					cancel()
-					select {
-					case <-r.Context().Done():
-					case <-time.After(10 * time.Second):
-					}
+					<-r.Context().Done()
 					return
 				}
 				h.ServeHTTP(w, r)
@@ -696,9 +698,7 @@ func TestAbort(t *testing.T) {
 		<-entered
 		aborted := make(chan error, 1)
 		go func() { aborted <- u.Abort() }()
-		for !s3.Cancelled(u) { // Abort has cancelled the upload and waits for Write
-			time.Sleep(time.Millisecond)
-		}
+		<-s3.Cancelled(u) // Abort waits for Write
 		close(release)
 		if err := <-wrote; err == nil {
 			t.Fatal("a Write cancelled while creating succeeded")
@@ -711,31 +711,74 @@ func TestAbort(t *testing.T) {
 			t.Fatalf("uploads left open: %v", x.f.Uploads())
 		}
 	})
-	// Abort from another goroutine while Write sends parts (go test -race).
-	t.Run("concurrent", func(t *testing.T) {
-		for range 20 {
+	// Abort between two writes, the first left in the buffer or past parts
+	// already sent: the buffer is released, and the next Write is refused.
+	for _, n := range []int{part / 2, 2*part + part/2} {
+		t.Run(fmt.Sprintf("between writes after %d bytes", n), func(t *testing.T) {
 			x := newFixture(t, false, nil, s3.WriteOptions{})
 			u, _ := x.w.NewWriter(context.Background(), "obj", objfile.CreateOnly)
-			done := make(chan struct{})
+			buffered, aborted, wrote := make(chan error, 1), make(chan struct{}), make(chan error, 1)
 			go func() {
-				defer close(done)
-				for range 8 {
-					if _, err := u.Write(objfiletest.Data(part/2, 1)); err != nil {
+				_, err := u.Write(objfiletest.Data(n, 1))
+				buffered <- err
+				<-aborted
+				_, err = u.Write(objfiletest.Data(part/2, 1))
+				wrote <- err
+			}()
+			err := <-buffered
+			aerr := u.Abort()
+			close(aborted)
+			if werr := <-wrote; err != nil || aerr != nil || werr == nil {
+				t.Fatalf("Write %v, Abort %v, then Write %v: want only the last refused", err, aerr, werr)
+			}
+			if err := u.Close(); err == nil {
+				t.Fatal("Close after Abort succeeded")
+			}
+			if _, ok := x.f.Get("obj"); ok || len(x.f.Uploads()) != 0 {
+				t.Fatalf("object made, or upload open: %v", x.f.Uploads())
+			}
+		})
+	}
+	// Abort from another goroutine while Write has a part in flight, which
+	// ends only by its cancellation.
+	for held := 1; held <= 3; held++ {
+		t.Run(fmt.Sprint("concurrent with part ", held), func(t *testing.T) {
+			inFlight := make(chan struct{})
+			x := newFixture(t, false, func(h http.Handler) http.Handler {
+				return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					if r.URL.Query().Get("partNumber") == strconv.Itoa(held) {
+						_, _ = io.Copy(io.Discard, r.Body) // the server notices a closed connection only after the body
+						close(inFlight)
+						<-r.Context().Done()
 						return
 					}
-				}
-			}()
-			time.Sleep(time.Millisecond)
-			_ = u.Abort()
-			<-done
+					h.ServeHTTP(w, r)
+				})
+			}, s3.WriteOptions{})
+			u, _ := x.w.NewWriter(context.Background(), "obj", objfile.CreateOnly)
+			wrote := make(chan error, 1)
+			go func() { _, err := u.Write(objfiletest.Data(4*part, 1)); wrote <- err }()
+			select {
+			case <-inFlight:
+			case err := <-wrote:
+				t.Fatalf("Write returned with no part held: %v", err)
+			case <-time.After(20 * time.Second):
+				t.Fatal("the hold never engaged")
+			}
+			if err := u.Abort(); err != nil {
+				t.Fatal(err)
+			}
+			if err := <-wrote; err == nil {
+				t.Fatal("a Write aborted mid-part succeeded")
+			}
 			if err := u.Close(); err == nil {
 				t.Fatal("Close after a concurrent Abort succeeded")
 			}
 			if _, ok := x.f.Get("obj"); ok || len(x.f.Uploads()) != 0 {
 				t.Fatalf("object made, or upload open: %v", x.f.Uploads())
 			}
-		}
-	})
+		})
+	}
 }
 
 // TestPutIfAbsent: one request; an object already there is ErrExists, and
@@ -812,24 +855,9 @@ func TestDeleteIf(t *testing.T) {
 	})
 }
 
-// TestRootWriter: names are checked and written under the prefix; the
-// receipt names the object as the caller did.
 func TestRootWriter(t *testing.T) {
 	x := newFixture(t, false, nil, s3.WriteOptions{})
-	rw := objfile.RootWriter(x.w, "ds/x")
-	r, err := upload(t, rw, "data/p.parquet", objfiletest.Data(2*part+1, 1))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if r.Name != "data/p.parquet" {
-		t.Fatalf("receipt names %q", r.Name)
-	}
-	if _, ok := x.f.Get("ds/x/data/p.parquet"); !ok {
-		t.Fatalf("objects: %v", x.f.Names())
-	}
-	if _, err := rw.NewWriter(context.Background(), "../escape", objfile.CreateOnly); !errors.Is(err, fs.ErrInvalid) {
-		t.Fatalf("a path CheckPath refuses: %v", err)
-	}
+	objfiletest.RunRootWriter(t, x.w, func(name string) bool { _, ok := x.f.Get(name); return ok }, 2*part+1)
 }
 
 // TestUnresolvedSticks: a creating request refused (403) after an attempt

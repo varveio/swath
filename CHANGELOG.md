@@ -157,9 +157,22 @@ Notable changes per release. The human summary of the current release is in the
   (`Endpoint`), `CABundle`, `RequestRate`, `AzureAssumeFlat`, `AzureRefuseHNS`, `GCSCredentialsFile`,
   `GCSBillingProject` (`GCS.UserProject`), `S3Region`, `S3Profile`, `S3RequesterPays`, `S3PathStyle`, `S3FIPS`,
   `S3DualStack` and `S3Compat`. A `Connection` with an S3 endpoint sets `S3.PathStyle` itself: it is not on by default.
+- An option that Vercel Blob or a local source does not take is refused as an option of other sources, as it already was
+  elsewhere: `--anonymous`, `--endpoint-url`, `--all-versions`, `--seed-from` and the key-range options of `swath diag` for
+  `vercel://`, and `--seed-from` for a local source. The exit code is still 2, but the class in the report is `usage`
+  (it was `refused`), with no cause, and the message names the sources that take the option. Its value no longer matters:
+  `--anonymous=false`, `--no-anonymous` and `--endpoint-url=` for `vercel://`, and `--seed-from=` for a local source, were
+  let through. An interrupted run recorded with one of them cannot be resumed by this version: finish it with the one that
+  started it, or start over with `--overwrite`. A resume refused for such an option leaves the run's `error.json` as it was.
 
 ### Fixed
 
+- A listing ends when a store's answers to one request do not parse, as when a proxy sends its error page with a 200: once
+  that page has spent its 9 attempts five times (about a minute), with exit 1, cause `parse` and the parse error.
+  A listing of S3, GCS or Azure Blob asked again until `--stall-timeout` ended it as `stuck` (exit 75), or for as long as
+  other requests progressed; one of Vercel Blob ended after the first 9 attempts. `swath resume` continues such a dataset
+  run where the listing can resume. A library walk with `listing.WalkRequest.RequeueExhausted` ends with
+  `listing.ErrUnavailable`. A store that is busy or cannot be reached is still waited for.
 - On Linux, a listing of a file system that gives no entry types stops as soon as it is cancelled in a large directory.
   It went on to stat every entry of the directory first.
 - The text of a GCS or Azure Blob error no longer shows the page token or marker the request continued from: not in the

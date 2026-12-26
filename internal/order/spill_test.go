@@ -16,6 +16,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/klauspost/compress/zstd"
@@ -496,8 +497,8 @@ func TestSpillMarkersInByteMode(t *testing.T) {
 }
 
 // longRange is a slow empty range, then a long range of pages one row
-// each: a worker claims the long one while the drainer waits on the slow
-// one, so the drainer then consumes the long range while it grows.
+// each: in a bubble, a worker has claimed the long one before the slow one
+// ends, the drainer waiting on it, so the drainer then consumes the long range while it grows.
 type longRange struct{ pages int }
 
 func (l *longRange) Root() fr { return fr{-1} }
@@ -530,37 +531,39 @@ func (l *longRange) Expand(ctx context.Context, r fr, e source.Emitter[fr, tp]) 
 // range's own lead over the drainer, which the budget exempts. The old
 // drainer zeroed consumed slots but kept them, one per page streamed.
 func TestRunningNodeStorageIsBounded(t *testing.T) {
-	countRows = false
-	defer func() { countRows = true }()
-	const pages = 60000
-	var mu sync.Mutex
-	peak, seen, worst := 0, 0, ""
-	hookItems = func(consumed, waiting int) {
+	synctest.Test(t, func(t *testing.T) {
+		countRows = false
+		defer func() { countRows = true }()
+		const pages = 60000
+		var mu sync.Mutex
+		peak, seen, worst := 0, 0, ""
+		hookItems = func(consumed, waiting int) {
+			mu.Lock()
+			defer mu.Unlock()
+			seen++
+			peak = max(peak, consumed)
+			if consumed >= compactAt && consumed > waiting && worst == "" {
+				worst = fmt.Sprintf("%d consumed items held with %d waiting", consumed, waiting)
+			}
+		}
+		defer func() { hookItems = nil }()
+		c := &collect{}
+		if _, err := Run[fr, tp](context.Background(), &longRange{pages: pages}, c, &testSchema, Options{Workers: 4, Budget: 64 << 10}); err != nil {
+			t.Fatal(err)
+		}
+		if len(c.keys) != pages {
+			t.Fatalf("%d keys, want %d", len(c.keys), pages)
+		}
 		mu.Lock()
 		defer mu.Unlock()
-		seen++
-		peak = max(peak, consumed)
-		if consumed >= compactAt && consumed > waiting && worst == "" {
-			worst = fmt.Sprintf("%d consumed items held with %d waiting", consumed, waiting)
+		if seen < pages/2 {
+			t.Fatalf("the drainer consumed only %d of %d items from a running node: the test did not stream", seen, pages)
 		}
-	}
-	defer func() { hookItems = nil }()
-	c := &collect{}
-	if _, err := Run[fr, tp](context.Background(), &longRange{pages: pages}, c, &testSchema, Options{Workers: 4, Budget: 64 << 10}); err != nil {
-		t.Fatal(err)
-	}
-	if len(c.keys) != pages {
-		t.Fatalf("%d keys, want %d", len(c.keys), pages)
-	}
-	mu.Lock()
-	defer mu.Unlock()
-	if seen < pages/2 {
-		t.Fatalf("the drainer consumed only %d of %d items from a running node: the test did not stream", seen, pages)
-	}
-	if worst != "" {
-		t.Fatalf("a running node retained storage for consumed items after %d pages: %s", pages, worst)
-	}
-	t.Logf("at most %d consumed items held over %d pages (%d drained while running)", peak, pages, seen)
+		if worst != "" {
+			t.Fatalf("a running node retained storage for consumed items after %d pages: %s", pages, worst)
+		}
+		t.Logf("at most %d consumed items held over %d pages (%d drained while running)", peak, pages, seen)
+	})
 }
 
 // TestSpillReadersAreCapped: a deep walk leaves one partly replayed spill

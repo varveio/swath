@@ -17,6 +17,7 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"github.com/varveio/swath/internal/faults"
 	"github.com/varveio/swath/internal/inventory"
 	"github.com/varveio/swath/internal/shapes"
 	"github.com/varveio/swath/internal/source/s3/s3test"
@@ -80,13 +81,22 @@ func TestTreeRunInterruptedResumes(t *testing.T) {
 
 	dir := filepath.Join(t.TempDir(), "ds")
 	hold.Store(true)
-	err := run(context.Background(), args(dir, "--max-duration", "3s"), &out, false)
+	// The deadline passes with that folder's request held and every whole
+	// part before it published.
+	ctx, stop := context.WithCancelCause(context.Background())
+	defer stop(nil)
+	before, _ := slices.BinarySearch(keys, late)
+	var published atomic.Int64
+	restore := faults.Set(func(p string) error {
+		if p == "renamed" && published.Add(1) == int64(before/50) {
+			<-held
+			stop(errDeadline)
+		}
+		return nil
+	})
+	err := run(ctx, args(dir), &out, false)
+	restore()
 	hold.Store(false)
-	select {
-	case <-held:
-	default:
-		t.Fatalf("the barrier did not engage: exit %d: %v\n%s", exitOf(err), err, stderr)
-	}
 	if exitOf(err) != exitDeadline || !strings.Contains(err.Error(), "swath resume") {
 		t.Fatalf("exit %d: %v\n%s", exitOf(err), err, stderr)
 	}
@@ -95,7 +105,7 @@ func TestTreeRunInterruptedResumes(t *testing.T) {
 		t.Fatalf("outcome %s: want resumable", b)
 	}
 	report := filepath.Join(t.TempDir(), "resume.json")
-	if err := resume(context.Background(), []string{dir, "--max-duration", "0", "--report", report}, &out); err != nil {
+	if err := resume(context.Background(), []string{dir, "--report", report}, &out); err != nil {
 		t.Fatalf("resume: exit %d: %v\n%s", exitOf(err), err, stderr)
 	}
 	if got, err := shapes.DatasetKeys(dir); err != nil || !slices.Equal(got, keys) {
@@ -121,7 +131,6 @@ func TestTreeRunInterruptedResumes(t *testing.T) {
 	if st, _ := rep.Source.Stats.(map[string]any); st["listing"] != "tree" {
 		t.Fatalf("the resume listed by %v, want the folder walk", st["listing"])
 	}
-	before, _ := slices.BinarySearch(keys, late)
 	if kept := rep.Output.RowsRetained; rep.Output.PartsRetained < 1 || kept > int64(before) || kept < int64(before)-50 || rep.Output.RowsFetched != int64(len(keys))-kept {
 		t.Fatalf("the resume kept %d parts (%d rows; %d keys precede %s) and fetched %d of %d rows", rep.Output.PartsRetained, kept, before, late, rep.Output.RowsFetched, len(keys))
 	}

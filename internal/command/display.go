@@ -19,10 +19,10 @@ import (
 	"github.com/varveio/swath/internal/cli"
 	"github.com/varveio/swath/internal/importer/listingfile"
 	"github.com/varveio/swath/internal/inventory"
+	"github.com/varveio/swath/internal/schema"
 	"github.com/varveio/swath/internal/source"
 	"github.com/varveio/swath/internal/textout"
 	"github.com/varveio/swath/internal/totals"
-	"github.com/varveio/swath/reader"
 )
 
 // The terminal surface on stderr, as Java swath's: a live progress record
@@ -307,11 +307,9 @@ func frame(parts []string, width int, p palette) string {
 // object store's are rows (versions and delete markers).
 type nouns struct{ row, rows, rate string }
 
-// treeSchema reports whether the rows of schema id are a tree's entries,
+// treeRows reports whether a schema's rows are a tree's entries,
 // directories among them.
-func treeSchema(id string) bool {
-	return id == string(reader.LocalV1) || id == string(reader.HDFSEntriesV1) || id == string(reader.ExternalV1)
-}
+func treeRows(s schema.Info) bool { return s.Containers.Column != "" }
 
 func rowNouns(tree, versions bool) nouns {
 	switch {

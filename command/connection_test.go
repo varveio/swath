@@ -18,6 +18,7 @@ import (
 	"testing"
 
 	"github.com/varveio/swath/internal/command"
+	"github.com/varveio/swath/internal/registry"
 	"github.com/varveio/swath/internal/source/s3/s3test"
 	"github.com/varveio/swath/reader/listing"
 	live "github.com/varveio/swath/source"
@@ -51,12 +52,30 @@ func eachOption(do func(name string, opts live.Options)) {
 	walk(nil, "", reflect.TypeFor[live.Options]())
 }
 
+// noConnection are the schemes of the command's sources that a Connection
+// is refused for, each with the reason.
+var noConnection = map[string]string{
+	"":     "a local path has no connection",
+	"hdfs": "source.Open opens no hdfs:// address",
+}
+
+// connectionSchemes are the schemes of the command's other sources.
+func connectionSchemes() []string {
+	var schemes []string
+	for _, f := range registry.Factories() {
+		if _, ok := noConnection[f.Scheme]; !ok {
+			schemes = append(schemes, f.Scheme)
+		}
+	}
+	return schemes
+}
+
 // connectionFlags are the swath list flags Connection gives.
 func connectionFlags(t *testing.T) []string {
 	noEndpoint(t)
 	var flags []string
 	eachOption(func(name string, opts live.Options) {
-		for _, scheme := range []string{"s3", "gs", "az", "vercel"} {
+		for _, scheme := range connectionSchemes() {
 			args, err := connectionArgs(t.Context(), &ListOptions{Source: scheme + "://b/p", Connection: &opts})
 			if err != nil {
 				t.Errorf("%s, %s: %v", scheme, name, err)
@@ -73,7 +92,9 @@ func connectionFlags(t *testing.T) []string {
 // TestConnectionArgs: each option of source.Options, set alone, reaches a
 // listing of every scheme that reads it as the flag here, and changes
 // nothing for the others. An option source.Options gains fails here until
-// this table says which schemes read it.
+// this table says which schemes read it, and a source the command gains
+// fails here until connectionArgs takes its scheme or noConnection says why
+// it has no connection.
 func TestConnectionArgs(t *testing.T) {
 	noEndpoint(t)
 	reads := map[string]map[string]string{
@@ -96,28 +117,43 @@ func TestConnectionArgs(t *testing.T) {
 		"Azure.AssumeFlat":    {"az": "--azure-assume-flat"},
 		"Vercel.TokenEnv":     {"vercel": "--vercel-token-env=v"},
 	}
-	none := map[string][]string{"s3": {"--no-s3-path-style", "--s3-fips=false", "--s3-dualstack=false"}, "gs": nil, "az": nil, "vercel": nil}
+	// The flags a listing is given for no options at all.
+	none := map[string][]string{"s3": {"--no-s3-path-style", "--s3-fips=false", "--s3-dualstack=false"}}
+	schemes := connectionSchemes()
+	for _, scheme := range schemes {
+		if got, err := connectionArgs(t.Context(), &ListOptions{Source: scheme + "://b", Connection: &live.Options{}}); err != nil || !slices.Equal(got, none[scheme]) {
+			t.Errorf("%s, no options: %q, %v; want %q", scheme, got, err, none[scheme])
+		}
+	}
+	for scheme, reason := range noConnection {
+		if !slices.ContainsFunc(registry.Factories(), func(f registry.Factory) bool { return f.Scheme == scheme }) {
+			t.Errorf("noConnection names %q, which the command does not list", scheme)
+		}
+		if got, err := connectionArgs(t.Context(), &ListOptions{Source: scheme + "://b", Connection: &live.Options{}}); err == nil {
+			t.Errorf("%q takes a Connection as %q, and is in noConnection (%s)", scheme, got, reason)
+		}
+	}
 
 	flags := command.ListFlags()
 	eachOption(func(name string, opts live.Options) {
-		schemes, ok := reads[name]
+		want, ok := reads[name]
 		if !ok {
 			t.Errorf("source.Options.%s: connectionArgs is not known to pass it to a listing", name)
 			return
 		}
-		for scheme, zero := range none {
+		for _, scheme := range schemes {
 			got, err := connectionArgs(t.Context(), &ListOptions{Source: scheme + "://b/p", Connection: &opts})
 			var added []string
 			for _, a := range got {
-				if !slices.Contains(zero, a) {
+				if !slices.Contains(none[scheme], a) {
 					added = append(added, a)
 				}
 				if flag, _, _ := strings.Cut(strings.TrimPrefix(a, "--"), "="); !slices.Contains(flags, flag) {
 					t.Errorf("%s, %s: swath list takes no %s", scheme, name, a)
 				}
 			}
-			if want := schemes[scheme]; err != nil || strings.Join(added, " ") != want {
-				t.Errorf("%s, %s: adds %q (%v), want %q", scheme, name, added, err, want)
+			if err != nil || strings.Join(added, " ") != want[scheme] {
+				t.Errorf("%s, %s: adds %q (%v), want %q", scheme, name, added, err, want[scheme])
 			}
 		}
 	})
@@ -126,10 +162,6 @@ func TestConnectionArgs(t *testing.T) {
 		opts         live.Options
 		want         []string
 	}{
-		{"no options", "s3", live.Options{}, none["s3"]},
-		{"no options", "gs", live.Options{}, nil},
-		{"no options", "az", live.Options{}, nil},
-		{"no options", "vercel", live.Options{}, nil},
 		// source.Open reads no credentials for an anonymous connection.
 		{"anonymous with credentials", "s3", live.Options{Anonymous: true, S3: live.S3Options{Region: "r", Profile: "p", CredentialsFile: "f"}},
 			[]string{"--s3-region=r", "--no-s3-path-style", "--s3-fips=false", "--s3-dualstack=false", "--anonymous"}},

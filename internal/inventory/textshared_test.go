@@ -7,7 +7,6 @@ import (
 	"bytes"
 	"context"
 	"errors"
-	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"slices"
@@ -15,44 +14,31 @@ import (
 	"sync/atomic"
 	"syscall"
 	"testing"
-	"time"
 
 	"github.com/varveio/swath/internal/faults"
-	"github.com/varveio/swath/internal/source/keyrange"
 	"github.com/varveio/swath/internal/source/s3/s3test"
-	"github.com/varveio/swath/internal/source/scalefake"
 	"github.com/varveio/swath/internal/textout"
 )
 
 // TestTextFormattersShareTheSpillingBudget: four formatters on one 128 KiB
-// row budget the order stage shares with them, held behind a slow first
-// range so the stage spills. The file is byte for byte the one-formatter
+// row budget the order stage shares with them, the first range held until
+// the stage spills. The file is byte for byte the one-formatter
 // run's; a write failure mid-stream is what the run reports, and a
 // cancellation with spill live is the cancellation; after each, the
 // destination is as it was and nothing is left beside it.
 func TestTextFormattersShareTheSpillingBudget(t *testing.T) {
 	s3test.NoCredentials(t)
 	t.Setenv("TMPDIR", t.TempDir())
-	run := func(ctx context.Context, out string, encoders int) (Report, error) {
-		ks, err := scalefake.New(scratchShape)
-		if err != nil {
-			t.Fatal(err)
-		}
-		srv := httptest.NewServer(slowFirst(scalefake.NewServer(ks, scalefake.Options{}), ks.Key(1000), 300*time.Millisecond, 0))
-		defer srv.Close()
-		return Run(ctx, Config{
-			Source:  SourceConfig{URI: "s3://bkt", Options: &S3Config{Endpoint: srv.URL, PathStyle: true, Anonymous: true, Policy: keyrange.Policy{}}},
-			Output:  OutputConfig{Text: &textout.Config{Path: out, Format: textout.JSONL}},
-			Attempt: &Attempt{ID: "0123456789abcdef0123456789abcdef"},
-			Limits:  Limits{Workers: 16, Encoders: encoders, RowBudget: MinRowBudget}})
+	run := func(ctx context.Context, out string, encoders int, fault faults.IOFault) (Report, error) {
+		return spillingRun(ctx, t, textout.Config{Path: out, Format: textout.JSONL}, encoders, fault)
 	}
 	dir := t.TempDir()
 	one := filepath.Join(dir, "one.jsonl")
-	if _, err := run(context.Background(), one, 1); err != nil {
+	if _, err := run(context.Background(), one, 1, nil); err != nil {
 		t.Fatal(err)
 	}
 	four := filepath.Join(dir, "four.jsonl")
-	sum, err := run(context.Background(), four, 4)
+	sum, err := run(context.Background(), four, 4, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -76,30 +62,26 @@ func TestTextFormattersShareTheSpillingBudget(t *testing.T) {
 		t.Fatal(err)
 	}
 	var writes atomic.Int64
-	restore := faults.SetIO(func(op, name string, _ []byte) (int, error) {
+	_, err = run(context.Background(), failed, 4, func(op, name string, _ []byte) (int, error) {
 		if op == "write" && strings.HasPrefix(filepath.Base(name), ".failed.jsonl.") && writes.Add(1) == 3 {
 			return 0, syscall.EIO
 		}
 		return 0, nil
 	})
-	_, err = run(context.Background(), failed, 4)
-	restore()
 	if !errors.Is(err, syscall.EIO) {
 		t.Fatalf("err %v, want the write's EIO", err)
 	}
 	cancelled := filepath.Join(dir, "cancelled.jsonl")
 	ctx, cancel := context.WithCancel(context.Background())
-	go func() {
-		defer cancel()
-		for range 10_000 {
-			if m, _ := filepath.Glob(filepath.Join(dir, ".cancelled.jsonl.swath-*", "spill", "spill-*", "*")); len(m) > 0 {
-				return
-			}
-			time.Sleep(time.Millisecond)
+	defer cancel()
+	_, err = run(ctx, cancelled, 4, func(op, name string, _ []byte) (int, error) {
+		if spillWrite(op, name) {
+			cancel()
 		}
-	}()
-	if _, err := run(ctx, cancelled, 4); !errors.Is(err, context.Canceled) {
-		t.Fatalf("err %v, want the cancellation", err)
+		return 0, nil
+	})
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("err %v, want the cancellation at the first write of a spill file", err)
 	}
 	if got := entries(t, dir); !slices.Equal(got, []string{"failed.jsonl", "four.jsonl", "one.jsonl"}) {
 		t.Fatalf("the output directory holds %v", got)
