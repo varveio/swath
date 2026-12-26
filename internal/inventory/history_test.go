@@ -5,6 +5,7 @@ package inventory
 
 import (
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -33,15 +34,18 @@ func TestHistoryBounded(t *testing.T) {
 	}
 }
 
-// TestHistoryFinish: a sampler records its first sample at the start and
-// a last one at finish, which is idempotent, and watches the free space.
-func TestHistoryFinish(t *testing.T) {
+// TestHistoryFinish: a sampler records its first sample at the start, one a
+// tick and a last one at finish, which is idempotent, and watches the free
+// space.
+func TestHistoryFinish(t *testing.T) { synctest.Test(t, testHistoryFinish) }
+
+func testHistoryFinish(t *testing.T) {
 	n := int64(0)
 	s := startHistory(func() Sample { n++; return Sample{RowsEmitted: n} }, t.TempDir())
-	time.Sleep(10 * time.Millisecond)
+	time.Sleep(HistoryEvery * 3 / 2)
 	h, free := s.finish()
 	h2, _ := s.finish()
-	if len(h.Samples) != 2 || len(h2.Samples) != 2 || h.IntervalMs != HistoryEvery.Milliseconds() || h.Samples[1].RowsEmitted != 2 {
+	if len(h.Samples) != 3 || len(h2.Samples) != 3 || h.IntervalMs != HistoryEvery.Milliseconds() || h.Samples[2].RowsEmitted != 3 {
 		t.Fatalf("history %+v", h)
 	}
 	if free == nil || *free <= 0 || h.Samples[0].FreeDiskBytes == nil {

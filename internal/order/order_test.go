@@ -12,6 +12,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/varveio/swath/internal/schema"
@@ -176,17 +177,19 @@ func TestProviderFailure(t *testing.T) {
 }
 
 func TestCancellation(t *testing.T) {
-	tr := &tree{depth: 6, fanout: 6, rowsPer: 5, slow: time.Millisecond}
-	ctx, cancel := context.WithCancel(context.Background())
-	time.AfterFunc(20*time.Millisecond, cancel)
-	start := time.Now()
-	_, err := Run[rng, tp](ctx, tr, &collect{}, &testSchema, Options{Workers: 4, Budget: 1000})
-	if !errors.Is(err, context.Canceled) {
-		t.Fatalf("err = %v", err)
-	}
-	if time.Since(start) > 2*time.Second {
-		t.Fatal("cancellation was not prompt")
-	}
+	synctest.Test(t, func(t *testing.T) {
+		tr := &tree{depth: 6, fanout: 6, rowsPer: 5, slow: time.Millisecond}
+		ctx, cancel := context.WithCancel(context.Background())
+		time.AfterFunc(20*time.Millisecond, cancel)
+		start := time.Now()
+		_, err := Run[rng, tp](ctx, tr, &collect{}, &testSchema, Options{Workers: 4, Budget: 1000})
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("err = %v", err)
+		}
+		if d := time.Since(start); d > 21*time.Millisecond { // the ranges being listed end
+			t.Fatalf("returned %v after the start, cancelled at 20ms", d)
+		}
+	})
 }
 
 // stalledRoot's root emits nothing for wait, then fails with err, or
@@ -209,26 +212,27 @@ func (s stalledRoot) Expand(ctx context.Context, _ rng, _ source.Emitter[rng, tp
 // TestInterruptedRunReportsStall: a run stopped while its frontier has
 // handed nothing on still reports that interval as FrontierStuck, on a
 // cancellation and on a provider error (the drain's early exits), not
-// zero as when only the successful tail closed the interval. The drain
-// starts a little after the clock does, so the bound is half the stall.
+// zero as when only the successful tail closed the interval.
 func TestInterruptedRunReportsStall(t *testing.T) {
-	const stall = 200 * time.Millisecond
-	ctx, cancel := context.WithCancel(context.Background())
-	time.AfterFunc(stall, cancel)
-	st, err := Run[rng, tp](ctx, stalledRoot{}, &collect{}, &testSchema, Options{Workers: 2, Budget: 1000})
-	if !errors.Is(err, context.Canceled) {
-		t.Fatalf("cancelled: err = %v", err)
-	}
-	if st.FrontierStuck < stall/2 {
-		t.Fatalf("cancelled after %v with nothing handed on: FrontierStuck %v", stall, st.FrontierStuck)
-	}
-	st, err = Run[rng, tp](context.Background(), stalledRoot{wait: stall, err: errors.New("provider failed")}, &collect{}, &testSchema, Options{Workers: 2, Budget: 1000})
-	if err == nil || err.Error() != "provider failed" {
-		t.Fatalf("failed: err = %v", err)
-	}
-	if st.FrontierStuck < stall/2 {
-		t.Fatalf("failed after %v with nothing handed on: FrontierStuck %v", stall, st.FrontierStuck)
-	}
+	synctest.Test(t, func(t *testing.T) {
+		const stall = 200 * time.Millisecond
+		ctx, cancel := context.WithCancel(context.Background())
+		time.AfterFunc(stall, cancel)
+		st, err := Run[rng, tp](ctx, stalledRoot{}, &collect{}, &testSchema, Options{Workers: 2, Budget: 1000})
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("cancelled: err = %v", err)
+		}
+		if st.FrontierStuck != stall {
+			t.Fatalf("cancelled after %v with nothing handed on: FrontierStuck %v", stall, st.FrontierStuck)
+		}
+		st, err = Run[rng, tp](context.Background(), stalledRoot{wait: stall, err: errors.New("provider failed")}, &collect{}, &testSchema, Options{Workers: 2, Budget: 1000})
+		if err == nil || err.Error() != "provider failed" {
+			t.Fatalf("failed: err = %v", err)
+		}
+		if st.FrontierStuck != stall {
+			t.Fatalf("failed after %v with nothing handed on: FrontierStuck %v", stall, st.FrontierStuck)
+		}
+	})
 }
 
 // blockedSink accepts nothing: every Write waits for the run's context.
@@ -244,16 +248,18 @@ func (blockedSink) Write(ctx context.Context, _ [][]schema.Row[tp]) error {
 // reports that wait as FrontierStuck (the interval is closed after the
 // flush, not before it).
 func TestFinalFlushReportsStall(t *testing.T) {
-	const stall = 200 * time.Millisecond
-	ctx, cancel := context.WithTimeout(context.Background(), stall)
-	defer cancel()
-	st, err := Run[rng, tp](ctx, &tree{depth: 0, fanout: 1, rowsPer: 1}, blockedSink{}, &testSchema, Options{Workers: 1, Budget: 1000})
-	if !errors.Is(err, context.DeadlineExceeded) {
-		t.Fatalf("err = %v", err)
-	}
-	if st.FrontierStuck < stall/2 {
-		t.Fatalf("the final write blocked for %v: FrontierStuck %v", stall, st.FrontierStuck)
-	}
+	synctest.Test(t, func(t *testing.T) {
+		const stall = 200 * time.Millisecond
+		ctx, cancel := context.WithTimeout(context.Background(), stall)
+		defer cancel()
+		st, err := Run[rng, tp](ctx, &tree{depth: 0, fanout: 1, rowsPer: 1}, blockedSink{}, &testSchema, Options{Workers: 1, Budget: 1000})
+		if !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("err = %v", err)
+		}
+		if st.FrontierStuck != stall {
+			t.Fatalf("the final write blocked for %v: FrontierStuck %v", stall, st.FrontierStuck)
+		}
+	})
 }
 
 // failingRoot's root emits nothing and fails, the shape where the drainer
@@ -269,16 +275,18 @@ func (failingRoot) Expand(context.Context, rng, source.Emitter[rng, tp]) error {
 // TestWorkerFailureNeverSucceeds: a worker failure on the final node is
 // always reported, never a successful empty run (durability P1-1).
 func TestWorkerFailureNeverSucceeds(t *testing.T) {
-	// Force the window: a worker (not the drainer) expands the root, and
-	// the worker pauses after expand returns while the drainer runs.
-	hookBeforeDrain = func() { time.Sleep(2 * time.Millisecond) }
-	hookAfterExpand = func() { time.Sleep(2 * time.Millisecond) }
-	defer func() { hookBeforeDrain, hookAfterExpand = nil, nil }()
-	for i := range 200 {
-		if _, err := Run[rng, tp](context.Background(), failingRoot{}, &collect{}, &testSchema, Options{Workers: 4, Budget: 10}); err == nil {
-			t.Fatalf("iteration %d: a failed listing reported success", i)
+	synctest.Test(t, func(t *testing.T) {
+		// Force the window: a worker (not the drainer) expands the root, and
+		// the worker pauses after expand returns while the drainer runs.
+		hookBeforeDrain = func() { time.Sleep(2 * time.Millisecond) }
+		hookAfterExpand = func() { time.Sleep(2 * time.Millisecond) }
+		defer func() { hookBeforeDrain, hookAfterExpand = nil, nil }()
+		for i := range 200 {
+			if _, err := Run[rng, tp](context.Background(), failingRoot{}, &collect{}, &testSchema, Options{Workers: 4, Budget: 10}); err == nil {
+				t.Fatalf("iteration %d: a failed listing reported success", i)
+			}
 		}
-	}
+	})
 }
 
 // siblings is a root with two children: "a" emits a row and fails after

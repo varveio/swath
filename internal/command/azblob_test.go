@@ -73,7 +73,6 @@ func newSASReplay(t *testing.T) *sasReplay {
 		s.mu.Lock()
 		s.sigs[req.URL.Query().Get("sig")]++
 		s.mu.Unlock()
-		time.Sleep(30 * time.Millisecond)
 		px.ServeHTTP(w, req)
 	}))
 	t.Cleanup(srv.Close)
@@ -129,7 +128,7 @@ func TestAzblobSASNeverRecorded(t *testing.T) {
 	report := filepath.Join(t.TempDir(), "report.json")
 	args := []string{"az://replay/corpus?sv=2026-10-06&sig=SECRET1", "--endpoint-url", rp.url, "--workers", "1", "-v",
 		"--page-size", "50", "--part-size", "4KiB", "--report", report, "-o", out}
-	if c := exitCode(t, run(ctx, append(args, "--max-duration", "300ms"), io.Discard, true)); c != exitDeadline {
+	if c := exitCode(t, run(deadlineAt(t, "recorded"), args, io.Discard, true)); c != exitDeadline {
 		t.Fatalf("first attempt: exit %d", c)
 	}
 	if rp.sent("SECRET1") == 0 {
@@ -144,7 +143,7 @@ func TestAzblobSASNeverRecorded(t *testing.T) {
 		t.Fatalf("recorded command %q (%v)", st.Header.Argv, err)
 	}
 	// The SAS must be given again.
-	if err := resume(ctx, []string{out, "--max-duration", "0"}, io.Discard); err == nil || !strings.Contains(err.Error(), "never recorded") {
+	if err := resume(ctx, []string{out}, io.Discard); err == nil || !strings.Contains(err.Error(), "never recorded") {
 		t.Fatalf("resume without a SAS: %v", err)
 	}
 	// The endpoint is frozen: not an operational flag.
@@ -153,7 +152,7 @@ func TestAzblobSASNeverRecorded(t *testing.T) {
 		t.Fatalf("resume with another endpoint: %v, want a usage refusal", err)
 	}
 	rp.reset()
-	if err := resume(ctx, []string{out, "--azure-sas-token", "sv=2026-10-06&sig=SECRET2", "--max-duration", "0", "-v"}, io.Discard); err != nil {
+	if err := resume(ctx, []string{out, "--azure-sas-token", "sv=2026-10-06&sig=SECRET2", "-v"}, io.Discard); err != nil {
 		t.Fatalf("resume with another SAS: %v", err)
 	}
 	if !dataset.Committed(out) || rp.sent("SECRET2") == 0 || rp.sent("SECRET1") != 0 {
@@ -165,7 +164,8 @@ func TestAzblobSASNeverRecorded(t *testing.T) {
 // TestAzblobSASFlagThenEnvironment: a run started with --azure-sas-token
 // resumes with a rotated SAS from AZURE_STORAGE_SAS_TOKEN alone (the
 // provider reads it when the flag is absent); without either the resume
-// is refused, naming both.
+// is refused, naming both. The recorded --max-duration bounds the resume too,
+// unless --max-duration 0 lifts it.
 func TestAzblobSASFlagThenEnvironment(t *testing.T) {
 	stderr := captureStderr(t)
 	t.Setenv(azblob.EnvSAS, "")
@@ -174,17 +174,24 @@ func TestAzblobSASFlagThenEnvironment(t *testing.T) {
 	ctx := context.Background()
 	out := filepath.Join(t.TempDir(), "ds")
 	args := []string{"az://replay/corpus", "--endpoint-url", rp.url, "--azure-sas-token", "sv=2026-10-06&sig=SECRET1", "--workers", "1",
-		"--page-size", "50", "--part-size", "4KiB", "-o", out}
-	if c := exitCode(t, run(ctx, append(args, "--max-duration", "300ms"), io.Discard, true)); c != exitDeadline {
+		"--page-size", "50", "--part-size", "4KiB", "--max-duration=1h", "-o", out}
+	if c := exitCode(t, run(deadlineAt(t, "recorded"), args, io.Discard, true)); c != exitDeadline {
 		t.Fatalf("first attempt: exit %d", c)
 	}
-	if err := resume(ctx, []string{out, "--max-duration", "0"}, io.Discard); err == nil || !strings.Contains(err.Error(), azblob.EnvSAS) {
+	if err := resume(ctx, []string{out}, io.Discard); err == nil || !strings.Contains(err.Error(), azblob.EnvSAS) {
 		t.Fatalf("resume without a SAS: %v", err)
 	}
 	rp.reset()
 	t.Setenv(azblob.EnvSAS, "sv=2026-10-06&sig=SECRET4")
+	// Too short for any run: one that completes has no deadline.
+	rerecord(t, out, func(h *journal.Header) {
+		h.Argv[slices.Index(h.Argv, "--max-duration=1h")] = "--max-duration=1ns"
+	})
+	if c := exitCode(t, resume(ctx, []string{out}, io.Discard)); c != exitDeadline {
+		t.Fatalf("resume under the recorded 1ns deadline: exit %d", c)
+	}
 	if err := resume(ctx, []string{out, "--max-duration", "0"}, io.Discard); err != nil {
-		t.Fatalf("resume with the SAS in the environment: %v", err)
+		t.Fatalf("resume with the SAS in the environment and no deadline: %v", err)
 	}
 	if !dataset.Committed(out) || rp.sent("SECRET4") == 0 || rp.sent("SECRET1") != 0 {
 		t.Fatalf("committed %v, signatures sent %d %d", dataset.Committed(out), rp.sent("SECRET1"), rp.sent("SECRET4"))

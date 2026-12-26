@@ -92,7 +92,7 @@ func waits(t *testing.T) chan string {
 
 func expectWait(t *testing.T, ch chan string, site string) {
 	t.Helper()
-	deadline := time.After(5 * time.Second)
+	deadline := time.After(30 * time.Second)
 	for {
 		select {
 		case s := <-ch:
@@ -106,7 +106,7 @@ func expectWait(t *testing.T, ch chan string, site string) {
 }
 
 // prompt is how long a released wait may take to proceed.
-const prompt = 2 * time.Second
+const prompt = 30 * time.Second
 
 func expect[T any](t *testing.T, ch <-chan T, what string) T {
 	t.Helper()

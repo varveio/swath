@@ -11,6 +11,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/varveio/swath/internal/order"
@@ -106,17 +107,48 @@ func init() {
 // order.MaxSpillReaders, live spill within its cap, and the heap growth is
 // logged against a loose ceiling. Before child nodes were charged, every
 // node of the speculative tree was held at once.
+// The delay is the bubble's: it ends once the rest of the run is blocked on
+// the held range, however long that takes. The heap is sampled outside it, in
+// real time: the bubble's clock stands still while the run computes or writes.
 func TestDelayedFrontierPlateaus(t *testing.T) {
+	runtime.GC()
+	var base runtime.MemStats
+	runtime.ReadMemStats(&base)
+	peak := base.HeapInuse
+	stop, sampled := make(chan struct{}), make(chan struct{})
+	go func() {
+		defer close(sampled)
+		tk := time.NewTicker(5 * time.Millisecond)
+		defer tk.Stop()
+		for {
+			select {
+			case <-stop:
+				return
+			case <-tk.C:
+			}
+			var m runtime.MemStats
+			runtime.ReadMemStats(&m)
+			peak = max(peak, m.HeapInuse)
+		}
+	}()
+	stopSampling := sync.OnceFunc(func() { close(stop); <-sampled })
+	defer stopSampling() // a failure in the bubble ends this function too
+	synctest.Test(t, testDelayedFrontierPlateaus)
+	stopSampling()
+	grew := (peak - base.HeapInuse) >> 20
+	t.Logf("heap +%d MiB", grew)
+	if grew > 256 {
+		t.Fatalf("heap grew by %d MiB", grew)
+	}
+}
+
+func testDelayedFrontierPlateaus(t *testing.T) {
 	ft := &frontierTree{siblings: 200, fanout: 10, rows: 100, delay: time.Second}
 	frontierMu.Lock()
 	frontierNext = ft
 	frontierMu.Unlock()
 	out := filepath.Join(t.TempDir(), "ds")
 	pr := &Progress{}
-	runtime.GC()
-	var base runtime.MemStats
-	runtime.ReadMemStats(&base)
-	var peakHeap atomic.Uint64
 	var peak order.GaugeSnapshot
 	stop := make(chan struct{})
 	sampled := make(chan struct{})
@@ -130,9 +162,6 @@ func TestDelayedFrontierPlateaus(t *testing.T) {
 				return
 			case <-tk.C:
 			}
-			var m runtime.MemStats
-			runtime.ReadMemStats(&m)
-			peakHeap.Store(max(peakHeap.Load(), m.HeapInuse))
 			if s := pr.Snapshot(); s.Order != nil {
 				peak = *s.Order
 			}
@@ -147,8 +176,8 @@ func TestDelayedFrontierPlateaus(t *testing.T) {
 	}
 	nodes := int64(1 + ft.siblings + ft.siblings*ft.fanout)
 	res := sum.Resources
-	t.Logf("synthetic: %d ranges, %d rows; peak nodes %d, markers %d, spill readers %d, spill live %d bytes (sampled %+v); heap +%d MiB; spill %+v",
-		nodes, sum.Output.RowsEmitted, res.PeakNodes, res.PeakMarkers, res.Spill.PeakReaders, res.Spill.PeakBytes, peak, (peakHeap.Load()-base.HeapInuse)>>20, *res.Spill)
+	t.Logf("synthetic: %d ranges, %d rows; peak nodes %d, markers %d, spill readers %d, spill live %d bytes (sampled %+v); spill %+v",
+		nodes, sum.Output.RowsEmitted, res.PeakNodes, res.PeakMarkers, res.Spill.PeakReaders, res.Spill.PeakBytes, peak, *res.Spill)
 	if res.Spill.Rows == 0 {
 		t.Fatal("nothing spilled: the frontier was not delayed long enough")
 	}
@@ -165,8 +194,5 @@ func TestDelayedFrontierPlateaus(t *testing.T) {
 	}
 	if peak.PeakNodes != res.PeakNodes || peak.Nodes > nodes {
 		t.Logf("progress gauges: %+v", peak)
-	}
-	if grew := int64(peakHeap.Load()) - int64(base.HeapInuse); grew > 256<<20 {
-		t.Fatalf("heap grew by %d MiB", grew>>20)
 	}
 }

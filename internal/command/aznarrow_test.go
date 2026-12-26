@@ -250,34 +250,41 @@ func TestAzblobNarrowedResume(t *testing.T) {
 		old := filepath.Join(t.TempDir(), "ds")
 		crashRun(t, args(old), 2)
 		px.take()
-		st, err := journal.Read(old)
-		if err != nil {
-			t.Fatal(err)
-		}
-		id := st.Header.Identity
-		id.Source = slices.Clone(id.Source)
-		for i := range id.Source {
-			if id.Source[i].Name == "source" {
-				id.Source[i].Value = c.recorded
+		rerecord(t, old, func(h *journal.Header) {
+			for i := range h.Identity.Source {
+				if h.Identity.Source[i].Name == "source" {
+					h.Identity.Source[i].Value = c.recorded
+				}
 			}
-		}
-		j, err := journal.Create(old, id, st.Header.Argv)
-		if err != nil {
-			t.Fatal(err)
-		}
-		for _, rec := range st.Records {
-			if err := j.Append(rec); err != nil {
-				t.Fatal(err)
-			}
-		}
-		j.Close()
+		})
 		before, _ := os.ReadFile(journal.Path(old))
-		err = dispatch(ctx, []string{"resume", old}, io.Discard)
+		err := dispatch(ctx, []string{"resume", old}, io.Discard)
 		if want := "cannot resume: source was " + c.recorded + ", now az://replay/corpus/d/ " + c.advice; exitCode(t, err) != exitUsage || err.Error() != want {
 			t.Fatalf("recorded %s: %v\nwant %s", c.recorded, err, want)
 		}
 		if after, _ := os.ReadFile(journal.Path(old)); !bytes.Equal(before, after) || len(px.take()) != 0 {
 			t.Fatalf("recorded %s: the refused resume changed the journal or listed", c.recorded)
+		}
+	}
+}
+
+// rerecord rewrites the journal of the interrupted run in dir with its
+// header changed by edit.
+func rerecord(t *testing.T, dir string, edit func(*journal.Header)) {
+	t.Helper()
+	st, err := journal.Read(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	edit(&st.Header)
+	j, err := journal.Create(dir, st.Header.Identity, st.Header.Argv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer j.Close()
+	for _, rec := range st.Records {
+		if err := j.Append(rec); err != nil {
+			t.Fatal(err)
 		}
 	}
 }

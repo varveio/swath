@@ -9,6 +9,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"runtime"
+	"runtime/pprof"
 	"slices"
 	"strings"
 	"sync"
@@ -557,10 +559,14 @@ func TestEmitUnreadHeldBound(t *testing.T) {
 	maxPendingUnread = 4
 	const n = 4
 	in, release := make(chan struct{}), make(chan struct{})
-	var once sync.Once
+	var calls int
 	e := &emitter{prefix: "p/", emit: func(b listing.WalkBatch) error {
-		if len(b.Unread) > 0 {
-			once.Do(func() { close(in); <-release })
+		if len(b.Unread) == 0 {
+			return nil
+		}
+		if calls++; calls == 1 {
+			close(in)
+			<-release
 		}
 		return nil
 	}}
@@ -569,26 +575,46 @@ func TestEmitUnreadHeldBound(t *testing.T) {
 	}
 
 	var wg sync.WaitGroup
-	defer wg.Wait()
 	wg.Go(func() {
 		for i := range n {
 			e.unreadAt(place(i)) // the last fills the bound: Emit waits
 		}
 	})
-	<-in // Emit holds the first batch
-	var taken atomic.Int64
+	<-in // Emit holds the first place
+	var taken atomic.Bool
 	wg.Go(func() {
 		for i := range n {
 			e.unreadAt(place(n + i))
-			taken.Add(1)
+			taken.Store(true)
 		}
 	})
-	time.Sleep(100 * time.Millisecond)
-	got := taken.Load()
-	close(release)
-	if got != 0 {
-		t.Fatalf("%d more places taken while Emit held a full batch, want none", got)
+	for !taken.Load() && !unreadAtWaits(t) {
+		runtime.Gosched()
 	}
+	if taken.Load() {
+		t.Error("a place was taken while Emit held a full bound")
+	}
+	close(release)
+	wg.Wait()
+	if calls != 2*n {
+		t.Fatalf("%d calls of Emit with a place, want %d", calls, 2*n)
+	}
+}
+
+// unreadAtWaits reports whether a goroutine waits in unreadAt for a lock.
+func unreadAtWaits(t *testing.T) bool {
+	t.Helper()
+	var stacks bytes.Buffer
+	if err := pprof.Lookup("goroutine").WriteTo(&stacks, 2); err != nil {
+		t.Fatal(err)
+	}
+	for g := range strings.SplitSeq(stacks.String(), "\n\n") {
+		state, frames, _ := strings.Cut(g, "\n")
+		if strings.Contains(state, "[sync.Mutex.Lock") && strings.Contains(frames, ".(*emitter).unreadAt(") {
+			return true
+		}
+	}
+	return false
 }
 
 // TestLeaveOutOwnOutput: the walked range less the listing's own output,

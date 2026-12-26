@@ -11,12 +11,12 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"runtime"
 	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 
 	"github.com/klauspost/compress/gzip"
 	"github.com/klauspost/compress/zstd"
@@ -155,55 +155,56 @@ func decompressed(t *testing.T, comp string, b []byte) []byte {
 // of the concurrent writers with its error, and every later Write too. A
 // .zst file whose disk fails behind parallel jobs fails a Write or the
 // commit with the disk's error, tells Fail, keeps it after Abort, joins
-// the compressor's goroutines and leaves the previous file in place.
+// the compressor's goroutines (the bubble would not end) and leaves the
+// previous file in place.
 func TestUnorderedFailure(t *testing.T) {
-	segs := bigRows(100_000)
-	base := runtime.NumGoroutine()
-	o, err := Open(Config{Format: TSV, Stdout: &failWriter{limit: 1 << 20}, Formatters: 8, Unordered: true})
-	if err != nil {
-		t.Fatal(err)
-	}
-	k, _ := NewSink(o, testSchema)
-	if err := writeConcurrently(k, segs, 8); !errors.Is(err, errDisk) {
-		t.Fatalf("stream: %v, want the writer's error", err)
-	}
-	if err := k.Write(context.Background(), segs[:1]); !errors.Is(err, errDisk) {
-		t.Fatalf("a Write after the failure: %v", err)
-	}
-	o.Abort()
-
-	dir := t.TempDir()
-	path := filepath.Join(dir, "keep.tsv.zst")
-	if err := os.WriteFile(path, []byte("old"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	var writes atomic.Int64
-	defer faults.SetIO(func(op, name string, b []byte) (int, error) {
-		if op == "write" && strings.Contains(name, "keep.tsv.zst") && writes.Add(1) > 2 {
-			return 0, errDisk
+	synctest.Test(t, func(t *testing.T) {
+		segs := bigRows(100_000)
+		o, err := Open(Config{Format: TSV, Stdout: &failWriter{limit: 1 << 20}, Formatters: 8, Unordered: true})
+		if err != nil {
+			t.Fatal(err)
 		}
-		return 0, nil
-	})()
-	failed := make(chan error, 1)
-	o, err = Open(Config{Format: TSV, Path: path, Compression: Zstd, Jobs: 4, Formatters: 8, Unordered: true, Fail: func(err error) { failed <- err }})
-	if err != nil {
-		t.Fatal(err)
-	}
-	k, _ = NewSink(o, testSchema)
-	err = writeConcurrently(k, segs, 8)
-	if err == nil {
-		err = o.Commit(context.Background(), 100_000)
-	}
-	o.Abort()
-	// The disk's error reaches the run three ways: a Write, the commit,
-	// and Fail at once from the compressor's flusher (the run's cancel).
-	if !errors.Is(err, errDisk) || !errors.Is(o.Failed(), errDisk) || !errors.Is(<-failed, errDisk) {
-		t.Fatalf("a file whose writes fail: %v, Failed %v", err, o.Failed())
-	}
-	settled(t, base)
-	if got, _ := os.ReadFile(path); string(got) != "old" {
-		t.Fatalf("destination replaced: %d bytes", len(got))
-	}
+		k, _ := NewSink(o, testSchema)
+		if err := writeConcurrently(k, segs, 8); !errors.Is(err, errDisk) {
+			t.Fatalf("stream: %v, want the writer's error", err)
+		}
+		if err := k.Write(context.Background(), segs[:1]); !errors.Is(err, errDisk) {
+			t.Fatalf("a Write after the failure: %v", err)
+		}
+		o.Abort()
+
+		dir := t.TempDir()
+		path := filepath.Join(dir, "keep.tsv.zst")
+		if err := os.WriteFile(path, []byte("old"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		var writes atomic.Int64
+		defer faults.SetIO(func(op, name string, b []byte) (int, error) {
+			if op == "write" && strings.Contains(name, "keep.tsv.zst") && writes.Add(1) > 2 {
+				return 0, errDisk
+			}
+			return 0, nil
+		})()
+		failed := make(chan error, 1)
+		o, err = Open(Config{Format: TSV, Path: path, Compression: Zstd, Jobs: 4, Formatters: 8, Unordered: true, Fail: func(err error) { failed <- err }})
+		if err != nil {
+			t.Fatal(err)
+		}
+		k, _ = NewSink(o, testSchema)
+		err = writeConcurrently(k, segs, 8)
+		if err == nil {
+			err = o.Commit(context.Background(), 100_000)
+		}
+		o.Abort()
+		// The disk's error reaches the run three ways: a Write, the commit,
+		// and Fail at once from the compressor's flusher (the run's cancel).
+		if !errors.Is(err, errDisk) || !errors.Is(o.Failed(), errDisk) || !errors.Is(<-failed, errDisk) {
+			t.Fatalf("a file whose writes fail: %v, Failed %v", err, o.Failed())
+		}
+		if got, _ := os.ReadFile(path); string(got) != "old" {
+			t.Fatalf("destination replaced: %d bytes", len(got))
+		}
+	})
 }
 
 // stallWriter is a stream whose first write signals entered and waits for
