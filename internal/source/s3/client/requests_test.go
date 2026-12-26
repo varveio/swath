@@ -125,7 +125,9 @@ func TestRequestURLs(t *testing.T) {
 
 // TestRequestOptions: each object listing input swath sets reaches its
 // query parameter, encoding-type=url on every request (the scanner decodes
-// the keys once), and an unset input is absent.
+// the keys once), and an unset input is absent, but for the prefix: it is
+// sent empty, on a first and a continuing request, because a policy that
+// allows a listing by a condition on s3:prefix refuses a request without it.
 func TestRequestOptions(t *testing.T) {
 	s3test.NoCredentials(t)
 	rec := &recorder{}
@@ -137,8 +139,9 @@ func TestRequestOptions(t *testing.T) {
 	}{
 		{ListInput{Bucket: "bkt", Prefix: "p/", StartAfter: "p/a b", MaxKeys: 7, FetchOwner: true},
 			url.Values{"list-type": {"2"}, "encoding-type": {"url"}, "prefix": {"p/"}, "start-after": {"p/a b"}, "max-keys": {"7"}, "fetch-owner": {"true"}}},
+		{ListInput{Bucket: "bkt"}, url.Values{"list-type": {"2"}, "encoding-type": {"url"}, "prefix": {""}}},
 		{ListInput{Bucket: "bkt", ContinuationToken: "1/tok+==", Delimiter: "/"},
-			url.Values{"list-type": {"2"}, "encoding-type": {"url"}, "continuation-token": {"1/tok+=="}, "delimiter": {"/"}}},
+			url.Values{"list-type": {"2"}, "encoding-type": {"url"}, "prefix": {""}, "continuation-token": {"1/tok+=="}, "delimiter": {"/"}}},
 	} {
 		if _, err := cl.ListObjectsV2(ctx, &tc.list); err != nil {
 			t.Fatal(err)
