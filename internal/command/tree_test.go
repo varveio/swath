@@ -35,26 +35,15 @@ import (
 // byte. The resume keeps the published parts, fetches only the rows after
 // them and lists no folder wholly before the last of them.
 func TestTreeRunInterruptedResumes(t *testing.T) {
-	var keys []string
-	for f := range 30 {
-		for s := range 4 {
-			dir := fmt.Sprintf("f%02d/s%d/", f, s)
-			if (f+s)%3 == 0 {
-				keys = append(keys, dir) // a folder marker
-			}
-			for k := range (f*4+s)%9 + 1 {
-				keys = append(keys, fmt.Sprintf("%sk%03d", dir, k))
-			}
-		}
-		keys = append(keys, fmt.Sprintf("f%02d", f), fmt.Sprintf("f%02d.bak", f))
-	}
-	slices.Sort(keys)
 	for _, c := range []struct {
-		name string
+		name    string
+		markers bool // whether the store holds folder markers
+		// last is the last key of the parts published before the late folder.
+		last string
 		// serve serves keys, hook called with each request before its
 		// answer, and returns the run's arguments and the folders asked for
 		// so far.
-		serve func(t *testing.T, hook func(*http.Request)) (args []string, sent func() []string)
+		serve func(t *testing.T, keys []string, hook func(*http.Request)) (args []string, sent func() []string)
 		// resume prepares the resume and returns its extra arguments.
 		resume func(t *testing.T) []string
 	}{
@@ -62,7 +51,7 @@ func TestTreeRunInterruptedResumes(t *testing.T) {
 		// --s3-compat r2), so the recorded command names none either: the
 		// resume walks folders because the journal's identity says the run
 		// did.
-		{"Cloudflare R2", func(t *testing.T, hook func(*http.Request)) ([]string, func() []string) {
+		{"Cloudflare R2", true, "f23/s3/k004", func(t *testing.T, keys []string, hook func(*http.Request)) ([]string, func() []string) {
 			s3test.NoCredentials(t)
 			f := s3test.NewR2(keys)
 			f.Hook = hook
@@ -75,8 +64,9 @@ func TestTreeRunInterruptedResumes(t *testing.T) {
 			}
 		}, func(*testing.T) []string { return nil }},
 		// The fake lists every level in reverse byte order. The resume takes
-		// the token from another variable than the run did.
-		{"Vercel Blob", func(t *testing.T, hook func(*http.Request)) ([]string, func() []string) {
+		// the token from another variable than the run did. It goes on after
+		// an object, f23, whose folder f23/ and sibling f23.bak follow it.
+		{"Vercel Blob", false, "f23", func(t *testing.T, keys []string, hook func(*http.Request)) ([]string, func() []string) {
 			at := time.Date(2026, 11, 1, 0, 0, 0, 0, time.UTC)
 			blobs := make(map[string]verceltest.Blob, len(keys))
 			for i, k := range keys {
@@ -98,11 +88,25 @@ func TestTreeRunInterruptedResumes(t *testing.T) {
 		}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
+			var keys []string
+			for f := range 30 {
+				for s := range 4 {
+					dir := fmt.Sprintf("f%02d/s%d/", f, s)
+					if c.markers && (f+s)%3 == 0 {
+						keys = append(keys, dir) // a folder marker
+					}
+					for k := range (f*4+s)%9 + 1 {
+						keys = append(keys, fmt.Sprintf("%sk%03d", dir, k))
+					}
+				}
+				keys = append(keys, fmt.Sprintf("f%02d", f), fmt.Sprintf("f%02d.bak", f))
+			}
+			slices.Sort(keys)
 			const late = "f25/"
 			var hold atomic.Bool
 			held := make(chan struct{})
 			var once sync.Once
-			store, sent := c.serve(t, func(r *http.Request) {
+			store, sent := c.serve(t, keys, func(r *http.Request) {
 				if hold.Load() && r.URL.Query().Get("prefix") == late {
 					once.Do(func() { close(held) })
 					<-r.Context().Done()
@@ -181,6 +185,9 @@ func TestTreeRunInterruptedResumes(t *testing.T) {
 				t.Fatalf("the resume kept %d parts (%d rows; %d keys precede %s) and fetched %d of %d rows", rep.Output.PartsRetained, kept, before, late, rep.Output.RowsFetched, len(keys))
 			}
 			last := keys[rep.Output.RowsRetained-1]
+			if last != c.last {
+				t.Fatalf("the resume goes on after %q, want %q", last, c.last)
+			}
 			for _, folder := range sent()[asked:] {
 				if !strings.HasPrefix(last, folder) && folder < last {
 					t.Fatalf("the resume listed folder %q, wholly before the last kept key %q", folder, last)
