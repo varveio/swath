@@ -726,6 +726,26 @@ func TestCSVMixedCompression(t *testing.T) {
 	}
 }
 
+// TestCSVMixedHive: duckdb takes no column from a file's directory, which one
+// group of a mixed report's files can have and the other not.
+func TestCSVMixedHive(t *testing.T) {
+	bin := importertest.DuckDB(t)
+	dir := writeInventory(t, t.TempDir(), currentCols, []string{cur("a", 1)}, nil)
+	src := filepath.Join(dir, "day=1")
+	if err := errors.Join(os.Mkdir(src, 0o755), os.Rename(filepath.Join(dir, "manifest.json"), filepath.Join(src, "manifest.json")),
+		os.Rename(filepath.Join(dir, "data", "f000.csv.gz"), filepath.Join(src, "f000.csv.gz")),
+		os.WriteFile(filepath.Join(dir, "data", "f001.csv.gz"), []byte(cur("b", 2)+"\n"), 0o644)); err != nil {
+		t.Fatal(err)
+	}
+	out, _, err := importInto(t, src, Options{Mode: sorted.ModeRange, DuckDB: bin})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := keysOf(scan(t, out)); !slices.Equal(got, []string{"a", "b"}) {
+		t.Errorf("%q, want a and b", got)
+	}
+}
+
 // TestSeedFrom: a dataset's cuts.txt routes a later range import.
 func TestSeedFrom(t *testing.T) {
 	bin := importertest.DuckDB(t)

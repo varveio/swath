@@ -49,7 +49,7 @@ func sourceSQL(inv *Inventory, files []string, gzipped []bool, r *rules) string 
 		}
 		var parts []string
 		for _, c := range slices.Sorted(maps.Keys(byCompression)) {
-			parts = append(parts, fmt.Sprintf("SELECT * FROM read_csv(%s, header=false, delim=',', quote='\"', escape='\"', auto_detect=false, columns={%s}, compression='%s', max_line_size=%d)",
+			parts = append(parts, fmt.Sprintf("SELECT * FROM read_csv(%s, header=false, delim=',', quote='\"', escape='\"', auto_detect=false, columns={%s}, compression='%s', max_line_size=%d, hive_partitioning=false)",
 				importer.List(byCompression[c]), strings.Join(types, ", "), c, maxRecordBytes))
 		}
 		from = "(" + strings.Join(parts, " UNION ALL ") + ")"
