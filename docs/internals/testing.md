@@ -46,19 +46,22 @@ workflows are in `.github/workflows/`. The one required check is `ci.yml` `ci-ga
 ## The standard for a test
 
 - **It covers behavior at a boundary someone depends on**: the command line, a dataset, a report, a public
-  package, an interface between packages. It does not repeat the implementation.
+  package, an interface between packages. A change comes with tests for the behavior it could regress. A test
+  does not repeat the implementation.
 - **One contract suite per interface, run for every implementation.** A provider's own test file holds only
   what is particular to that provider. The suites are [below](#shared-suites).
 - **Each row of a table takes a different branch.**
 - **It is deterministic by construction.** Build the state; do not wait for it: no sleeps, and no retries to
-  obtain an interleaving. Where all of a run is in the test's process (a scripted provider, a sink, a text
+  obtain an interleaving. Every interleaving a test needs is made by a barrier or a hold, and the test fails if
+  it never engages. Where all of a run is in the test's process (a scripted provider, a sink, a text
   output, requests answered in memory), it goes in a `testing/synctest` bubble: its times are exact, and a
   goroutine left behind fails it. A run over a socket cannot, and a child process cannot: the test holds a
-  request or a fault point, and fails if the run never reaches it. A test of a watchdog, a deadline or a grace
+  request or a fault point. A test of a watchdog, a deadline or a grace
   period blocks at a fault point and lets the timer fire.
 - **It fails for the reason it names**, not because a fixture, a port or an earlier step broke.
 - **It has been seen to fail, by breaking the product.** For a fix, run the test without the fix; for new
-  behavior, break that behavior. The pull request records the change and the failing assertion's output.
+  behavior, break that behavior. The same test executes, fails because the targeted behavior is broken, then
+  passes with the intended code. The pull request records the change and the failing assertion's output.
 
 ### Shared suites
 
@@ -71,7 +74,7 @@ workflows are in `.github/workflows/`. The one required check is `ci.yml` `ci-ga
 | `objfile/internal/objfiletest` | `Run`, what every store's `Opener` does; `RunBudget`, the requests it sends; `RunRootWriter`, a `Writer` under a prefix |
 | `internal/source/keyrange/keyrangetest` | a listing API over sorted keys, with the fixture and hostile keyspaces every range-engine law runs over |
 | `gcs.CommandHTTPClient`, `vercel.CommandHTTPClient` | the HTTP client of an in-process run of the command: with `InMemory`, or `verceltest`'s own client, its `--stall-timeout`, `--max-duration` and retries take the bubble's time |
-| `internal/porttest` | an address that refuses connections and stays in use: a port freed by closing a listener may be given to another test's server |
+| `internal/porttest` | a test that needs a refused connection takes its address from `porttest.Refused(t)`, which keeps the port in use: a port freed by closing a listener may be given to another test's server |
 
 The fake stores are under [the fake bucket](#the-fake-bucket).
 
