@@ -7,6 +7,8 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -44,5 +46,51 @@ func TestListAzureRefuseHNS(t *testing.T) {
 	}
 	if _, err := os.Stat(out); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("a refused run made its output: %v", err)
+	}
+}
+
+// TestListAzureRecordsNamespace: a dataset's manifest has the namespace the
+// account told, in each spelling the format documents, and no namespace
+// where only AssumeFlat says the account is flat.
+func TestListAzureRecordsNamespace(t *testing.T) {
+	silent := func(h http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Query().Get("restype") != "account" {
+				h.ServeHTTP(w, r)
+			}
+		})
+	}
+	account, container := "acct", "c"
+	flat := azblobtest.Serve(t, []string{"a/b"})
+	tree := azblobtest.Serve(t, []string{"a/b"}, azblobtest.HNS())
+	quiet := httptest.NewServer(silent(azblobtest.Handler(azblobtest.NewStore([]string{"a/b"}), account, container)))
+	defer quiet.Close()
+
+	for _, c := range []struct {
+		name, source, endpoint string
+		assume                 bool
+		want                   string // source as the manifest has it
+	}{
+		{"flat", "az://" + flat.Account + "/" + flat.Container, strings.TrimSuffix(flat.Endpoint, "/"+flat.Account), false, `"namespace": "flat"`},
+		{"hierarchical", "az://" + tree.Account + "/" + tree.Container, strings.TrimSuffix(tree.Endpoint, "/"+tree.Account), true, `"namespace": "hierarchical"`},
+		{"assumed", "az://" + account + "/" + container, quiet.URL, true, ""},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			out := filepath.Join(t.TempDir(), "ds")
+			var stderr bytes.Buffer
+			res, err := List(context.Background(), ListOptions{Source: c.source, Workers: 2, Output: out, Stderr: &stderr,
+				Connection: &store.Options{Endpoint: c.endpoint, Anonymous: true, Azure: store.AzureOptions{AssumeFlat: c.assume}}})
+			if err != nil || res.Status != ListCompleted {
+				t.Fatalf("%+v %v, stderr %q", res, err, stderr.String())
+			}
+
+			manifest, err := os.ReadFile(filepath.Join(out, "manifest.json"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if has := strings.Contains(string(manifest), `"namespace"`); has != (c.want != "") || !strings.Contains(string(manifest), c.want) {
+				t.Fatalf("want %q in the manifest: %s", c.want, manifest)
+			}
+		})
 	}
 }

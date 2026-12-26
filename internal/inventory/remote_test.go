@@ -796,14 +796,18 @@ func TestRemoteRefusals(t *testing.T) {
 	if _, err := os.Stat(ws); err == nil {
 		t.Fatal("a refused run created its work directory")
 	}
-	// The listed bucket and prefix overlap the destination's.
+	// The listed bucket and prefix overlap the destination's; one beside them
+	// is opened.
 	ep := gcsBucket(t, 10)
-	for _, dst := range []string{"gs://bkt", "gs://bkt/out", "gs://bkt/a"} {
+	opened := errors.New("the destination is opened")
+	for dst, want := range map[string]error{"gs://bkt": ErrOverlap, "gs://bkt/a": ErrOverlap, "gs://bkt/out": opened} {
 		cfg := gcsConfig(ep, ws, false)
 		cfg.Source.URI = "gs://bkt/a"
-		cfg.Output.Remote = &RemoteOutput{Location: dst}
-		if _, err := Run(context.Background(), cfg); !errors.Is(err, ErrOverlap) && dst != "gs://bkt/out" {
-			t.Errorf("source gs://bkt/a, destination %s: %v", dst, err)
+		cfg.Output.Remote = &RemoteOutput{Location: dst, Open: func(context.Context, *dataset.UploadStats) (*dataset.Remote, func() error, error) {
+			return nil, nil, opened
+		}}
+		if _, err := Run(context.Background(), cfg); !errors.Is(err, want) {
+			t.Errorf("source gs://bkt/a, destination %s: %v, want %v", dst, err, want)
 		}
 	}
 	// S3 alike: the listed s3://bkt/a holds, or is held by, these (a

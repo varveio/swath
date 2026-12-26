@@ -147,7 +147,7 @@ Diagnostics:
 | `SWATH_SPLIT_TRACE` | trace range-engine splits on stderr, one line per split: range id, bounds, cursor, pivot, keys listed, the pivot's source, the children's depth, the range's gallop generation and the anchor its upper child carries |
 
 The crash, hang and pacing hooks the process tests drive (`SWATH_TEST_KILL_AT`, `SWATH_TEST_HANG_AT`,
-`SWATH_TEST_SLOW_AT`, `SWATH_TEST_SERIAL_SEALS`, `SWATH_TEST_LAST_RANGE_FILE`,
+`SWATH_TEST_SERIAL_SEALS`, `SWATH_TEST_LAST_RANGE_FILE`,
 `SWATH_TEST_DRAIN_AFTER_LISTING`), `SWATH_TEST_GRACE` (a shutdown grace shorter than the 15 s one, for the
 forced-exit tests) and `SWATH_TEST_GRACE_GATE` (the grace starts only once the test closes a pipe it passed, when
 its state is built) exist only in a build with the `swathtest` tag

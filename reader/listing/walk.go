@@ -73,4 +73,22 @@ type WalkSummary struct {
 	Complete bool
 	// Evidence says where the entries came from.
 	Evidence Evidence
+	// Namespace is the namespace the Azure storage account told a live walk
+	// it has. It is "" for any other source, when the account did not tell,
+	// for a walk refused before it listed, and for a walk of an inventory,
+	// whose metadata has it (reader.SourceInfo).
+	Namespace Namespace
 }
+
+// Namespace is how an Azure storage account keeps its blobs' names.
+type Namespace string
+
+const (
+	// NamespaceFlat is a namespace of keys alone: a '/' in one means nothing
+	// to the store.
+	NamespaceFlat Namespace = "flat"
+	// NamespaceHierarchical is Data Lake Storage Gen2's, whose directories
+	// exist apart from the files in them: a listing has a row for each, its
+	// key ending in '/'.
+	NamespaceHierarchical Namespace = "hierarchical"
+)

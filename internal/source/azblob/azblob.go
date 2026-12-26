@@ -230,8 +230,9 @@ type provider[P any] struct {
 	client           API
 	anonymous        bool
 	creds            string
-	route            string // the URL the container's requests go to ("" with a supplied Client that is not Routed)
-	namespace        string // how admission determined the namespace (Stats.Namespace)
+	route            string            // the URL the container's requests go to ("" with a supplied Client that is not Routed)
+	namespace        string            // how admission determined the namespace (Stats.Namespace)
+	established      listing.Namespace // the namespace the account told; "" when only Flat asserts it
 	probeRequests    int64
 	probeEmptyPages  int64
 	probeRequeues    int64 // exhausted namespace listing probes requeued during admission
@@ -440,7 +441,10 @@ func (p *provider[P]) admit(ctx context.Context, probeTree bool) (bool, error) {
 	case err == nil && hns && p.opt.RefuseHNS:
 		return false, source.Because(listing.ErrNotFlat, source.Unsupported(fmt.Errorf("Azure Blob: account %s has a hierarchical namespace (%s); only flat accounts are listed", p.opt.Account, how)))
 	case err == nil:
-		p.namespace = how
+		p.namespace, p.established = how, listing.NamespaceFlat
+		if hns {
+			p.established = listing.NamespaceHierarchical
+		}
 		return hns, nil
 	case p.opt.Flat:
 		p.namespace = "asserted"

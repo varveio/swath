@@ -266,10 +266,9 @@ func (e *entry) check(bucket string) error {
 	case o.Sequence == "":
 		return refuse("no sequence_number")
 	case !e.hasMarker:
-		// AWS commits a version it could not describe (it was gone when its
-		// event was processed) with every field null: neither an object nor
-		// a marker, so what the key holds is not known.
-		return refuse("the snapshot does not describe version %q (is_delete_marker is null); a later one may", o.VersionID)
+		// The table's schema lets the column be null and does not say when it
+		// is: whether the row is an object or a delete marker is not known.
+		return refuse("version %q: is_delete_marker is null, so whether it is an object or a delete marker is not known", o.VersionID)
 	case o.HasSize && o.Size < 0:
 		return refuse("size %d", o.Size)
 	}
