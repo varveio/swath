@@ -433,6 +433,8 @@ func TestListObjectVersionsRequest(t *testing.T) {
 		want url.Values
 	}{
 		{VersionsInput{Bucket: "b"}, url.Values{"versions": {""}, "encoding-type": {"url"}}},
+		{VersionsInput{Bucket: "b", KeyMarker: "k%", VersionIDMarker: "null"},
+			url.Values{"versions": {""}, "encoding-type": {"url"}, "key-marker": {"k%"}, "version-id-marker": {"null"}}},
 		{VersionsInput{Bucket: "b", Prefix: "p/" + key, Delimiter: "/", KeyMarker: key, VersionIDMarker: "null", MaxKeys: 7},
 			url.Values{"versions": {""}, "encoding-type": {"url"}, "prefix": {"p/" + key}, "delimiter": {"/"},
 				"key-marker": {key}, "version-id-marker": {"null"}, "max-keys": {"7"}}},

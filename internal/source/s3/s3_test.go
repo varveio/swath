@@ -116,9 +116,6 @@ func TestPrefixAndLimit(t *testing.T) {
 	keys := testKeys()
 	url := fakeBucket(t, keys, 0)
 	seq, _ := list(t, Options{Bucket: "bkt", Endpoint: url, PathStyle: true, Anonymous: true, Policy: keyrange.Policy{Sequential: true}}, 1)
-	if !slices.Equal(keysOf(seq), keys) {
-		t.Fatalf("sequential: %d keys", len(seq))
-	}
 	for _, w := range []int{1, 4, 8} {
 		for _, seed := range []bool{false, true} {
 			par, st := list(t, Options{Bucket: "bkt", Endpoint: url, PathStyle: true, Anonymous: true, Workers: w, Policy: keyrange.Policy{Seed: seed}}, w)

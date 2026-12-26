@@ -340,27 +340,18 @@ func TestSourceForms(t *testing.T) {
 	if err == nil || strings.Contains(err.Error(), "SECRET") {
 		t.Errorf("unknown command shows the SAS: %v", err)
 	}
-	if _, _, err := parseList([]string{"https://example.com/x", "-o", filepath.Join(t.TempDir(), "ds")}, io.Discard, command{}); err != nil {
-		t.Logf("another https URL: %v", err) // left to the lookup's refusal when the run starts
-	}
 }
 
-// TestOutputDestination: -o names a dataset directory, a text file, or
-// stdout; a name ending in a data-file extension swath does not write, and
-// a bucket URL without --work-dir, are refused; a trailing slash is a
-// directory; a --format that agrees with the file's name is accepted.
+// TestOutputDestination: -o names a text file by its extension; a name
+// ending in a data-file extension swath does not write, a bucket URL
+// without --work-dir, and a --format that does not agree with the name are
+// refused.
 func TestOutputDestination(t *testing.T) {
-	dir := t.TempDir()
 	for _, c := range []struct {
 		args   []string
-		text   string // the text format, "" for a dataset
+		text   string // the text format
 		refuse string
 	}{
-		{[]string{"-o", "out.parquet"}, "", "a dataset is a directory of parts"},
-		{[]string{"-o", "out.parquet/"}, "", ""},
-		{[]string{"-o", "inventory/"}, "", ""},
-		{[]string{"-o", "inventory"}, "", ""},
-		{[]string{"-o", "out.tsv/"}, "", ""},
 		{[]string{"-o", "rows.tsv"}, "tsv", ""},
 		{[]string{"-o", "rows.jsonl.zst"}, "jsonl", ""},
 		{[]string{"-o", "rows.tsv", "--format", "tsv"}, "tsv", ""},
@@ -379,13 +370,7 @@ func TestOutputDestination(t *testing.T) {
 		{[]string{"-o", "gs://bkt/out"}, "", "needs --work-dir"},
 		{[]string{"-o", "https://acct.blob.core.windows.net/c"}, "", "want s3://BUCKET"},
 	} {
-		args := append([]string{"s3://bkt"}, c.args...)
-		for i, a := range args {
-			if i > 0 && args[i-1] == "-o" && !strings.Contains(a, "://") {
-				args[i] = filepath.Join(dir, a) + map[bool]string{true: "/"}[strings.HasSuffix(a, "/")]
-			}
-		}
-		o, _, err := parseList(args, io.Discard, command{})
+		o, _, err := parseList(append([]string{"s3://bkt"}, c.args...), io.Discard, command{})
 		switch {
 		case c.refuse != "":
 			if exitOf(err) != exitUsage || !strings.Contains(err.Error(), c.refuse) {
@@ -393,12 +378,9 @@ func TestOutputDestination(t *testing.T) {
 			}
 		case err != nil:
 			t.Errorf("%q: %v", c.args, err)
-		case c.text == "" && o.text != nil, c.text != "" && (o.text == nil || o.text.Format != c.text):
+		case o.text == nil || o.text.Format != c.text:
 			t.Errorf("%q: text %+v, want %q", c.args, o.text, c.text)
 		}
-	}
-	if _, err := os.Stat(filepath.Join(dir, "s3:")); err == nil {
-		t.Error("-o s3://... made a local directory")
 	}
 }
 

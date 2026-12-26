@@ -65,6 +65,7 @@ func TestReportsIOPreserved(t *testing.T) {
 			"KnownSizes": objfile.KnownSizes(objfile.Root(base, "ds"), map[string]int64{"obj": 10}),
 			"Pin":        objfile.Pin(objfile.Root(base, "ds"), scope),
 			"Restore":    restored,
+			"Cache":      objfile.Cache(objfile.Root(base, "ds"), scope, newCache(t, 100)),
 		} {
 			if got := o.(objfile.IOReporter).ReportsIO(); got != complete {
 				t.Errorf("%s: Opener ReportsIO %v, want %v", name, got, complete)

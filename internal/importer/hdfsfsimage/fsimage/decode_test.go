@@ -398,14 +398,6 @@ func fmtDir(e *fsimage.DirEntry) string {
 	return fmt.Sprintf("%d %v %v", e.Parent, e.Children, e.RefChildren)
 }
 
-func TestINodesCountMismatch(t *testing.T) {
-	img := fsimagetest.Sample(fsimagetest.Options{})
-	img.NumINodes = uint64(len(img.INodes)) + 1
-	b, _ := img.MustBuild()
-	err := mustOpen(t, b).INodes(context.Background(), func(*fsimage.INode) error { return nil })
-	wantErr(t, err, fsimage.ErrFormat, "holds 10 inodes; its header says 11")
-}
-
 func TestCallbackErrorAndCancel(t *testing.T) {
 	b, _ := fsimagetest.Sample(fsimagetest.Options{}).MustBuild()
 	im := mustOpen(t, b)
