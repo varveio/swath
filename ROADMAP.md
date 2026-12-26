@@ -34,8 +34,8 @@ S3 directory buckets lack the global ordering that listing by key ranges needs, 
 explicit support, by the folder walk that now lists Cloudflare R2.
 
 Folder walks and directory walks (S3 `--s3-listing tree`, Vercel Blob, Azure hierarchical namespaces) list and
-write datasets, but do not yet resume, take `--seed-from` or list every version, and a folder larger than the
-in-memory bound is not spilled to disk.
+write datasets, but do not yet take `--seed-from` or list every version, and a folder larger than the in-memory
+bound is not spilled to disk. Of these, only Azure hierarchical namespaces do not yet resume.
 
 ### Resume retargeting
 
