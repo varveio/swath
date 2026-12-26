@@ -33,6 +33,7 @@ import (
 	"github.com/varveio/swath/internal/order"
 	"github.com/varveio/swath/internal/schema"
 	"github.com/varveio/swath/internal/source/gcs/gcstest"
+	"github.com/varveio/swath/internal/source/keyrange/keyrangetest"
 	"github.com/varveio/swath/internal/source/s3/s3test"
 )
 
@@ -271,72 +272,95 @@ func TestDurableSpillResume(t *testing.T) {
 // TestDurableResumeAcrossPermissionChange: a run over several include
 // prefixes is killed with certificates on disk, and the store's answer for
 // the shared prefix changes before the resume. The dataset is the
-// uninterrupted, unrestricted run's either way: a certificate that crosses
-// a prefix is dropped, one inside a prefix stays usable.
+// uninterrupted, unrestricted run's either way, and the resume reuses
+// exactly the certificates its listing can use: every one above K where it
+// lists the shared prefix, those inside one prefix where it lists each. A
+// kill that leaves none of those, or none to drop, is tried again.
 func TestDurableResumeAcrossPermissionChange(t *testing.T) {
 	backend, _, _ := slowFrontier(t, "d06/")
 	target, err := neturl.Parse(backend)
 	if err != nil {
 		t.Fatal(err)
 	}
-	var restricted atomic.Bool
-	var refused atomic.Int64
-	proxy := httputil.NewSingleHostReverseProxy(target)
-	url := s3test.Serve(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		q := r.URL.Query()
-		// d04/ is outside the includes, so nothing may ask for it either.
-		if pref := q.Get("prefix"); restricted.Load() && q.Has("list-type") && (len(pref) < len("d00/") || strings.HasPrefix(pref, "d04")) {
-			refused.Add(1)
-			w.Header().Set("Content-Type", "application/xml")
-			w.WriteHeader(http.StatusForbidden)
-			_, _ = w.Write([]byte(`<?xml version="1.0" encoding="UTF-8"?><Error><Code>AccessDenied</Code><Message>Access Denied</Message></Error>`))
-			return
-		}
-		proxy.ServeHTTP(w, r)
-	}))
+	prefixes := []string{"d00/", "d01/", "d02/", "d03/", "d05/", "d06/", "d07/", "d08/"} // not d04/
+	policy := keyrangetest.NewRestricted("")
+	url := s3test.Serve(t, policy.Handler(httputil.NewSingleHostReverseProxy(target)))
 	config := func(out string, resume bool) Config {
 		cfg := durableConfig(url, out, resume)
-		cfg.Source.URI = "s3://bkt/d0"
-		spec := &filter.Spec{}
-		for _, d := range []string{"d00/", "d01/", "d02/", "d03/", "d05/", "d06/", "d07/", "d08/"} {
-			spec.Include = append(spec.Include, "/"+d+"**")
-			cfg.Source.Prefixes = append(cfg.Source.Prefixes, d)
+		cfg.Source.URI, cfg.Source.Prefixes = "s3://bkt/d0", prefixes
+		cfg.Filter = &filter.Spec{}
+		for _, d := range prefixes {
+			cfg.Filter.Include = append(cfg.Filter.Include, "/"+d+"**")
 		}
-		cfg.Filter = spec
 		return cfg
 	}
 	ref := filepath.Join(t.TempDir(), "ref")
 	if _, err := Run(context.Background(), config(ref, false)); err != nil {
 		t.Fatal(err)
 	}
+	// usable counts out's certificates above K: all, and those inside one
+	// of prefixes.
+	usable := func(out string) (all, inside int64) {
+		b, _, _, _ := ledgerFrames(t, out)
+		k, err := recordedK(out)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, c := range ledgerSeals(b) {
+			if c.against(k) == "covered" {
+				continue
+			}
+			all++
+			if slices.ContainsFunc(prefixes, func(p string) bool { return !c.open && strings.HasPrefix(c.cs, p) && strings.HasPrefix(c.ce, p) }) {
+				inside++
+			}
+		}
+		return all, inside
+	}
 	for _, tc := range []struct {
 		name          string
-		before, after bool // the shared prefix is refused
-	}{{"refused then allowed", true, false}, {"allowed then refused", false, true}} {
+		before, after []string // what the store allows
+	}{{"refused then allowed", prefixes, []string{""}}, {"allowed then refused", []string{""}, prefixes}} {
 		t.Run(tc.name, func(t *testing.T) {
-			out := filepath.Join(t.TempDir(), "ds")
-			restricted.Store(tc.before)
-			defer restricted.Store(false)
-			crashDurable(t, config(out, false), "spill-unlink", 1)
-			files := len(durableFiles(t, out))
-			if files == 0 {
-				t.Fatal("no certificate on disk after the crash")
+			split := len(tc.after) > 1
+			var out string
+			var want int64
+			for try := 1; ; try++ {
+				out = filepath.Join(t.TempDir(), "ds")
+				policy.SetAllowed(tc.before...)
+				crashDurable(t, config(out, false), "spill-unlink", 1)
+				all, inside := usable(out)
+				if want = all; split {
+					want = inside
+				}
+				if want > 0 && (!split || inside < all) {
+					break
+				}
+				if try == 6 {
+					t.Fatalf("%d certificates after the kill, %d inside a prefix", all, inside)
+				}
 			}
-			restricted.Store(tc.after)
-			refused.Store(0)
+			policy.SetAllowed(tc.after...)
 			sum, err := Run(context.Background(), config(out, true))
 			if err != nil {
 				t.Fatal(err)
 			}
-			if n := refused.Load(); (n == 1) != tc.after || n > 1 {
-				t.Fatalf("%d refused requests on the resume", n)
+			var refused []string
+			if split {
+				refused = []string{"d0"}
+			}
+			// Compacted: a request of the killed run may reach the store late.
+			if got := slices.Compact(policy.Refused()); !slices.Equal(got, refused) {
+				t.Errorf("the resume was refused %q, want %q", got, refused)
 			}
 			sameDataset(t, tc.name, ref, out)
 			d := sum.Resources.Spill.Durable
 			if d == nil || d.Resume == nil {
 				t.Fatalf("no durable account: %+v", d)
 			}
-			t.Logf("%d files after the crash: accepted %d, replayed %d rows", files, d.Resume.Accepted, d.Resume.ReplayedRows)
+			if d.Resume.Accepted != want || d.Resume.ReplayedRows == 0 {
+				t.Errorf("%d certificates accepted, %d rows replayed; want %d certificates", d.Resume.Accepted, d.Resume.ReplayedRows, want)
+			}
 		})
 	}
 }
