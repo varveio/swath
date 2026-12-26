@@ -9,6 +9,7 @@ import (
 	"math/rand/v2"
 	"slices"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -246,54 +247,55 @@ func TestLimiterFreezes(t *testing.T) {
 // permits return; waiters are served in order; a cancelled waiter takes
 // nothing.
 func TestLimiterAdmission(t *testing.T) {
-	l := NewLimiter(2)
-	ctx := context.Background()
-	for range 38 { // the window (at least 256) holds 38 throttles: the 39th cuts
-		l.cycle(Throttled, 0)
-	}
-	for range 2 {
-		if err := l.Acquire(ctx); err != nil {
-			t.Fatal(err)
+	synctest.Test(t, func(t *testing.T) {
+		l := NewLimiter(2)
+		ctx := t.Context()
+		for range 38 { // the window (at least 256) holds 38 throttles: the 39th cuts
+			l.cycle(Throttled, 0)
 		}
-	}
-	l.Release(Throttled, 0) // limit 1, one in flight
-	got := make(chan int, 3)
-	for i := range 2 {
-		go func() {
-			if l.Acquire(ctx) == nil {
-				got <- i
+		for range 2 {
+			if err := l.Acquire(ctx); err != nil {
+				t.Fatal(err)
 			}
-		}()
-		for l.waiting() != i+1 {
-			time.Sleep(time.Millisecond)
 		}
-	}
-	cctx, cancel := context.WithCancel(ctx)
-	done := make(chan error)
-	go func() { done <- l.Acquire(cctx) }()
-	for l.waiting() != 3 {
-		time.Sleep(time.Millisecond)
-	}
-	cancel()
-	if err := <-done; !errors.Is(err, context.Canceled) {
-		t.Fatalf("cancelled waiter: %v", err)
-	}
-	select {
-	case i := <-got:
-		t.Fatalf("waiter %d admitted above the limit", i)
-	case <-time.After(20 * time.Millisecond):
-	}
-	l.Release(Ignored, 0)
-	if i := <-got; i != 0 {
-		t.Fatalf("waiter %d first, want 0", i)
-	}
-	l.Release(Ignored, 0)
-	if i := <-got; i != 1 {
-		t.Fatalf("waiter %d second, want 1", i)
-	}
-	if n := l.Counts(); n.Waits != 3 {
-		t.Fatalf("waits %d", n.Waits)
-	}
+		l.Release(Throttled, 0) // limit 1, one in flight
+		got := make(chan int, 3)
+		for i := range 2 {
+			go func() {
+				if l.Acquire(ctx) == nil {
+					got <- i
+				}
+			}()
+			synctest.Wait() // it waits before the next asks
+		}
+		cctx, cancel := context.WithCancel(ctx)
+		done := make(chan error, 1)
+		go func() { done <- l.Acquire(cctx) }()
+		synctest.Wait()
+		if l.waiting() != 3 || len(got)+len(done) != 0 {
+			t.Fatalf("%d waiting, %d admitted above the limit", l.waiting(), len(got)+len(done))
+		}
+		cancel()
+		if err := <-done; !errors.Is(err, context.Canceled) {
+			t.Fatalf("cancelled waiter: %v", err)
+		}
+		time.Sleep(20 * time.Millisecond) // no wait ends by itself
+		synctest.Wait()
+		if l.waiting() != 2 || len(got) != 0 {
+			t.Fatalf("after a waiter left: %d waiting, %d admitted above the limit", l.waiting(), len(got))
+		}
+		l.Release(Ignored, 0)
+		if i := <-got; i != 0 {
+			t.Fatalf("waiter %d first, want 0", i)
+		}
+		l.Release(Ignored, 0)
+		if i := <-got; i != 1 {
+			t.Fatalf("waiter %d second, want 1", i)
+		}
+		if n := l.Counts(); n.Waits != 3 {
+			t.Fatalf("waits %d", n.Waits)
+		}
+	})
 }
 
 func (l *Limiter) waiting() int {
@@ -322,8 +324,8 @@ func TestLimiterPanicReturnsPermit(t *testing.T) {
 		}()
 		_, _ = Do(context.Background(), Retry{MaxAttempts: 1, Limiter: l}, &c, func(context.Context) (int, error) { panic("attempt") })
 	}()
-	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
-	defer cancel()
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel() // a free permit is taken at once: only a wait sees the context
 	if err := l.Acquire(ctx); err != nil {
 		t.Fatalf("the panicking attempt kept its permit: %v", err)
 	}

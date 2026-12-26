@@ -14,6 +14,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 	"unicode/utf8"
 
@@ -521,47 +522,51 @@ func TestPlanManyWorkersFewTiles(t *testing.T) {
 	}
 }
 
-// plannedRun is a planned run's outcome: its requests, wall time and the
+// plannedRun is a planned run's outcome: its requests, its time and the
 // most requests in flight at once inside the region asked for.
 type plannedRun struct {
 	requests int64
-	wall     time.Duration
+	time     time.Duration
 	most     int
 }
 
 // planRun lists keys planned from pr (pages of 100, tiles of tilePages) at
 // workers, with spill on and capped at spillMax (as in the command, so no
 // worker idles on a full budget: only the window holds them back), each
-// request taking latency; it checks every key listed once, in order, and
-// the tiling, and returns the run, the engine's counters and the order
-// stage's account.
-func planRun(t *testing.T, keys []string, pr *Prior, workers, tilePages int, spillMax int64, latency time.Duration, region ...string) (plannedRun, Stats, order.Stats) {
+// request taking latency on synctest's clock: no answer comes before every
+// worker that can send has sent, however slow the machine. It checks every
+// key listed once, in order, and the tiling, and returns the run, the
+// engine's counters and the order stage's account.
+func planRun(t *testing.T, keys []string, pr *Prior, workers, tilePages int, spillMax int64, latency time.Duration, region ...string) (run plannedRun, st Stats, ost order.Stats) {
 	t.Helper()
-	api := &counting{sorted: newSorted(keys, true, 1), latency: latency}
-	if len(region) == 2 {
-		api.lo, api.hi = region[0], region[1]
-	}
-	var mu sync.Mutex
-	var leaves []span
-	opt := Options{Prior: pr, PageSize: 100, PriorPageSize: 100, TilePages: tilePages, Workers: workers,
-		Trace: func(lo, hi string, open bool) { mu.Lock(); leaves = append(leaves, span{lo, hi, open}); mu.Unlock() }}
-	p, err := newTest(api, opt)
-	if err != nil {
-		t.Fatal(err)
-	}
-	c := &collect{}
-	start := time.Now()
-	ost, err := order.Run[Range, Object](context.Background(), p, c, &Schema, order.Options{Workers: workers, Budget: 16 << 10,
-		SpillDir: t.TempDir(), SpillMax: spillMax})
-	if err != nil {
-		t.Fatal(err)
-	}
-	wall := time.Since(start)
-	if got := keysOf(c.rows); !slices.Equal(got, keys) {
-		t.Fatalf("w%d: %d keys, want %d", workers, len(got), len(keys))
-	}
-	checkTiling(t, fmt.Sprintf("w%d", workers), leaves)
-	return plannedRun{api.n.Load(), wall, api.most}, p.Stats(), ost
+	synctest.Test(t, func(t *testing.T) {
+		api := &counting{sorted: newSorted(keys, true, 1), latency: latency}
+		if len(region) == 2 {
+			api.lo, api.hi = region[0], region[1]
+		}
+		var mu sync.Mutex
+		var leaves []span
+		opt := Options{Prior: pr, PageSize: 100, PriorPageSize: 100, TilePages: tilePages, Workers: workers,
+			Trace: func(lo, hi string, open bool) { mu.Lock(); leaves = append(leaves, span{lo, hi, open}); mu.Unlock() }}
+		p, err := newTest(api, opt)
+		if err != nil {
+			t.Fatal(err)
+		}
+		c := &collect{}
+		start := time.Now()
+		ost, err = order.Run[Range, Object](context.Background(), p, c, &Schema, order.Options{Workers: workers, Budget: 16 << 10,
+			SpillDir: t.TempDir(), SpillMax: spillMax})
+		if err != nil {
+			t.Fatal(err)
+		}
+		took := time.Since(start)
+		if got := keysOf(c.rows); !slices.Equal(got, keys) {
+			t.Fatalf("w%d: %d keys, want %d", workers, len(got), len(keys))
+		}
+		checkTiling(t, fmt.Sprintf("w%d", workers), leaves)
+		run, st = plannedRun{api.n.Load(), took, api.most}, p.Stats()
+	})
+	return run, st, ost
 }
 
 // TestPlanGrownTileUnderBoundWindow: a stale prior whose region (2 % of
@@ -573,16 +578,11 @@ func planRun(t *testing.T, keys []string, pr *Prior, workers, tilePages int, spi
 // as the admission gates allow, not by the few pieces of two tiles each a
 // grown range was cut into before, each listed serially while the workers
 // waited at the window (about 60 splits, against about 150 here; the
-// fresh tiles are not split under the bound window), with 13 to 35
-// requests at once in the grown region (8 required; Windows runners the
-// fewest, Linux under -race the most; the pieces of two tiles each, listed
-// serially, held a handful). No frame is refused
+// fresh tiles are not split under the bound window), with about 30
+// requests at once in the grown region (8 required; the pieces of two
+// tiles each, listed serially, held a handful). No frame is refused
 // beyond the fresh prior's, and the requests stay within 10 % of it (the
-// grown region, a sixth of the keys, costs about a request per piece). The
-// wall times are logged, not compared: the stale run spills more, and a
-// Windows runner's slow disk once made it 19.7 s against the fresh 6 s
-// with the same requests, splits and concurrency (1.5 s against 5.3 s on
-// Linux).
+// grown region, a sixth of the keys, costs about a request per piece).
 func TestPlanGrownTileUnderBoundWindow(t *testing.T) {
 	var base, keys []string
 	lo, hi := fmt.Sprintf("k%06d", 16000), fmt.Sprintf("k%06d", 18000)
@@ -599,7 +599,7 @@ func TestPlanGrownTileUnderBoundWindow(t *testing.T) {
 	fresh, _, fst := planRun(t, keys, priorOf(keys, 100), 64, tilePages, cap, latency)
 	stale, st, sst := planRun(t, keys, priorOf(base, 100), 64, tilePages, cap, latency, lo, hi)
 	t.Logf("fresh: %d requests, %v, %d refused; stale: %d requests, %v, %d refused, %d bounded splits, %d skipped for the window, "+
-		"%d tiles grown, at most %d requests at once in the grown region", fresh.requests, fresh.wall, fst.SpillRefused, stale.requests, stale.wall,
+		"%d tiles grown, at most %d requests at once in the grown region", fresh.requests, fresh.time, fst.SpillRefused, stale.requests, stale.time,
 		sst.SpillRefused, st.Get(cSplitAcceptedBounded), st.Get(cSplitSkippedWindow), sst.Window.Grown, stale.most)
 	if sst.Window.Grown == 0 || st.Get(cSeedFromOutrun) == 0 || sst.Window.Waits[order.WindowRows]+sst.Window.Waits[order.WindowSpill]+sst.Window.Waits[order.WindowGrowth] == 0 {
 		t.Fatalf("the fixture did not grow tiles under a bound window: %+v", sst.Window)
@@ -625,8 +625,7 @@ func TestPlanGrownTileUnderBoundWindow(t *testing.T) {
 // bounded (a frame refused is retried on credit: a crawl refuses about one
 // per row; the bound is a fifth of that, since a slow runner refuses more
 // than a fast one: 7,524 of 145,000 on a Windows runner, against a twentieth
-// allowed before). The wall times are logged, not compared (a runner's
-// disk sets them: TestPlanGrownTileUnderBoundWindow).
+// allowed before).
 func TestPlanStaleManyWorkersSmallCap(t *testing.T) {
 	var base, keys []string
 	lo, hi := fmt.Sprintf("k%06d", 40000), fmt.Sprintf("k%06d", 45000)
@@ -643,7 +642,7 @@ func TestPlanStaleManyWorkersSmallCap(t *testing.T) {
 	fresh, _, fst := planRun(t, keys, priorOf(keys, 100), workers, tilePages, cap, latency)
 	stale, _, sst := planRun(t, keys, priorOf(base, 100), workers, tilePages, cap, latency)
 	t.Logf("fresh: %v, %d requests, %d refused; stale: %v, %d requests, %d refused, %d tiles grown, waits %v, read ahead %d frames (drainer %d), forced %d of %d tiles",
-		fresh.wall, fresh.requests, fst.SpillRefused, stale.wall, stale.requests, sst.SpillRefused, sst.Window.Grown, sst.Window.Waits, sst.ReadAhead.Frames, sst.ReadAhead.DrainerFrames, sst.Window.Forced, sst.Window.Tiles)
+		fresh.time, fresh.requests, fst.SpillRefused, stale.time, stale.requests, sst.SpillRefused, sst.Window.Grown, sst.Window.Waits, sst.ReadAhead.Frames, sst.ReadAhead.DrainerFrames, sst.Window.Forced, sst.Window.Tiles)
 	if sst.Window.Grown == 0 || sst.Window.Waits[order.WindowGrowth] == 0 {
 		t.Fatalf("the fixture did not grow tiles: %+v", sst.Window)
 	}

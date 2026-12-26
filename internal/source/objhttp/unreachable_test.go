@@ -10,9 +10,10 @@ import (
 	"io"
 	"net"
 	"net/http"
-	"net/http/httptest"
 	"net/url"
+	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/varveio/swath/internal/source"
@@ -25,17 +26,6 @@ func TestCertificateFinal(t *testing.T) {
 	if f := Normalize(err); f.Transient {
 		t.Fatal("a refused certificate is retried")
 	}
-}
-
-// closedPort is a local address nothing listens on.
-func closedPort(t *testing.T) string {
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	host := ln.Addr().String()
-	ln.Close()
-	return host
 }
 
 // guardedGet is an attempt through a Guard: a GET whose body is read.
@@ -56,82 +46,83 @@ func guardedGet(c *http.Client, u string) func(ctx context.Context) (int, error)
 }
 
 // TestUnreachableRunWide: the fail-fast is the run's, not a client's. With
-// nothing answered, a client meeting refused connections stops as
-// unreachable once the grace has passed; once any client has had an
-// answer, a client made later that meets refused connections (a
-// destination, a token endpoint first used hours in) is retried to
+// nothing answered, a client whose connections fail (here a host not
+// found) stops as unreachable once the grace has passed, and not before;
+// once any client has had an answer, a client made later whose connections
+// fail (a destination, a token endpoint first used hours in) is retried to
 // exhaustion as before, never stopped as unreachable.
 func TestUnreachableRunWide(t *testing.T) {
-	g := source.UnreachableGrace
-	source.UnreachableGrace = 50 * time.Millisecond
-	t.Cleanup(func() { source.UnreachableGrace = g })
-	hc := &http.Client{Transport: &Guard{}}
-	dead := "http://" + closedPort(t) + "/"
-	r := Retry{MaxAttempts: 30, BaseBackoff: 10 * time.Millisecond, MaxBackoff: 20 * time.Millisecond}
+	synctest.Test(t, func(t *testing.T) {
+		hc := &http.Client{Transport: &Guard{Next: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			if r.URL.Host == "up.example" {
+				return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader("ok")), Request: r}, nil
+			}
+			return nil, &net.OpError{Op: "dial", Net: "tcp", Err: &net.DNSError{Err: "no such host", Name: r.URL.Host, IsNotFound: true}}
+		})}}
+		const dead, up = "http://down.example/", "http://up.example/"
+		r := Retry{MaxAttempts: 1000, BaseBackoff: time.Second, MaxBackoff: time.Second}
 
-	_, disarm := source.ArmUnreachable(0)
-	var lone Counters
-	_, err := Do(context.Background(), r, &lone, guardedGet(hc, dead))
-	if !errors.Is(err, source.ErrUnreachable) || Classify(err) != ClassUnreachable || lone.Load().UnreachableStops != 1 {
-		t.Fatalf("nothing answered: %v (class %q)", err, Classify(err))
-	}
-	disarm()
+		grace, disarm := source.ArmUnreachable(0)
+		var lone Counters
+		start := time.Now()
+		_, err := Do(t.Context(), r, &lone, guardedGet(hc, dead))
+		if !errors.Is(err, source.ErrUnreachable) || Classify(err) != ClassUnreachable || lone.Load().UnreachableStops != 1 {
+			t.Fatalf("nothing answered: %v (class %q)", err, Classify(err))
+		}
+		if d := time.Since(start); d < grace || d > grace+r.MaxBackoff {
+			t.Fatalf("stopped after %s, want the first attempt past the grace of %s", d, grace)
+		}
+		disarm()
 
-	_, disarm = source.ArmUnreachable(0)
-	defer disarm()
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { io.WriteString(w, "ok") }))
-	defer srv.Close()
-	var first, later Counters
-	if _, err := Do(context.Background(), r, &first, guardedGet(hc, srv.URL)); err != nil {
-		t.Fatal(err)
-	}
-	r.MaxAttempts = 8 // past the grace: 7 backoffs of 10 to 20 ms
-	_, err = Do(context.Background(), r, &later, guardedGet(hc, dead))
-	var ex *ExhaustedError
-	if !errors.As(err, &ex) || errors.Is(err, source.ErrUnreachable) || later.Load().UnreachableStops != 0 {
-		t.Fatalf("a later client after an answer: %v", err)
-	}
+		_, disarm = source.ArmUnreachable(0)
+		defer disarm()
+		var first, later Counters
+		if _, err := Do(t.Context(), r, &first, guardedGet(hc, up)); err != nil {
+			t.Fatal(err)
+		}
+		r.MaxAttempts, start = 200, time.Now()
+		_, err = Do(t.Context(), r, &later, guardedGet(hc, dead))
+		var ex *ExhaustedError
+		if !errors.As(err, &ex) || errors.Is(err, source.ErrUnreachable) || later.Load().UnreachableStops != 0 {
+			t.Fatalf("a later client after an answer: %v", err)
+		}
+		if d := time.Since(start); d <= grace {
+			t.Fatalf("the later client's attempts ended after %s, inside the grace of %s: they test nothing", d, grace)
+		}
+	})
 }
 
 // TestUnreachableSlowAnswer: an answer's headers turn the fail-fast off at
 // once, while its body is still arriving: a slow first page is an answer,
 // and connections refused meanwhile do not stop the run.
 func TestUnreachableSlowAnswer(t *testing.T) {
-	_, disarm := source.ArmUnreachable(0)
-	defer disarm()
-	source.ConnectFailed(time.Now()) // another worker's refused connection
-	release := make(chan struct{})
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		w.Header().Set("Content-Length", "2")
-		w.WriteHeader(http.StatusOK)
-		w.(http.Flusher).Flush()
-		<-release // the body comes late
-		io.WriteString(w, "ok")
-	}))
-	defer srv.Close()
-	defer close(release)
-	hc := &http.Client{Transport: &Guard{}}
-	done := make(chan error, 1)
-	go func() {
-		_, err := Do(context.Background(), Retry{MaxAttempts: 1}, &Counters{}, guardedGet(hc, srv.URL))
-		done <- err
-	}()
-	deadline := time.Now().Add(10 * time.Second)
-	for {
-		if _, armed := source.UnreachableArmed(); !armed {
-			break
+	synctest.Test(t, func(t *testing.T) {
+		_, disarm := source.ArmUnreachable(0)
+		defer disarm()
+		source.ConnectFailed(time.Now()) // another worker's refused connection
+		body, arrive := io.Pipe()
+		hc := &http.Client{Transport: &Guard{Next: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			return &http.Response{StatusCode: http.StatusOK, ContentLength: 2, Body: body, Request: r}, nil
+		})}}
+		done := make(chan error, 1)
+		go func() {
+			_, err := Do(t.Context(), Retry{MaxAttempts: 1}, &Counters{}, guardedGet(hc, "http://store.example/"))
+			done <- err
+		}()
+		synctest.Wait() // the attempt reads a body that has not come
+		if len(done) != 0 {
+			t.Fatalf("the attempt ended before its body: %v", <-done)
 		}
-		if time.Now().After(deadline) {
+		if _, armed := source.UnreachableArmed(); armed {
 			t.Fatal("still armed with the answer's headers in")
 		}
-		time.Sleep(time.Millisecond)
-	}
-	select {
-	case err := <-done:
-		t.Fatalf("the attempt ended before its body: %v", err)
-	default:
-	}
-	if expired, _ := source.ConnectFailed(time.Now().Add(time.Hour)); expired {
-		t.Fatal("expired while an answer's body was arriving")
-	}
+		if expired, _ := source.ConnectFailed(time.Now().Add(time.Hour)); expired {
+			t.Fatal("expired while an answer's body was arriving")
+		}
+		io.WriteString(arrive, "ok")
+		arrive.Close()
+		if err := <-done; err != nil {
+			t.Fatal(err)
+		}
+	})
 }
