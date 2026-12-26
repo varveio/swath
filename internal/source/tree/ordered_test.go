@@ -422,22 +422,22 @@ func (m *malformedPages) List(ctx context.Context, q *DirQuery) (*DirPage[obj], 
 
 // TestOrderedMalformedRounds: every page the mode reads, a directory's
 // first, the one after an empty page and one that resolves names, is asked
-// again after two rounds of answers that do not parse, counting its own; a
-// third ends the listing.
+// again after four rounds of answers that do not parse, counting its own; a
+// fifth ends the listing.
 func TestOrderedMalformedRounds(t *testing.T) {
 	defer keyrange.SetRequeueBackoff(time.Microsecond, time.Microsecond)()
-	for _, rounds := range []int{2, 3} {
+	for _, rounds := range []int{4, 5} {
 		h := newHNS([]string{"0", "1", "2", "a/", "a-/", "a--/", "z"})
 		m := &malformedPages{hns: h, rounds: rounds, asked: map[DirQuery]int{}}
 		c, _, o, err := walkOrdered(t, m, 1, 1, false)
-		if rounds == 3 {
-			if !errors.Is(err, objhttp.ErrSyntax) || m.asked[DirQuery{}] != 3 || counter(o, "tree.first_page_requeues") != 2 {
-				t.Errorf("three rounds: %v, asked %v", err, m.asked)
+		if rounds == 5 {
+			if !errors.Is(err, objhttp.ErrSyntax) || m.asked[DirQuery{}] != 5 || counter(o, "tree.first_page_requeues") != 4 {
+				t.Errorf("five rounds: %v, asked %v", err, m.asked)
 			}
 			continue
 		}
-		if err != nil || !slices.Equal(c.keys, h.oracle()) || counter(o, "tree.resolve_requeues") < 4 {
-			t.Errorf("two rounds a page: %v, %q, %d resolve requeues", err, c.keys, counter(o, "tree.resolve_requeues"))
+		if err != nil || !slices.Equal(c.keys, h.oracle()) || counter(o, "tree.resolve_requeues") < 8 {
+			t.Errorf("four rounds a page: %v, %q, %d resolve requeues", err, c.keys, counter(o, "tree.resolve_requeues"))
 		}
 	}
 }

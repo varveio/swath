@@ -230,9 +230,9 @@ func Requeue(err error) bool {
 }
 
 // maxMalformedRounds is how often one page may spend the client's retries
-// on answers that do not parse: 27 attempts over about half a minute,
-// long enough for a blip and short enough to name a page that never parses.
-const maxMalformedRounds = 3
+// on answers that do not parse, to outlast a gateway's blip: five take about
+// a minute for one page, about 47 s for the first of 256 workers.
+const maxMalformedRounds = 5
 
 // MalformedRounds counts how often one page of a listing spent the
 // client's retries on an answer that does not parse (ErrSyntax). Its zero

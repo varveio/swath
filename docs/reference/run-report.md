@@ -77,7 +77,7 @@ names the expected region. Other labels include `throttle`, `timeout`, `parse` a
 `unsupported`. If nothing answered and connections were refused, unroutable or unresolved
 for 30 seconds, the outcome is `stuck`, exit 75, cause `unreachable`, with the endpoint
 in the message. Retry and requeue follow the failure's transient classification,
-but a listing page that spends its retries three times on answers that do not parse ends the run (`parse`).
+but a listing page that spends its retries five times on answers that do not parse ends the run (`parse`).
 Other service errors retain the status and provider code or reason in the message.
 Invalid pages are protocol violations. Caller cancellation keeps its own stop outcome.
 

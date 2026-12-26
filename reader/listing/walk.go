@@ -20,7 +20,7 @@ type WalkRequest struct {
 	// are spent again, after a backoff, for as long as the walk's context
 	// lives, instead of ending the walk with ErrUnavailable: for a caller
 	// whose context carries its own deadline. A page whose answers do not
-	// parse still ends the walk so once it has spent them three times. A
+	// parse still ends the walk so once it has spent them five times. A
 	// local walk has no retries and ignores it.
 	RequeueExhausted bool
 	// ConcurrentEmit says emit is safe for concurrent use: a backend that

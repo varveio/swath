@@ -511,7 +511,7 @@ func TestNoPage(t *testing.T) {
 
 // TestMalformedPageStops: a directory whose answer does not parse is asked
 // again after the client's retries, and ends the listing once they are
-// spent three times, though its NameNode would answer next; a busy one is
+// spent five times, though its NameNode would answer next; a busy one is
 // asked again without end. So for the root, before anything has parsed.
 func TestMalformedPageStops(t *testing.T) {
 	defer keyrange.SetRequeueBackoff(time.Millisecond, time.Millisecond)()
@@ -522,11 +522,11 @@ func TestMalformedPageStops(t *testing.T) {
 		bad    int64 // list's client asks 4 times a round
 		ends   bool
 	}{
-		{"/d", http.StatusOK, 8, false},
-		{"/d", http.StatusOK, 12, true},
-		{"/", http.StatusOK, 8, false},
-		{"/", http.StatusOK, 12, true},
-		{"/d", http.StatusServiceUnavailable, 20, false},
+		{"/d", http.StatusOK, 16, false},
+		{"/d", http.StatusOK, 20, true},
+		{"/", http.StatusOK, 16, false},
+		{"/", http.StatusOK, 20, true},
+		{"/d", http.StatusServiceUnavailable, 28, false},
 	} {
 		ns := hdfstest.New()
 		ns.Add("/d/", "/d/a")

@@ -929,25 +929,25 @@ func malformedPages(rounds int, asked *[]string) lookupPages {
 }
 
 // TestTreeMalformedRounds: a page of a directory lookup that does not parse
-// is asked again twice, each page counting its own rounds, and ends the
-// listing on the third. The namespace probe takes such an answer for none
+// is asked again four times, each page counting its own rounds, and ends the
+// listing on the fifth. The namespace probe takes such an answer for none
 // and asks again without end.
 func TestTreeMalformedRounds(t *testing.T) {
 	defer keyrange.SetRequeueBackoff(time.Microsecond, time.Microsecond)()
-	for _, rounds := range []int{2, 3} {
+	for _, rounds := range []int{4, 5} {
 		var asked []string
 		o := mustOpenTree(t, malformedPages(rounds, &asked), "", 1, 1)
 		l := dirLister{c: o.t.client, p: o.t.p, t: o.t}
 		_, _, err := l.Lookup(t.Context(), "d/", "a")
-		if rounds == 2 && (err != nil || len(asked) != 6) || rounds == 3 && (!errors.Is(err, objhttp.ErrSyntax) || len(asked) != 3) {
+		if rounds == 4 && (err != nil || len(asked) != 10) || rounds == 5 && (!errors.Is(err, objhttp.ErrSyntax) || len(asked) != 5) {
 			t.Errorf("%d rounds a page: %v after requests at %q", rounds, err, asked)
 		}
 	}
 
 	var asked []string
-	opened, err := Open(t.Context(), "az://acct/c", Options{Client: silentInfo{malformedPages(5, &asked)}, Workers: 1})
-	if _, ok := opened.(*OpenedTree); !ok || len(asked) != 12 {
-		t.Errorf("admission: opened %T, %v after %d probes, want the namespace proved after five rounds a page", opened, err, len(asked))
+	opened, err := Open(t.Context(), "az://acct/c", Options{Client: silentInfo{malformedPages(6, &asked)}, Workers: 1})
+	if _, ok := opened.(*OpenedTree); !ok || len(asked) != 14 {
+		t.Errorf("admission: opened %T, %v after %d probes, want the namespace proved after six rounds a page", opened, err, len(asked))
 	}
 }
 

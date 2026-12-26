@@ -44,7 +44,7 @@ The ordinary closing line explains the partial verdict. With `-q` the error line
 | `not_found`, `region_redirect` | Correct the missing bucket or container, endpoint or S3 region and start a new run. |
 | Another process owns the output | Let the owner finish. This attempt cannot take over its lock. |
 | `protocol` | The journal cannot resume after an invalid service page, two latest versions of one key, or an R2 folder that could contain keys of the scope under another spelling. Correct the source or mode and start over. |
-| `parse` | The store, or a proxy before it, kept answering one listing request with success and a body that is no listing: three times over, the client's retries each time. The message says what was wrong with it. Check the endpoint, then resume a journaled run. |
+| `parse` | The store, or a proxy before it, kept answering one listing request with success and a body that is no listing: five times over, the client's retries each time. The message says what was wrong with it. Check the endpoint, then resume a journaled run. |
 | `omitted_keys` | The store ended a page chain early and a recheck still missed known keys. Resume to recheck the range. |
 | `folder_limit` | Resume with fewer workers for a combined active-folder limit. One oversized folder requires a different scope or listing mode. |
 | `part_limit`, `manifest_limit` | More than 100,000 parts, or a manifest too large for readers (possible with long local keys). Start over with a larger `--part-size`, a larger or zero `--part-max-rows`, or a longer `--part-interval`. |

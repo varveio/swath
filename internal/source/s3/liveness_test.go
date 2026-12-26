@@ -74,9 +74,9 @@ func (m *malformedPages) ListObjectsV2(ctx context.Context, in *client.ListInput
 // the engine's, starts the count again at each.
 func TestMalformedRoundsPerPage(t *testing.T) {
 	defer keyrange.SetRequeueBackoff(time.Millisecond, time.Millisecond)()
-	m := &malformedPages{rounds: 2, asked: map[string]int{}, stub: stub{pages: []*client.Page{{}, {}, {Contents: []client.Object{{Key: "a"}}}}}}
+	m := &malformedPages{rounds: 4, asked: map[string]int{}, stub: stub{pages: []*client.Page{{}, {}, {Contents: []client.Object{{Key: "a"}}}}}}
 	rows, st := list(t, Options{Bucket: "b", Client: m, Policy: keyrange.Policy{Sequential: true}}, 1)
-	if len(rows) != 1 || st.Counters.Value("requeues") != 6 {
-		t.Fatalf("%d rows, %d requeues, want 1 and two for each of three pages", len(rows), st.Counters.Value("requeues"))
+	if len(rows) != 1 || st.Counters.Value("requeues") != 12 {
+		t.Fatalf("%d rows, %d requeues, want 1 and four for each of three pages", len(rows), st.Counters.Value("requeues"))
 	}
 }

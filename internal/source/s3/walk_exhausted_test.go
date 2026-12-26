@@ -114,12 +114,12 @@ func TestWalkRequeuesExhaustedWhenAsked(t *testing.T) {
 
 // TestWalkEndsOnMalformedPage: a page that does not parse ends the walk
 // unavailable once the client's retries are spent, or with
-// RequeueExhausted once they are spent three times.
+// RequeueExhausted once they are spent five times.
 func TestWalkEndsOnMalformedPage(t *testing.T) {
 	s3test.NoCredentials(t)
 	defer keyrange.SetRequeueBackoff(time.Millisecond, time.Millisecond)()
 	const attempts = 2
-	for requeue, want := range map[bool]int64{false: attempts, true: 3 * attempts} {
+	for requeue, want := range map[bool]int64{false: attempts, true: 5 * attempts} {
 		var calls atomic.Int64
 		bucket := s3test.Handler(s3test.Backend(t, s3test.Keys(5, 2)))
 		ep := s3test.Serve(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

@@ -157,7 +157,7 @@ Notable changes per release. The human summary of the current release is in the
 ### Fixed
 
 - A listing ends when a store's answers to one request do not parse, as when a proxy sends its error page with a 200: once
-  that page has spent its 9 attempts three times (about half a minute), with exit 1, cause `parse` and the parse error.
+  that page has spent its 9 attempts five times (about a minute), with exit 1, cause `parse` and the parse error.
   A listing of S3, GCS or Azure Blob asked again until `--stall-timeout` ended it as `stuck` (exit 75), or for as long as
   other requests progressed; one of Vercel Blob ended after the first 9 attempts. `swath resume` continues such a dataset
   run where the listing can resume. A library walk with `listing.WalkRequest.RequeueExhausted` ends with

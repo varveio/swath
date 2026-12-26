@@ -200,7 +200,7 @@ func TestFoldedWalkRetriesDefaultHTTPPolicy(t *testing.T) {
 }
 
 // TestFoldedWalkStopsAfterMalformedRounds: with the client's own retries, a
-// folder whose JSON never parses ends the walk after three rounds of them.
+// folder whose JSON never parses ends the walk after five rounds of them.
 func TestFoldedWalkStopsAfterMalformedRounds(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		retry := objhttp.Retry{}
@@ -209,9 +209,9 @@ func TestFoldedWalkStopsAfterMalformedRounds(t *testing.T) {
 		hc := &http.Client{Transport: listTransport(func(*http.Request) (*http.Response, error) {
 			calls++
 			body := "{\"blobs\":["
-			// The request after the folder's third round of the client's
+			// The request after the folder's fifth round of the client's
 			// attempts would succeed if the walker asked again.
-			if calls > 3*retry.MaxAttempts {
+			if calls > 5*retry.MaxAttempts {
 				body = "{\"blobs\":[],\"folders\":[],\"hasMore\":false}"
 			}
 			return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(body))}, nil
@@ -220,7 +220,7 @@ func TestFoldedWalkStopsAfterMalformedRounds(t *testing.T) {
 		r := o.Report()
 		v := r.Stats.(*Stats).Counters.Value
 		if !errors.Is(err, objhttp.ErrSyntax) || len(rows) != 0 || r.Coverage.Complete ||
-			calls != 3*retry.MaxAttempts || v("parse_failures") != int64(calls) || v("retries") != int64(3*(retry.MaxAttempts-1)) || v("tree.requeues") != 2 {
+			calls != 5*retry.MaxAttempts || v("parse_failures") != int64(calls) || v("retries") != int64(5*(retry.MaxAttempts-1)) || v("tree.requeues") != 4 {
 			t.Fatalf("rows %d, err %v, attempts %d, parse_failures %d, retries %d, requeues %d, coverage %+v",
 				len(rows), err, calls, v("parse_failures"), v("retries"), v("tree.requeues"), r.Coverage)
 		}

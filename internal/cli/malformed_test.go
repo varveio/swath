@@ -69,7 +69,7 @@ func (a *badAnswers) most() (n int) {
 
 // TestMalformedListing: in every object store's listing, a 200 that does
 // not parse is asked again past the client's retries, but ends the listing
-// once one page has spent them three times, though the next answer would
+// once one page has spent them five times, though the next answer would
 // do; each page counts its own, and a 503 is asked again without end.
 // (HDFS: its TestMalformedPageStops.)
 func TestMalformedListing(t *testing.T) {
@@ -126,9 +126,9 @@ func TestMalformedListing(t *testing.T) {
 			ends   bool
 		}{
 			{"malformed within the retries", http.StatusOK, attempts - 1, false},
-			{"malformed for two rounds", http.StatusOK, 2 * attempts, false},
-			{"malformed for three rounds", http.StatusOK, 3 * attempts, true},
-			{"busy for five rounds", http.StatusServiceUnavailable, 5 * attempts, false},
+			{"malformed for four rounds", http.StatusOK, 4 * attempts, false},
+			{"malformed for five rounds", http.StatusOK, 5 * attempts, true},
+			{"busy for seven rounds", http.StatusServiceUnavailable, 7 * attempts, false},
 		} {
 			t.Run(src.name+"/"+tc.name, func(t *testing.T) {
 				a := &badAnswers{next: src.next, status: tc.status, body: malformed, bad: tc.bad, sent: map[string]int{}}
@@ -148,7 +148,7 @@ func TestMalformedListing(t *testing.T) {
 				st, _, err := s.Run(t.Context(), registry.Env{Text: out, Order: order.Options{Workers: 2, Budget: 1 << 20}})
 				var ex *objhttp.ExhaustedError
 				switch {
-				case tc.ends && (!errors.Is(err, objhttp.ErrSyntax) || !errors.As(err, &ex) || ex.Attempts != attempts || objhttp.Label(err) != string(objhttp.ClassParse) || !strings.Contains(err.Error(), "after 3 attempts: malformed listing response: ") || !strings.HasSuffix(err.Error(), "(the page was asked for 3 times)") || a.most() != tc.bad):
+				case tc.ends && (!errors.Is(err, objhttp.ErrSyntax) || !errors.As(err, &ex) || ex.Attempts != attempts || objhttp.Label(err) != string(objhttp.ClassParse) || !strings.Contains(err.Error(), "after 3 attempts: malformed listing response: ") || !strings.HasSuffix(err.Error(), "(the page was asked for 5 times)") || a.most() != tc.bad):
 					t.Fatalf("%v, a request sent %d times; want the malformed answer's failure after %d", err, a.most(), tc.bad)
 				case !tc.ends && (err != nil || st.Rows != src.rows || a.most() < tc.bad+1):
 					t.Fatalf("%v, %d rows of %d, a request sent %d times; want a whole listing after %d bad answers", err, st.Rows, src.rows, a.most(), tc.bad)
