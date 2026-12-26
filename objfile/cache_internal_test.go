@@ -100,6 +100,33 @@ func TestByteCacheBound(t *testing.T) {
 	}
 }
 
+// TestByteCacheDroppedReadRelease: an entry dropped while a read copies from
+// it counts until that read ends, and no longer: the whole cache can then be
+// filled again.
+func TestByteCacheDroppedReadRelease(t *testing.T) {
+	c, _ := NewByteCache(1000)
+	obj := cacheObject{scope: "s", name: "a", identity: "1"}
+	data := bytes.Repeat([]byte("x"), 1000)
+	c.admit(obj, 0, data[:600])
+	c.copying = func() {
+		c.admit(obj, 5000, data[:600]) // drops the entry being read, whose bytes leave no room
+		if used, n := c.state(); used != 600 || n != 0 {
+			t.Errorf("dropped during its read: %d bytes, %d entries; want 600, 0", used, n)
+		}
+	}
+	p := make([]byte, 600)
+	if !c.copyOut(obj, 0, p) || !bytes.Equal(p, data[:600]) {
+		t.Fatal("the read of the dropped entry did not complete")
+	}
+	if used, n := c.state(); used != 0 || n != 0 {
+		t.Fatalf("after the read: %d bytes, %d entries; want 0, 0", used, n)
+	}
+	c.admit(obj, 0, data)
+	if used, n := c.state(); used != c.max || n != 1 {
+		t.Fatalf("after a fill to the bound: %d bytes, %d entries; want 1000, 1", used, n)
+	}
+}
+
 // TestByteCacheConcurrentBound: a pending admission's bytes count against
 // concurrent admissions, before it publishes an entry that can be evicted.
 func TestByteCacheConcurrentBound(t *testing.T) {

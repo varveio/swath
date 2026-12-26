@@ -117,7 +117,7 @@ type Out struct {
 	f     *dataset.Pending // the file's replacement (nil for the stream)
 	comp  io.WriteCloser   // the compressor, if any
 	count *counter         // bytes delivered to the file or stream
-	in    *counter         // bytes handed to the compressor (or the file), and the time it took
+	in    *counter         // bytes handed to the compressor (or the file), and the time it took, a batch's flush included
 	bw    *bufio.Writer
 	rows  int64
 	flush bool    // flush after every batch: a stream's reader sees rows as they come
@@ -266,8 +266,9 @@ type Stats struct {
 	// waiting for the output and handing the bytes on.
 	SinkWait time.Duration
 	// OutputWait is the time spent handing bytes on: to the compressor (a
-	// synchronous encoder compressing, or a parallel one's queue full), or
-	// to the file or stream when uncompressed; by the order stage with one
+	// synchronous encoder compressing, a parallel one's queue full, or the
+	// flush that ends a stream's batch), or to the file or stream when
+	// uncompressed; by the order stage with one
 	// formatter, by the sequencer with more.
 	OutputWait time.Duration
 	// In is the bytes formatted (the uncompressed output), Out the bytes
@@ -295,7 +296,10 @@ func (o *Out) endBatch() error {
 		return err
 	}
 	if f, ok := o.comp.(interface{ Flush() error }); ok {
-		return f.Flush()
+		t := time.Now()
+		err := f.Flush()
+		o.in.wait.Add(int64(time.Since(t)))
+		return err
 	}
 	return nil
 }
