@@ -13,6 +13,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/varveio/swath/internal/dataset"
@@ -467,6 +468,45 @@ func TestCancelDuringRequeueBackoff(t *testing.T) {
 			if n := fetches.Load(); n != 1 {
 				t.Fatalf("%d requests, want 1: the page was asked again after the stop", n)
 			}
+		})
+	}
+}
+
+// TestStopWhileRequestFails (#509): a stop that ends the context before a
+// failed request's error is looked at ends the listing with the stop's
+// cause, not with the request's failure and not with the context's bare
+// error; nothing is requeued.
+func TestStopWhileRequestFails(t *testing.T) {
+	stop := errors.New("the stop's cause")
+	for name, stopped := range map[string]func(context.Context) (context.Context, context.CancelFunc){
+		"canceled": func(ctx context.Context) (context.Context, context.CancelFunc) {
+			ctx, cancel := context.WithCancelCause(ctx)
+			time.AfterFunc(time.Second, func() { cancel(stop) })
+			return ctx, func() { cancel(nil) }
+		},
+		"deadline": func(ctx context.Context) (context.Context, context.CancelFunc) {
+			return context.WithTimeoutCause(ctx, time.Second, stop)
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				fetches := 0
+				fetch := func(ctx context.Context, _ *Query) (*Page[Object], error) {
+					fetches++
+					<-ctx.Done()
+					return nil, errors.New("503 SlowDown: the client's retries exhausted")
+				}
+				p, err := New(Options{Workers: 1}, Description[Object]{Target: "test", Listing: Listing, Requeue: func(error) bool { return true }}, fetch)
+				if err != nil {
+					t.Fatal(err)
+				}
+				ctx, cancel := stopped(t.Context())
+				defer cancel()
+				err = p.Expand(ctx, Range{open: true, id: 1}, &direct{&collect{}})
+				if !errors.Is(err, stop) || fetches != 1 || p.Set().Load(cRequeues) != 0 {
+					t.Fatalf("Expand: %v after %d requests, %d requeues; want the stop's cause after one", err, fetches, p.Set().Load(cRequeues))
+				}
+			})
 		})
 	}
 }

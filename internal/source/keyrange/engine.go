@@ -656,11 +656,11 @@ func (p *Engine[P]) listFollowing(ctx context.Context, in *Query, follow func() 
 			}
 			continue
 		}
-		if errors.Is(ctx.Err(), context.Canceled) {
-			return nil, ctx.Err()
+		if ctx.Err() != nil {
+			return nil, context.Cause(ctx)
 		}
 		err = malformed.Failed(err)
-		if p.d.Requeue != nil && p.d.Requeue(err) && ctx.Err() == nil && !p.opt.FailExhausted {
+		if p.d.Requeue != nil && p.d.Requeue(err) && !p.opt.FailExhausted {
 			// Never fail the run on such a failure: the page is asked
 			// again after a backoff, for as long as the run lives. Whether
 			// the run still makes progress is the command's watchdog's
