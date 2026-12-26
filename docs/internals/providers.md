@@ -244,6 +244,7 @@ the library registers a scheme `source.Open` does not take, or when an allowlist
 | `internal/live/providers.go` | `live.Options`: the same fields as `source.Options`. |
 | `command/connection.go` | The flags each `source.Options` field becomes for the provider's scheme (`ListOptions.Connection`); `TestConnectionArgs` fails until a new field is there. |
 | `source/all/all.go` | The provider package's import. |
+| `source/all/token_test.go` | A store of the provider in `TestTokenBinding` (which fails on a registered scheme without one): a page token is refused on another prefix or store before any request. |
 | `source/deps_test.go` | The package's import checks: none of the command, and of the cloud SDKs only its own. |
 | `docs/library.md` | The provider's section, and what of it is not in the library yet. |
 
