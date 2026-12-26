@@ -14,6 +14,8 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -1538,8 +1540,9 @@ func (a *attempt) startCache(oopt *order.Options, src registry.Source, cancel co
 	if c == nil {
 		return nil
 	}
+	var listed []string // the prefixes listed one by one, if any
 	if mp, ok := src.(source.MultiPrefix); ok {
-		if listed := mp.ListedPrefixes(); len(listed) > 0 {
+		if listed = mp.ListedPrefixes(); len(listed) > 0 {
 			if err := c.Keep(func(s order.Span) bool {
 				return source.SpanWithinPrefixes(source.Span{Lo: s.Lo, Hi: s.Hi, HiOpen: s.HiOpen}, listed)
 			}); err != nil {
@@ -1575,8 +1578,29 @@ func (a *attempt) startCache(oopt *order.Options, src registry.Source, cancel co
 		}
 		ru.Reuse(ss)
 	}
-	c.Gaps(gaps(spans, a.jr.after()))
+	if len(listed) > 0 {
+		c.Gaps(prefixGaps(spans, a.jr.after(), listed))
+	} else {
+		c.Gaps(gaps(spans, a.jr.after()))
+	}
 	return nil
+}
+
+// prefixGaps is gaps where the resume lists prefixes one by one, each span
+// inside one: those of every prefix K has not passed.
+func prefixGaps(spans []order.Span, k *string, prefixes []string) int {
+	n := 0
+	for _, p := range prefixes {
+		from := k
+		if k != nil && !strings.HasPrefix(*k, p) {
+			if *k > p {
+				continue
+			}
+			from = nil
+		}
+		n += gaps(slices.DeleteFunc(slices.Clone(spans), func(s order.Span) bool { return !strings.HasPrefix(s.Lo, p) }), from)
+	}
+	return n
 }
 
 // gaps is the number of live gaps a resume lists: the pieces of (K, ⊤]

@@ -274,8 +274,10 @@ func TestDurableSpillResume(t *testing.T) {
 // the shared prefix changes before the resume. The dataset is the
 // uninterrupted, unrestricted run's either way, and the resume reuses
 // exactly the certificates its listing can use: every one above K where it
-// lists the shared prefix, those inside one prefix where it lists each. A
-// kill that leaves none of those, or none to drop, is tried again.
+// lists the shared prefix, those inside one prefix where it lists each. The
+// kill waits, with the frontier held so that K stays below every
+// certificate, until the ledger holds one to keep and, where the resume
+// drops some, one to drop.
 func TestDurableResumeAcrossPermissionChange(t *testing.T) {
 	backend, _, _ := slowFrontier(t, "d06/")
 	target, err := neturl.Parse(backend)
@@ -298,18 +300,11 @@ func TestDurableResumeAcrossPermissionChange(t *testing.T) {
 	if _, err := Run(context.Background(), config(ref, false)); err != nil {
 		t.Fatal(err)
 	}
-	// usable counts out's certificates above K: all, and those inside one
-	// of prefixes.
-	usable := func(out string) (all, inside int64) {
-		b, _, _, _ := ledgerFrames(t, out)
-		k, err := recordedK(out)
-		if err != nil {
-			t.Fatal(err)
-		}
+	frontier := slices.Sorted(slices.Values(gcstest.Keys(frontierKeys)))[999] // the first page's last key
+	// certs counts out's certificates: all, and those inside one of prefixes.
+	certs := func(out string) (all, inside int64) {
+		b, _ := os.ReadFile(filepath.Join(out, order.DurableDir, "ledger"))
 		for _, c := range ledgerSeals(b) {
-			if c.against(k) == "covered" {
-				continue
-			}
 			all++
 			if slices.ContainsFunc(prefixes, func(p string) bool { return !c.open && strings.HasPrefix(c.cs, p) && strings.HasPrefix(c.ce, p) }) {
 				inside++
@@ -323,22 +318,39 @@ func TestDurableResumeAcrossPermissionChange(t *testing.T) {
 	}{{"refused then allowed", prefixes, []string{""}}, {"allowed then refused", []string{""}, prefixes}} {
 		t.Run(tc.name, func(t *testing.T) {
 			split := len(tc.after) > 1
-			var out string
-			var want int64
-			for try := 1; ; try++ {
-				out = filepath.Join(t.TempDir(), "ds")
-				policy.SetAllowed(tc.before...)
-				crashDurable(t, config(out, false), "spill-unlink", 1)
-				all, inside := usable(out)
-				if want = all; split {
-					want = inside
+			out := filepath.Join(t.TempDir(), "ds")
+			policy.SetAllowed(tc.before...)
+			ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+			defer cancel()
+			h := keyedHold(frontier)
+			frontierHold.Store(h)
+			restore := faults.Set(func(p string) error {
+				if p != "spill-ledger-sync" {
+					return nil
 				}
-				if want > 0 && (!split || inside < all) {
-					break
+				if all, inside := certs(out); inside == 0 || split && inside == all {
+					return nil
 				}
-				if try == 6 {
-					t.Fatalf("%d certificates after the kill, %d inside a prefix", all, inside)
+				select {
+				case <-h.engaged:
+					return faults.ErrCrash
+				case <-ctx.Done():
+					return nil
 				}
+			})
+			_, err := Run(ctx, config(out, false))
+			restore()
+			close(h.release)
+			frontierHold.Store(nil)
+			want, inside := certs(out)
+			if !errors.Is(err, faults.ErrCrash) {
+				t.Fatalf("not killed with %d certificates, %d inside a prefix: %v", want, inside, err)
+			}
+			if k, err := recordedK(out); err != nil || k != nil && *k > frontier {
+				t.Fatalf("K passed the held frontier %q (%v)", frontier, err)
+			}
+			if split {
+				want = inside
 			}
 			policy.SetAllowed(tc.after...)
 			sum, err := Run(context.Background(), config(out, true))
@@ -359,6 +371,10 @@ func TestDurableResumeAcrossPermissionChange(t *testing.T) {
 			}
 			if d.Resume.Accepted != want || d.Resume.ReplayedRows == 0 {
 				t.Errorf("%d certificates accepted, %d rows replayed; want %d certificates", d.Resume.Accepted, d.Resume.ReplayedRows, want)
+			}
+			// Unseeded, the ranges the resume starts with are the gaps.
+			if n := s3Stats(sum).Counters.Value("reuse.gaps"); split && d.Resume.Gaps != n {
+				t.Errorf("%d gaps reported, the engine lists %d", d.Resume.Gaps, n)
 			}
 		})
 	}
