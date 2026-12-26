@@ -361,8 +361,8 @@ uploads and staged blocks follow the documented protocol, not observed GCS, S3 o
    recovery's renames and removals, cleanup of temporary parts, the spill directory and each spill file
    created, appended to (a frame opens the file by name: two stats per frame) or removed, the spill cleanup,
    the manifest, the run report, the outcome file (also a refused command's, `settleOutside`), and the
-   command's writers through `Progress.Owned` (`progress.json` every 2 s, goroutine dumps, a forced exit's
-   outcome). Writes through a descriptor already open (the journal, a part being encoded) go to the locked
+   command's writers through `Progress.Owned` (`progress.json` before listing and every 2 s,
+   goroutine dumps, a forced exit's outcome). Writes through a descriptor already open (the journal, a part being encoded) go to the locked
    inode, so into the moved directory, never its replacement. A directory moved or replaced during the run
    stops it with `journal.ErrOutputReplaced`, and the moved directory resumes at its new path
    (`TestReplacedOutputIsNeverTouched`; `TestReplacedOutputWithLiveWriters`, where the replacement is a copy

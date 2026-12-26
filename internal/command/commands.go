@@ -70,16 +70,22 @@ func resumeWith(ctx context.Context, args []string, stdout io.Writer, embed *emb
 	// destination is checked first, as a list command checks it, so no
 	// settlement replaces the dataset's own files or the text file being
 	// refused.
-	target := resumeTarget(o, dir)
+	target, sourced := resumeTarget(o, dir)
 	if err := checkSidePaths(&target); err != nil {
 		return usageError{err}
 	}
+	given := o.report
 	o.report = target.report // the destination checked, which refuse writes
 	// The run a refusal below is about, as read now: it is settled only
 	// if it is still that run once this process holds the lock.
 	seen := journal.Witness(dir)
 	att := newAttempt()
 	setLog(o.term, att.ID)
+	if !sourced && replacesFile(o.report) {
+		// The run may have listed the very file --report names.
+		elog().warn(warnReport, "--report "+given+" is not written: it exists, and this run's source is not known")
+		o.report = ""
+	}
 	stop := func(err error) error {
 		return refuse(stdout, dir, seen, err, att, o.report, commandLine("resume", p, p.operands...), o.term.verbose > 0)
 	}
@@ -248,8 +254,9 @@ func unknownFlag(f *pflag.FlagSet, flags []string) string {
 
 // resumeTarget is o (the resume's flags) with the output a resume of dir
 // names: the text file (or stdout) of a text run, refused below, or the
-// dataset directory.
-func resumeTarget(o options, dir string) options {
+// dataset directory. sourced is false when nothing in dir says where the
+// source of the last run there is.
+func resumeTarget(o options, dir string) (target options, sourced bool) {
 	o.resume = true
 	switch {
 	case dir == "-":
@@ -259,25 +266,75 @@ func resumeTarget(o options, dir string) options {
 	default:
 		o.out = dir
 	}
-	// Protect all recorded roots: the installed dataset and an interrupted
-	// replacement may describe different local sources.
-	for _, at := range []string{dir, dataset.NextDir(dir)} {
-		m, ok := committedManifest(at)
-		if ok && m.Source.Kind == "local" && filepath.IsAbs(m.Source.URI) {
-			o.protectLocalOperands([]string{m.Source.URI})
-			continue
+	protect := func(local string, known bool) bool {
+		if local != "" {
+			o.protectLocalOperands([]string{local})
 		}
-		// An unreadable manifest or one without a usable source can still
-		// have its source recorded in the completed run's report.
-		if ok && m.Source.Kind != "" && m.Source.Kind != "local" && m.Source.URI != "" {
-			continue
-		}
-		var r inventory.Report
-		if b, err := os.ReadFile(filepath.Join(at, dataset.ReportName)); err == nil && json.Unmarshal(b, &r) == nil && filepath.IsAbs(r.Invocation.Source) {
-			o.protectLocalOperands([]string{r.Invocation.Source})
+		return known
+	}
+	// Protect all recorded roots: the installed dataset, an interrupted
+	// replacement and the last attempt may describe different local sources.
+	next := dataset.NextDir(dir)
+	installed, staged := protect(recordedSource(dir)), protect(recordedSource(next))
+	last, own := lastAttempt(dir), lastAttempt(next)
+	for _, p := range []inventory.ProgressSnapshot{last, own} {
+		protect(placeSource(p.Source))
+		protect(placeSource(p.SourceResolved))
+	}
+	_, lastKnown := placeSource(last.Source)
+	_, ownKnown := placeSource(own.Source)
+	switch {
+	case dataset.Resumable(dir), dataset.Resumable(next):
+		sourced = true // a journal: no local run keeps one
+	case dataset.NextAbandoned(dir):
+		sourced = ownKnown
+	case last.State != "" && last.State != inventory.StateDone && !dataset.Unfinalized(dir):
+		sourced = lastKnown // it may have listed another source than the dataset's
+	default:
+		sourced = installed || staged || lastKnown
+	}
+	return o, sourced
+}
+
+// recordedSource is the source the dataset in at records: local is its
+// absolute path ("" when it is not local), known says one is recorded that
+// a resume can place.
+func recordedSource(at string) (local string, known bool) {
+	if m, ok := committedManifest(at); ok && m.Source.URI != "" {
+		switch {
+		case m.Source.Kind == "local" && filepath.IsAbs(m.Source.URI):
+			return m.Source.URI, true
+		case m.Source.Kind != "" && m.Source.Kind != "local":
+			return "", true
 		}
 	}
-	return o
+	// An unreadable manifest or one without a usable source can still
+	// have its source recorded in the completed run's report.
+	var r inventory.Report
+	if b, err := os.ReadFile(filepath.Join(at, dataset.ReportName)); err != nil || json.Unmarshal(b, &r) != nil {
+		return "", false
+	}
+	return placeSource(r.Invocation.Source)
+}
+
+// lastAttempt is the progress file in at, of the last attempt there that
+// began to list (all an interrupted local run leaves); zero if none reads.
+func lastAttempt(at string) inventory.ProgressSnapshot {
+	var p inventory.ProgressSnapshot
+	if b, err := os.ReadFile(filepath.Join(at, progressName)); err != nil || json.Unmarshal(b, &p) != nil {
+		return inventory.ProgressSnapshot{}
+	}
+	return p
+}
+
+// placeSource is src, an invocation.source, as recordedSource gives it. A
+// held root's label that is no absolute path has no place.
+func placeSource(src string) (local string, known bool) {
+	if filepath.IsAbs(src) {
+		return src, true
+	}
+	pf, err := registry.Lookup(src)
+	return "", err == nil && pf.Scheme != ""
 }
 
 // textRun says DIR names a text run's output, which keeps no journal:

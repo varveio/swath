@@ -129,6 +129,7 @@ const (
 	warnStuck             = "stuck"              // the stall timeout: the run stops as stuck
 	warnForcedExit        = "forced_exit"        // still stopping after the shutdown grace
 	warnOutcomeUnrecorded = "outcome_unrecorded" // the outcome is not recorded in error.json
+	warnReport            = "report_unwritten"   // resume --report: an existing file the run may have listed is kept
 	warnTrace             = "trace_unwritten"    // --trace: the trace file is not written whole
 	warnProfile           = "profile_unwritten"  // SWATH_CPUPROFILE, SWATH_MEMPROFILE: a profile is not written
 	warnPrefixNotFound    = "prefix_not_found"   // no key starts with the prefix (a listing that found nothing, du --from-dataset)
@@ -137,7 +138,7 @@ const (
 
 // warningCodes are the codes above, for the documentation's check.
 var warningCodes = []string{warnRequestFailures, warnUnreadable, warnStacks, warnNoProgress, warnStuck, warnForcedExit,
-	warnOutcomeUnrecorded, warnTrace, warnProfile, warnPrefixNotFound, warnCoverageUnknown}
+	warnOutcomeUnrecorded, warnReport, warnTrace, warnProfile, warnPrefixNotFound, warnCoverageUnknown}
 
 // warningFields are a warning event's without fields of its own.
 type warningFields struct {
@@ -292,9 +293,10 @@ func startOf(src string, local bool, o options, dir string) startFields {
 }
 
 // progress prints a progress record: the snapshot's fields after msg,
-// the record's text, but for its ids, which the envelope carries.
+// the record's text, but for its ids, which the envelope carries, and its
+// source, which the start event names.
 func (l *eventLog) progress(s inventory.ProgressSnapshot, msg string) {
-	s.AttemptID, s.RunID = "", ""
+	s.AttemptID, s.RunID, s.Source, s.SourceResolved = "", "", "", ""
 	l.print(lvInfo, evProgress, msg, s)
 }
 

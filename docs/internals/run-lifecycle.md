@@ -160,7 +160,18 @@ in the manifest (including a bucket dataset's committed candidate), falling back
 replacement. A held root's recorded URI is usable here only when it is an absolute local
 path; an opaque label cannot recover the directory's identity after the original descriptor is gone.
 Local listings still cannot resume listing where they stopped.
-An interrupted local run records no readable source, so `swath resume ds --report src/item` can still replace `src/item`.
+An interrupted local run leaves neither, so every attempt names its source in `.swath/progress.json`, written
+before the listing starts: `source`, and `source_resolved`, where its symbolic links led then, since a link can
+name another directory by the time of the resume. Resume protects both. A replacement (`--overwrite`) names its
+source in its own directory too. A path that is not UTF-8 is left out, since JSON would change it.
+
+Where nothing tells a resume what the last run in DIR listed, its report replaces no existing file, and truncates
+none through a descriptor: it warns (`report_unwritten`) and otherwise prints and exits as ever; a report under a
+new name is written. That is so for a text run, an interrupted 0.3 run, a run an earlier version interrupted, a
+damaged progress file, and a dataset whose replacement stopped before it named its source, which resume reports
+complete once it has removed that replacement. A run with a journal is never local. Such a resume opens no trace
+or profile. The guard is against naming a file by mistake, not against a file that appears or changes while the
+command runs.
 
 `--report FILE` may not land on managed output (exit 2, checked before the source is opened, and by `swath
 resume` before it settles anything): the text output file, the dataset directory's own entries

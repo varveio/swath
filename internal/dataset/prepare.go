@@ -212,6 +212,13 @@ func Staged(out string) bool {
 	return Resumable(NextDir(out))
 }
 
+// NextAbandoned reports whether out holds a replacement that stopped
+// without a journal: nothing to continue, to install or installed.
+func NextAbandoned(out string) bool {
+	_, err := os.Lstat(filepath.Join(NextDir(out), retiredName))
+	return NextFound(out) && !Staged(out) && errors.Is(err, os.ErrNotExist)
+}
+
 // NextFound reports whether out holds a replacement's directory: one to
 // continue (Staged), to install (InstallPending), or the leftovers of one
 // installed, which RemoveNext removes.

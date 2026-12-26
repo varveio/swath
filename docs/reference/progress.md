@@ -11,7 +11,8 @@ In a log, `--progress` appends plain lines every 30 seconds. Verbose mode also a
 
 ## Identify the sample
 
-Swath replaces the file by atomic rename while it owns the directory, normally every two seconds.
+Swath writes the file before it starts listing, then replaces it by atomic rename while it owns the
+directory, normally every two seconds.
 Reopen the path for each sample. Terminal progress samples the same counters. A monitor can use
 `as_of` to distinguish a new sample with unchanged counts from a second read of the same file.
 
@@ -19,6 +20,7 @@ Reopen the path for each sample. Terminal progress samples the same counters. A 
 |---|---|
 | `progress_version` | Schema version of this file. |
 | `attempt_id`, `run_id` | Match these to the report's `attempt.id` and `run.id`. A resume starts a new attempt on the same run. The run ID becomes available when its output opens. |
+| `source`, `source_resolved` | What this attempt lists, as the report's `invocation.source` (a local path is absolute), and, when it differs, the directory a local path's symbolic links led to as the listing started. `swath resume` reads both to keep its side files off an interrupted local source. Absent for a local path that is not UTF-8 or a held directory whose label is no absolute path, and in files from earlier versions. |
 | `started_at`, `as_of`, `duration_ms` | Start of this invocation's listing, time of this sample, and elapsed milliseconds since the start. Timestamps use RFC 3339 UTC with six fractional digits. |
 | `state` | `listing` includes verifying retained parts on resume. In `draining` the provider has finished and the ordering stage is handing on its remaining rows. In `publishing` the last part is written and the manifest is being committed. A committed dataset reaches `done`. An attempt that ends without its output reaches `failed`. |
 
