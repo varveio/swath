@@ -241,6 +241,10 @@ func TestResumeCannotPlaceSource(t *testing.T) {
 		if err := os.Mkdir(src, 0o755); err != nil {
 			t.Skip("no such names here:", err)
 		}
+		// Windows stores another name, a valid one, which the run records.
+		if es, err := os.ReadDir(filepath.Dir(src)); err != nil || len(es) != 1 || es[0].Name() != filepath.Base(src) {
+			t.Skip("the name is stored as another here:", es, err)
+		}
 		item := filepath.Join(src, "item")
 		if err := os.WriteFile(item, []byte(preciousBytes), 0o644); err != nil {
 			t.Fatal(err)
