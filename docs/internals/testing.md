@@ -58,10 +58,14 @@ workflows are in `.github/workflows/`. The one required check is `ci.yml` `ci-ga
   goroutine left behind fails it. A run over a socket cannot, and a child process cannot: the test holds a
   request or a fault point. A test of a watchdog, a deadline or a grace
   period blocks at a fault point and lets the timer fire.
-- **It never uses the host's cloud credentials.** On a developer's machine a client opened without an endpoint
-  finds them and reaches the real service. A test gives every source and destination it opens a fake, through
-  its endpoint or the `Open` of a `RemoteOutput`, and hides the credentials that would change its result:
-  `s3test.NoCredentials` for AWS, `t.Setenv(NAME, "")` for `GOOGLE_APPLICATION_CREDENTIALS` and Azure's variables.
+- **A test that runs by default never uses the host's cloud credentials or reaches a cloud service.** What
+  isolates it is a fake for every source and destination it opens (the client's endpoint, or the `Open` of a
+  `RemoteOutput`), used anonymously or with credentials the test made. Clearing `GOOGLE_APPLICATION_CREDENTIALS`
+  does not: a signed GCS client goes on to gcloud's file in the home directory and to the metadata server. A
+  test clears that variable, or Azure's, with `t.Setenv(NAME, "")` only to keep warnings that depend on the
+  environment out of the output it asserts. The exception is an opt-in live test, which is skipped unless its
+  variable is set: `TestLiveAnonymous` lists the public container `AZBLOB_LIVE_ROOT` names
+  ([opt-in tiers](#opt-in-tiers)).
 - **It fails for the reason it names**, not because a fixture, a port or an earlier step broke.
 - **It has been seen to fail, by breaking the product.** For a fix, run the test without the fix; for new
   behavior, break that behavior. The same test executes, fails because the targeted behavior is broken, then
@@ -646,6 +650,7 @@ only the two named.
 | `SWATH_REPLAY_LOAD=1` | the replay server's load tests (`TestLoad*`) | `internal/replay/server` | never |
 | `SWATH_REPLAY_JAVA=PATH` | the differential tests against the Java replay server | `bench/replaydiff` | never |
 | `SWATH_MINIO_ENDPOINT`, `SWATH_CORPUS_ENDPOINT` | the durable spill campaign | `command` | never |
+| `AZBLOB_LIVE_ROOT=az://ACCOUNT/CONTAINER` | `TestLiveAnonymous`: a public container on Azure itself, listed anonymously and compared with the official SDK's flat walk | `internal/source/azblob` | never |
 | `SWATH_GROWTH=1` | the 10,000-part arm of `TestPartCountGrowth` | `internal/inventory` | never |
 | `SWATH_VERIFY_DIR=DIR` | `TestVerifyThroughput` | `internal/inventory` | never |
 | `SWATH_WINDOWS_MEASURE=1` | `TestMeasureAllocationSize`, which logs what a Windows directory listing says of each file's space on disk against a call per file ([measurements](measurements.md#space-on-disk-in-a-windows-directory-listing-2026-11-25)); Windows | `internal/source/localfs` | never |
