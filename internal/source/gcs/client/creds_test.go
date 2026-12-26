@@ -197,6 +197,7 @@ func TestCredentialsFileLifetime(t *testing.T) {
 func TestSlowRefreshBounded(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		_, ls, cfg := slowTokens(t, 10*time.Second)
+		cfg.CredentialsFile = "" // Application Default Credentials find the same file
 		cfg.RequestTimeout, cfg.Retry = 150*time.Millisecond, objhttp.Retry{MaxAttempts: 2, BaseBackoff: time.Millisecond}
 		c, err := New(context.Background(), cfg)
 		if err != nil {
