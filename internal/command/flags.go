@@ -150,7 +150,7 @@ func registerFlags(f *pflag.FlagSet, o *options, diag bool) {
 	def(cli.Flag{Name: "include", Repeatable: true, Value: appendTo(&o.filter.Include), Metavar: "GLOB", Group: cli.GroupFilters,
 		Usage: "keep keys this glob matches (repeatable: any of them)",
 		Long: "Matched against the key below SOURCE: with a '/' from SOURCE's root (logs/*.gz), without one the last segment at any depth (*.gz). " +
-			"* and ? stay within a segment, ** is whole segments, [a-z], [!a-z], {a,b}, \\c. Anchored includes narrow the listed prefix; on S3, GCS and flat Azure in parallel mode, if probing the shared prefix returns access denied, Swath lists their disjoint prefixes separately. Recursive excludes can also prune local traversal."})
+			"* and ? stay within a segment, ** is whole segments, [a-z], [!a-z], {a,b}, \\c. Anchored includes narrow the listed prefix; on S3, GCS and flat Azure in parallel mode, if the store refuses to list the prefix they share, Swath lists each include's own prefix (not on GCS with --anonymous, which answers 401). Recursive excludes can also prune local traversal."})
 	def(cli.Flag{Name: "exclude", Repeatable: true, Value: appendTo(&o.filter.Exclude), Metavar: "GLOB", Group: cli.GroupFilters,
 		Usage: "drop keys this glob matches (repeatable; beats any include)",
 		Long:  "Matched as --include is. dir/ drops a directory's own row, dir/** the rows below it. Local trees skip traversal below directories covered by a terminal /**; other excludes only filter rows."})

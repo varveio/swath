@@ -861,6 +861,9 @@ func (p *Engine[P]) expandRange(ctx context.Context, r Range, e source.Emitter[R
 			p.c.Add(cUnsplittableKeys, int64(n))
 		}
 		st.ended = done
+		if done && p.multi && llo == "" && r.open && head == "" {
+			p.empty = append(p.empty, r.root)
+		}
 		st.groupOpen = p.d.Groups && grp.unsplittable()
 		// held: the prior's remainder, which the admission gates read in
 		// place of the gauge's (NaN: none).

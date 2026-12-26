@@ -981,6 +981,12 @@ func owned(ctx context.Context, cfg Config, sum Report, src registry.Source, s s
 			if listed := mp.ListedPrefixes(); len(listed) > 0 {
 				sum.Invocation.Narrowing = filter.NarrowPrefixes
 				sum.Invocation.NarrowedPrefixes = listed
+				unused := sum.Invocation.Prior != nil
+				sum.Invocation.Prior = nil
+				if unused && cfg.Warn != nil {
+					cfg.Warn(source.WarnSeedFromUnused, fmt.Sprintf("--seed-from %s is not used: the store refuses to list %s, so the --include's folders (%d) are listed one by one, without a prior",
+						cfg.Source.SeedFrom, sum.Invocation.Source, len(listed)))
+				}
 			}
 		}
 	}
@@ -1181,6 +1187,9 @@ func pipeline(ctx context.Context, cfg Config, sum Report, src registry.Source, 
 			err = reconcile(want, ost.Received, ost.Rows, ost.Rows)
 		}
 		err = a.settleText(text, err, ost.Rows)
+	}
+	if mp, ok := src.(source.MultiPrefix); ok && err == nil {
+		a.sum.Output.EmptyPrefixes = mp.EmptyPrefixes()
 	}
 	if router == nil && cfg.Output.Dir != "" && err != nil {
 		a.closeCache(false)

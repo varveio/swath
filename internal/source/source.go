@@ -252,10 +252,12 @@ type Reusing interface {
 // the shared prefix once before listing begins; on access_denied it configures
 // the source to list prefixes independently. ListedPrefixes returns the
 // prefixes it lists independently (non-empty when engaged), or nil when it
-// lists a single prefix.
+// lists a single prefix. EmptyPrefixes returns those of them under which a
+// completed run found no key.
 type MultiPrefix interface {
 	ResolvePrefixes(ctx context.Context, prefixes []string) error
 	ListedPrefixes() []string
+	EmptyPrefixes() []string
 }
 
 // SpanWithinPrefixes reports whether s is a bounded non-⊥ span wholly

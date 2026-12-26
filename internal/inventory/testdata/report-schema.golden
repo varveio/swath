@@ -247,6 +247,7 @@ outcome.unrecorded string
 output.committed_object_bytes int64
 output.delete_markers int64
 output.distinct_keys int64
+output.empty_prefixes []string
 output.live_objects int64
 output.noncurrent int64
 output.object_bytes int64

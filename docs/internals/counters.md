@@ -250,7 +250,8 @@ Discarded speculative work is `overfetch_keys` and `child_empty.*` below.
 | `overfetch_keys` | count | keys |  | keys listed past a range's hi (or at or below a resume key) and dropped |
 | `truncated_at_max_keys` | flag |  | max_keys | -max-keys stopped the listing; the dataset is incomplete |
 | `violations.raw_prefix` | count | pages |  | pages holding an object, version or common prefix whose raw bytes do not start with the request's prefix (a store that matched the prefix another way: SeaweedFS folds "//" to "/"): the run stops, protocol |
-| `narrowed.prefixes` | gauge | prefixes | narrowed_prefixes | disjoint literal prefixes listed independently after the shared prefix probe returned access_denied |
+| `narrowed.probed` | flag |  |  | the store was asked first whether it lists the shared prefix of the includes' folders: refused where narrowed.prefixes counts them, else answered and listed as one prefix |
+| `narrowed.prefixes` | gauge | prefixes | narrowed_prefixes | the includes' folders listed one by one, since the store refused their shared prefix |
 | `seed.prefixes` | count | prefixes | seed | common prefixes on the top level's seed pages |
 | `seed.cuts` | count | cuts | seed | cut points the seed tiled the scope at (every level, after the subsample) |
 | `seed.unsafe` | count | prefixes | seed | prefixes dropped as unusable start-after values |

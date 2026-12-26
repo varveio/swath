@@ -241,11 +241,13 @@ func TestAzblobNarrowedResume(t *testing.T) {
 	}
 
 	const upgrade = "(this swath narrows the listing to the --include's literal prefix, which the swath that started the run did not: finish the run with that swath, or start over with swath list --overwrite)"
+	const less = "(the rule by which an --include narrows the listing changed since the swath that started the run: start over with swath list --overwrite)"
 	const other = "(start over with swath list --overwrite, or resume with the original settings)"
 	for _, c := range []struct{ recorded, advice string }{
-		{"az://replay/corpus", upgrade}, // 0.4.0's journal: the source as given
-		{"az://replay/corp", other},     // another container, whose name the narrowed source extends as a string
-		{"az://replay/corpus/d", other}, // another prefix than the source names
+		{"az://replay/corpus", upgrade},       // 0.4.0's journal: the source as given
+		{"az://replay/corpus/d/\uFFFD", less}, // an earlier build's, whose literal kept what this one stops before
+		{"az://replay/corp", other},           // another container, whose name the narrowed source extends as a string
+		{"az://replay/corpus/d", other},       // another prefix than the source names
 	} {
 		old := filepath.Join(t.TempDir(), "ds")
 		crashRun(t, args(old), 2)

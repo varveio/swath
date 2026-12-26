@@ -57,7 +57,7 @@ configured cap or the largest observed value, depending on the field.
 
 | Field in `invocation.prior` | Meaning |
 |---|---|
-| `path`, `source`, `counted`, `cuts` | Seed path, kind (`dataset` or `cuts`), whether counts are available and number of cuts offered. Zero cuts can mean a dataset whose page index will be read during listing. |
+| `path`, `source`, `counted`, `cuts` | Absent when the run listed `narrowed_prefixes`, which use no prior. Seed path, kind (`dataset` or `cuts`), whether counts are available and number of cuts offered. Zero cuts can mean a dataset whose page index will be read during listing. |
 | `cuts_file`, `cuts_refused` | For a dataset prior, `read`, `absent` or `refused`, and the reason if refused. See [the cut file](cut-file.md#the-cut-file). |
 
 ## Outcome and clocks
@@ -105,6 +105,7 @@ from the manifest without emitting or retaining any rows in this invocation.
 | Field in `output` | Meaning |
 |---|---|
 | `rows_fetched`, `rows_filtered`, `rows_emitted` | Rows this attempt listed, dropped by filters and handed on in order (counted, in no order, for totals, diagnostic counts and `--no-sort` text). |
+| `empty_prefixes` | Those of `invocation.narrowed_prefixes` under which a completed run found no key. A resume leaves out the ones earlier attempts finished. |
 | `rows_retained`, `rows_durable`, `rows_committed` | Rows kept from earlier attempts, rows in journaled or committed parts, and rows in the committed dataset. |
 | `parts_written`, `parts_retained`, `output_bytes` | Newly written and retained parts, and the dataset's part bytes. |
 | `replaced` | True if `--overwrite` installed a new dataset in place of the old, which remained readable until commit. Absent otherwise. |

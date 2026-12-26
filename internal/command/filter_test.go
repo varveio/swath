@@ -14,6 +14,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -188,6 +189,7 @@ func TestMultiPrefixThroughTheCommand(t *testing.T) {
 	restricted := s3test.Serve(t, policy.Handler(store))
 	// refusedOnce: the shared prefix, and it alone, was refused since the
 	// last call.
+	stderr := captureStderr(t)
 	refusedOnce := func(t *testing.T) {
 		t.Helper()
 		if refused := policy.Refused(); !slices.Equal(refused, []string{"raw/202"}) {
@@ -253,17 +255,33 @@ func TestMultiPrefixThroughTheCommand(t *testing.T) {
 		if n := probes.Load(); n != 1 {
 			t.Errorf("%d requests ask whether raw/202 is listed, want 1", n)
 		}
-		r, _ := readReport(t, path)
+		r, counters := readReport(t, path)
 		if inv := r.Invocation; inv.Source != "s3://bkt/raw/202" || inv.Narrowing != filter.Narrowed || inv.NarrowedPrefixes != nil {
 			t.Errorf("invocation %+v", inv)
+		}
+		if _, split := counters["narrowed.prefixes"]; split || string(counters["narrowed.probed"]) != "true" {
+			t.Errorf("counters %s, want narrowed.probed without narrowed.prefixes", counters["narrowed.probed"])
 		}
 	})
 
 	t.Run("refused shared prefix", func(t *testing.T) {
+		stderr.Reset()
 		if got := rows(t, args(restricted)); got != want {
 			t.Error("the rows differ from the sequential listing's")
 		}
 		refusedOnce(t)
+		if want := "swath: warning: no key starts with \"raw/2026/\"\n"; stderr.String() != want {
+			t.Errorf("stderr %q, want %q", stderr, want)
+		}
+	})
+
+	t.Run("folders with no keys", func(t *testing.T) {
+		stderr.Reset()
+		rows(t, []string{"s3://bkt", "--endpoint-url", s3test.Serve(t, keyrangetest.NewRestricted("none/a/", "none/b/", "none/c/", "none/d/").Handler(store)), "--anonymous",
+			"--include", "none/a/**", "--include", "none/b/**", "--include", "none/c/**", "--include", "none/d/**"})
+		if want := "swath: warning: no key starts with \"none/a/\", \"none/b/\", \"none/c/\", nor with 1 other\n"; stderr.String() != want {
+			t.Errorf("stderr %q, want %q", stderr, want)
+		}
 	})
 
 	t.Run("dataset, and a run seeded from it", func(t *testing.T) {
@@ -281,11 +299,21 @@ func TestMultiPrefixThroughTheCommand(t *testing.T) {
 		if inv := r.Invocation; inv.Source != "s3://bkt/raw/202" || inv.Narrowing != filter.NarrowPrefixes || !slices.Equal(inv.NarrowedPrefixes, folders) {
 			t.Errorf("invocation %+v", inv)
 		}
-		if string(counters["narrowed.prefixes"]) != "3" {
+		if string(counters["narrowed.probed"]) != "true" || string(counters["narrowed.prefixes"]) != "3" {
 			t.Errorf("counters %s", counters)
 		}
-		if got := rows(t, args(restricted, "--seed-from", dir)); got != want {
+		if got := r.Output.EmptyPrefixes; !slices.Equal(got, []string{"raw/2026/"}) {
+			t.Errorf("empty prefixes %q, want raw/2026/", got)
+		}
+		stderr.Reset()
+		if got := rows(t, args(restricted, "--seed-from", dir, "--report", path)); got != want {
 			t.Error("--seed-from: the rows differ from the sequential listing's")
+		}
+		if want := "--seed-from " + dir + " is not used: the store refuses to list s3://bkt/raw/202,"; !strings.Contains(stderr.String(), want) {
+			t.Errorf("stderr %q, want %q", stderr, want)
+		}
+		if r, _ := readReport(t, path); r.Invocation.Prior != nil {
+			t.Errorf("the report claims the prior %+v", r.Invocation.Prior)
 		}
 		refusedOnce(t)
 	})
@@ -326,13 +354,22 @@ func TestMultiPrefixThroughTheCommand(t *testing.T) {
 		}
 	})
 
+	// Credentials good for no folder: the first refusal stops the run, each
+	// worker, and the drain, which lists beside them, having asked for one
+	// folder at most.
 	t.Run("every folder refused", func(t *testing.T) {
+		const workers = 2
 		none := keyrangetest.NewRestricted()
-		if err := run(context.Background(), args(s3test.Serve(t, none.Handler(store)), "--workers", "1", "--format", "tsv"), io.Discard, false); err == nil {
-			t.Error("the run succeeded")
+		a := []string{"s3://bkt", "--endpoint-url", s3test.Serve(t, none.Handler(store)), "--anonymous", "--workers", strconv.Itoa(workers), "--format", "tsv"}
+		for i := range 100 {
+			a = append(a, "--include", fmt.Sprintf("raw/%03d/**", i))
 		}
-		if refused := none.Refused(); !slices.Equal(refused, []string{"raw/202", "raw/2025/"}) {
-			t.Errorf("refused %q, want the shared prefix, then the first folder alone", refused)
+		if err := run(context.Background(), a, io.Discard, false); err == nil || !strings.Contains(err.Error(), "(prefix \"raw/0") {
+			t.Errorf("error %v, want one naming a folder", err)
+		}
+		refused := none.Refused()
+		if n := len(refused); refused[0] != "raw/0" || n < 2 || n > 1+workers+1 {
+			t.Errorf("refused %q, want the shared prefix, then at most %d folders", refused, workers+1)
 		}
 	})
 

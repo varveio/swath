@@ -341,10 +341,11 @@ type Engine[P any] struct {
 	lanes []bool
 	// roots are the prefix(es) this engine lists: [opt.Prefix] for a normal
 	// single-prefix run, or the disjoint prefixes when multi is true. Chosen
-	// before listing starts (New or ResolvePrefixes), never mid-run.
+	// before listing starts (ResolvePrefixes), never mid-run.
 	roots []string
 	seen  []*witnesses
 	multi bool
+	empty []int // the roots listed whole with no key (EmptyPrefixes); mu held
 	// snapshot: the run's start less endSkew, in epoch microseconds; a key
 	// modified at or after it is no end-check witness.
 	snapshot int64
@@ -419,6 +420,7 @@ func (p *Engine[P]) ResolvePrefixes(ctx context.Context, prefixes []string) erro
 	if err := validatePrefixes(p.opt.Prefix, prefixes, p.d.Target); err != nil {
 		return err
 	}
+	p.c.Set(cNarrowedProbed, 1)
 	_, err := p.listFollowing(ctx, &Query{Prefix: p.opt.Prefix, Max: 1, Probe: true, Access: true, scoped: true}, func() bool { return false })
 	if err == nil {
 		return nil
@@ -454,6 +456,19 @@ func (p *Engine[P]) safeStartFor(root int, k string) string {
 		return ""
 	}
 	return s
+}
+
+// EmptyPrefixes are the prefixes of ListedPrefixes whose whole listing, once
+// the run completes, found no key (source.MultiPrefix); not one an earlier
+// attempt listed.
+func (p *Engine[P]) EmptyPrefixes() []string {
+	p.lock()
+	defer p.unlock()
+	var out []string
+	for _, root := range slices.Sorted(slices.Values(p.empty)) {
+		out = append(out, p.roots[root])
+	}
+	return out
 }
 
 // lock takes the decision mutex, counting the wait (mutex.wait_ns).
