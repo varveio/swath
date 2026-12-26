@@ -71,10 +71,13 @@ func TestOpenDestinationS3RefreshesAhead(t *testing.T) {
 			}
 		}
 		put("a")
+		if !signed("AKWEB1") || signed("AKWEB2") {
+			t.Fatal("the first write was not signed with the first credentials")
+		}
 		time.Sleep(3*time.Second - 1)
 		put("b")
-		if !signed("AKWEB1") || calls.Load() != 1 {
-			t.Fatalf("before 3 seconds: %d STS calls, AKWEB1 signed %v", calls.Load(), signed("AKWEB1"))
+		if signed("AKWEB2") || calls.Load() != 1 {
+			t.Fatalf("before 3 seconds: %d STS calls, AKWEB2 signed %v", calls.Load(), signed("AKWEB2"))
 		}
 		time.Sleep(1)
 		put("c")
