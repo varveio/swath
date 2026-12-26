@@ -673,7 +673,7 @@ multi-prefix for its whole life, with no mid-run transition.
   mode is wrapped with `(prefix %q)` and cancels the run through `order.Run`'s normal cancellation (including
   bad credentials across many prefixes). Before using any response for output, witnesses, or seed descent,
   `listFollowing` verifies that every returned key and common prefix starts with the request's prefix,
-  rejecting violations as `source.ErrProtocol`; Azure's ordering adapter also validates every raw blob and
+  rejecting violations as `source.ErrProtocol` (`OutsidePrefix`, counted as `violations.raw_prefix`); Azure's ordering adapter also validates every raw blob and
   roll-up prefix immediately after `List`, before discarding out-of-prefix items.
 - **Global order.** Because `roots` are disjoint and sorted by unsigned bytes
   (`prefixCeil(P_i) <= P_{i+1}`), emitting one range per prefix in order preserves global byte order across

@@ -929,56 +929,48 @@ func TestOpenRangeBelowTouchingPrefix(t *testing.T) {
 	}
 }
 
-// TestPrefixMismatchRejected verifies that the shared engine rejects a
-// malformed response whose returned key or common prefix does not carry the
-// request's prefix, before using it for output, witnesses, or seed descent.
+// TestPrefixMismatchRejected: a page holding a key or a folder outside the
+// request's prefix stops the run before the seed follows the folder, and is
+// counted, also where the provider refused it.
 func TestPrefixMismatchRejected(t *testing.T) {
-	t.Run("data page key outside request prefix", func(t *testing.T) {
-		fetch := func(ctx context.Context, q *Query) (*Page[Object], error) {
-			return &Page[Object]{
-				Rows: []Row{{Key: "raw/b/escape"}},
-			}, nil
-		}
-		p, err := New(Options{Prefix: "raw/a/", Workers: 2, PageSize: 10},
-			Description[Object]{Target: "gcs://example-bucket/raw/a/", Listing: Listing}, fetch)
-		if err != nil {
-			t.Fatal(err)
-		}
-		_, err = order.Run[Range, Object](context.Background(), p, &collect{}, &Schema, order.Options{Workers: 2, Budget: 1 << 20})
-		if !errors.Is(err, source.ErrProtocol) {
-			t.Fatalf("error = %v, want source.ErrProtocol", err)
-		}
-	})
-
-	t.Run("seed delimiter prefix outside request prefix", func(t *testing.T) {
-		var sawEscape atomic.Bool
-		fetch := func(ctx context.Context, q *Query) (*Page[Object], error) {
-			if q.Prefix == "raw/b/" {
-				sawEscape.Store(true)
+	more := &Page[Object]{Rows: []Row{{Key: "raw/a/1"}}, Truncated: true, Token: "t"}
+	for _, c := range []struct {
+		name  string
+		seed  bool
+		fetch func(q *Query) (*Page[Object], error)
+	}{
+		{"key", false, func(*Query) (*Page[Object], error) { return &Page[Object]{Rows: []Row{{Key: "raw/b/escape"}}}, nil }},
+		{"key the provider refused", false, func(q *Query) (*Page[Object], error) {
+			return nil, &OutsidePrefix{Prefix: q.Prefix, Name: "raw/b/escape"}
+		}},
+		{"folder", true, func(q *Query) (*Page[Object], error) {
+			if q.Delimiter == "" {
+				return more, nil
 			}
-			if q.Delimiter != "" {
-				return &Page[Object]{
-					Prefixes: []string{"raw/b/"},
-				}, nil
+			return &Page[Object]{Prefixes: []string{"raw/b/"}}, nil
+		}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			var outside atomic.Bool
+			fetch := func(_ context.Context, q *Query) (*Page[Object], error) {
+				if q.Prefix != "raw/a/" {
+					outside.Store(true)
+				}
+				return c.fetch(q)
 			}
-			return &Page[Object]{
-				Rows:      []Row{{Key: "raw/a/1"}},
-				Truncated: true,
-			}, nil
-		}
-		p, err := New(Options{Prefix: "raw/a/", Seed: true, Workers: 4, PageSize: 10},
-			Description[Object]{Target: "gcs://example-bucket/raw/a/", Listing: Listing}, fetch)
-		if err != nil {
-			t.Fatal(err)
-		}
-		_, err = order.Run[Range, Object](context.Background(), p, &collect{}, &Schema, order.Options{Workers: 4, Budget: 1 << 20})
-		if !errors.Is(err, source.ErrProtocol) {
-			t.Fatalf("error = %v, want source.ErrProtocol", err)
-		}
-		if sawEscape.Load() {
-			t.Fatal("engine followed malformed common prefix raw/b/ outside request prefix raw/a/")
-		}
-	})
+			p, err := New(Options{Prefix: "raw/a/", Seed: c.seed, Workers: 2}, Description[Object]{Target: "test", Listing: Listing}, fetch)
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, err = order.Run[Range, Object](context.Background(), p, &collect{}, &Schema, order.Options{Workers: 2, Budget: 1 << 20})
+			if !errors.Is(err, source.ErrProtocol) || outside.Load() {
+				t.Errorf("error %v (raw/b/ asked for: %v), want source.ErrProtocol", err, outside.Load())
+			}
+			if st := p.Stats(); st.Get(cRawPrefix) != 1 {
+				t.Errorf("violations.raw_prefix %d, want 1", st.Get(cRawPrefix))
+			}
+		})
+	}
 }
 
 // TestMultiPrefixSequentialKeepsSinglePrefix confirms sequential mode sends no

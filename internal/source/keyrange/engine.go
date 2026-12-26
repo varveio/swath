@@ -64,6 +64,45 @@ type Query struct {
 	Access bool
 }
 
+// OutsidePrefix is the violation of a page that holds an entry, or a
+// folder, that does not start with the request's prefix: listed, it would
+// land outside the scope. SeaweedFS 4.55 matches a prefix holding "//" as if
+// folded to "/", so a listing of d/a// answered d/a/b (measured 2026-11-29);
+// Cloudflare R2 matches by the NFC form. The engine checks every page, and
+// counts it (violations.raw_prefix); an adapter that drops entries first
+// checks before it does. The live paging checks its levels itself
+// (live.Source.level).
+type OutsidePrefix struct {
+	Prefix, Name string
+	Folder       bool
+}
+
+func (e *OutsidePrefix) Error() string {
+	what := ""
+	if e.Folder {
+		what = "the folder "
+	}
+	return fmt.Sprintf("the listing of prefix %q returned %s%q, which does not start with it", e.Prefix, what, e.Name)
+}
+
+// Is: a protocol violation.
+func (e *OutsidePrefix) Is(target error) bool { return target == source.ErrProtocol }
+
+// contains refuses rows and folders outside q's prefix (OutsidePrefix).
+func contains[P any](q *Query, rows []schema.Row[P], folders []string) error {
+	for i := range rows {
+		if !strings.HasPrefix(rows[i].Key, q.Prefix) {
+			return &OutsidePrefix{Prefix: q.Prefix, Name: rows[i].Key}
+		}
+	}
+	for _, f := range folders {
+		if !strings.HasPrefix(f, q.Prefix) {
+			return &OutsidePrefix{Prefix: q.Prefix, Name: f, Folder: true}
+		}
+	}
+	return nil
+}
+
 // Page is one listing page, in listing order.
 type Page[P any] struct {
 	Rows      []schema.Row[P]
@@ -510,18 +549,13 @@ func (p *Engine[P]) listFollowing(ctx context.Context, in *Query, follow func() 
 	for {
 		out, err := p.fetch(ctx, in)
 		if err == nil {
-			if in.Prefix != "" {
-				for i := range out.Rows {
-					if k := out.Rows[i].Key; !strings.HasPrefix(k, in.Prefix) {
-						return nil, fmt.Errorf("%w: listing of prefix %q returned %q, which does not start with it", p.d.invalid(), in.Prefix, k)
-					}
-				}
-				for _, cp := range out.Prefixes {
-					if !strings.HasPrefix(cp, in.Prefix) {
-						return nil, fmt.Errorf("%w: listing of prefix %q returned folder %q, which does not start with it", p.d.invalid(), in.Prefix, cp)
-					}
-				}
-			}
+			err = contains(in, out.Rows, out.Prefixes)
+		}
+		if _, ok := errors.AsType[*OutsidePrefix](err); ok {
+			p.c.Inc(cRawPrefix)
+			return nil, err
+		}
+		if err == nil {
 			if p.d.Groups {
 				if err := p.observe(in, out); err != nil {
 					return nil, err

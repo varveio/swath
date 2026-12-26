@@ -444,14 +444,9 @@ func (a *Adapter) read(ctx context.Context, c *chain, i, limit int) error {
 		return err
 	}
 	a.add(CResponses, 1)
-	if c.prefix != "" {
-		for k := range out.Items {
-			if n := out.Items[k].Name; !strings.HasPrefix(n, c.prefix) {
-				if out.Items[k].Prefix {
-					return source.Violation(fmt.Errorf("azblob: listing of prefix %q returned folder %q, which does not start with it", c.prefix, n))
-				}
-				return source.Violation(fmt.Errorf("azblob: listing of prefix %q returned %q, which does not start with it", c.prefix, n))
-			}
+	for k := range out.Items { // here, before consume drops the entries outside the span
+		if it := &out.Items[k]; !strings.HasPrefix(it.Name, c.prefix) {
+			return &keyrange.OutsidePrefix{Prefix: c.prefix, Name: it.Name, Folder: it.Prefix}
 		}
 	}
 	if len(out.Items) == 0 && out.NextMarker != "" {

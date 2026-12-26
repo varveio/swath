@@ -17,6 +17,7 @@ const (
 	cRequests
 	cOverfetchKeys
 	cTruncated
+	cRawPrefix
 	cNarrowedPrefixes
 	cSeedPrefixes
 	cSeedCuts
@@ -222,6 +223,7 @@ var Counters = table([numCounters]counters.Def{
 	cRequests:                     d("requests", counters.Count, "requests", "logical listing requests (a call the client retried or the engine requeued is one); attempts counts HTTP requests"),
 	cOverfetchKeys:                d("overfetch_keys", counters.Count, "keys", "keys listed past a range's hi (or at or below a resume key) and dropped"),
 	cTruncated:                    d("truncated_at_max_keys", counters.Flag, "", "-max-keys stopped the listing; the dataset is incomplete", "max_keys"),
+	cRawPrefix:                    d("violations.raw_prefix", counters.Count, "pages", "pages holding an object, version or common prefix whose raw bytes do not start with the request's prefix (a store that matched the prefix another way: SeaweedFS folds \"//\" to \"/\"): the run stops, protocol"),
 	cNarrowedPrefixes:             d("narrowed.prefixes", counters.Gauge, "prefixes", "disjoint literal prefixes listed independently after the shared prefix probe returned access_denied", "narrowed_prefixes"),
 	cSeedPrefixes:                 d("seed.prefixes", counters.Count, "prefixes", "common prefixes on the top level's seed pages", "seed"),
 	cSeedCuts:                     d("seed.cuts", counters.Count, "cuts", "cut points the seed tiled the scope at (every level, after the subsample)", "seed"),
