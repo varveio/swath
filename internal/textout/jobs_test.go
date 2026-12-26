@@ -154,6 +154,37 @@ func (w *failWriter) Write(p []byte) (int, error) {
 	return len(p), nil
 }
 
+// holdOutput makes the first write of the compression jobs to a file named
+// name take hold: the write before it, the frame header, is the caller's own.
+// writes counts them all.
+func holdOutput(t *testing.T, name string, hold time.Duration) (writes *atomic.Int64) {
+	writes = new(atomic.Int64)
+	t.Cleanup(faults.SetIO(func(op, file string, b []byte) (int, error) {
+		if op == "write" && strings.Contains(file, name) && writes.Add(1) == 2 {
+			time.Sleep(hold)
+		}
+		return 0, nil
+	}))
+	return writes
+}
+
+// TestOutputWaitBehindFullCompressor: once the jobs' output is held up and
+// their queue is full, the time the next bytes wait to enter the compressor
+// is OutputWait.
+func TestOutputWaitBehindFullCompressor(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		const hold = time.Second
+		holdOutput(t, "full.jsonl.zst", hold)
+		o, err := writeAll(t, Config{Format: JSONL, Path: filepath.Join(t.TempDir(), "full.jsonl.zst"), Compression: Zstd, Jobs: 4}, nil, bigRows(100_000))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if st := o.Stats(); st.OutputWait != hold || st.SinkWait < hold {
+			t.Fatalf("output wait %s, sink wait %s behind an output held for %s", st.OutputWait, st.SinkWait, hold)
+		}
+	})
+}
+
 // TestSlowAndFailingWriter: parallel jobs behind a slow destination
 // deliver every byte in order (one frame, decoding to the plain rows); a
 // destination that fails mid-stream fails a later Write or the commit with
@@ -198,10 +229,11 @@ func TestSlowAndFailingWriter(t *testing.T) {
 }
 
 // TestAbortJoinsAndKeepsDestination: an output aborted mid-stream (the run
-// failed or was cancelled) with parallel jobs running joins the
-// compressor's goroutines (the bubble would not end), leaves the
-// destination as it was and removes its temporary; a destination write failure at the final flush (the
-// commit) surfaces from Commit with the same guarantees.
+// failed or was cancelled) while a parallel job's output is being written,
+// which holds up no row the queue has room for, joins the compressor's
+// goroutines (the bubble would not end), leaves the destination as it was
+// and removes its temporary; a destination write failure at the final flush
+// (the commit) surfaces from Commit with the same guarantees.
 func TestAbortJoinsAndKeepsDestination(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		dir := t.TempDir()
@@ -218,6 +250,7 @@ func TestAbortJoinsAndKeepsDestination(t *testing.T) {
 				t.Fatalf("%s: temporaries left: %v", what, ents)
 			}
 		}
+		writes := holdOutput(t, "keep.tsv.zst", time.Second)
 		o, err := Open(Config{Format: TSV, Path: path, Compression: Zstd, Jobs: 4})
 		if err != nil {
 			t.Fatal(err)
@@ -226,12 +259,17 @@ func TestAbortJoinsAndKeepsDestination(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := k.Write(context.Background(), bigRows(150_000)); err != nil {
-			t.Fatal(err)
+		// About 2 MiB: the first section's output is held, and the rest
+		// fits the jobs' queue.
+		start := time.Now()
+		for _, seg := range bigRows(18_000) {
+			if err := k.Write(context.Background(), [][]schema.Row[obj]{seg}); err != nil {
+				t.Fatal(err)
+			}
 		}
 		synctest.Wait()
-		if o.Bytes() == 0 {
-			t.Fatal("no compression job has written: the test proves nothing")
+		if n, d := writes.Load(), time.Since(start); n != 2 || d != 0 {
+			t.Fatalf("after %d writes of the file the rows took %s, want none while the second is held", n, d)
 		}
 		o.Abort()
 		check("abort")
