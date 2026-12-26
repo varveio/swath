@@ -5,9 +5,12 @@ package s3inventory
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 
+	"github.com/varveio/swath/internal/importer"
 	"github.com/varveio/swath/internal/importer/sorted"
 )
 
@@ -29,12 +32,7 @@ func (im *job) source(ctx context.Context, paths []string, r *rules) (src sorted
 			return src, err
 		}
 	case FormatParquet:
-		src.Input = func(path string) (sorted.File[Object], error) { return openParquet(path, r, &im.inv.present) }
-		for i, f := range im.inv.fieldAt {
-			if f >= 0 {
-				src.Columns = append(src.Columns, im.inv.Columns[i])
-			}
-		}
+		src.Input = func(path string) (sorted.File[Object], error) { return openParquet(path, r, im.inv) }
 	}
 	src.Select = sourceSQL(im.inv, paths, gz, r)
 	src.Open = func(path string) (sorted.File[Object], error) { return openParquet(path, r, nil) }
@@ -42,17 +40,33 @@ func (im *job) source(ctx context.Context, paths []string, r *rules) (src sorted
 }
 
 // checkORC refuses the ORC files at paths for their columns, before any entry
-// is read, as openORC does: by a Parquet file duckdb writes of them, here of
-// no entry. Files of two types of a column are read as one that holds both.
+// is read, as openORC does: by the Parquet file duckdb writes of each, here of
+// no entry. Read together, a column of two types would be cast to one.
 func (im *job) checkORC(ctx context.Context, paths []string, r *rules) error {
-	out := filepath.Join(im.scratch, "orc-columns.parquet")
-	defer os.Remove(out)
-	if _, err := im.duck.Transcode(ctx, im.orcSession(), sourceSQL(im.inv, paths, nil, nil)+" LIMIT 0", out); err != nil {
+	dir := filepath.Join(im.scratch, "orc-columns")
+	if err := os.Mkdir(dir, 0o755); err != nil {
 		return err
 	}
-	rd, err := openParquet(out, r, nil)
-	if err != nil {
+	defer os.RemoveAll(dir)
+	staged := func(i int) string { return filepath.Join(dir, fmt.Sprintf("%06d.parquet", i)) }
+	var sql strings.Builder
+	for i, path := range paths {
+		fmt.Fprintf(&sql, "COPY (%s LIMIT 0) TO %s (FORMAT parquet);\n", sourceSQL(im.inv, []string{path}, nil, nil), importer.Quote(staged(i)))
+	}
+	if _, err := im.duck.Run(ctx, im.orcSession(), sql.String()); err != nil {
 		return err
 	}
-	return rd.Close()
+	for i := range paths {
+		if ctx.Err() != nil {
+			return context.Cause(ctx)
+		}
+		rd, err := openParquet(staged(i), r, nil)
+		if err == nil {
+			err = rd.Close()
+		}
+		if err != nil {
+			return fmt.Errorf("%s: %w", im.inv.Files[i].Key, err)
+		}
+	}
+	return nil
 }

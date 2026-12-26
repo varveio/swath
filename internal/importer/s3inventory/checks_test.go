@@ -867,6 +867,30 @@ func TestParquetUndeclaredColumn(t *testing.T) {
 	}
 }
 
+// TestParquetColumnNames: of a file's columns that could be one field, the one
+// the manifest names is read, in every mode.
+func TestParquetColumnNames(t *testing.T) {
+	type twoETags struct {
+		Bucket string `parquet:"bucket"`
+		Key    string `parquet:"key"`
+		Other  int64  `parquet:"etag"`
+		ETag   string `parquet:"e_tag"`
+	}
+	src := writeParquetVersions(t, twoETags{testBucket, "a", 7, "x"})
+	setFileSchema(t, src, "message s3.inventory { required binary bucket (STRING); required binary key (STRING); optional binary e_tag (STRING); }")
+	for _, mode := range sortModes {
+		t.Run(mode, func(t *testing.T) {
+			out, _, err := importInto(t, src, Options{Mode: mode, DuckDB: duckdbFor(t, mode)})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if rows := scan(t, out, "etag"); len(rows) != 1 || rows[0].values["etag"].String() != "x" {
+				t.Errorf("%v, want the ETag x", rows)
+			}
+		})
+	}
+}
+
 // TestParquetShortFile: a Parquet file whose pages hold fewer rows than
 // its footer says fails the import in every mode (duckdb refuses it too):
 // its last row is not taken for its end. The file's one row group of one row

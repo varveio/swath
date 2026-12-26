@@ -10,6 +10,8 @@ import (
 	"io"
 	"math"
 	"os"
+	"slices"
+	"strings"
 	"time"
 
 	"github.com/parquet-go/parquet-go"
@@ -31,6 +33,7 @@ type parquetReader[P, E any] struct {
 	f     *os.File
 	r     *parquet.Reader
 	sets  []Setter[E] // by column index; nil: not read
+	cols  []Column    // those read
 	e     E           // the row being read
 	buf   []parquet.Row
 	at, n int
@@ -83,12 +86,18 @@ func OpenParquet[P, E any](path string, bind func(parquet.LeafColumn) (Setter[E]
 		if err != nil {
 			return nil, fmt.Errorf("%s: column %s: %w", path, c[0], err)
 		}
+		if s.sets[leaf.ColumnIndex] != nil {
+			s.cols = append(s.cols, Column{Name: c[0], Type: leaf.Node.Type()})
+		}
 	}
 	s.r = parquet.NewReader(pf)
 	return s, nil
 }
 
 func (s *parquetReader[P, E]) Close() error { return errors.Join(s.r.Close(), s.f.Close()) }
+
+// Columns are the columns read.
+func (s *parquetReader[P, E]) Columns() []Column { return s.cols }
 
 // Rows is the rows read, those not kept included.
 func (s *parquetReader[P, E]) Rows() int64 { return s.row }
@@ -318,27 +327,42 @@ func Columns(path string) ([]Column, error) {
 	return out, nil
 }
 
-// SameColumns refuses Parquet files whose columns, those read, are not of the
-// first one's types: duckdb reads files together as it reads the first, a
-// value of another type cast.
-func SameColumns(paths, columns []string) error {
-	first := make([]string, len(columns)) // their types
+// checkInputs opens the Parquet files at paths, a report's, each once: open
+// refuses one for its columns, and one whose columns read are not of the first
+// one's types is refused too: duckdb reads files together as it reads the
+// first, a value of another type cast.
+func checkInputs[P any](ctx context.Context, files []importer.File, paths []string, open func(path string) (File[P], error)) error {
+	var first []Column
 	for i, path := range paths {
-		f, pf, err := openParquet(path)
-		if err != nil {
-			return err
+		if ctx.Err() != nil {
+			return context.Cause(ctx)
 		}
-		_ = f.Close()
-		for c, name := range columns {
-			typ := "missing"
-			if leaf, ok := pf.Schema().Lookup(name); ok {
-				typ = leaf.Node.Type().String()
+		f, err := open(path)
+		if err == nil {
+			cols := f.Columns()
+			if err = f.Close(); i == 0 {
+				first = cols
+			} else if err == nil {
+				err = sameColumns(first, cols, files[0].Key)
 			}
-			if i == 0 {
-				first[c] = typ
-			} else if typ != first[c] {
-				return fmt.Errorf("%s: column %s is %s, and %s in %s", path, name, typ, first[c], paths[0])
-			}
+		}
+		if err != nil {
+			return fmt.Errorf("%s: %w", files[i].Key, err)
+		}
+	}
+	return nil
+}
+
+// sameColumns refuses cols that are not of the types of first, those of the
+// file name.
+func sameColumns(first, cols []Column, name string) error {
+	for _, want := range first {
+		typ := "missing"
+		if i := slices.IndexFunc(cols, func(c Column) bool { return strings.EqualFold(c.Name, want.Name) }); i >= 0 {
+			typ = cols[i].Type.String()
+		}
+		if typ != want.Type.String() {
+			return fmt.Errorf("column %s is %s, and %s in %s", want.Name, typ, want.Type, name)
 		}
 	}
 	return nil

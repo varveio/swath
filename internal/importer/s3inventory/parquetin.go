@@ -6,32 +6,43 @@ package s3inventory
 import (
 	"errors"
 	"fmt"
+	"slices"
+	"strings"
 
 	"github.com/parquet-go/parquet-go"
 
 	"github.com/varveio/swath/internal/importer/sorted"
 )
 
-// openParquet opens a Parquet file of the inventory's entries, its columns
-// matched to the inventory's fields by name (fieldOf); other columns are
-// ignored. declared, for an inventory's own file, is the fields the
-// manifest's schema has: it names the columns read, as it names the SQL
-// path's (a column of another field is not read, and a field the file has no
-// column of is refused, not read as nulls), and a time must carry a timestamp
-// annotation (or be INT96). nil is a file duckdb wrote, its times plain INT64
-// epoch microseconds.
-func openParquet(path string, r *rules, declared *[nFields]bool) (sorted.File[Object], error) {
+// openParquet opens a Parquet file of the inventory's entries; its columns that
+// are no field are ignored. inv, for an inventory's own file, names the columns
+// read, by the names its manifest gives them, as it names the SQL path's: any
+// other column is not read, whatever field its name could be, and a field the
+// file has no column of is refused, not read as nulls. A time must carry a
+// timestamp annotation (or be INT96). nil is a file duckdb wrote, its columns
+// named as fieldOf reads them, its times plain INT64 epoch microseconds.
+func openParquet(path string, r *rules, inv *Inventory) (sorted.File[Object], error) {
+	field := fieldOf
+	if inv != nil {
+		field = func(name string) int {
+			i := slices.IndexFunc(inv.Columns, func(c string) bool { return strings.EqualFold(c, name) }) // as duckdb
+			if i < 0 {
+				return -1
+			}
+			return inv.fieldAt[i]
+		}
+	}
 	var seen [nFields]bool
 	rd, err := sorted.OpenParquet(path, func(leaf parquet.LeafColumn) (sorted.Setter[entry], error) {
-		f := fieldOf(leaf.Path[0])
-		if f < 0 || declared != nil && !declared[f] {
+		f := field(leaf.Path[0])
+		if f < 0 {
 			return nil, nil
 		}
 		if seen[f] {
 			return nil, fmt.Errorf("another column is %s too", fields[f].name)
 		}
 		seen[f] = true
-		num, err := sorted.Int64s(leaf.Node.Type(), fields[f].kind, declared == nil)
+		num, err := sorted.Int64s(leaf.Node.Type(), fields[f].kind, inv == nil)
 		if err != nil {
 			return nil, err
 		}
@@ -49,8 +60,8 @@ func openParquet(path string, r *rules, declared *[nFields]bool) (sorted.File[Ob
 	switch {
 	case !seen[fKey]:
 		err = errors.New("no key column")
-	case declared != nil:
-		for f, d := range declared {
+	case inv != nil:
+		for f, d := range inv.present {
 			if d && !seen[f] {
 				err = fmt.Errorf("no %s column, which the manifest's schema has", fields[f].name)
 				break

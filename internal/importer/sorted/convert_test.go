@@ -127,6 +127,35 @@ func TestConvertRange(t *testing.T) {
 	refused("a routed row not sorted", "rows routed 1000, sorted", open)
 }
 
+// TestConvertStopped: once the import is stopped, no more of its files are
+// opened for their columns.
+func TestConvertStopped(t *testing.T) {
+	bin := importertest.DuckDB(t)
+	path := filepath.Join(t.TempDir(), "f.parquet")
+	if err := parquet.WriteFile(path, []struct {
+		Key string `parquet:"key"`
+	}{{"a"}}); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancelCause(t.Context())
+	stopped := errors.New("stopped")
+	files, err := NewFiles[from]("", nil, []importer.File{{Path: path}, {Path: path}}, importer.Common{Workers: 2}, t.TempDir(), bin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	opened := 0
+	_, err = newEncoder(t).Convert(ctx, ModeRange, files, func([]string) (Source[from], error) {
+		return Source[from]{Input: func(path string) (File[from], error) {
+			opened++
+			cancel(stopped)
+			return OpenParquet(path, func(parquet.LeafColumn) (Setter[row], error) { return nil, nil }, func(r *row) (*row, error) { return r, nil })
+		}}, nil
+	}, &Conversion{})
+	if !errors.Is(err, stopped) || opened != 1 {
+		t.Errorf("%v, %d files opened, want 1", err, opened)
+	}
+}
+
 // alteredFile gives a file's rows as rows alters them, and counts those.
 type alteredFile struct {
 	File[from]
