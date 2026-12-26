@@ -342,8 +342,11 @@ func (d *Delimited[P]) list(ctx context.Context, prefix string, held *int64) ([]
 	var malformed objhttp.MalformedRounds
 	for {
 		pg, err := d.l.ListFolder(ctx, prefix, token)
+		if err != nil && ctx.Err() != nil && !errors.Is(err, source.ErrProtocol) {
+			return nil, context.Cause(ctx)
+		}
 		err = malformed.Failed(err)
-		if d.opt.Requeue != nil && err != nil && ctx.Err() == nil && d.opt.Requeue(err) {
+		if d.opt.Requeue != nil && err != nil && d.opt.Requeue(err) {
 			d.inc(cRequeues)
 			if err := keyrange.RequeueBackoff(ctx, &wait); err != nil {
 				return nil, err

@@ -5,6 +5,7 @@ package tree
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"strconv"
@@ -181,12 +182,15 @@ func (o *Ordered[P]) Read(ctx context.Context, r OrderedRange, out *OrderedOut[P
 	for {
 		var err error
 		if pg, err = o.list(ctx, q, k); err != nil {
+			if ctx.Err() != nil && !errors.Is(err, source.ErrProtocol) {
+				return context.Cause(ctx)
+			}
 			// As the engine does for its pages: a first page whose retries
 			// were exhausted is asked again after a backoff, for as long as
 			// the run lives (tree mode cannot resume, so failing would lose
 			// the run).
 			err = malformed.Failed(err)
-			if o.requeue == nil || !o.requeue(err) || ctx.Err() != nil {
+			if o.requeue == nil || !o.requeue(err) {
 				return err
 			}
 			o.add(cFirstRequeues, 1)
