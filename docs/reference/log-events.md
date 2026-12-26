@@ -23,7 +23,7 @@ free text is in `error`. Counts of HTTP attempts are `http_attempts`, as in the 
 | Event | Level | Fields |
 |---|---|---|
 | `start` | `info` (`-v`) | `source` (as the report's `invocation.source` and the manifest's `source.uri` spell it: a local path absolute), `mode` (what the run writes: `rows` on stdout, a text `file`, a `dataset`, `totals`, or a `count`), `destination` (the path, `-` for stdout, or absent for a count) |
-| `progress` | `info` | the progress snapshot's fields, as `.swath/progress.json` has them (`state`, `rows_fetched`, `http_attempts`, `duration_ms`, ...: [Progress file](progress.md)), but for its ids, which the envelope carries, and its `source`, which `start` has |
+| `progress` | `info` | the progress snapshot's fields, as `.swath/progress.json` has them (`state`, `rows_fetched`, `http_attempts`, `duration_ms`, ...: [Progress file](progress.md)), but for its ids, which the envelope carries, and `source` and `source_resolved` (`start` has the source) |
 | `warning` | `warn` | `code` (below), then for some codes: a persistent failure's `host`, `cause` (as a `request` event's), `error` and `http_attempts`; unreadable entries' `unreadable` (their count) and `samples`; a goroutine dump's `stacks` (a run without an output directory, or with `-v`) |
 | `request` | `debug` (`-vv` failed, `-vvv` all) | `op` (the method), `host`, `path` (the listing's own query parameters, such as `prefix`, as sent; every other parameter, name and value, shown as `[redacted]`), `status` (absent without an answer), `cause` (a failed exchange's: `http_STATUS` for an answer of 400 or more; without an answer `unreachable` (the connection refused, its host not found or unroutable), `timeout` or `connection`), `error` (without an answer, the transport's), `latency_us` |
 | `retry` | `debug` (`-vv`) | `host` and `path` (the attempt's request, redacted as a `request` event's), `try` (the call's attempt, from 1), `status`, `code` (the provider's), `cause` (the failure's label, the vocabulary of the report's `outcome.cause`: `throttle`, `timeout`, `auth`, ..., `other`), `error`, `retry`, `wait_ms` |
@@ -50,6 +50,7 @@ the current attempt.
 | `no_progress`, `stuck`, `stacks` | Half the stall timeout elapsed with no progress, the full timeout stopped the run, or a goroutine dump was captured. |
 | `unreadable`, `directory_too_large` | Entries could not be read, or a local directory exceeded the in-memory sort limit and was left out. |
 | `forced_exit`, `outcome_unrecorded` | Shutdown exceeded its grace period, or the attempt's outcome could not be recorded in `error.json`. |
+| `report_unwritten` | `swath resume --report FILE` left an existing FILE as it is: it cannot tell what the run listed, so FILE could be one of its source's files. |
 | `trace_unwritten`, `profile_unwritten` | Could not write the requested trace or development profile. |
 | `prefix_not_found`, `coverage_unknown` | No key under the live or saved prefix, or a saved manifest lacks a coverage verdict for the totals. |
 | `anonymous_credentials_ignored`, `tls_unverified` | Anonymous listing ignored credentials in the environment, or certificate verification was disabled. |

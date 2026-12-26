@@ -20,8 +20,10 @@ With `--report -` where stdout carries rows, Swath refuses the command and print
 Swath refuses (exit 2, before writing) a report at the local source itself or at an existing regular file or symlink inside it,
 including inside the output directory. This applies to every local operand, including
 `file://` URLs and extra operands on a refused command. New names are allowed. Resume checks
-the recorded source even on an already committed dataset. An interrupted local run has no
-readable recorded source, so a resume's report can still replace a source file.
+the recorded source even on an already committed dataset, and after an interrupted local run.
+Where nothing tells it what the run listed (a text output, a run an earlier version left, a
+damaged progress file), it leaves an existing file as it is, without a report, and warns
+(`report_unwritten`). Its message and exit code stay the same. A new name is still written.
 
 Swath renames a temporary file over a regular report file. It writes directly to devices,
 descriptors and named pipes, so `/dev/stderr` can carry a report while stdout carries rows.

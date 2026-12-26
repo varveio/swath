@@ -20,7 +20,7 @@ Reopen the path for each sample. Terminal progress samples the same counters. A 
 |---|---|
 | `progress_version` | Schema version of this file. |
 | `attempt_id`, `run_id` | Match these to the report's `attempt.id` and `run.id`. A resume starts a new attempt on the same run. The run ID becomes available when its output opens. |
-| `source` | What this attempt lists, as the report's `invocation.source`: a local path is absolute. `swath resume` reads it to keep its side files off an interrupted local source. Files from earlier versions lack it. |
+| `source`, `source_resolved` | What this attempt lists, as the report's `invocation.source` (a local path is absolute), and, when it differs, the directory a local path's symbolic links led to as the listing started. `swath resume` reads both to keep its side files off an interrupted local source. Absent for a local path that is not UTF-8 or a held directory whose label is no absolute path, and in files from earlier versions. |
 | `started_at`, `as_of`, `duration_ms` | Start of this invocation's listing, time of this sample, and elapsed milliseconds since the start. Timestamps use RFC 3339 UTC with six fractional digits. |
 | `state` | `listing` includes verifying retained parts on resume. In `draining` the provider has finished and the ordering stage is handing on its remaining rows. In `publishing` the last part is written and the manifest is being committed. A committed dataset reaches `done`. An attempt that ends without its output reaches `failed`. |
 

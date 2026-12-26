@@ -5,9 +5,11 @@ package inventory
 
 import (
 	"math"
+	"path/filepath"
 	"sync"
 	"sync/atomic"
 	"time"
+	"unicode/utf8"
 
 	"github.com/varveio/swath/internal/journal"
 	"github.com/varveio/swath/internal/jsontime"
@@ -47,7 +49,7 @@ type Progress struct {
 	gauges   atomic.Pointer[order.Gauges]
 	state    atomic.Pointer[string]    // a State*; nil: StateListing
 	ids      atomic.Pointer[[2]string] // the attempt's and the run's ids
-	source   atomic.Pointer[string]    // the report's invocation.source
+	source   atomic.Pointer[[2]string] // Source and SourceResolved
 
 	mu    sync.Mutex    // held across an owned write and across a change of ownership
 	owner *journal.Lock // the output's lock while the run holds it, else nil
@@ -114,6 +116,20 @@ func (p *Progress) RunID() string {
 	return ""
 }
 
+// locate records the source p's run lists (ProgressSnapshot.Source).
+func (p *Progress) locate(loc source.Locator) {
+	src := [2]string{loc.Root}
+	if loc.Path != "" {
+		if r, err := filepath.EvalSymlinks(loc.Path); err == nil && r != loc.Root {
+			src[1] = r
+		}
+	}
+	if loc.Kind == "local" && !(filepath.IsAbs(src[0]) && utf8.ValidString(src[0]) && utf8.ValidString(src[1])) {
+		return
+	}
+	p.source.Store(&src)
+}
+
 // setState records the run's state (a State*).
 func (p *Progress) setState(s string) {
 	if p != nil {
@@ -150,12 +166,18 @@ type ProgressSnapshot struct {
 	ProgressVersion int    `json:"progress_version"`
 	AttemptID       string `json:"attempt_id,omitempty"` // the report's attempt.id
 	RunID           string `json:"run_id,omitempty"`     // the report's run.id (absent until the output is opened)
-	Source          string `json:"source,omitempty"`     // the report's invocation.source (absent before listing)
-	State           string `json:"state"`                // a State*
-	Rows            int64  `json:"rows_fetched"`         // rows listed so far (directories and versions included)
-	Ordered         int64  `json:"rows_emitted"`         // rows handed to the encoders
-	Encoded         int64  `json:"rows_encoded"`         // rows written into parts
-	Parts           int64  `json:"parts_written"`        // parts published
+	// Source is the report's invocation.source and SourceResolved, when it
+	// differs, the directory a local one's symbolic links led to as the
+	// listing started. Both are absent before listing, and for a local
+	// source they cannot name: a path that is not UTF-8, which JSON would
+	// change, and a held root whose label is no absolute path.
+	Source         string `json:"source,omitempty"`
+	SourceResolved string `json:"source_resolved,omitempty"`
+	State          string `json:"state"`         // a State*
+	Rows           int64  `json:"rows_fetched"`  // rows listed so far (directories and versions included)
+	Ordered        int64  `json:"rows_emitted"`  // rows handed to the encoders
+	Encoded        int64  `json:"rows_encoded"`  // rows written into parts
+	Parts          int64  `json:"parts_written"` // parts published
 	// Verified is the bytes a resume has read to check parts before it
 	// lists: retained parts against the journal (size and SHA-256), and a
 	// suspect part (a local part it claimed whose journal record did not
@@ -229,7 +251,7 @@ func (p *Progress) Snapshot() ProgressSnapshot {
 		s.AttemptID, s.RunID = ids[0], ids[1]
 	}
 	if src := p.source.Load(); src != nil {
-		s.Source = *src
+		s.Source, s.SourceResolved = src[0], src[1]
 	}
 	if st := p.state.Load(); st != nil {
 		s.State = *st

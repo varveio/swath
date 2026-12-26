@@ -69,8 +69,9 @@ type Config struct {
 	Progress *Progress
 	// Listing, if set, is called once before the source is listed, with
 	// Progress started: the place for the caller's first progress file,
-	// which names the source of a run killed at any point after.
-	Listing func()
+	// which names the source of a run killed at any point after. dir is
+	// the directory listed into: Output.Dir, or a replacement's own in it.
+	Listing func(dir string)
 	// Settle, if set, is called once with the run's report and error while
 	// the run still owns the output directory (after its cleanup and
 	// publication, before the lock is released): the place for the
@@ -971,7 +972,7 @@ func owned(ctx context.Context, cfg Config, sum Report, src registry.Source, s s
 	}
 	watchSource(cfg.Progress, &sum, src)
 	if cfg.Listing != nil {
-		cfg.Listing()
+		cfg.Listing(cfg.Output.Dir)
 	}
 	if len(cfg.Source.Prefixes) > 0 && !jr.complete() {
 		if mp, ok := src.(source.MultiPrefix); ok {
@@ -1308,8 +1309,7 @@ func historyDisk(cfg Config, oopt order.Options) string {
 
 // watchSource hands the progress file the source's live counters.
 func watchSource(pr *Progress, sum *Report, src registry.Source) {
-	root := sum.Invocation.Source
-	pr.source.Store(&root)
+	pr.locate(src.Locator())
 	pr.started.Store(sum.Timings.StartedAt.UnixNano())
 	listed := src.Listed
 	pr.listed.Store(&listed)

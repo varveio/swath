@@ -74,12 +74,18 @@ func resumeWith(ctx context.Context, args []string, stdout io.Writer, embed *emb
 	if err := checkSidePaths(&target); err != nil {
 		return usageError{err}
 	}
+	given := o.report
 	o.report = target.report // the destination checked, which refuse writes
 	// The run a refusal below is about, as read now: it is settled only
 	// if it is still that run once this process holds the lock.
 	seen := journal.Witness(dir)
 	att := newAttempt()
 	setLog(o.term, att.ID)
+	if !sourced && replacesFile(o.report) {
+		// The run may have listed the very file --report names.
+		elog().warn(warnReport, "--report "+given+" is not written: it exists, and this run's source is not known")
+		o.report = ""
+	}
 	stop := func(err error) error {
 		return refuse(stdout, dir, seen, err, att, o.report, commandLine("resume", p, p.operands...), o.term.verbose > 0)
 	}
@@ -118,10 +124,6 @@ func resumeWith(ctx context.Context, args []string, stdout io.Writer, embed *emb
 			// The journal's header never became durable: nothing was
 			// published, and the command was not recorded.
 			return stop(errNoCommand)
-		}
-		if !sourced && replacesFile(o.report) {
-			// The run may have listed the very file --report names.
-			o.report = ""
 		}
 		if isDir(filepath.Join(at, dataset.DataDir)) {
 			return stop(fmt.Errorf("%w (swath show %s prints its status)", errUnjournaled, shellOperand(dir)))
@@ -253,7 +255,7 @@ func unknownFlag(f *pflag.FlagSet, flags []string) string {
 // resumeTarget is o (the resume's flags) with the output a resume of dir
 // names: the text file (or stdout) of a text run, refused below, or the
 // dataset directory. sourced is false when nothing in dir says where the
-// source it lists is.
+// source of the last run there is.
 func resumeTarget(o options, dir string) (target options, sourced bool) {
 	o.resume = true
 	switch {
@@ -264,17 +266,33 @@ func resumeTarget(o options, dir string) (target options, sourced bool) {
 	default:
 		o.out = dir
 	}
-	protect := func(local string, known bool) {
+	protect := func(local string, known bool) bool {
 		if local != "" {
 			o.protectLocalOperands([]string{local})
 		}
-		sourced = sourced || known
+		return known
 	}
 	// Protect all recorded roots: the installed dataset, an interrupted
 	// replacement and the last attempt may describe different local sources.
-	protect(recordedSource(dir))
-	protect(recordedSource(dataset.NextDir(dir)))
-	protect(attemptSource(dir))
+	next := dataset.NextDir(dir)
+	installed, staged := protect(recordedSource(dir)), protect(recordedSource(next))
+	last, own := lastAttempt(dir), lastAttempt(next)
+	for _, p := range []inventory.ProgressSnapshot{last, own} {
+		protect(placeSource(p.Source))
+		protect(placeSource(p.SourceResolved))
+	}
+	_, lastKnown := placeSource(last.Source)
+	_, ownKnown := placeSource(own.Source)
+	switch {
+	case dataset.Resumable(dir), dataset.Resumable(next):
+		sourced = true // a journal: no local run keeps one
+	case dataset.NextAbandoned(dir):
+		sourced = ownKnown
+	case last.State != "" && last.State != inventory.StateDone && !dataset.Unfinalized(dir):
+		sourced = lastKnown // it may have listed another source than the dataset's
+	default:
+		sourced = installed || staged || lastKnown
+	}
 	return o, sourced
 }
 
@@ -299,14 +317,14 @@ func recordedSource(at string) (local string, known bool) {
 	return placeSource(r.Invocation.Source)
 }
 
-// attemptSource is recordedSource for the last attempt in dir that began
-// to list, from its progress file: all an interrupted local run leaves.
-func attemptSource(dir string) (local string, known bool) {
+// lastAttempt is the progress file in at, of the last attempt there that
+// began to list (all an interrupted local run leaves); zero if none reads.
+func lastAttempt(at string) inventory.ProgressSnapshot {
 	var p inventory.ProgressSnapshot
-	if b, err := os.ReadFile(filepath.Join(dir, progressName)); err != nil || json.Unmarshal(b, &p) != nil {
-		return "", false
+	if b, err := os.ReadFile(filepath.Join(at, progressName)); err != nil || json.Unmarshal(b, &p) != nil {
+		return inventory.ProgressSnapshot{}
 	}
-	return placeSource(p.Source)
+	return p
 }
 
 // placeSource is src, an invocation.source, as recordedSource gives it. A

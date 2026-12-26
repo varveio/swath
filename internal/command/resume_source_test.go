@@ -4,6 +4,7 @@
 package command
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -19,6 +20,7 @@ import (
 	"github.com/varveio/swath/internal/dataset"
 	"github.com/varveio/swath/internal/inventory"
 	"github.com/varveio/swath/internal/journal"
+	"github.com/varveio/swath/internal/source"
 )
 
 const preciousBytes = "precious source bytes\n"
@@ -55,6 +57,22 @@ func interruptLocal(t *testing.T, src, out string, flags ...string) {
 	}
 }
 
+// dropSource leaves progress as an earlier version wrote it.
+func dropSource(t *testing.T, progress string) {
+	t.Helper()
+	var m map[string]any
+	readJSON(t, progress, &m)
+	delete(m, "source")
+	delete(m, "source_resolved")
+	b, err := json.Marshal(m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(progress, b, 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // TestResumeProtectsInterruptedLocalSource: an interrupted local run keeps
 // no journal, but its progress file names its source from before the
 // listing, so a resume's side files cannot replace a file in it (#810).
@@ -84,6 +102,22 @@ func TestResumeProtectsInterruptedLocalSource(t *testing.T) {
 				refused(t, out, item)
 			})
 		}
+	})
+	t.Run("retargeted link", func(t *testing.T) {
+		// What the link named when it was listed, and what it names now.
+		src, item := preciousSource(t)
+		other, otherItem := preciousSource(t)
+		base := t.TempDir()
+		link, out := filepath.Join(base, "current"), filepath.Join(base, "ds")
+		if err := os.Symlink(src, link); err != nil {
+			t.Skip("no symbolic links:", err)
+		}
+		interruptLocal(t, link, out)
+		if err := errors.Join(os.Remove(link), os.Symlink(other, link)); err != nil {
+			t.Fatal(err)
+		}
+		refused(t, out, item, "--report", item)
+		refused(t, out, otherItem, "--report", otherItem)
 	})
 	t.Run("replacement", func(t *testing.T) {
 		// The dataset replaced and its interrupted replacement list
@@ -117,23 +151,14 @@ func TestResumeProtectsInterruptedLocalSource(t *testing.T) {
 // file --report names, so the refusal's report replaces no existing file.
 // The refusal itself, and a report under a new name, are as ever.
 func TestResumeWithoutRecordedSourceKeepsFiles(t *testing.T) {
-	captureStderr(t)
+	stderr := captureStderr(t)
 	for _, tc := range []struct {
 		name    string
 		damage  func(t *testing.T, out, progress string)
 		refusal error
 	}{
 		{"older build", func(t *testing.T, _, progress string) {
-			var m map[string]any
-			readJSON(t, progress, &m)
-			delete(m, "source")
-			b, err := json.Marshal(m)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if err := os.WriteFile(progress, b, 0o644); err != nil {
-				t.Fatal(err)
-			}
+			dropSource(t, progress)
 		}, errUnjournaled},
 		{"damaged", func(t *testing.T, _, progress string) {
 			if err := os.WriteFile(progress, []byte("{"), 0o644); err != nil {
@@ -167,11 +192,15 @@ func TestResumeWithoutRecordedSourceKeepsFiles(t *testing.T) {
 				sideFiles = append(sideFiles, []string{"--report", "/dev/fd/" + strconv.Itoa(int(f.Fd()))})
 			}
 			for _, flags := range sideFiles {
+				stderr.Reset()
 				err := resume(context.Background(), append([]string{out}, flags...), io.Discard)
 				if exitOf(err) != exitUsage || err == nil || err.Error() != plain.Error() {
 					t.Errorf("%v: got %v, want %v (exit 2)", flags, err, plain)
 				}
 				checkPrecious(t, item)
+				if skipped := flags[0] == "--report" && flags[1] != fresh; skipped != strings.Contains(stderr.String(), reportSkipped(flags[1])) {
+					t.Errorf("%v: stderr %q, want the skipped report named: %v", flags, stderr.String(), skipped)
+				}
 			}
 			if _, err := os.Lstat(filepath.Join(src, "cpu")); !os.IsNotExist(err) {
 				t.Errorf("the refused resume opened its profile: %v", err)
@@ -182,6 +211,126 @@ func TestResumeWithoutRecordedSourceKeepsFiles(t *testing.T) {
 				t.Errorf("report outcome: %+v", r.Outcome)
 			}
 		})
+	}
+}
+
+// reportSkipped is the warning that a resume did not write its report.
+func reportSkipped(path string) string {
+	return "swath: warning: --report " + escapeControl(path) + " is not written: it exists, and this run's source is not known"
+}
+
+// checkReportSkipped resumes dir with --report on item, which must keep its
+// bytes, and returns what the resume did.
+func checkReportSkipped(t *testing.T, stderr *bytes.Buffer, dir, item string) error {
+	t.Helper()
+	stderr.Reset()
+	err := resume(context.Background(), []string{dir, "--report", item}, io.Discard)
+	checkPrecious(t, item)
+	if !strings.Contains(stderr.String(), reportSkipped(item)) {
+		t.Errorf("stderr %q, want %q", stderr.String(), reportSkipped(item))
+	}
+	return err
+}
+
+// TestResumeCannotPlaceSource: a local source the progress file cannot
+// name so that a resume finds it again is unknown, not another place.
+func TestResumeCannotPlaceSource(t *testing.T) {
+	stderr := captureStderr(t)
+	t.Run("not UTF-8", func(t *testing.T) {
+		src := filepath.Join(t.TempDir(), "s\xff")
+		if err := os.Mkdir(src, 0o755); err != nil {
+			t.Skip("no such names here:", err)
+		}
+		item := filepath.Join(src, "item")
+		if err := os.WriteFile(item, []byte(preciousBytes), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		out := filepath.Join(t.TempDir(), "ds")
+		interruptLocal(t, src, out)
+		if err := checkReportSkipped(t, stderr, out, item); !errors.Is(err, errUnjournaled) {
+			t.Errorf("got %v, want %v", err, errUnjournaled)
+		}
+	})
+	t.Run("held under a bucket's name", func(t *testing.T) {
+		src, item := preciousSource(t)
+		f, err := os.Open(src)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer f.Close()
+		out := filepath.Join(t.TempDir(), "ds")
+		passed, cancel := context.WithCancelCause(context.Background())
+		cancel(errDeadline)
+		held := command{embed: &embedding{ctx: passed, held: &source.Held{Dir: f, URI: "s3://label/"}}}
+		if err := runWith(passed, held, []string{"-o", out, "--no-progress", "--no-stats"}, io.Discard, nil, false, nil); exitOf(err) != exitDeadline {
+			t.Fatalf("interrupted run: %v", err)
+		}
+		if err := checkReportSkipped(t, stderr, out, item); !errors.Is(err, errUnjournaled) {
+			t.Errorf("got %v, want %v", err, errUnjournaled)
+		}
+	})
+}
+
+// TestResumeReplacementOfUnknownSource: the dataset is complete, but the
+// last run to replace it stopped without naming its source: the resume
+// says complete, and its report replaces no file that run may have listed.
+func TestResumeReplacementOfUnknownSource(t *testing.T) {
+	stderr := captureStderr(t)
+	for _, tc := range []struct {
+		name string
+		stop func(t *testing.T, src, out string)
+	}{
+		{"killed before listing", func(t *testing.T, _, out string) {
+			// As a kill leaves it once the replacement's directory is made;
+			// the progress file is still the replaced dataset's.
+			next := dataset.NextDir(out)
+			for _, d := range []string{dataset.DataDir, dataset.Workspace} {
+				if err := os.MkdirAll(filepath.Join(next, d), 0o755); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := os.WriteFile(filepath.Join(next, dataset.Workspace, dataset.LockName), nil, 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}},
+		{"older build", func(t *testing.T, src, out string) {
+			interruptLocal(t, src, out, "--overwrite")
+			dropSource(t, filepath.Join(out, progressName))
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			old, _ := preciousSource(t)
+			src, item := preciousSource(t)
+			out := filepath.Join(t.TempDir(), "ds")
+			if err := run(context.Background(), []string{old, "-o", out, "--no-progress", "--no-stats"}, io.Discard, false); err != nil {
+				t.Fatal(err)
+			}
+			tc.stop(t, src, out)
+			if err := checkReportSkipped(t, stderr, out, item); err != nil {
+				t.Errorf("got %v, want complete", err)
+			}
+		})
+	}
+}
+
+// TestResumeUnresumableKeepsFiles: a text run and an interrupted 0.3 run
+// record no source either.
+func TestResumeUnresumableKeepsFiles(t *testing.T) {
+	stderr := captureStderr(t)
+	_, item := preciousSource(t)
+	text := filepath.Join(t.TempDir(), "rows.tsv")
+	if err := os.WriteFile(text, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := checkReportSkipped(t, stderr, text, item); exitOf(err) != exitUsage || err.Error() != errText.Error() {
+		t.Errorf("text run: got %v, want %v (exit 2)", err, errText)
+	}
+	prior := t.TempDir()
+	if err := os.WriteFile(filepath.Join(prior, ".swath-state.json"), []byte("{}"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := checkReportSkipped(t, stderr, prior, item); !errors.Is(err, dataset.ErrPriorRelease) {
+		t.Errorf("0.3 run: got %v, want %v", err, dataset.ErrPriorRelease)
 	}
 }
 

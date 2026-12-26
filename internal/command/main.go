@@ -1247,7 +1247,12 @@ func runWith(ctx context.Context, cmd command, args []string, stdout io.Writer, 
 			return term.commit(step)
 		}
 	}
-	cfg.Listing = func() { writeProgress(cfg.Output.Dir, cfg.Progress) }
+	cfg.Listing = func(dir string) {
+		if dir != cfg.Output.Dir {
+			writeProgress(dir, cfg.Progress) // a replacement names its own source too
+		}
+		writeProgress(cfg.Output.Dir, cfg.Progress)
+	}
 	settled, unrecorded := false, ""
 	cfg.Settle = func(sum inventory.Report, err error) {
 		if cfg.Progress.Started() {
