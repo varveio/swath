@@ -247,7 +247,7 @@ directories into segments at seeks and would restart differently. Tests: `TestDe
 `TestDelimitedRestartRequests`, `TestDelimitedRestartValidates`, `TestDelimitedDirsRestart` (`source/tree`), `TestTreeRestartOnR2`
 (`source/s3`), `TestRestart`, `TestEnded` (`source/vercel`), `TestRestart` (`source/hdfs`), `TestTreeDatasetResumes`,
 `TestTreeResumeFollowsJournal`, `TestVercelDatasetResumes`, `TestHDFSDatasetResumes` (`cli`),
-`TestTreeRunInterruptedResumes`, `TestVercelRunInterruptedResumes`, `TestHDFSResume` (`command`). The crash matrices of `inventory` and `command`
+`TestTreeRunInterruptedResumes`, `TestHDFSResume` (`command`). The crash matrices of `inventory` and `command`
 ([testing](testing.md)) do not run the folder walk.
 
 ## Other directory APIs
