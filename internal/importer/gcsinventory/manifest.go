@@ -102,7 +102,18 @@ func shardPath(manifest, key string) string {
 }
 
 // inputs are the shards of the local manifest source (importer.Kind.Inputs).
+// A pipe is not read: the import could not read it again.
 func inputs(source string, _ *pflag.FlagSet) []string {
+	if strings.Contains(source, "://") {
+		return nil
+	}
+	source, err := filepath.Abs(source) // as load
+	if err != nil {
+		return nil
+	}
+	if fi, err := os.Stat(source); err != nil || !fi.Mode().IsRegular() {
+		return nil
+	}
 	b, err := importer.ReadManifest(source)
 	if err != nil {
 		return nil

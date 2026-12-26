@@ -220,15 +220,24 @@ func openBucket(ctx context.Context, bucket string, o SourceOptions) (objfile.Op
 	return objs3.New(c, bucket), nil
 }
 
-// readLocal reads the manifest src names: a manifest.json, or a directory
+// localManifest is the manifest src names: a manifest.json, or a directory
 // holding one.
-func readLocal(src string) (*Inventory, error) {
+func localManifest(src string) (string, error) {
 	p, err := filepath.Abs(src)
 	if err != nil {
-		return nil, err
+		return "", err
 	}
 	if fi, err := os.Stat(p); err == nil && fi.IsDir() {
 		p = filepath.Join(p, "manifest.json")
+	}
+	return p, nil
+}
+
+// readLocal reads the manifest src names (localManifest).
+func readLocal(src string) (*Inventory, error) {
+	p, err := localManifest(src)
+	if err != nil {
+		return nil, err
 	}
 	b, err := importer.ReadManifest(p)
 	if err != nil {
@@ -257,14 +266,25 @@ func regular(paths []string) (string, os.FileInfo) {
 	return "", nil
 }
 
-// inputs are the data files of the report whose local manifest source names
-// (importer.Kind.Inputs).
+// inputs are the local manifest source names and the data files of its report
+// (importer.Kind.Inputs). A pipe is not read: the import could not read it
+// again.
 func inputs(source string, _ *pflag.FlagSet) []string {
-	inv, err := readLocal(source)
+	if strings.Contains(source, "://") {
+		return nil
+	}
+	p, err := localManifest(source)
 	if err != nil {
 		return nil
 	}
-	var out []string
+	out := []string{p}
+	if _, fi := regular(out); fi == nil {
+		return out
+	}
+	inv, err := readLocal(source)
+	if err != nil {
+		return out
+	}
 	for _, f := range inv.Files {
 		if p, fi := regular(inv.beside(f.Key)); fi != nil {
 			out = append(out, p)

@@ -252,6 +252,14 @@ func TestImportReportInputs(t *testing.T) {
 			}
 			return shards[0] + "/", []string{"gcs-inventory", manifest}
 		},
+		"s3-inventory, the file of a manifest that is a link in SOURCE": func(t *testing.T) (string, []string) {
+			src, manifest := t.TempDir(), filepath.Join(t.TempDir(), "m") // and is no manifest
+			if err := os.WriteFile(manifest, []byte("{"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			link(t, manifest, filepath.Join(src, "manifest.json"))
+			return manifest, []string{"s3-inventory", src}
+		},
 		"listing, a link's file": func(t *testing.T) (string, []string) {
 			src, file := t.TempDir(), listingFile(t, filepath.Join(t.TempDir(), "l"))
 			link(t, file, filepath.Join(src, "l.parquet"))
@@ -298,6 +306,52 @@ func TestImportReportInputs(t *testing.T) {
 			}
 			if _, err := os.Stat(out); !os.IsNotExist(err) {
 				t.Errorf("left %s (%v)", out, err)
+			}
+		})
+	}
+}
+
+// TestImportReportRemoteSource: the files of a local directory whose name reads
+// as a URI are not those of the report in the bucket.
+func TestImportReportRemoteSource(t *testing.T) {
+	captureStderr(t)
+	for _, c := range []struct {
+		kind, source string
+		report       func(t *testing.T) string // a directory with a report, its manifest "manifest.json"
+	}{
+		{"s3-inventory", "s3://b/manifest.json", func(t *testing.T) string {
+			return csvInventory(t, `"bkt","a","1","2026-11-30T10:00:00.000Z"`)
+		}},
+		{"gcs-inventory", "gs://b/manifest.json", func(t *testing.T) string {
+			manifest := inventorytest.Local(t, gcsInventory(t, "a"))
+			dir := filepath.Dir(manifest)
+			if err := os.Rename(manifest, filepath.Join(dir, "manifest.json")); err != nil {
+				t.Fatal(err)
+			}
+			return dir
+		}},
+	} {
+		t.Run(c.kind, func(t *testing.T) {
+			report := c.report(t)
+			t.Chdir(t.TempDir())
+			dir := filepath.FromSlash(strings.TrimSuffix(c.source, "/manifest.json"))
+			if err := os.MkdirAll(filepath.Dir(dir), 0o755); err != nil {
+				t.Skip(err)
+			}
+			if err := os.CopyFS(dir, os.DirFS(report)); err != nil {
+				t.Fatal(err)
+			}
+			var files []string
+			for _, pattern := range []string{"*.parquet", filepath.Join("data", "*")} {
+				m, _ := filepath.Glob(filepath.Join(dir, pattern))
+				files = append(files, m...)
+			}
+			if len(files) == 0 {
+				t.Fatal("no file")
+			}
+			err := dispatch(context.Background(), []string{"import", c.kind, c.source, "-o", "ds", "--report", files[0], "--mode", "bogus"}, &bytes.Buffer{})
+			if err == nil || !strings.Contains(err.Error(), `--mode "bogus"`) {
+				t.Errorf("%v, want --mode refused alone", err)
 			}
 		})
 	}
