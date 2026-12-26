@@ -563,10 +563,15 @@ type failingWriter struct{ err error }
 
 func (w failingWriter) Write([]byte) (int, error) { return 0, w.err }
 
-// stoppingWriter passes its run's deadline at each write.
-type stoppingWriter struct{ stop context.CancelCauseFunc }
+// stoppingWriter passes its run's deadline at the end of each write, which
+// takes delay.
+type stoppingWriter struct {
+	stop  context.CancelCauseFunc
+	delay time.Duration
+}
 
 func (w stoppingWriter) Write(p []byte) (int, error) {
+	time.Sleep(w.delay)
 	w.stop(errDeadline)
 	return len(p), nil
 }
@@ -630,11 +635,14 @@ func TestDuStopDuringOutput(t *testing.T) {
 	root, _ := depthTree(t)
 	report := filepath.Join(t.TempDir(), "r.json")
 	ctx, stop := context.WithCancelCause(context.Background())
-	err := runDu(ctx, []string{root, "--format=tsv", "--no-stats", "--report", report}, stoppingWriter{stop})
+	err := runDu(ctx, []string{root, "--format=tsv", "--no-stats", "--report", report}, stoppingWriter{stop, 300 * time.Millisecond})
 	var r inventory.Report
 	readJSON(t, report, &r)
 	if exitOf(err) != exitDeadline || r.Outcome.ExitCode != exitDeadline || r.Outcome.Complete {
 		t.Fatalf("exit %d (%v), outcome %+v", exitOf(err), err, r.Outcome)
+	}
+	if r.Timings.WallMs < 300 {
+		t.Fatalf("stopped during a write of 300 ms: wall %d ms", r.Timings.WallMs)
 	}
 	// A slow reader, no deadline: complete, and timed.
 	w := &slowWriter{delay: 300 * time.Millisecond}
