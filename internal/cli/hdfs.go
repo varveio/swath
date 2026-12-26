@@ -17,7 +17,6 @@ import (
 	"github.com/varveio/swath/internal/schema"
 	"github.com/varveio/swath/internal/source"
 	"github.com/varveio/swath/internal/source/hdfs"
-	"github.com/varveio/swath/internal/source/keyrange"
 	"github.com/varveio/swath/internal/source/objhttp"
 )
 
@@ -28,20 +27,19 @@ func init() {
 		Scheme: "hdfs", Title: "HDFS", Example: "hdfs://analytics/warehouse/", Usage: "hdfs://NAMESERVICE[/path]",
 		EncoderBytes: parquetout.EncoderBytes(&hdfs.Schema), Schemas: []schema.Info{hdfs.Schema.Info},
 		Classify: objhttp.Label, KeyPrefix: hdfs.KeyPrefix,
-		Shared: []*registry.FlagGroup{StoreGroup, EngineGroup}, Flags: hdfsFlags, URLs: []string{nameNodeFlag},
+		Shared: []*registry.FlagGroup{TransportGroup, AdmissionGroup}, Flags: hdfsFlags, URLs: []string{nameNodeFlag},
 		Defaults: func() any { return &hdfsFlagged{} }, Workers: hdfs.DefaultWorkers, Open: openHDFS, CheckFilter: checkHDFSFilter,
 	})
 }
 
 type hdfsFlagged struct {
 	nameNodes []string
-	store     *source.Store
-	common    *keyrange.Common
-	flags     *pflag.FlagSet
+	transport *source.Transport
+	admission *objhttp.Admission
 }
 
 func hdfsFlags(fs *pflag.FlagSet, _ bool, shared registry.SharedValues) any {
-	o := &hdfsFlagged{store: registry.Shared[source.Store](shared, StoreGroup), common: registry.Shared[keyrange.Common](shared, EngineGroup), flags: fs}
+	o := &hdfsFlagged{transport: registry.Shared[source.Transport](shared, TransportGroup), admission: registry.Shared[objhttp.Admission](shared, AdmissionGroup)}
 	Define(fs, Flag{Name: nameNodeFlag, Metavar: "URL", Repeatable: true, Shown: ShownURL,
 		Value: Func(func(v string) error { o.nameNodes = append(o.nameNodes, v); return nil }),
 		Usage: "a NameNode's web address, http(s)://HOST:PORT (required; repeatable)",
@@ -56,19 +54,8 @@ func (o *hdfsFlagged) options() (hdfs.Options, error) {
 	if len(o.nameNodes) == 0 {
 		return opt, source.Unsupported(fmt.Errorf("HDFS: give the web address of each NameNode with --%s http(s)://HOST:PORT", nameNodeFlag))
 	}
-	if o.store != nil {
-		opt.Timeout, opt.Trust = o.store.Timeout, o.store.Trust
-		switch {
-		case o.store.Anonymous:
-			return opt, source.Unsupported(fmt.Errorf("HDFS is listed as a user (%s); --anonymous is unsupported", hdfs.UserEnv))
-		case o.store.Endpoint != "":
-			return opt, source.Unsupported(fmt.Errorf("HDFS is reached through its NameNodes (--%s); --endpoint-url is unsupported", nameNodeFlag))
-		}
-	}
-	if o.common != nil {
-		opt.Admission = o.common.Admission
-	}
-	return opt, refuseEngineFlags(o.flags, "HDFS's directory walk", "page-size") // the NameNode sets a page's size
+	opt.Timeout, opt.Trust, opt.Admission = o.transport.Timeout, o.transport.Trust, *o.admission
+	return opt, nil
 }
 
 func checkHDFSFilter(_ any, f *filter.Spec) error {

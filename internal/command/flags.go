@@ -195,7 +195,7 @@ func registerFlags(f *pflag.FlagSet, o *options, diag bool) {
 	def(cli.Flag{Name: "part-max-rows", Familiar: []string{"part-rotation-max-rows"}, Value: cli.Count64(&o.partMaxRows, 0), Metavar: "N", Group: cli.GroupPerformance, Commands: writing,
 		Usage: "also close a part at N rows (0: by size and --part-interval only)",
 		Long:  "Set it when readers want parts of a bounded row count; it is fixed for the run."})
-	def(cli.Flag{Name: "seed-from", Value: cli.Text(&o.seedFrom), Metavar: "PATH", Group: cli.GroupPerformance,
+	def(cli.Flag{Name: seedFlag, Value: cli.Text(&o.seedFrom), Metavar: "PATH", Group: cli.GroupPerformance,
 		Usage: "object stores: start from a previous listing's key distribution",
 		Long:  "A committed dataset of the same source and scope (its cuts.txt, else its parts' key page index), or a cut file (one key per line, ascending bytewise, optionally TAB and the keys expected since the previous cut; a bucket dataset's cuts.txt is one); the engine still splits adaptively."})
 
@@ -238,7 +238,7 @@ func registerFlags(f *pflag.FlagSet, o *options, diag bool) {
 
 // registerProviders registers the shared flag groups and each provider's
 // flags on f. Each provider owns its flag group; a group several share
-// (the store's, the range engine's) is registered once and passed to each
+// (registry.FlagGroup) is registered once and passed to each
 // of them. owners records which providers each provider flag applies to
 // (the flags a registration adds), so a flag given for another provider
 // is refused rather than ignored (foreignFlags); a flag without a help
@@ -267,6 +267,9 @@ func registerProviders(f *pflag.FlagSet, o *options, diag bool) {
 	}
 	o.allVersions = f.Lookup(cli.AllVersionsFlag) // the terminal's nouns (rowNouns)
 	for _, p := range registry.Factories() {
+		if slices.Contains(p.Shared, cli.EngineGroup) {
+			o.owners[seedFlag] = append(o.owners[seedFlag], p.Scheme)
+		}
 		named := registry.SharedValues{}
 		for _, g := range p.Shared {
 			named[g] = shared[g]
@@ -286,6 +289,10 @@ func registerProviders(f *pflag.FlagSet, o *options, diag bool) {
 		o.owners[n] = []string{""}
 	}
 }
+
+// seedFlag seeds the range engine's key ranges, so only a source on the
+// engine takes it (registerProviders).
+const seedFlag = "seed-from"
 
 // localTotalsFlags are the totals' flags only a local source takes.
 var localTotalsFlags = []string{"allocated", "count-links", "max-inodes"}

@@ -9,11 +9,12 @@ import (
 	"github.com/spf13/pflag"
 )
 
-// A FlagGroup is a flag group several providers share (the store's, the
+// A FlagGroup is a flag group several providers share (an endpoint's, the
 // range engine's: cli.StoreGroup, cli.EngineGroup): the command registers
 // it once and passes its value to every provider that names it
 // (Factory.Shared), so the flags are spelled the same for every provider
-// and owned by each of them. A group is identified by its address:
+// and owned by each of them, and refused for any other: a provider names a
+// group only if it takes all of its flags. A group is identified by its address:
 // providers name the one declared value, so two groups never alias by
 // name.
 type FlagGroup struct {

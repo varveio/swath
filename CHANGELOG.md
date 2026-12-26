@@ -146,6 +146,13 @@ Notable changes per release. The human summary of the current release is in the
   (`Endpoint`), `CABundle`, `RequestRate`, `AzureAssumeFlat`, `AzureRefuseHNS`, `GCSCredentialsFile`,
   `GCSBillingProject` (`GCS.UserProject`), `S3Region`, `S3Profile`, `S3RequesterPays`, `S3PathStyle`, `S3FIPS`,
   `S3DualStack` and `S3Compat`. A `Connection` with an S3 endpoint sets `S3.PathStyle` itself: it is not on by default.
+- An option that Vercel Blob or a local source does not take is refused as an option of other sources, as it already was
+  elsewhere: `--anonymous`, `--endpoint-url`, `--all-versions`, `--seed-from` and the key-range options of `swath diag` for
+  `vercel://`, and `--seed-from` for a local source. The exit code is still 2, but the class in the report is `usage`
+  (it was `refused`), with no cause, and the message names the sources that take the option. Its value no longer matters:
+  `--anonymous=false`, `--no-anonymous` and `--endpoint-url=` for `vercel://`, and `--seed-from=` for a local source, were
+  let through. An interrupted run recorded with one of them cannot be resumed by this version: finish it with the one that
+  started it, or start over with `--overwrite`. A resume refused for such an option leaves the run's `error.json` as it was.
 
 ### Fixed
 

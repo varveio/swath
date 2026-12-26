@@ -137,8 +137,6 @@ func (t listTransport) CloseIdleConnections() {
 	}
 }
 
-func (c *Client) PoolSize() int { return len(c.http) }
-
 func (c *Client) CloseIdleConnections() {
 	for _, h := range c.http {
 		h.CloseIdleConnections()
@@ -177,7 +175,7 @@ func (c *Client) listOnce(ctx context.Context, r *objfile.Request, target string
 	if err != nil {
 		return ListOutput{}, errors.New("cannot build Vercel Blob list request")
 	}
-	end := observe(ctx, r)
+	end := observer.Begin(ctx, r, false)
 	defer func() { end(int64(len(capture.Body)), err) }()
 	req.Header.Set("Authorization", "Bearer "+c.token)
 	req.Header.Set("X-Api-Version", Version)
@@ -202,23 +200,4 @@ func (c *Client) listOnce(ctx context.Context, r *objfile.Request, target string
 		return ListOutput{}, err
 	}
 	return decodePage(capture.Body, limit)
-}
-
-// observe reports an attempt of r to ctx's objfile.Observer, when it
-// carries one, and returns what reports the attempt's end, with the bytes
-// of the answer read and its bounded failure. Every attempt after the
-// first is a retry.
-func observe(ctx context.Context, r *objfile.Request) func(bytes int64, err error) {
-	o := objfile.ObserverFromContext(ctx)
-	if o == nil {
-		return func(int64, error) {}
-	}
-
-	end := o.Begin(*r)
-	r.Retry = true
-	return func(bytes int64, err error) {
-		if end != nil {
-			end(objfile.RequestResult{Bytes: bytes, Err: objhttp.AttemptError(err, "Vercel Blob")})
-		}
-	}
 }

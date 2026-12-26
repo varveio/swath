@@ -15,7 +15,6 @@ import (
 	"github.com/varveio/swath/internal/registry"
 	"github.com/varveio/swath/internal/schema"
 	"github.com/varveio/swath/internal/source"
-	"github.com/varveio/swath/internal/source/keyrange"
 	"github.com/varveio/swath/internal/source/objhttp"
 	"github.com/varveio/swath/internal/source/vercel"
 )
@@ -25,21 +24,21 @@ func init() {
 		Scheme: "vercel", Title: "Vercel Blob", Example: "vercel://store_ID", Usage: "vercel://store_ID[/prefix]",
 		EncoderBytes: parquetout.EncoderBytes(&vercel.Schema), Schemas: []schema.Info{vercel.Schema.Info},
 		Classify: objhttp.Label, KeyPrefix: vercel.KeyPrefix, WithPrefix: vercel.WithPrefix,
-		Shared: []*registry.FlagGroup{StoreGroup, EngineGroup}, Flags: vercelFlags, Operational: []string{"vercel-token-env"},
+		Shared: []*registry.FlagGroup{TransportGroup, AdmissionGroup, PageSizeGroup}, Flags: vercelFlags, Operational: []string{"vercel-token-env"},
 		Defaults: func() any { return &vercelFlagged{} }, Workers: vercel.DefaultWorkers, Open: openVercel, CheckFilter: checkVercelFilter,
 	})
 }
 
 type vercelFlagged struct {
-	tokenEnv string
-	store    *source.Store
-	common   *keyrange.Common
-	flags    *pflag.FlagSet
+	tokenEnv  string
+	transport *source.Transport
+	admission *objhttp.Admission
+	pageSize  *int
 }
 
 func vercelFlags(fs *pflag.FlagSet, _ bool, shared registry.SharedValues) any {
-	o := &vercelFlagged{tokenEnv: vercel.TokenEnv, store: registry.Shared[source.Store](shared, StoreGroup),
-		common: registry.Shared[keyrange.Common](shared, EngineGroup), flags: fs}
+	o := &vercelFlagged{tokenEnv: vercel.TokenEnv, transport: registry.Shared[source.Transport](shared, TransportGroup),
+		admission: registry.Shared[objhttp.Admission](shared, AdmissionGroup), pageSize: registry.Shared[int](shared, PageSizeGroup)}
 	Define(fs, Flag{Name: "vercel-token-env", Shown: ShownAccepted, Metavar: "NAME", Default: vercel.TokenEnv, Usage: "variable that holds the store's token",
 		Long: "An environment variable named PREFIX_READ_WRITE_TOKEN, as Vercel names one for each store of a project. No variable of another form is read.",
 		Value: Func(func(v string) error {
@@ -52,21 +51,13 @@ func vercelFlags(fs *pflag.FlagSet, _ bool, shared registry.SharedValues) any {
 	return o
 }
 
-func (o *vercelFlagged) options() (vercel.Options, error) {
+func (o *vercelFlagged) options() vercel.Options {
 	opt := vercel.Options{TokenEnv: o.tokenEnv, HTTPClient: vercel.CommandHTTPClient}
-	if o.store != nil {
-		opt.Timeout, opt.Trust = o.store.Timeout, o.store.Trust
-		switch {
-		case o.store.Anonymous:
-			return opt, source.Unsupported(fmt.Errorf("Vercel Blob inventory requires %s; --anonymous is unsupported", o.tokenEnv))
-		case o.store.Endpoint != "":
-			return opt, source.Unsupported(errors.New("Vercel Blob uses its fixed service endpoint; --endpoint-url is unsupported"))
-		}
+	if o.transport != nil { // nil: no flags (registry.Factory.Defaults)
+		opt.Timeout, opt.Trust = o.transport.Timeout, o.transport.Trust
+		opt.Admission, opt.PageSize = *o.admission, *o.pageSize
 	}
-	if o.common != nil {
-		opt.Admission, opt.PageSize = o.common.Admission, o.common.Policy.PageSize
-	}
-	return opt, refuseEngineFlags(o.flags, "Vercel Blob's current-object folder walk")
+	return opt
 }
 
 func checkVercelFilter(_ any, f *filter.Spec) error {
@@ -84,11 +75,7 @@ func openVercel(ctx context.Context, req registry.Request) (registry.Source, err
 	var opt vercel.Options
 	switch o := req.Options.(type) {
 	case *vercelFlagged:
-		var err error
-		opt, err = o.options()
-		if err != nil {
-			return nil, err
-		}
+		opt = o.options()
 	case *vercel.Options:
 		opt = *o
 	default:

@@ -35,7 +35,7 @@ func s3AliasFlags(ctx context.Context, scheme string, options any) ([]registry.F
 // tigrisFlags gives the one endpoint Tigris has, its region, and the
 // virtual-host addressing it asks for.
 func tigrisFlags(_ context.Context, o *s3Flagged) ([]registry.FlagValue, error) {
-	if o.store.Endpoint != "" {
+	if o.shared.store.Endpoint != "" {
 		return nil, source.Unsupported(errors.New("t3:// is " + source.TigrisEndpoint + ": leave out --endpoint-url, or use s3://BUCKET with it"))
 	}
 	return []registry.FlagValue{{Name: endpointFlag, Value: source.TigrisEndpoint},
@@ -49,7 +49,7 @@ var b2Endpoint = client.B2Endpoint
 // of --s3-region, else the one configured, else the one Backblaze names for
 // the key, asked at --request-rate.
 func b2Flags(ctx context.Context, o *s3Flagged) ([]registry.FlagValue, error) {
-	if o.store.Endpoint == "" && o.Region != "" {
+	if o.shared.store.Endpoint == "" && o.Region != "" {
 		endpoint := source.BackblazeEndpoint(o.Region)
 		if endpoint == "" {
 			return nil, source.Unsupported(fmt.Errorf("--s3-region %q is not a Backblaze B2 region, such as us-east-005", o.Region))
@@ -59,11 +59,9 @@ func b2Flags(ctx context.Context, o *s3Flagged) ([]registry.FlagValue, error) {
 	endpoint, err := o.endpointAt(ctx, "b2:// needs a Backblaze B2 endpoint", func(e string) bool { return source.BackblazeRegion(e) != "" })
 	if err == nil && endpoint == "" {
 		var retry objhttp.Retry
-		if o.common != nil {
-			retry.Rate = objhttp.NewRate(o.common.Admission.RequestRate)
-		}
-		endpoint, err = b2Endpoint(ctx, client.Config{Retry: retry, Profile: o.Profile, CredentialsFile: o.CredentialsFile, Anonymous: o.store.Anonymous || o.BearerCommand != "",
-			RequestTimeout: o.store.Timeout, Trust: o.store.Trust})
+		retry.Rate = objhttp.NewRate(o.shared.admission.RequestRate)
+		endpoint, err = b2Endpoint(ctx, client.Config{Retry: retry, Profile: o.Profile, CredentialsFile: o.CredentialsFile, Anonymous: o.shared.store.Anonymous || o.BearerCommand != "",
+			RequestTimeout: o.shared.transport.Timeout, Trust: o.shared.transport.Trust})
 	}
 	if err != nil {
 		return nil, err
@@ -97,7 +95,7 @@ func r2Flags(ctx context.Context, o *s3Flagged) ([]registry.FlagValue, error) {
 // refusal if it is --endpoint-url, and ignored in the settings, which may be
 // for another store.
 func (o *s3Flagged) endpointAt(ctx context.Context, refusal string, ours func(string) bool) (string, error) {
-	if e := o.store.Endpoint; e != "" {
+	if e := o.shared.store.Endpoint; e != "" {
 		if !ours(e) {
 			return "", source.Unsupported(errors.New(refusal + ": use s3://BUCKET with this --endpoint-url"))
 		}
