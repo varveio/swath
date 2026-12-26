@@ -73,10 +73,10 @@ type WalkSummary struct {
 	Complete bool
 	// Evidence says where the entries came from.
 	Evidence Evidence
-	// Namespace is the namespace the Azure storage account told a live
-	// source's walk it has, also when the walk then failed. It is "" for
-	// any other source, when the account did not tell, and for a walk of an
-	// inventory, whose metadata has it (reader.SourceInfo).
+	// Namespace is the namespace the Azure storage account told a live walk
+	// it has. It is "" for any other source, when the account did not tell,
+	// for a walk refused before it listed, and for a walk of an inventory,
+	// whose metadata has it (reader.SourceInfo).
 	Namespace Namespace
 }
 
