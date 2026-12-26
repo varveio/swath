@@ -6,6 +6,7 @@ package command
 import (
 	"context"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -149,24 +150,26 @@ func TestUnreachableAfterAnswer(t *testing.T) {
 	captureSyncStderr(t)
 	s3test.NoCredentials(t)
 	shortGrace(t, 100*time.Millisecond)
+	var answered atomic.Bool
 	h := s3test.Handler(s3test.Backend(t, s3test.Keys(5, 1)))
-	var n atomic.Int64
-	var srv *httptest.Server
-	srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if n.Add(1) > 1 {
-			panic(http.ErrAbortHandler) // a connection still open: cut
-		}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Connection", "close")
 		h.ServeHTTP(w, r)
-		srv.Listener.Close() // every later connection is refused
-		p, err := porttest.Retake(srv.Listener.Addr().String())
-		if err != nil {
-			t.Error(err)
-			return
-		}
-		t.Cleanup(p.Close)
+		answered.Store(true)
 	}))
 	t.Cleanup(srv.Close)
+	// The endpoint's own port cannot refuse without being free for others:
+	// the run's later connections go to one that does.
+	refused, transport := porttest.Refused(t), http.DefaultTransport
+	t.Cleanup(func() { http.DefaultTransport = transport })
+	after := transport.(*http.Transport).Clone()
+	after.DialContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
+		if answered.Load() {
+			addr = refused
+		}
+		return new(net.Dialer).DialContext(ctx, network, addr)
+	}
+	http.DefaultTransport = after
 	report := filepath.Join(t.TempDir(), "report.json")
 	err := run(context.Background(), []string{"s3://bkt/", "--endpoint-url", srv.URL, "--s3-path-style", "--s3-region", "us-east-1", "--anonymous",
 		"--sequential", "--page-size", "1", "--stall-timeout", "2s", "--report", report}, io.Discard, true)

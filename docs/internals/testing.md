@@ -566,7 +566,7 @@ deterministic assertion replaces the sleep, the spin or the ratio (#276, #291, #
 widened bound. Where all of a run is in the test's process (a scripted provider, a sink, a text output), it goes in a
 `testing/synctest` bubble: its times are exact, and a goroutine left behind fails it. A run over HTTP cannot, and a
 child process cannot: the test holds a request or a fault point, and fails if the run never reaches it. A test that needs a refused connection takes its address from `internal/porttest`, which keeps the
-port bound: one freed by closing a listener may be given to another test's server. The test runs of `go-race`, `go-nonrace`, `go-xos`, `go-race-nightly` and `go-stress.yml` pass an
+port in use: one freed by closing a listener may be given to another test's server. The test runs of `go-race`, `go-nonrace`, `go-xos`, `go-race-nightly` and `go-stress.yml` pass an
 explicit `-timeout`, so a hang ends in a goroutine dump; `go-fixtures` and the shard check's `go test -list` do not.
 
 **Triage a red leg.**
