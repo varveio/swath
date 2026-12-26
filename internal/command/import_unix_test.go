@@ -9,6 +9,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"io"
 	"os"
 	"path/filepath"
 	"syscall"
@@ -52,5 +53,36 @@ func TestImportStoppedInProbe(t *testing.T) {
 		if b, rerr := os.ReadFile(report); rerr != nil || json.Unmarshal(b, &rep) != nil || rep.Outcome.ExitCode != want || rep.Outcome.Status != inventory.StatusFailed {
 			t.Errorf("%s: outcome %+v (%v)", sig, rep.Outcome, rerr)
 		}
+	}
+}
+
+// TestImportInputsPipe: a manifest from a pipe is left in it for the import,
+// which alone can read it.
+func TestImportInputsPipe(t *testing.T) {
+	const manifest = "the manifest"
+	for _, k := range importKinds {
+		if k.Name != "s3-inventory" && k.Name != "gcs-inventory" {
+			continue
+		}
+		t.Run(k.Name, func(t *testing.T) {
+			pipe := filepath.Join(t.TempDir(), "manifest.json")
+			if err := syscall.Mkfifo(pipe, 0o600); err != nil {
+				t.Skip(err)
+			}
+			wrote := make(chan error, 1)
+			go func() { wrote <- os.WriteFile(pipe, []byte(manifest), 0) }() // waits for a reader
+			k.Inputs(pipe, nil)
+			r, err := os.OpenFile(pipe, os.O_RDONLY|syscall.O_NONBLOCK, 0) // lets the writer go
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer r.Close()
+			if err := <-wrote; err != nil {
+				t.Fatal(err)
+			}
+			if b, err := io.ReadAll(r); err != nil || string(b) != manifest {
+				t.Errorf("%q is left in the pipe (%v), want the manifest", b, err)
+			}
+		})
 	}
 }

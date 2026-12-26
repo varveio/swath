@@ -519,6 +519,27 @@ func TestSidePathResolvedAsWritten(t *testing.T) {
 	}
 }
 
+// TestSourceAboveLink: a source given as link/../item is protected as the
+// file a listing reads, the path cleaned.
+func TestSourceAboveLink(t *testing.T) {
+	captureStderr(t)
+	dir := t.TempDir()
+	item, link := filepath.Join(dir, "item"), filepath.Join(dir, "link")
+	if err := os.WriteFile(item, []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(t.TempDir(), link); err != nil {
+		t.Skip("no symbolic links:", err)
+	}
+	src := link + string(filepath.Separator) + ".." + string(filepath.Separator) + "item"
+	if c := exitOf(listOrCount([]string{"count", src, "--report", item}, &bytes.Buffer{})); c != exitUsage {
+		t.Errorf("exit %d, want %d", c, exitUsage)
+	}
+	if b, err := os.ReadFile(item); err != nil || string(b) != "x" {
+		t.Errorf("source changed: %v %.200q", err, b)
+	}
+}
+
 // TestReservedSlotRefusedWhateverItsLinkTarget (R8): OUT/manifest.json is
 // the manifest's slot even while a symbolic link there points outside the
 // output: an overwrite removes the link and publishes a manifest in it, so

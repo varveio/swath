@@ -39,7 +39,7 @@ written with those it read or was promised.
 |---|---|---|
 | `maxMerge` | 102 (`DuckBudget` / 40 MiB) | the files merged into one run, and those open at once |
 | `repairRows` | 5,000,000 | the rows sorted in memory, for one group at a time |
-| `DuckBudget` | 4 GiB | the memory the range sorts running at once share; past its share a `duckdb` process spills |
+| `DuckBudget` | 4 GiB | the bytes of those rows; and the memory the range sorts running at once share, where a `duckdb` process past its share spills |
 | `MaxRanges` | 256 | the target number of key ranges: one for each 256 MiB of input, at least 16. The splitters found can give fewer |
 
 A BigQuery result is already one sorted stream. `gcs-insights` hands it to `Encoder.Encode` alone: its pages are fetched
@@ -50,9 +50,11 @@ index. Memory bounds the namespace it can import, and nothing falls back.
 ## The fallback
 
 An `importer.FallbackError` ends the ordered pass when a connected group of more than `maxMerge` files overlap or touch,
-by their footers or once encoded, or when a group out of order has more than `repairRows` rows. With `--mode auto`,
-`Convert` drops the runs it made, records the reason in the report's `fallback_reason` and sorts by range. With `stream`
-the import fails, and only its error names the limit. `mode_used` has the way taken.
+by their footers or once encoded, or when a group out of order has more than `repairRows` rows, or `DuckBudget` bytes of
+them. Those are the kept rows' own bytes (`Schema.RowsBytes`): where `--prefix` drops most rows, each one kept also
+holds the whole arena its strings are in, 256 KiB, which is not counted. With `--mode auto`, `Convert` drops the runs it
+made, records the reason in the report's `fallback_reason` and sorts by range. With `stream` the import fails, and only
+its error names the limit. `mode_used` has the way taken.
 
 Nothing else falls back: a malformed row, a key or version listed twice, a file copied from a bucket
 that changed or does not match the size or MD5 its manifest gives, and a cancellation fail the import, as sorting would
@@ -94,13 +96,14 @@ A kind is one package, `internal/importer/KIND`; `gcsinventory` is the smallest.
 1. **A `Kind`**: name, help, URL schemes, `Origin` for `swath show`, and `Define`, which adds its flags to the shared
    ones, which come to its run checked and with their defaults set (`Common.Resolve`). `sorted.DefineMode`, `DefineSeedFrom` and `DefineDuckDB` are the flags of the ordering.
 2. **The manifest**, read into `[]importer.File`. `sorted.NewFiles` makes the `Files`, with the `Fetcher` when they are in
-   a bucket.
+   a bucket. `Kind.Inputs` names the local ones, for the command to keep `--report` off them.
 3. **A row reader**, `Files.Open`. For Parquet it is `sorted.OpenParquet` with a setter for each column; call
    `ReadFooters` first.
 4. **An `Order`**: `sorted.Ascending` when each key has one row. Else it checks the keys ascend (`importer.OrderError` when not, which is what is repaired), arranges or
    reduces a key's rows, and hands them on.
 5. **A `sorted.Source`** for the range sort: the SELECT of the same rows, how a key's rows are sorted, and the reader of
-   the sorted files.
+   the sorted files. Of Parquet files, its `Input` is `Files.Open`'s reader: `Encoder.Convert` opens each file with it
+   first, so that a column of the wrong type is refused also where the SELECT keeps no row.
 6. **A `Produce`** that calls `Encoder.Convert`, reconciles its counts and describes the dataset with `importer.Meta`, to
    which it adds `Coverage.Consistency` and, when the source states one, `SourceTime`, never the wall clock; run it with
    `Result.Publish`.

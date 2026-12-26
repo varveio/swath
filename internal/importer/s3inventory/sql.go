@@ -5,6 +5,8 @@ package s3inventory
 
 import (
 	"fmt"
+	"maps"
+	"slices"
 	"strings"
 
 	"github.com/varveio/swath/internal/importer"
@@ -24,7 +26,9 @@ import (
 // never reaches the Go side, so it is checked here as the Go reader and
 // rules.apply would check it (dropped); an entry it keeps is checked as it
 // is written (its values' casts) and read back.
-func sourceSQL(inv *Inventory, files []string, gzipped bool, r *rules) string {
+//
+// gzipped is, for a CSV inventory, whether each of files is gzipped.
+func sourceSQL(inv *Inventory, files []string, gzipped []bool, r *rules) string {
 	var from string
 	col := func(i int) string { return importer.Ident(inv.Columns[i]) }
 	switch inv.Format {
@@ -34,12 +38,21 @@ func sourceSQL(inv *Inventory, files []string, gzipped bool, r *rules) string {
 		for i := range inv.Columns {
 			types = append(types, fmt.Sprintf("'c%d': 'VARCHAR'", i))
 		}
-		comp := "none"
-		if gzipped {
-			comp = "gzip"
+		// A read_csv reads files of one compression.
+		byCompression := map[string][]string{}
+		for i, f := range files {
+			c := "none"
+			if gzipped[i] {
+				c = "gzip"
+			}
+			byCompression[c] = append(byCompression[c], f)
 		}
-		from = fmt.Sprintf("read_csv(%s, header=false, delim=',', quote='\"', escape='\"', auto_detect=false, columns={%s}, compression='%s', max_line_size=%d)",
-			importer.List(files), strings.Join(types, ", "), comp, maxRecordBytes)
+		var parts []string
+		for _, c := range slices.Sorted(maps.Keys(byCompression)) {
+			parts = append(parts, fmt.Sprintf("SELECT * FROM read_csv(%s, header=false, delim=',', quote='\"', escape='\"', auto_detect=false, columns={%s}, compression='%s', max_line_size=%d, hive_partitioning=false)",
+				importer.List(byCompression[c]), strings.Join(types, ", "), c, maxRecordBytes))
+		}
+		from = "(" + strings.Join(parts, " UNION ALL ") + ")"
 	case FormatParquet:
 		from = importer.ReadParquet(files)
 	case FormatORC:

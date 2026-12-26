@@ -458,7 +458,7 @@ func TestSeedFrom(t *testing.T) {
 }
 
 // TestColumnsRefused: a shard without a column the manifest declares, or with
-// one of another type than the first shard's, is refused, also one of no
+// one of a type it is not read from, is refused in every mode, also one of no
 // rows: without timeDeleted a noncurrent generation would pass as live.
 func TestColumnsRefused(t *testing.T) { eachMode(t, testColumnsRefused) }
 
@@ -486,10 +486,7 @@ func testColumnsRefused(t *testing.T, mode string) {
 		files := inventorytest.Report(t, nil, nil, shards()[1]) // which lists the last first
 		files[inventorytest.Dir+"6b1f_2026-12-01T01:51_0.parquet"] = b.Bytes()
 		dir, _, err := run(t, inventorytest.Local(t, files), Options{Mode: mode})
-		if mode == sorted.ModeRange { // which reads the shards together
-			c.want = "_0.parquet: column " + field + " is "
-		}
-		if err == nil || !strings.Contains(err.Error(), c.want) || dataset.Committed(dir) {
+		if err == nil || !strings.Contains(err.Error(), "_0.parquet: "+c.want) || dataset.Committed(dir) {
 			t.Errorf("%s: %v, want %q", field, err, c.want)
 		}
 	}

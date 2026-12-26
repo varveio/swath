@@ -39,6 +39,7 @@ var Kind = importer.Kind{
 		},
 	},
 	Define: define,
+	Inputs: inputs,
 	Origin: origin,
 }
 
