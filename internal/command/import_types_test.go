@@ -23,7 +23,7 @@ import (
 )
 
 // TestImportColumnTypes: a Parquet report with a column of a type the kind
-// does not read is refused, whichever way its rows are put in order and
+// does not read is refused: by an inventory kind whichever way its rows are put in order and
 // whether or not any is left to import, with the report's file named.
 func TestImportColumnTypes(t *testing.T) {
 	captureStderr(t)
@@ -32,10 +32,8 @@ func TestImportColumnTypes(t *testing.T) {
 	rows := func(t *testing.T, schema any, key, column string, typ parquet.Node, v any, more map[string]any) []byte {
 		t.Helper()
 		g := parquet.Group{}
-		if schema != nil {
-			for _, f := range parquet.SchemaOf(schema).Fields() {
-				g[f.Name()] = f
-			}
+		for _, f := range parquet.SchemaOf(schema).Fields() {
+			g[f.Name()] = f
 		}
 		g[key], g[column] = parquet.String(), typ
 		var b bytes.Buffer
@@ -60,10 +58,23 @@ func TestImportColumnTypes(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	run := func(t *testing.T, kind, source string, args ...string) (string, error) {
+		out := filepath.Join(t.TempDir(), "ds")
+		return out, dispatch(context.Background(), slices.Concat([]string{"import", kind, source, "-o", out, "-q", "--duckdb", bin}, args), &bytes.Buffer{})
+	}
+	refused := func(t *testing.T, out string, err error, want string) {
+		t.Helper()
+		if err == nil || !strings.Contains(err.Error(), ".parquet: "+want) || strings.Contains(err.Error(), "sorted-") {
+			t.Errorf("%v, want a file of the report refused: %s", err, want)
+		}
+		if m, ok := committedManifest(out); ok {
+			t.Errorf("committed a dataset of %d parts", len(m.Parts))
+		}
+	}
 	for _, kind := range []struct {
 		name   string
 		args   []string
-		seed   func(t *testing.T) string // a source of the same place, with the keys a and z; nil: the kind takes no --seed-from
+		seed   func(t *testing.T) string // a source of the same place, with the keys a and z
 		source func(t *testing.T, files int) string
 		want   string
 	}{
@@ -105,49 +116,35 @@ func TestImportColumnTypes(t *testing.T) {
 			}
 			return inventorytest.Local(t, report)
 		}, "column timeDeleted: type INT(64,true) is not a timestamp"},
-		{"listing", []string{"--source-uri", "https://example.org/", "--prefix", "none/"}, nil, func(t *testing.T, files int) string {
-			dir := t.TempDir()
-			for i := range files {
-				write(t, filepath.Join(dir, fmt.Sprintf("f%03d.parquet", i)), rows(t, nil, "key", "size", parquet.String(), "1", nil))
-			}
-			return dir
-		}, "column size: type STRING is not an integer"},
 	} {
 		t.Run(kind.name, func(t *testing.T) {
-			run := func(source string, args ...string) (string, error) {
-				out := filepath.Join(t.TempDir(), "ds")
-				return out, dispatch(context.Background(), slices.Concat([]string{"import", kind.name, source, "-o", out, "-q", "--duckdb", bin}, args), &bytes.Buffer{})
+			seed, err := run(t, kind.name, kind.seed(t))
+			if err != nil {
+				t.Fatal(err)
 			}
-			type route struct {
+			write(t, filepath.Join(seed, dataset.CutsName), []byte("a\t1\nz\t1\n")) // too few keys for a cut between them
+			for _, route := range []struct {
 				name  string
 				files int
 				args  []string
-			}
-			routes := []route{
+			}{
 				{"stream", 1, []string{"--mode", "stream"}},
 				{"range", 1, []string{"--mode", "range"}},
+				{"range seeded", 1, []string{"--mode", "range", "--seed-from", seed}},
 				{"fallback", 103, nil}, // more files overlap than are merged
-			}
-			if kind.seed != nil {
-				seed, err := run(kind.seed(t))
-				if err != nil {
-					t.Fatal(err)
-				}
-				write(t, filepath.Join(seed, dataset.CutsName), []byte("a\t1\nz\t1\n")) // too few keys for a cut between them
-				routes = append(routes, route{"range seeded", 1, []string{"--mode", "range", "--seed-from", seed}},
-					route{"fallback seeded", 103, []string{"--seed-from", seed}})
-			}
-			for _, route := range routes {
+				{"fallback seeded", 103, []string{"--seed-from", seed}},
+			} {
 				t.Run(route.name, func(t *testing.T) {
-					out, err := run(kind.source(t, route.files), slices.Concat(kind.args, route.args)...)
-					if err == nil || !strings.Contains(err.Error(), ".parquet: "+kind.want) || strings.Contains(err.Error(), "sorted-") {
-						t.Errorf("%v, want a file of the report refused: %s", err, kind.want)
-					}
-					if m, ok := committedManifest(out); ok {
-						t.Errorf("committed a dataset of %d parts", len(m.Parts))
-					}
+					out, err := run(t, kind.name, kind.source(t, route.files), slices.Concat(kind.args, route.args)...)
+					refused(t, out, err, kind.want)
 				})
 			}
 		})
 	}
+	t.Run("listing", func(t *testing.T) { // before a route is chosen
+		path := filepath.Join(t.TempDir(), "f.parquet")
+		write(t, path, rows(t, struct{}{}, "key", "size", parquet.String(), "1", nil))
+		out, err := run(t, "listing", path, "--source-uri", "https://example.org/", "--prefix", "none/")
+		refused(t, out, err, "column size: type STRING is not an integer")
+	})
 }
