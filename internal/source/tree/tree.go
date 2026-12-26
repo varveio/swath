@@ -30,6 +30,7 @@ import (
 
 	"github.com/varveio/swath/internal/schema"
 	"github.com/varveio/swath/internal/source"
+	"github.com/varveio/swath/reader/listing"
 )
 
 // Range is the tree's unit of work: a directory, or a segment of one.
@@ -87,7 +88,7 @@ type Stats struct {
 	Excluded int64 // directories stopped by the recursive-exclude predicate
 	Omitted  int64 // entries neither listed nor walked (Walk Omit)
 	Segments int64 // segments readers handed out
-	Folders  int64 // virtual folders descended (Out.Folder): no row of their own
+	Folders  int64 // folders descended without a row (Out.Folder, Out.Reenter)
 }
 
 func (s *Stats) add(o *Stats) {
@@ -128,12 +129,6 @@ func NewWalker[D, S, P any](root Range[D, S], r Reader[D, S, P], opt Options[P])
 // a reader's Omit or Prune takes precedence. The directory's own row still
 // goes through the ordinary row filter, independently of its descendants.
 func (w *Walker[D, S, P]) SetPruneDirectories(prune func(string) bool) { w.prune = prune }
-
-// Excludes reports whether the installed recursive-exclude predicate
-// (SetPruneDirectories) proves every descendant of the directory key
-// excluded: a reader that cannot read the directory leaves out nothing
-// selected then.
-func (w *Walker[D, S, P]) Excludes(key string) bool { return w.prune != nil && w.prune(key) }
 
 // Root is the root directory.
 func (w *Walker[D, S, P]) Root() Range[D, S] { return w.root }
@@ -270,6 +265,24 @@ func (o *Out[D, S, P]) Folder(dir D, prefix string) error {
 	}
 	o.st.Folders++
 	return o.e.Child(Range[D, S]{Dir: dir, Prefix: strings.Clone(prefix)})
+}
+
+// Reenter descends, as Folder does, into a directory whose row an earlier
+// walk emitted. The recursive-exclude predicate applies, as it did to the
+// row (Rows).
+func (o *Out[D, S, P]) Reenter(dir D, prefix string) error {
+	if o.prune != nil && o.prune(prefix) {
+		return nil
+	}
+	return o.Folder(dir, prefix)
+}
+
+// Unread reports a directory of the walk, by its key, that the reader could
+// not read and goes on past, and why (source.Unreader).
+func (o *Out[D, S, P]) Unread(key string, reason error) {
+	if u, ok := o.e.(source.Unreader); ok {
+		u.Unread(listing.Unread{Key: []byte(key), Reason: reason})
+	}
 }
 
 // Seg emits a segment of this range's directory at this position. Its

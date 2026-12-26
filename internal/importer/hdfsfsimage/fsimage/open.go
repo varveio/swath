@@ -26,6 +26,8 @@ import (
 	"slices"
 
 	"google.golang.org/protobuf/encoding/protowire"
+
+	"github.com/varveio/swath/internal/source/hdfs"
 )
 
 // Magic opens every protobuf fsimage.
@@ -92,11 +94,6 @@ const (
 // fileVersion is FileSummary.ondiskVersion (FSImageUtil.FILE_VERSION).
 const fileVersion = 1
 
-// MaxPathBytes is the UTF-8 length of the longest path HDFS creates:
-// HdfsServerConstants.MAX_PATH_LENGTH, 8000 Java chars (UTF-16 code
-// units), each at most 3 bytes in UTF-8.
-const MaxPathBytes = 3 * 8000
-
 // limits bounds what an image may make the decoder read or allocate; tests
 // shrink them (export_test.go).
 type limits struct {
@@ -130,7 +127,7 @@ var defaultLimits = limits{
 	Sections:         1 << 16,
 	RecordBytes:      64 << 20,
 	StringTableBytes: 64 << 20,
-	StringBytes:      MaxPathBytes,
+	StringBytes:      hdfs.MaxPathBytes,
 	InflatedBytes:    64 << 20,
 	InflateRatio:     100,
 }

@@ -408,7 +408,7 @@ func bearerHeader(req *http.Request) error {
 // body and hands the SDK replace in its place; parse decodes the captured
 // body. An expired-token answer may renew the credentials, once per call
 // (op.renewed; auth.expired), and is then retried. The attempt is reported
-// to ctx's objfile.Observer, when it carries one (operation.begin).
+// to ctx's objfile.Observer, when it carries one.
 func attempt[T any](c *Client, ctx context.Context, op *operation, replace []byte, parse func([]byte) (*T, error), call func(context.Context, ...func(*awss3.Options)) error) (*T, error) {
 	actx, cancel := context.WithTimeout(ctx, c.cfg.RequestTimeout)
 	defer cancel()
@@ -428,7 +428,7 @@ func attempt[T any](c *Client, ctx context.Context, op *operation, replace []byt
 	}
 	capture := &objhttp.Capture{Replace: replace}
 	cctx = objhttp.WithCapture(cctx, capture)
-	end := op.begin(ctx)
+	end := observer.Begin(ctx, &op.request, op.placement)
 	done := c.Tally.Attempt()
 	err = call(cctx, opts...)
 	done()
@@ -457,29 +457,6 @@ type operation struct {
 	renewed   bool
 	request   objfile.Request
 	placement bool
-}
-
-// begin reports an attempt to ctx's observer, when it carries one, and
-// returns what reports its end, with the bytes of the answer read and the
-// attempt's failure. Every attempt after the first is a retry.
-func (op *operation) begin(ctx context.Context) func(bytes int64, err error) {
-	o := objfile.ObserverFromContext(ctx)
-	if o == nil {
-		return func(int64, error) {}
-	}
-
-	end := o.Begin(op.request)
-	op.request.Retry = true
-	return func(bytes int64, err error) {
-		if end != nil {
-			if op.placement {
-				err = objhttp.PlacementError(err, "S3")
-			} else {
-				err = objhttp.AttemptError(err, "S3")
-			}
-			end(objfile.RequestResult{Bytes: bytes, Err: err})
-		}
-	}
 }
 
 // failure maps an attempt's error to safe provider diagnostics. A Guard

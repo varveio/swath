@@ -22,6 +22,7 @@ import (
 	"github.com/varveio/swath/internal/importer"
 	"github.com/varveio/swath/internal/importer/hdfsfsimage/fsimage"
 	ft "github.com/varveio/swath/internal/importer/hdfsfsimage/fsimage/fsimagetest"
+	"github.com/varveio/swath/internal/source/hdfs"
 )
 
 // writeImage writes img to a file of its own.
@@ -37,6 +38,9 @@ func writeImage(t testing.TB, img *ft.Image) string {
 // loadFile loads opt.Image as Run does, in batches of frameBytes.
 func loadFile(opt Options, frameBytes int) (*job, error) {
 	opt.Nameservice = "ns"
+	if err := opt.Complete(); err != nil {
+		return nil, err
+	}
 	if err := opt.check(); err != nil {
 		return nil, err
 	}
@@ -202,15 +206,15 @@ func TestValidation(t *testing.T) {
 			img.Dirs[1].Children = append(img.Dirs[1].Children, 50)
 		}},
 		{"replication over 16 bits", "replication", func(img *ft.Image) { img.INodes[2].Replication = 1 << 16 }},
-		{"a name longer than any path", "a name of 24001 bytes", name(bytes.Repeat([]byte("sec-"), maxPath/4+1)[:maxPath+1])},
+		{"a name longer than any path", "a name of 24001 bytes", name(bytes.Repeat([]byte("sec-"), hdfs.MaxPathBytes/4+1)[:hdfs.MaxPathBytes+1])},
 		{"such a name out of the root's reach", "a name of 24001 bytes", func(img *ft.Image) {
-			img.INodes = append(img.INodes, ft.INode{ID: 50, Type: ft.File, Name: make([]byte, maxPath+1)})
+			img.INodes = append(img.INodes, ft.INode{ID: 50, Type: ft.File, Name: make([]byte, hdfs.MaxPathBytes+1)})
 		}},
 		{"a target longer than any path", "a symlink target of 24001 bytes", func(img *ft.Image) {
-			img.INodes[2].Type, img.INodes[2].Target = ft.Symlink, make([]byte, maxPath+1)
+			img.INodes[2].Type, img.INodes[2].Target = ft.Symlink, make([]byte, hdfs.MaxPathBytes+1)
 		}},
 		{"an owner longer than any path", "a string of 24001 bytes", func(img *ft.Image) {
-			img.Strings = []ft.String{{ID: ft.Key(ft.UserOrdinal, 1), Str: strings.Repeat("sec-", maxPath/4+1)[:maxPath+1]}}
+			img.Strings = []ft.String{{ID: ft.Key(ft.UserOrdinal, 1), Str: strings.Repeat("sec-", hdfs.MaxPathBytes/4+1)[:hdfs.MaxPathBytes+1]}}
 		}},
 		{"files of 2^63 bytes in all", "more than 9223372036854775807 bytes", func(img *ft.Image) {
 			img.INodes[2].Blocks, img.INodes[3].Blocks = []ft.Block{{ID: 1, NumBytes: math.MaxInt64}}, []ft.Block{{ID: 2, NumBytes: 1}}
@@ -381,7 +385,7 @@ func TestOwnerNotUTF8(t *testing.T) {
 	img.Strings = img.Strings[1:]
 	im := mustLoad(t, img, Options{}, frameBytes)
 	rows := drain(t, im)
-	if rows[0].Data.has(hasOwner) || !rows[0].Data.has(hasGroup) || im.rows.unnamed != 3 {
+	if rows[0].Data.Has(hdfs.HasOwner) || !rows[0].Data.Has(hdfs.HasGroup) || im.rows.unnamed != 3 {
 		t.Fatalf("row %+v, %d unnamed", rows[0], im.rows.unnamed)
 	}
 }

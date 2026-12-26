@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -117,6 +118,57 @@ func TestRunIgnoresDuckDBRC(t *testing.T) {
 	// The init files are the runs' own, removed after them.
 	if m, _ := filepath.Glob(filepath.Join(d.Temp, "duckdb-init-*")); len(m) != 0 {
 		t.Fatalf("init files left: %q", m)
+	}
+}
+
+// TestExtensionDir: extensions are loaded from the directory
+// SWATH_DUCKDB_EXTENSION_DIR names, and without it from the user's home. The
+// extensions here are not ones, so each LOAD fails and names the file it chose.
+func TestExtensionDir(t *testing.T) {
+	ctx := context.Background()
+	bin := needDuckDB(t)
+	home, dir := t.TempDir(), t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	t.Setenv(ExtensionDirEnv, "")
+	d, err := FindDuckDB(ctx, bin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, err := d.Run(ctx, Session{Threads: 1, Memory: MinMemory}, "PRAGMA platform;\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, platform, _ := strings.Cut(strings.TrimSpace(string(out)), "\n")
+	loads := func(what, extensions string) {
+		t.Helper()
+		file := filepath.Join(extensions, d.Version, strings.TrimSpace(platform), "swath_test.duckdb_extension")
+		if err := os.MkdirAll(filepath.Dir(file), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(file, []byte("not an extension"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		d, err := FindDuckDB(ctx, bin)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = d.Run(ctx, Session{Threads: 1, Memory: MinMemory}, NoInstall+"LOAD swath_test;\n")
+		if err == nil || !strings.Contains(filepath.ToSlash(err.Error()), filepath.ToSlash(file)+"' is not") {
+			t.Fatalf("%s: LOAD: %v; want it to choose %s", what, err, file)
+		}
+	}
+	loads("variable unset", filepath.Join(home, ".duckdb", "extensions"))
+	t.Setenv(ExtensionDirEnv, dir)
+	loads("variable set", dir)
+	// What Require says to run installs into that directory.
+	if d, err = FindDuckDB(ctx, bin); err != nil {
+		t.Fatal(err)
+	}
+	d.Setup = NoInstall
+	err = d.Require(ctx, "the test", Extension{"swath_test", "INSTALL swath_test"})
+	if want := "SET extension_directories=" + List([]string{dir}) + "; INSTALL swath_test"; err == nil || !strings.Contains(err.Error(), want) {
+		t.Fatalf("Require: %v; want %s", err, want)
 	}
 }
 
@@ -239,6 +291,17 @@ func TestDuckDBCancelled(t *testing.T) {
 	}
 	if err := d.CheckORC(ctx); !errors.Is(err, context.Canceled) || errors.Is(err, ErrDuckDB) {
 		t.Errorf("CheckORC: %v; want context.Canceled", err)
+	}
+}
+
+// TestInitFileError: what failed the init file is in the error (a full disk
+// is one a script can act on).
+func TestInitFileError(t *testing.T) {
+	none := filepath.Join(t.TempDir(), "none")
+	t.Setenv("TMPDIR", none)
+	t.Setenv("TMP", none) // Windows'
+	if _, err := (&Duck{}).Run(context.Background(), Session{}, ""); !errors.Is(err, fs.ErrNotExist) || !errors.Is(err, ErrDuckDB) {
+		t.Errorf("%v, want the file system's error", err)
 	}
 }
 

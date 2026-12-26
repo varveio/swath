@@ -521,7 +521,7 @@ func saveFlags(f *pflag.FlagSet, o *options) []string {
 		if a == "--" {
 			break
 		}
-		if fl == nil || !strings.HasPrefix(a, "--") || slices.Contains(localTotalsFlags, name) {
+		if fl == nil || !strings.HasPrefix(a, "--") || name == seedFlag || slices.Contains(localTotalsFlags, name) {
 			continue
 		}
 		if _, provider := o.owners[name]; provider || name == "stall-timeout" || cli.Described(fl).Group == cli.GroupFilters {

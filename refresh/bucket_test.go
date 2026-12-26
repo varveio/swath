@@ -198,6 +198,16 @@ func capPage(r *http.Request, q url.Values) {
 	r.URL.RawQuery = q.Encode()
 }
 
+// takeLists returns the list requests the proxy has passed on since the
+// last call, by prefix, and forgets them.
+func (b *bucket) takeLists() map[string]int {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	sent := b.lists
+	b.lists = map[string]int{}
+	return sent
+}
+
 // listed is how many list requests of prefix the proxy has passed on.
 func (b *bucket) listed(prefix string) int {
 	b.mu.Lock()
@@ -933,6 +943,36 @@ func TestPrepareBucketOnePage(t *testing.T) {
 				}
 				if n := b.listed(prefix) - sent; n != 1 {
 					t.Errorf("the refresh sent %d list requests of %s, want one", n, prefix)
+				}
+				fresh := listBucket(t, p, b)
+				compareRows(t, "the refreshed version", rawRows(t, openDataset(t, ds, res.ManifestSHA256), ""), rawRows(t, openDataset(t, fresh, initialDigest(t, fresh)), ""))
+			})
+		}
+	}
+}
+
+// TestPrepareBucketLiteralPrefix: a refresh's prefix is a key's own bytes,
+// never read as part of an address: what a URL would escape or cut at, and
+// what an az:// root would take for its shared access signature, reach the
+// store as they are, and only that prefix's rows are replaced.
+func TestPrepareBucketLiteralPrefix(t *testing.T) {
+	for _, p := range providers {
+		for _, prefix := range []string{"esc/a?sig=1/", "esc/a?sv=1/", "esc/a?sv=1&sig=[redacted]/", "esc/a?b/", "esc/a#b/", "esc/a%2Fb/", "esc/a+b/", "/esc//"} {
+			t.Run(p.name+" "+prefix, func(t *testing.T) {
+				noCredentials(t)
+				s := state{}
+				s.put("STANDARD", 0, "esc/a", "esc/a/x", prefix+"x", prefix+"y", "zz")
+				b := serveBucket(t, s)
+				ds := listBucket(t, p, b)
+				s.put("GLACIER", 4, prefix+"x", prefix+"z")
+				s.del(t, prefix+"y")
+				b.set(t, s)
+				src := openBucket(t, p, b)
+
+				b.takeLists()
+				res := prepareBucket(t, src, ds, initialDigest(t, ds), prefix)
+				if sent, want := b.takeLists(), map[string]int{prefix: 1}; !maps.Equal(sent, want) {
+					t.Errorf("the refresh listed %v, want %v", sent, want)
 				}
 				fresh := listBucket(t, p, b)
 				compareRows(t, "the refreshed version", rawRows(t, openDataset(t, ds, res.ManifestSHA256), ""), rawRows(t, openDataset(t, fresh, initialDigest(t, fresh)), ""))

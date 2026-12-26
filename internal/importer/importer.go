@@ -148,6 +148,12 @@ func (r *Result) Publish(ctx context.Context, d Destination, schemaID string, pr
 	return err
 }
 
+// Summary is the closing block's account of a dataset made, with no note: a
+// kind that has one to add has a Summary of its own.
+func (r *Result) Summary() Summary {
+	return Summary{Rows: r.Rows, Parts: r.Parts, ParquetBytes: r.ParquetBytes, WallMs: r.Timings.WallMs, Meta: r.meta}
+}
+
 // Timings are an import's phases, in milliseconds.
 type Timings struct {
 	StartedAt jsontime.Time `json:"started_at"`

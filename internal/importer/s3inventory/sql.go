@@ -106,7 +106,7 @@ func sourceSQL(inv *Inventory, files []string, gzipped bool, r *rules) string {
 		exprs = append(exprs, e+" AS "+importer.Ident(name))
 	}
 	sql := "SELECT " + strings.Join(exprs, ", ") + " FROM " + from
-	if r == nil {
+	if r == nil || !r.drops(inv) {
 		return sql
 	}
 	var keep []string
@@ -119,9 +119,6 @@ func sourceSQL(inv *Inventory, files []string, gzipped bool, r *rules) string {
 	}
 	if p := r.prefix; p != "" {
 		keep = append(keep, importer.UnderPrefix(at[fKey], p))
-	}
-	if len(keep) == 0 {
-		return sql
 	}
 	return sql + " WHERE " + dropped(at, malformed, "("+strings.Join(keep, ") AND (")+")", r)
 }

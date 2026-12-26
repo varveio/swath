@@ -103,13 +103,13 @@ func registerFlags(f *pflag.FlagSet, o *options, diag bool) {
 	def(cli.Flag{Name: "max-inodes", Value: cli.Count(&o.maxInodes, 1), Metavar: "N", Default: strconv.Itoa(totals.DefaultMaxInodes),
 		Group: cli.GroupTotals, Commands: []string{cmdDu}, Usage: "local: the most hard-linked files to remember",
 		Long: "Unless --count-links. Raise it for a tree of more hard-linked files when memory allows (about 100 bytes each)."})
-	def(cli.Flag{Name: "from-dataset", Value: cli.Text(&o.fromDataset), Metavar: "DIR", Shown: cli.ShownURL, Group: cli.GroupTotals, Commands: []string{cmdDu},
+	def(cli.Flag{Name: "from-dataset", Value: cli.Text(&o.fromDataset), Metavar: "DIR", Shown: cli.ShownPlace, Group: cli.GroupTotals, Commands: []string{cmdDu},
 		Usage: "total the dataset saved in DIR (swath list -o DIR) instead of listing",
 		Long: "An optional SOURCE, the dataset's source as listed or a path or URL below it, restricts the totals to it, sought rather than scanned. DIR is a local dataset directory; " +
 			"without this option swath du DIR totals DIR's own files. Options that shape a listing are refused. Stderr names the dataset's source, " +
 			"when it was listed and what its listing covered."})
 
-	def(cli.Flag{Name: "output", Short: "o", Shown: cli.ShownURL, Value: cli.Text(&o.out), Metavar: "PATH", Group: cli.GroupOutput, Commands: writing,
+	def(cli.Flag{Name: "output", Short: "o", Shown: cli.ShownPlace, Value: cli.Text(&o.out), Metavar: "PATH", Group: cli.GroupOutput, Commands: writing,
 		Usage: "a dataset DIR, a .tsv or .jsonl file (.gz, .zst), or - (stdout)",
 		Long:  "A name ending in .parquet is refused unless it ends in / (an explicit directory). A file's name says its format; a --format that agrees with it is accepted."})
 	def(cli.Flag{Name: "format", Value: cli.Text(&o.format), Metavar: "auto|table|tsv|jsonl", Group: cli.GroupOutput,
@@ -117,7 +117,7 @@ func registerFlags(f *pflag.FlagSet, o *options, diag bool) {
 	def(cli.Flag{Name: "no-header", Value: cli.Switch(&o.noHeader), Group: cli.GroupOutput, Commands: []string{cmdList, cmdDu, cmdDiagList},
 		Usage: "TSV: leave out the header line of column names",
 		Long:  "Not with the table, JSONL or a dataset; on a terminal the rows are then TSV."})
-	def(cli.Flag{Name: "columns", Metavar: "NAME[,NAME...]", Group: cli.GroupOutput, Commands: writing,
+	def(cli.Flag{Name: "columns", Repeatable: true, Metavar: "NAME[,NAME...]", Group: cli.GroupOutput, Commands: writing,
 		Usage: "TSV and JSONL: these columns, in order (repeatable)",
 		Long:  "By the dataset's column names; a name the source's schema lacks is refused, listing its columns. Not with the table or a dataset; on a terminal the rows are then TSV.",
 		Value: cli.Func(names(&o.columns))})
@@ -147,17 +147,17 @@ func registerFlags(f *pflag.FlagSet, o *options, diag bool) {
 		Usage: "the endpoint of a bucket -o (default: the provider's)",
 		Long:  "GCS's JSON API base, an S3-compatible endpoint URL, or an Azure blob service base. GCS: as the SDK takes it (https://storage.googleapis.com/storage/v1/). S3: addressed path-style; AWS_ENDPOINT_URL and AWS_ENDPOINT_URL_S3 are never applied to the destination. Azure: the account is its first path segment, as for an emulator (http://127.0.0.1:10000 serves ENDPOINT/ACCOUNT/CONTAINER). Fixed for the run."})
 
-	def(cli.Flag{Name: "include", Value: appendTo(&o.filter.Include), Metavar: "GLOB", Group: cli.GroupFilters,
+	def(cli.Flag{Name: "include", Repeatable: true, Value: appendTo(&o.filter.Include), Metavar: "GLOB", Group: cli.GroupFilters,
 		Usage: "keep keys this glob matches (repeatable: any of them)",
 		Long: "Matched against the key below SOURCE: with a '/' from SOURCE's root (logs/*.gz), without one the last segment at any depth (*.gz). " +
 			"* and ? stay within a segment, ** is whole segments, [a-z], [!a-z], {a,b}, \\c. Includes sharing a literal prefix narrow the listed prefix. Filters select rows; recursive excludes can also prune local traversal."})
-	def(cli.Flag{Name: "exclude", Value: appendTo(&o.filter.Exclude), Metavar: "GLOB", Group: cli.GroupFilters,
+	def(cli.Flag{Name: "exclude", Repeatable: true, Value: appendTo(&o.filter.Exclude), Metavar: "GLOB", Group: cli.GroupFilters,
 		Usage: "drop keys this glob matches (repeatable; beats any include)",
 		Long:  "Matched as --include is. dir/ drops a directory's own row, dir/** the rows below it. Local trees skip traversal below directories covered by a terminal /**; other excludes only filter rows."})
-	def(cli.Flag{Name: "include-regex", Value: appendTo(&o.filter.IncludeRegex), Metavar: "REGEX", Group: cli.GroupFilters,
+	def(cli.Flag{Name: "include-regex", Repeatable: true, Value: appendTo(&o.filter.IncludeRegex), Metavar: "REGEX", Group: cli.GroupFilters,
 		Usage: "keep keys this RE2 regex matches anywhere in the key (repeatable)",
 		Long:  "Matched against the key below SOURCE, as a glob is, on every source: ^b/ is SOURCE's b/. Any include, glob or regex, keeps a key. ^ with a literal prefix narrows the listed prefix as a glob's does."})
-	def(cli.Flag{Name: "exclude-regex", Value: appendTo(&o.filter.ExcludeRegex), Metavar: "REGEX", Group: cli.GroupFilters,
+	def(cli.Flag{Name: "exclude-regex", Repeatable: true, Value: appendTo(&o.filter.ExcludeRegex), Metavar: "REGEX", Group: cli.GroupFilters,
 		Usage: "drop keys this RE2 regex matches anywhere in the key (repeatable)"})
 	def(cli.Flag{Name: "min-size", Value: cli.Text(&o.filter.MinSize), Metavar: "SIZE", Group: cli.GroupFilters,
 		Usage: "keep objects (local: entries) of at least this size (1K, 1.5GiB)",
@@ -169,7 +169,7 @@ func registerFlags(f *pflag.FlagSet, o *options, diag bool) {
 		Long:  "2026-01-01, 2026-01-01T12:00 or 2026-01-01 12:00:00 is local time (TZ), as the tables print it; with Z or an offset, that zone. A duration (7d, 12h) is that long before the run started. Either is recorded as the UTC time it names."})
 	def(cli.Flag{Name: "modified-until", Value: cli.Text(&o.filter.Until), Metavar: "TIME", Group: cli.GroupFilters,
 		Usage: "keep objects or entries modified at or before this time"})
-	def(cli.Flag{Name: "storage-class", Metavar: "NAME[,NAME...]", Group: cli.GroupFilters, Usage: "keep objects in these storage classes (STANDARD,GLACIER; repeatable)",
+	def(cli.Flag{Name: "storage-class", Repeatable: true, Metavar: "NAME[,NAME...]", Group: cli.GroupFilters, Usage: "keep objects in these storage classes (STANDARD,GLACIER; repeatable)",
 		Long:  "In any case; an object without one is in none. Azure Blob: the access tier (Hot, Cool, Cold, Archive).",
 		Value: cli.Func(names(&o.filter.StorageClasses))})
 
@@ -195,7 +195,7 @@ func registerFlags(f *pflag.FlagSet, o *options, diag bool) {
 	def(cli.Flag{Name: "part-max-rows", Familiar: []string{"part-rotation-max-rows"}, Value: cli.Count64(&o.partMaxRows, 0), Metavar: "N", Group: cli.GroupPerformance, Commands: writing,
 		Usage: "also close a part at N rows (0: by size and --part-interval only)",
 		Long:  "Set it when readers want parts of a bounded row count; it is fixed for the run."})
-	def(cli.Flag{Name: "seed-from", Value: cli.Text(&o.seedFrom), Metavar: "PATH", Group: cli.GroupPerformance,
+	def(cli.Flag{Name: seedFlag, Value: cli.Text(&o.seedFrom), Metavar: "PATH", Group: cli.GroupPerformance,
 		Usage: "object stores: start from a previous listing's key distribution",
 		Long:  "A committed dataset of the same source and scope (its cuts.txt, else its parts' key page index), or a cut file (one key per line, ascending bytewise, optionally TAB and the keys expected since the previous cut; a bucket dataset's cuts.txt is one); the engine still splits adaptively."})
 
@@ -238,7 +238,7 @@ func registerFlags(f *pflag.FlagSet, o *options, diag bool) {
 
 // registerProviders registers the shared flag groups and each provider's
 // flags on f. Each provider owns its flag group; a group several share
-// (the store's, the range engine's) is registered once and passed to each
+// (registry.FlagGroup) is registered once and passed to each
 // of them. owners records which providers each provider flag applies to
 // (the flags a registration adds), so a flag given for another provider
 // is refused rather than ignored (foreignFlags); a flag without a help
@@ -267,6 +267,9 @@ func registerProviders(f *pflag.FlagSet, o *options, diag bool) {
 	}
 	o.allVersions = f.Lookup(cli.AllVersionsFlag) // the terminal's nouns (rowNouns)
 	for _, p := range registry.Factories() {
+		if slices.Contains(p.Shared, cli.EngineGroup) {
+			o.owners[seedFlag] = append(o.owners[seedFlag], p.Scheme)
+		}
 		named := registry.SharedValues{}
 		for _, g := range p.Shared {
 			named[g] = shared[g]
@@ -286,6 +289,10 @@ func registerProviders(f *pflag.FlagSet, o *options, diag bool) {
 		o.owners[n] = []string{""}
 	}
 }
+
+// seedFlag seeds the range engine's key ranges, so only a source on the
+// engine takes it (registerProviders).
+const seedFlag = "seed-from"
 
 // localTotalsFlags are the totals' flags only a local source takes.
 var localTotalsFlags = []string{"allocated", "count-links", "max-inodes"}
@@ -612,6 +619,8 @@ func shownValue(fl *pflag.Flag, value string) string {
 	case cli.ShownNever:
 		return redacted
 	case cli.ShownURL:
+		return registry.RedactURL(value)
+	case cli.ShownPlace:
 		return registry.RedactPlace(value)
 	}
 	return value

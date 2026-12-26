@@ -12,7 +12,6 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
-	"time"
 
 	"github.com/varveio/swath/internal/bind"
 	"github.com/varveio/swath/internal/live"
@@ -151,18 +150,9 @@ func (l *Live) List(ctx context.Context, prefix []byte, token string, max int) (
 // listed is a listed object's entry, with no size when the store sent
 // none.
 func listed(o *client.Object) listing.Entry {
-	e := listing.Entry{Key: []byte(o.Key), Kind: listing.KindObject}
-	if !o.NoSize {
-		size := o.Size
-		e.Size = &size
-	}
-	if o.Mtime != 0 {
-		t := time.UnixMicro(o.Mtime).UTC()
-		e.LastModified = &t
-	}
-	if o.StorageClass != "" {
-		class := o.StorageClass
-		e.StorageClass = &class
+	e := live.Object([]byte(o.Key), o.Size, o.Mtime, o.StorageClass)
+	if o.NoSize {
+		e.Size = nil
 	}
 	return e
 }
@@ -204,7 +194,7 @@ func (l *Live) Lookup(ctx context.Context, key []byte) (listing.LookupResult, er
 	case ctx.Err() != nil:
 		return listing.LookupResult{}, ctx.Err()
 	case !notFound(err):
-		return unknown(classed(err)), nil
+		return live.Unknown(classed(err)), nil
 	}
 
 	err = l.client.HeadBucket(ctx, l.bucket)
@@ -214,9 +204,9 @@ func (l *Live) Lookup(ctx context.Context, key []byte) (listing.LookupResult, er
 	case ctx.Err() != nil:
 		return listing.LookupResult{}, ctx.Err()
 	case notFound(err):
-		return unknown(fmt.Errorf("%w: bucket %q: %w", listing.ErrNotFound, l.bucket, err)), nil
+		return live.Unknown(fmt.Errorf("%w: bucket %q: %w", listing.ErrNotFound, l.bucket, err)), nil
 	}
-	return unknown(classed(err)), nil
+	return live.Unknown(classed(err)), nil
 }
 
 // headed is the entry a HeadObject answer describes. S3 names the storage
@@ -233,10 +223,6 @@ func headed(key []byte, h *client.Head) *listing.Entry {
 func notFound(err error) bool {
 	var e *client.Error
 	return errors.As(err, &e) && e.Status == http.StatusNotFound
-}
-
-func unknown(reason error) listing.LookupResult {
-	return listing.LookupResult{State: listing.LookupUnknown, Reason: reason}
 }
 
 // failure is a failed call's error: ctx's own once it has ended, else err

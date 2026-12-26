@@ -38,7 +38,7 @@ const (
 	// ListingRange is the range engine: key ranges listed in parallel
 	// from start keys, which needs pages in byte order.
 	ListingRange Listing = "range"
-	// ListingTree is the folder walk (Tree): each folder listed with
+	// ListingTree is the folder walk (OpenedTree): each folder listed with
 	// delimiter '/' by continuation tokens only, read whole and sorted.
 	ListingTree Listing = "tree"
 )

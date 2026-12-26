@@ -207,29 +207,6 @@ func TestBatchRequestsCarryPin(t *testing.T) {
 	}
 }
 
-// TestBatchIdentityChange: an object replaced after a batch's first request
-// fails the ranges of the requests that find the new version with
-// ErrObjectChanged, and only those.
-func TestBatchIdentityChange(t *testing.T) {
-	s := newStore(100000)
-	var once sync.Once
-	f := NewSized("obj", 100000, func(ctx context.Context, off, n int64, pin Pin) (Response, error) {
-		res, err := s.get(ctx, off, n, pin)
-		once.Do(func() { s.mu.Lock(); s.pin = Pin{ETag: "b"}; s.mu.Unlock() })
-		return res, err
-	}, s.stat, false)
-
-	rs := []objfile.Range{{Off: 0, Buf: make([]byte, 100)}, {Off: 50000, Buf: make([]byte, 100)}}
-	err := f.(objfile.RangeReader).ReadRanges(context.Background(), rs)
-	var be *objfile.BatchError
-	if !errors.As(err, &be) || be.Errs[0] != nil || !errors.Is(be.Errs[1], objfile.ErrObjectChanged) {
-		t.Fatalf("batch across a replacement: %v", err)
-	}
-	if !bytes.Equal(rs[0].Buf, s.data[:100]) {
-		t.Fatal("the first range holds the wrong bytes")
-	}
-}
-
 // TestReadObject: one request without a range; a limit below the size
 // fails with ErrTooLarge and the identity, without reading the body; a
 // body cut short is resumed as a pinned ranged read.

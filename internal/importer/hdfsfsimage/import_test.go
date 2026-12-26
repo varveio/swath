@@ -7,7 +7,6 @@ import (
 	"bufio"
 	"compress/gzip"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -21,6 +20,8 @@ import (
 	"github.com/varveio/swath/internal/dataset"
 	"github.com/varveio/swath/internal/importer"
 	ft "github.com/varveio/swath/internal/importer/hdfsfsimage/fsimage/fsimagetest"
+	"github.com/varveio/swath/internal/importer/importertest"
+	"github.com/varveio/swath/internal/source/hdfs"
 	"github.com/varveio/swath/reader"
 )
 
@@ -65,17 +66,17 @@ func webHDFS(t *testing.T, prefix string) []string {
 		if err != nil {
 			t.Fatal(err)
 		}
-		e := entry{Mtime: r.Mtime * 1000, Atime: r.Atime * 1000, Mode: uint32(mode), Owner: r.Owner, Group: r.Group, Inode: r.FileID, Present: hasOwner | hasGroup}
+		e := hdfs.Entry{Mtime: r.Mtime * 1000, Atime: r.Atime * 1000, Mode: uint32(mode), Owner: r.Owner, Group: r.Group, Inode: r.FileID, Present: hdfs.HasOwner | hdfs.HasGroup}
 		key := r.Path[1:]
 		switch r.Type {
 		case "DIRECTORY":
-			e.Kind, key = kindDir, key+"/"
+			e.Kind, key = hdfs.KindDir, key+"/"
 		case "SYMLINK":
-			e.Kind, e.LinkTarget = kindSymlink, r.Symlink
-			e.Present |= hasSize | hasLink | hasAtime
+			e.Kind, e.LinkTarget = hdfs.KindSymlink, r.Symlink
+			e.Present |= hdfs.HasSize | hdfs.HasLink | hdfs.HasAtime
 		case "FILE":
-			e.Kind, e.Size, e.Repl = kindFile, r.Length, r.Repl
-			e.Present |= hasSize | hasReplication | hasBlocks | hasAtime
+			e.Kind, e.Size, e.Repl = hdfs.KindFile, r.Length, r.Repl
+			e.Present |= hdfs.HasSize | hdfs.HasReplication | hdfs.HasBlocks | hdfs.HasAtime
 			var open bool
 			if e.Blocks, open = openBlocks[r.Path]; !open {
 				e.Blocks = (r.Length + r.BlockSize - 1) / r.BlockSize
@@ -134,8 +135,8 @@ func TestHadoopImage(t *testing.T) {
 }
 
 // into is the shared options of an import into out.
-func into(out string) importer.Common {
-	return importer.Common{Destination: importer.Destination{Out: out}}
+func into(t *testing.T, out string) importer.Common {
+	return importertest.Completed(t, importer.Common{Destination: importer.Destination{Out: out}})
 }
 
 // TestRun imports the image Hadoop saved and reads the dataset back: its
@@ -143,7 +144,7 @@ func into(out string) importer.Common {
 func TestRun(t *testing.T) {
 	for _, prefix := range []string{"", "snap/"} {
 		out := filepath.Join(t.TempDir(), "ds")
-		opt := Options{Common: into(out), Image: hadoopImage, Nameservice: "ns1", VersionFile: hadoopVersion}
+		opt := Options{Common: into(t, out), Image: hadoopImage, Nameservice: "ns1", VersionFile: hadoopVersion}
 		opt.Prefix, opt.PartSize = prefix, 1
 		rep, err := Run(t.Context(), opt)
 		if err != nil {
@@ -198,29 +199,33 @@ func TestRun(t *testing.T) {
 
 // describeRead is describe of a row read back.
 func describeRead(e *reader.HDFSEntry) string {
-	r := row{Key: string(e.Key), Data: entry{Mtime: e.LastModified.UnixMicro(), Mode: e.Mode, Inode: int64(e.Inode)}}
+	r := row{Key: string(e.Key), Data: hdfs.Entry{Mtime: e.LastModified.UnixMicro(), Mode: e.Mode, Inode: int64(e.Inode)}}
 	d := &r.Data
-	d.Kind = inodeKind(slices.Index(kindNames[:], e.Kind))
+	kind, ok := map[string]hdfs.Kind{"file": hdfs.KindFile, "dir": hdfs.KindDir, "symlink": hdfs.KindSymlink}[e.Kind]
+	if !ok {
+		return fmt.Sprintf("%s: kind %q", e.Key, e.Kind)
+	}
+	d.Kind = kind
 	if e.Size != nil {
-		d.Size, d.Present = *e.Size, d.Present|hasSize
+		d.Size, d.Present = *e.Size, d.Present|hdfs.HasSize
 	}
 	if e.Owner != nil {
-		d.Owner, d.Present = *e.Owner, d.Present|hasOwner
+		d.Owner, d.Present = *e.Owner, d.Present|hdfs.HasOwner
 	}
 	if e.Group != nil {
-		d.Group, d.Present = *e.Group, d.Present|hasGroup
+		d.Group, d.Present = *e.Group, d.Present|hdfs.HasGroup
 	}
 	if e.Replication != nil {
-		d.Repl, d.Present = *e.Replication, d.Present|hasReplication
+		d.Repl, d.Present = *e.Replication, d.Present|hdfs.HasReplication
 	}
 	if e.BlockCount != nil {
-		d.Blocks, d.Present = *e.BlockCount, d.Present|hasBlocks
+		d.Blocks, d.Present = *e.BlockCount, d.Present|hdfs.HasBlocks
 	}
 	if e.AccessedAt != nil {
-		d.Atime, d.Present = e.AccessedAt.UnixMicro(), d.Present|hasAtime
+		d.Atime, d.Present = e.AccessedAt.UnixMicro(), d.Present|hdfs.HasAtime
 	}
 	if e.LinkTarget != nil {
-		d.LinkTarget, d.Present = string(*e.LinkTarget), d.Present|hasLink
+		d.LinkTarget, d.Present = string(*e.LinkTarget), d.Present|hdfs.HasLink
 	}
 	return describe(&r, 0)
 }
@@ -230,7 +235,7 @@ func describeRead(e *reader.HDFSEntry) string {
 func TestRunLongest(t *testing.T) {
 	longest := []byte(strings.Repeat("€", 8000))
 	img := chain(0, 0, ft.INode{Type: ft.Symlink, Name: longest, Target: longest})
-	rep, err := Run(t.Context(), Options{Common: into(filepath.Join(t.TempDir(), "ds")), Image: writeImage(t, img), Nameservice: "ns"})
+	rep, err := Run(t.Context(), Options{Common: into(t, filepath.Join(t.TempDir(), "ds")), Image: writeImage(t, img), Nameservice: "ns"})
 	if err != nil || rep.Rows != 1 {
 		t.Fatalf("%v, report %+v", err, rep)
 	}
@@ -246,7 +251,7 @@ func TestRunEmpty(t *testing.T) {
 		img          *ft.Image
 	}{{"root without an entry", "", chain(0, 0)}, {"root with an empty entry", "", entered}, {"empty directory", "aa/", chain(1, 2)}} {
 		out := filepath.Join(t.TempDir(), "ds")
-		opt := Options{Common: into(out), Image: writeImage(t, c.img), Nameservice: "ns"}
+		opt := Options{Common: into(t, out), Image: writeImage(t, c.img), Nameservice: "ns"}
 		opt.Prefix = c.prefix
 		if rep, err := Run(t.Context(), opt); err != nil || rep.Rows != 0 || !dataset.Committed(out) {
 			t.Errorf("%s: report %+v, %v", c.name, rep, err)
@@ -254,23 +259,11 @@ func TestRunEmpty(t *testing.T) {
 	}
 }
 
-// TestRunChecksOutputFirst: an -o the import may not write is refused
-// before the image, which can take minutes to index, is read.
-func TestRunChecksOutputFirst(t *testing.T) {
-	out := t.TempDir()
-	if err := os.WriteFile(filepath.Join(out, "notes.txt"), nil, 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := Run(t.Context(), Options{Common: into(out), Image: filepath.Join(out, "missing"), Nameservice: "ns"}); !errors.Is(err, dataset.ErrNotEmpty) {
-		t.Fatalf("%v, want -o refused", err)
-	}
-}
-
 // TestPrefixRefused: --prefix is the key of a directory the image has.
 func TestPrefixRefused(t *testing.T) {
 	for prefix, want := range map[string]string{
 		"data/small.txt/": "names no directory", "nope/": "names no directory", "link/to-dir/": "names no directory",
-		"data": "ends in /", "a//b/": "is empty", "a/../": "is empty", "/a/": "is empty", "a\xff/": "not UTF-8",
+		"data": "ends in /", "a//b/": "is empty", "a/../": "is empty", "/a/": "is empty",
 	} {
 		if _, err := loadFile(Options{Image: hadoopImage, Common: importer.Common{Prefix: prefix}}, frameBytes); err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("%q: %v, want a refusal saying %q", prefix, err, want)

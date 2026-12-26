@@ -4,10 +4,12 @@
 package objhttp
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"net"
 	"net/http"
+	"slices"
 
 	"github.com/varveio/swath/internal/source"
 	"github.com/varveio/swath/reader/listing"
@@ -66,18 +68,28 @@ func Classed(err error) error {
 	return fmt.Errorf("%w: %w", ListingClass(err), err)
 }
 
+// CallError is a failed call's error: ctx's own once it has ended, else err
+// in its class (Classed).
+func CallError(ctx context.Context, err error) error {
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	return Classed(err)
+}
+
 // PlacementError keeps a placement failure's classification, numeric status,
 // and DNS flags without exposing untrusted provider diagnostics in the error chain.
 func PlacementError(err error, provider string) error {
-	return boundedError(err, provider, true)
+	return boundedError(err, provider, true, nil)
 }
 
-// AttemptError bounds the error handed to a request observer.
-func AttemptError(err error, provider string) error {
-	return boundedError(err, provider, false)
+// AttemptError bounds the error handed to a request observer. Of the
+// service's own codes it shows only those in codes.
+func AttemptError(err error, provider string, codes ...string) error {
+	return boundedError(err, provider, false, codes)
 }
 
-func boundedError(err error, provider string, placement bool) error {
+func boundedError(err error, provider string, placement bool, codes []string) error {
 	if err == nil {
 		return nil
 	}
@@ -107,7 +119,9 @@ func boundedError(err error, provider string, placement bool) error {
 				}
 			}
 		}
-		f.Code = attemptCode(provider, f.Code)
+		if !slices.Contains(codes, f.Code) {
+			f.Code = ""
+		}
 		f.Wait = 0
 	}
 	f.Cause = class
@@ -145,34 +159,6 @@ func init() {
 		}
 		return f.Status, string(f.Class), f.Transient, true
 	}
-}
-
-// attemptCode admits only exact provider codes and reasons known to Swath.
-func attemptCode(provider, code string) string {
-	switch provider {
-	case "S3":
-		switch code {
-		case "AccessDenied", "AllAccessDisabled", "AuthorizationHeaderMalformed", "ExpiredToken",
-			"ExpiredTokenException", "InternalError", "InvalidAccessKeyId", "InvalidToken",
-			"NoSuchBucket", "NoSuchKey", "PermanentRedirect", "RequestLimitExceeded",
-			"RequestThrottled", "RequestTimeout", "ServiceUnavailable", "SignatureDoesNotMatch",
-			"SlowDown", "Throttling", "ThrottlingException", "TokenRefreshRequired", "TooManyRequestsException":
-			return code
-		}
-	case "GCS":
-		switch code {
-		case "authError", "backendError", "forbidden", "invalid", "notFound", "rateLimitExceeded", "userRateLimitExceeded":
-			return code
-		}
-	case "Azure Blob":
-		switch code {
-		case "AuthenticationFailed", "AuthorizationFailure", "AuthorizationPermissionMismatch", "BlobNotFound",
-			"ContainerNotFound", "InternalError", "InvalidAuthenticationInfo", "NoAuthenticationInformation",
-			"OperationTimedOut", "ServerBusy":
-			return code
-		}
-	}
-	return ""
 }
 
 type placementDNSCause struct {

@@ -17,7 +17,9 @@ import (
 	"golang.org/x/term"
 
 	"github.com/varveio/swath/internal/cli"
+	"github.com/varveio/swath/internal/importer/listingfile"
 	"github.com/varveio/swath/internal/inventory"
+	"github.com/varveio/swath/internal/schema"
 	"github.com/varveio/swath/internal/source"
 	"github.com/varveio/swath/internal/textout"
 	"github.com/varveio/swath/internal/totals"
@@ -76,10 +78,10 @@ var globalFlags = []string{"verbose", "quiet", "color", "log-format"}
 
 func (t *termOptions) register(f *pflag.FlagSet) {
 	g := cli.GroupReporting
-	cli.Define(f, cli.Flag{Name: "verbose", Short: "v", Value: cli.Counter(&t.verbose), Group: g,
+	cli.Define(f, cli.Flag{Name: "verbose", Repeatable: true, Short: "v", Value: cli.Counter(&t.verbose), Group: g,
 		Usage: "a start line, progress records; -vv, -vvv: the request log",
 		Long:  "-vv adds each failed request and retry with its cause, -vvv every request (credentials and tokens redacted)."})
-	cli.Define(f, cli.Flag{Name: "quiet", Short: "q", Value: cli.Counter(&t.quiet), Group: g,
+	cli.Define(f, cli.Flag{Name: "quiet", Repeatable: true, Short: "q", Value: cli.Counter(&t.quiet), Group: g,
 		Usage: "no warnings, no automatic progress or closing lines (-qq: no errors)",
 		Long:  "With -qq the exit code and the reports stand alone."})
 	cli.Define(f, cli.Flag{Name: "progress", Value: triFlag{&t.progress, false}, Group: g,
@@ -299,14 +301,19 @@ func frame(parts []string, width int, p palette) string {
 }
 
 // nouns are what the terminal calls a source's rows and their rate: a
-// local tree's are entries (its files, directories and other kinds), an
+// local tree's are entries (its files, directories and other kinds), as are
+// an HDFS namespace's, an
 // object store's objects, listed in keys a second; with --all-versions an
 // object store's are rows (versions and delete markers).
 type nouns struct{ row, rows, rate string }
 
-func rowNouns(local, versions bool) nouns {
+// treeRows reports whether a schema's rows are a tree's entries,
+// directories among them.
+func treeRows(s schema.Info) bool { return s.Containers.Column != "" }
+
+func rowNouns(tree, versions bool) nouns {
 	switch {
-	case local:
+	case tree:
 		return nouns{"entry", "entries", "entries/s"}
 	case versions:
 		return nouns{"row", "rows", "rows/s"}
@@ -649,6 +656,8 @@ func coverageVerdict(complete bool, stopReason string, unreadable int64) string 
 		return "partial: the reader closed the output"
 	case "", source.StopEndOfScope:
 		return "partial: the listing did not reach the end of its scope"
+	case listingfile.StopPartial:
+		return "partial: imported as lacking entries of the source"
 	}
 	return "partial: the listing stopped early (" + stopReason + ")"
 }
@@ -936,7 +945,7 @@ func startTerminal(t termOptions, att *inventory.Attempt, start startFields, dat
 		tty, width = false, 0
 	}
 	tt := &termUI{opt: t, pal: palette(!json && colorEnabled(t.color, os.LookupEnv, tty)), prev: errOut, noun: noun, dataset: dataset, began: att.StartedAt.Time, tty: tty, failing: failing}
-	elog().start(start)
+	elog().start("listing", start)
 	show, redraw := progressPrefs(t, tty, rows, width, os.Getenv("TERM"))
 	if !show {
 		return tt

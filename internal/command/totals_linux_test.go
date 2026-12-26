@@ -21,6 +21,7 @@ import (
 	"sync"
 	"syscall"
 	"testing"
+	"testing/synctest"
 	"time"
 	"unicode/utf8"
 
@@ -552,6 +553,10 @@ func TestWarningOutlastsBacklog(t *testing.T) {
 	if os.Geteuid() == 0 {
 		t.Skip("root reads a directory of mode 000")
 	}
+	synctest.Test(t, testWarningOutlastsBacklog)
+}
+
+func testWarningOutlastsBacklog(t *testing.T) {
 	root := t.TempDir()
 	locked := filepath.Join(root, "locked")
 	if err := os.MkdirAll(filepath.Join(locked, "inner"), 0o755); err != nil {
@@ -565,17 +570,12 @@ func TestWarningOutlastsBacklog(t *testing.T) {
 	errOut = g
 	t.Cleanup(func() { errOut = os.Stderr; logs.Store(nil) })
 	report := filepath.Join(t.TempDir(), "report.json")
-	go func() {
-		for {
-			if _, err := os.Stat(report); err == nil {
-				break
-			}
-			time.Sleep(time.Millisecond)
-		}
-		time.Sleep(10 * time.Millisecond)
-		close(g.open)
-	}()
-	conclude(runDu(context.Background(), []string{root, "--format=tsv", "--no-stats", "--no-progress", "-v", "--log-format=json", "--report", report}, io.Discard))
+	err := runDu(context.Background(), []string{root, "--format=tsv", "--no-stats", "--no-progress", "-v", "--log-format=json", "--report", report}, io.Discard)
+	if _, err := os.Stat(report); err != nil {
+		t.Fatal(err)
+	}
+	time.AfterFunc(diagWait/2, func() { close(g.open) }) // the outcome waits behind the backlog
+	conclude(err)
 	g.mu.Lock()
 	got := g.b.String()
 	g.mu.Unlock()

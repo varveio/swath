@@ -182,32 +182,43 @@ func TestProtocolDestinations(t *testing.T) {
 	}
 }
 
+// Why the flags of the stores on the range engine are not options.
+const (
+	allVersionsNotOption = "which entries to list, not how to connect"
+	anonymousNotOption   = "Options.Anonymous, which the caller sets"
+)
+
 // notOptions are the command's flags that no option stands for, by the
 // scheme or "" for every one, each with its reason. A flag the command
 // gains fails TestProtocolsMatchCommand until it is an option or here.
 var notOptions = map[string]map[string]string{
 	"": {
-		"all-versions":      "which entries to list, not how to connect",
-		"anonymous":         "Options.Anonymous, which the caller sets",
 		"no-adaptive-limit": "a limit, which the caller sets",
 		"request-rate":      "a limit, which the caller sets",
 		"no-verify-ssl":     "turns off certificate checks; Options has no such field",
 		"request-timeout":   "Options has no such field; a context bounds each call",
 	},
 	"az": {
+		"all-versions":             allVersionsNotOption,
+		"anonymous":                anonymousNotOption,
 		"azure-sas-token":          "a secret",
 		"azure-fetch-immutability": "a column",
 		"azure-fetch-metadata":     "a column",
 		"azure-fetch-tags":         "a column",
 	},
+	"gs": {
+		"all-versions": allVersionsNotOption,
+		"anonymous":    anonymousNotOption,
+	},
 	"s3": {
+		"all-versions":                     allVersionsNotOption,
+		"anonymous":                        anonymousNotOption,
 		"s3-bearer-token-command":          "a command to run, which prints a secret",
 		"s3-bearer-token-refresh-interval": "only for the bearer token command",
 		"s3-fetch-owner":                   "a column",
 		"s3-listing":                       "which list API a listing uses",
 		"no-s3-path-style":                 "path_style=false",
 	},
-	"vercel": {"endpoint-url": "refused: the endpoint is fixed"},
 }
 
 // TestProtocolsMatchCommand: the published data is what the command has:
@@ -276,6 +287,9 @@ func TestProtocolsMatchCommand(t *testing.T) {
 			}
 			delete(unplaced, fl.Name)
 			flag := cli.Described(fl)
+			if want := "The " + vercel.TokenEnv + " environment variable"; o.Name == "token_env" && (p.Credentials != want || flag.Default != vercel.TokenEnv) {
+				t.Errorf("%s: published credentials %q, --%s by default %q; the provider reads %s", o.Name, p.Credentials, fl.Name, flag.Default, vercel.TokenEnv)
+			}
 			if choices := flag.Choices(); !slices.Equal(choices, o.Values) || len(choices) > 0 && flag.Default != o.Values[0] {
 				t.Errorf("%s %s: values %q, --%s takes %q by default %q", p.Name, o.Name, o.Values, fl.Name, choices, flag.Default)
 			}

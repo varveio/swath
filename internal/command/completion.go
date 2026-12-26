@@ -42,6 +42,7 @@ type compFlag struct {
 	long, short, usage, metavar string
 	kind                        compKind
 	choices                     []string
+	repeatable                  bool
 }
 
 // names are the flag as typed: --long and -s.
@@ -88,7 +89,7 @@ func (c compContext) valued() []compFlag {
 // enum, PATH and FILE name files, DIR a directory, none a switch.
 func compFlagOf(fl *pflag.Flag) compFlag {
 	d := cli.Described(fl)
-	c := compFlag{long: fl.Name, short: fl.Shorthand, usage: fl.Usage, metavar: d.Metavar, kind: kindValue}
+	c := compFlag{long: fl.Name, short: fl.Shorthand, usage: fl.Usage, metavar: d.Metavar, kind: kindValue, repeatable: d.Repeatable}
 	switch {
 	case d.Metavar == "":
 		c.kind = kindSwitch
@@ -395,7 +396,8 @@ func zshMessage(s string) string {
 	return strings.NewReplacer(`\`, `\\`, `:`, `\:`).Replace(s)
 }
 
-// zshSpec is f as an _arguments specification.
+// zshSpec is f as an _arguments specification. One that starts with '*' is
+// offered again after it was given.
 func zshSpec(f compFlag) string {
 	spec := "[" + zshDesc(f.usage) + "]"
 	switch f.kind {
@@ -412,10 +414,14 @@ func zshSpec(f compFlag) string {
 	if f.kind != kindSwitch {
 		long, short = long+"=", short+"+"
 	}
-	if f.short == "" {
-		return zshQuote(long + spec)
+	again, once := "", "(-"+f.short+" --"+f.long+")"
+	if f.repeatable {
+		again, once = "*", "*"
 	}
-	return zshQuote("(-"+f.short+" --"+f.long+")") + "{" + short + "," + long + "}" + zshQuote(spec)
+	if f.short == "" {
+		return zshQuote(again + long + spec)
+	}
+	return zshQuote(once) + "{" + short + "," + long + "}" + zshQuote(spec)
 }
 
 func zshFuncName(key string) string {

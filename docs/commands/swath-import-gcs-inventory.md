@@ -125,7 +125,7 @@ shards span the bucket has too many to merge and needs `duckdb`.
   where temporary files go (default: in the output's workspace, or the system's for a bucket -o)
 
 - <a id="option-seed-from"></a>[`--seed-from PATH`](#option-seed-from)\
-  a previous dataset of the bucket, whose key distribution sets the range sort's key ranges
+  a previous dataset of the bucket, a local directory, whose key distribution sets the range sort's key ranges
 
   It is read from the dataset's cuts.txt, or from its key page index when that file is missing or refused. Without --seed-from, swath samples the input.
 

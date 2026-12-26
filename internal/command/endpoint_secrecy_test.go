@@ -27,6 +27,7 @@ import (
 	"github.com/varveio/swath/internal/dataset"
 	"github.com/varveio/swath/internal/inventory"
 	"github.com/varveio/swath/internal/journal"
+	"github.com/varveio/swath/internal/registry"
 	"github.com/varveio/swath/internal/source/azblob/azblobtest"
 	"github.com/varveio/swath/internal/source/gcs/gcstest"
 	"github.com/varveio/swath/internal/source/s3/s3test"
@@ -145,6 +146,69 @@ func TestSecretsNeverEchoed(t *testing.T) {
 					t.Error("no error on stderr")
 				}
 			})
+		}
+	}
+}
+
+// TestURLWithoutSchemeSecrecy: a flag whose value is a URL (cli.ShownURL)
+// hides one that holds a query or user information, given without its
+// scheme too, in the
+// recorded command and in the registry's second pass, and keeps a clean one
+// as typed, which a resume compares.
+func TestURLWithoutSchemeSecrecy(t *testing.T) {
+	seen := 0
+	newFlags(&options{}, true).VisitAll(func(fl *pflag.Flag) {
+		if cli.Described(fl).Shown != cli.ShownURL {
+			return
+		}
+		seen++
+		for value, want := range map[string]string{
+			"nn:9870/?delegation=SECRET":                    redacted,
+			"nn:9870/webhdfs?user.name=x&delegation=SECRET": redacted,
+			"host/?sig=SECRET":                              redacted,
+			"host/#SECRET":                                  redacted,
+			"user:SECRET@nn:9870":                           redacted, // user parses as the scheme
+			"SECRET@nn":                                     redacted,
+			"http:/user:SECRET@nn":                          redacted,
+			"":                                              "",
+			"HTTP://nn.example.com:9870/":                   "HTTP://nn.example.com:9870/",
+			"http://nn.example.com:9870":                    "http://nn.example.com:9870",
+			"https://host/proxy%2Ftenant/":                  "https://host/proxy%2Ftenant/",
+		} {
+			p, err := parseFlags(newFlags(&options{}, true), cmdDiagList, []string{"--" + fl.Name, value, "s3://b"}, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			line := []string{"--" + fl.Name + "=" + want}
+			if !slices.Equal(p.recorded, line) {
+				t.Errorf("--%s %s: recorded %q, want %q", fl.Name, value, p.recorded, line)
+			}
+			if got := registry.RedactArgv(p.given); !slices.Equal(got, line) {
+				t.Errorf("--%s %s: the registry records %q, want %q", fl.Name, value, got, line)
+			}
+		}
+	})
+	if seen < 3 {
+		t.Fatalf("%d URL flags, want --endpoint-url, --output-endpoint-url and --hdfs-namenode", seen)
+	}
+
+	stderr := captureStderr(t)
+	for _, addr := range []string{"nn:9870/?delegation=SECRET", "user:SECRET@nn:9870"} {
+		report := filepath.Join(t.TempDir(), "report.json")
+		args := []string{"list", "hdfs://ns/", "--hdfs-namenode", addr, "-o", filepath.Join(t.TempDir(), "ds"), "--report", report}
+		if err := dispatch(t.Context(), args, io.Discard); exitCode(t, err) != exitUsage {
+			t.Fatalf("a NameNode without a scheme: %v", err)
+		}
+		raw, err := os.ReadFile(report)
+		if err != nil || bytes.Contains(raw, []byte("SECRET")) || strings.Contains(stderr.String(), "SECRET") {
+			t.Errorf("%s: credential in the report or on stderr (%v): %s\n%s", addr, err, raw, stderr)
+		}
+	}
+
+	for _, uri := range []string{"host/?sig=SECRET", "user:SECRET@host", "http:/user:SECRET@host"} {
+		args := []string{"import", "listing", "l.parquet", "--source-uri", uri, "-o", filepath.Join(t.TempDir(), "ds")}
+		if err := dispatch(t.Context(), args, io.Discard); err == nil || !strings.Contains(err.Error(), "--source-uri [redacted]: want an address with a scheme") {
+			t.Errorf("--source-uri %s: %v", uri, err)
 		}
 	}
 }
@@ -335,14 +399,14 @@ func TestSecrecyRunOutputs(t *testing.T) {
 // TestSecretValuesNeverEchoed: a credential in a value that can carry
 // one, a SOURCE's SAS or userinfo and each flag the table marks
 // (cli.Flag.Shown: --azure-sas-token, --s3-bearer-token-command,
-// --endpoint-url, --vercel-token-env, a URL given to -o), in every spelling (--name=V,
+// --endpoint-url, --hdfs-namenode, --vercel-token-env, a URL given to -o), in every spelling (--name=V,
 // --name V, -xV, -x V), is nowhere: not in the recorded command (what the
 // journal records), and not when the run gets as far as using it and
 // fails: not on stderr (text or JSON events), stdout, the report or
 // error.json.
 func TestSecretValuesNeverEchoed(t *testing.T) {
 	const value = "https://user:TESTSECRET@acct.blob.core.windows.net/c?sv=1&sig=TESTSECRET"
-	roots := map[string]string{"s3": "s3://bkt", "gs": "gs://bkt", "az": "az://acct/c", "vercel": "vercel://store_test"}
+	roots := map[string]string{"s3": "s3://bkt", "gs": "gs://bkt", "az": "az://acct/c", "vercel": "vercel://store_test", "hdfs": "hdfs://ns"}
 	type run struct {
 		flag, root string
 		args       []string
@@ -372,7 +436,7 @@ func TestSecretValuesNeverEchoed(t *testing.T) {
 			dir := filepath.Join(t.TempDir(), "ds")
 			report := filepath.Join(t.TempDir(), "report.json")
 			args := append([]string{"--log-format", format, "-vv", "diag", "list", r.root}, r.args...)
-			if r.flag != "endpoint-url" {
+			if r.flag != "endpoint-url" && r.root != roots["hdfs"] { // HDFS refuses it, before it reads a NameNode's address
 				args = append(args, "--endpoint-url", "http://127.0.0.1:1")
 			}
 			if r.flag == "" || r.flag == "endpoint-url" || r.flag == "output" {
@@ -385,6 +449,9 @@ func TestSecretValuesNeverEchoed(t *testing.T) {
 			var stdout bytes.Buffer
 			if code := conclude(dispatch(context.Background(), args, &stdout)); code == exitOK {
 				t.Errorf("%s %s %q: exit 0", format, r.root, r.args)
+			}
+			if r.root == roots["hdfs"] && !strings.Contains(stderr.String(), "a NameNode's web address") {
+				t.Errorf("%s %s %q: not refused for the NameNode's address: %s", format, r.root, r.args, stderr.String())
 			}
 			logs.Store(nil)
 			raw, _ := os.ReadFile(report)

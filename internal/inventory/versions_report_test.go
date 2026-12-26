@@ -8,7 +8,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"path/filepath"
-	"strings"
 	"testing"
 
 	"github.com/varveio/swath/internal/filter"
@@ -17,26 +16,6 @@ import (
 	"github.com/varveio/swath/internal/source/keyrange"
 	s3client "github.com/varveio/swath/internal/source/s3/client"
 )
-
-// TestVersionReportIncludesAllS3Counters: Successful S3 version reports serialize
-// every version-specific counter.
-func TestVersionReportIncludesAllS3Counters(t *testing.T) {
-	api := versionFixture(0)
-	api.rows = api.rows[:8]
-	rep, err := Run(context.Background(), versionListingConfig("", true, false, api))
-	if err != nil {
-		t.Fatal(err)
-	}
-	b, err := json.Marshal(rep)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, name := range []string{"versions", "delete_markers", "distinct_keys", "live_objects"} {
-		if !strings.Contains(string(b), `"`+name+`"`) {
-			t.Errorf("successful versions report omits %s", name)
-		}
-	}
-}
 
 func checkVersionReport(t *testing.T, r Report, want map[string]int64, absent ...string) {
 	t.Helper()

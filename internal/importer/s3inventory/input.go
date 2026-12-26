@@ -19,22 +19,22 @@ import (
 // openInput opens input file i: CSV and Parquet natively, ORC through
 // duckdb (written in its order to a staged Parquet file, its row count
 // checked on reading back).
-func (im *job) openInput(ctx context.Context, i int) (sorted.Input[Object], error) {
+func (im *job) openInput(ctx context.Context, i int, r *rules) (sorted.Input[Object], error) {
 	f := im.inv.Files[i]
 	switch im.inv.Format {
 	case FormatCSV:
-		return openCSV(f.Path, im.inv, &im.rules)
+		return openCSV(f.Path, im.inv, r)
 	case FormatParquet:
-		return openParquet(f.Path, &im.rules, &im.inv.present)
+		return openParquet(f.Path, r, &im.inv.present)
 	case FormatORC:
-		return im.openORC(ctx, i)
+		return im.openORC(ctx, i, r)
 	}
 	return nil, fmt.Errorf("%s: format %s", f.Path, im.inv.Format)
 }
 
 // openORC transcodes ORC input file i through duckdb to a staged Parquet
 // file and opens it.
-func (im *job) openORC(ctx context.Context, i int) (sorted.Input[Object], error) {
+func (im *job) openORC(ctx context.Context, i int, r *rules) (sorted.Input[Object], error) {
 	d, err := im.duckdb(ctx)
 	if err != nil {
 		return nil, err
@@ -53,7 +53,7 @@ func (im *job) openORC(ctx context.Context, i int) (sorted.Input[Object], error)
 		_ = os.Remove(out)
 		return nil, err
 	}
-	rd, err := openParquet(out, &im.rules, nil)
+	rd, err := openParquet(out, r, nil)
 	if err != nil {
 		_ = os.Remove(out)
 		return nil, err

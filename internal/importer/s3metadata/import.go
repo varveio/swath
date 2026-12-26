@@ -18,7 +18,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -98,8 +97,8 @@ func Run(ctx context.Context, opt Options) (*Report, error) {
 // openSource is the table opt.Source names.
 func openSource(ctx context.Context, opt Options) (*table, error) {
 	if !importer.IsS3(opt.Source) {
-		if _, err := os.Stat(opt.Source); err != nil {
-			return nil, fmt.Errorf("SOURCE: %w", err)
+		if _, err := importer.Stat("SOURCE", opt.Source); err != nil {
+			return nil, err
 		}
 		return openLocal(opt.Source)
 	}
@@ -143,9 +142,6 @@ func (opt *Options) check() (int64, error) {
 		if id, err = strconv.ParseInt(opt.Snapshot, 10, 64); err != nil || id <= 0 {
 			return 0, fmt.Errorf("--snapshot %q: want a snapshot's ID, a decimal number", opt.Snapshot)
 		}
-	}
-	if err := opt.Complete(); err != nil {
-		return 0, err
 	}
 	switch {
 	case importer.IsS3(opt.Source):

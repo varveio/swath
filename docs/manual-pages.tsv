@@ -21,6 +21,7 @@ Sources	P	published	leaf	sources/s3-endpoints.md
 Sources	P	published	leaf	sources/gcs.md
 Sources	P	published	leaf	sources/azure.md
 Sources	P	published	model	sources/vercel.md
+Sources	P	published	leaf	sources/hdfs.md
 Long runs	H	published	leaf	running.md
 Long runs	H	published	leaf	size-a-run.md
 Long runs	H	published	leaf	watch-a-run.md
@@ -48,6 +49,7 @@ Command and output reference	G	published	leaf	commands/swath-import-s3-metadata.
 Command and output reference	G	published	leaf	commands/swath-import-gcs-insights.md
 Command and output reference	G	published	leaf	commands/swath-import-gcs-inventory.md
 Command and output reference	G	published	leaf	commands/swath-import-hdfs-fsimage.md
+Command and output reference	G	published	leaf	commands/swath-import-listing.md
 Command and output reference	G	published	leaf	commands/swath-completion.md
 Command and output reference	R	published	leaf	reference/text-rows.md
 Command and output reference	R	published	leaf	reference/du-rows.md

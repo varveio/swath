@@ -8,7 +8,6 @@ import (
 	"time"
 
 	"github.com/varveio/swath/internal/importer/gcsinventory/inventorytest"
-	"github.com/varveio/swath/internal/importer/importertest"
 )
 
 // gcsInventory is a report in two shards on bucket logs, which holds
@@ -37,5 +36,5 @@ func gcsInventory(t *testing.T, names ...string) map[string][]byte {
 // TestGCSInventoryParity: a report has an object's checksums as a listing
 // does, and its keys spread over its shards.
 func TestGCSInventoryParity(t *testing.T) {
-	listingParity(t, "gcs-inventory", inventorytest.Local(t, gcsInventory(t, parityNames()...)), "--duckdb", importertest.DuckDB(t))
+	listingParity(t, "gcs-inventory", inventorytest.Local(t, gcsInventory(t, parityNames()...)))
 }

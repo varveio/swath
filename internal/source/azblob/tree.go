@@ -204,8 +204,10 @@ func (l dirLister) Lookup(ctx context.Context, dir, name string) (tree.Entry[Obj
 	var seen *keyrange.TokenWindow
 	var empty int
 	var wait time.Duration
+	var malformed objhttp.MalformedRounds
 	for {
 		out, err := l.c.List(ctx, in)
+		err = malformed.Failed(err)
 		if objhttp.Requeue(err) && !l.p.opt.FailExhausted {
 			l.t.lookupRequeues.Add(1)
 			if err := keyrange.RequeueBackoff(ctx, &wait); err != nil {
@@ -238,7 +240,7 @@ func (l dirLister) Lookup(ctx context.Context, dir, name string) (tree.Entry[Obj
 		} else {
 			l.t.lookupStalled.Add(1)
 		}
-		in.Marker, wait = out.NextMarker, 0
+		in.Marker, wait, malformed = out.NextMarker, 0, 0
 	}
 }
 

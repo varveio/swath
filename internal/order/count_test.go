@@ -11,6 +11,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/varveio/swath/internal/dataset"
@@ -83,21 +84,23 @@ func (d *disposing) Dispose(rng) { d.disposed.Add(1) }
 
 // TestCountStops: a provider error is the count's error and a cancelled
 // context its cause; the ranges queued and never expanded are disposed, and
-// no worker is left behind.
+// no worker is left behind (the bubble would not end).
 func TestCountStops(t *testing.T) {
-	p := &disposing{tree: &tree{depth: 2, fanout: 4, rowsPer: 2, failAt: "01/"}}
-	if _, err := Count(context.Background(), p, nil, Options{Workers: 1}); err == nil || err.Error() != "provider failed" {
-		t.Fatalf("err %v", err)
-	}
-	if p.expanded.Load()+p.disposed.Load() > 1+4+16 || p.disposed.Load() == 0 {
-		t.Fatalf("expanded %d, disposed %d", p.expanded.Load(), p.disposed.Load())
-	}
-	ctx, cancel := context.WithCancel(context.Background())
-	slow := &tree{depth: 4, fanout: 4, rowsPer: 1, slow: 5 * time.Millisecond}
-	time.AfterFunc(20*time.Millisecond, cancel)
-	if _, err := Count(ctx, slow, nil, Options{Workers: 4}); !errors.Is(err, context.Canceled) {
-		t.Fatalf("cancelled: %v", err)
-	}
+	synctest.Test(t, func(t *testing.T) {
+		p := &disposing{tree: &tree{depth: 2, fanout: 4, rowsPer: 2, failAt: "01/"}}
+		if _, err := Count(context.Background(), p, nil, Options{Workers: 1}); err == nil || err.Error() != "provider failed" {
+			t.Fatalf("err %v", err)
+		}
+		if p.expanded.Load()+p.disposed.Load() > 1+4+16 || p.disposed.Load() == 0 {
+			t.Fatalf("expanded %d, disposed %d", p.expanded.Load(), p.disposed.Load())
+		}
+		ctx, cancel := context.WithCancel(context.Background())
+		slow := &tree{depth: 4, fanout: 4, rowsPer: 1, slow: 5 * time.Millisecond}
+		time.AfterFunc(20*time.Millisecond, cancel)
+		if _, err := Count(ctx, slow, nil, Options{Workers: 4}); !errors.Is(err, context.Canceled) {
+			t.Fatalf("cancelled: %v", err)
+		}
+	})
 }
 
 var _ source.Disposer[rng] = (*disposing)(nil)

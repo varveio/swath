@@ -34,7 +34,7 @@ func init() {
 		EncoderBytes: parquetout.EncoderBytes(&s3.Schema), Schemas: []schema.Info{s3.Schema.Info, s3.VersionsSchema.Info}, Classify: objhttp.Label,
 		Scheme: "s3", KeyPrefix: s3.KeyPrefix, WithPrefix: s3.WithPrefix, Suggest: s3Suggest,
 		Aliases: slices.Sorted(maps.Keys(s3Aliases)), AliasFlags: s3AliasFlags,
-		Flags: s3Flags, Shared: []*registry.FlagGroup{StoreGroup, EngineGroup}, Defaults: s3Defaults, Open: openS3,
+		Flags: s3Flags, Shared: engineStoreGroups, Defaults: s3Defaults, Open: openS3,
 		Secrets:     []registry.Secret{{Flag: "s3-bearer-token-command"}},
 		Operational: []string{"s3-profile", "s3-credentials-file", "s3-bearer-token-refresh-interval"},
 		Title:       "S3", Example: "s3://bucket/logs/", ExampleRank: 1, Usage: "s3://bucket[/prefix] (or b2://, r2:// or t3://bucket[/prefix], on Backblaze B2, Cloudflare R2 or Tigris)"})
@@ -75,13 +75,11 @@ func s3Suggest(root string) (string, bool) {
 	return "s3://" + bucket, true
 }
 
-// s3Flagged is the S3 flag group's value: the S3 options, the store
-// group's values and the range engine's policy and HTTP admission, whose
-// flags every engine provider shares.
+// s3Flagged is what the S3 flags fill: the S3 options, and the values of
+// the groups every store on the range engine names.
 type s3Flagged struct {
 	s3.Options
-	store        *source.Store
-	common       *keyrange.Common
+	shared       engineStore
 	pathStyleSet bool // --s3-path-style given (else on with a custom endpoint, as Java's)
 	refreshSet   bool // --s3-bearer-token-refresh-interval given
 	fipsSet      bool // --s3-fips given (else AWS_USE_FIPS_ENDPOINT)
@@ -114,7 +112,7 @@ const (
 // s3Flags registers the S3 flag group beside the shared groups' values;
 // the returned value is filled when the flag set is parsed.
 func s3Flags(f *pflag.FlagSet, diag bool, shared registry.SharedValues) any {
-	o := &s3Flagged{store: registry.Shared[source.Store](shared, StoreGroup), common: registry.Shared[keyrange.Common](shared, EngineGroup)}
+	o := &s3Flagged{shared: newEngineStore(shared)}
 	Define(f, Flag{Name: "s3-region", Familiar: []string{"region"}, Value: Text(&o.Region), Metavar: "NAME", Usage: "the bucket's region", Long: S3RegionLong})
 	Define(f, Flag{Name: "s3-profile", Familiar: []string{"profile"}, Value: Text(&o.Profile), Metavar: "NAME", Usage: S3ProfileUsage, Long: S3ProfileLong})
 	Define(f, Flag{Name: "s3-credentials-file", Value: Text(&o.CredentialsFile), Metavar: "FILE", Usage: "read this shared credentials file in place of ~/.aws/credentials",
@@ -261,12 +259,9 @@ var (
 // other are refused.
 func (o *s3Flagged) options(ctx context.Context) (s3.Options, error) {
 	opt := o.Options
-	if o.store != nil {
-		opt.Endpoint, opt.Timeout, opt.Anonymous, opt.Trust = o.store.Endpoint, o.store.Timeout, o.store.Anonymous, o.store.Trust
-	}
-	if o.common != nil {
-		opt.Policy, opt.Admission, opt.AllVersions = o.common.Policy, o.common.Admission, o.common.AllVersions
-	}
+	v := o.shared.values()
+	opt.Endpoint, opt.Anonymous, opt.Timeout, opt.Trust = v.Endpoint, v.Anonymous, v.Timeout, v.Trust
+	opt.Policy, opt.Admission, opt.AllVersions = v.Policy, v.Admission, v.AllVersions
 	if err := o.environment(ctx, &opt); err != nil {
 		return s3.Options{}, err
 	}

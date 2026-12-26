@@ -16,9 +16,6 @@ import (
 // redacted when they carry userinfo, a query or fragment, or do not parse; kept as given
 // otherwise.
 func TestRedactEndpointArgv(t *testing.T) {
-	if _, err := registry.Lookup("argvtest://x"); err != nil { // registered once per process (-count)
-		registry.Register(registry.Factory{Scheme: "argvtest", Shared: []*registry.FlagGroup{cli.StoreGroup}})
-	}
 	if len(cli.StoreGroup.URLs) == 0 {
 		t.Fatal("the store group declares no URL flag")
 	}

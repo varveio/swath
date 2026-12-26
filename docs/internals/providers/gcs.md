@@ -42,7 +42,7 @@ letter case). The decoded page must name `kind: storage#objects` (so `{}`, `null
 value is a `parse` failure, retried, never an empty final page), every item must be present, a size must fit
 `int64` and a time must be RFC 3339. Any 2xx other than 200 is an answer, not a page (class `other`, or
 `throttle` by its reason). An answer is a `client.Error` by the HTTP status sent (never the body's `code`), with
-the first reason and the message; a 400 names its query. The User-Agent is Swath's product token
+the first reason and the message; a 400 names its query (`objhttp.ShownQuery`, without the page token). The User-Agent is Swath's product token
 (`swath/<version>`). `TestAnswers` drives each scripted answer through
 the client: class, retry decision, attempts and counters, the answer, every body closed once, no redirect
 followed. Credentials: `--anonymous` (shared with S3 and Azure Blob) sends none, and is the only way a request goes
@@ -96,8 +96,8 @@ is exclusive and set to `ExclusiveEnd(Through, …)` when that bound is at most 
 (`end_offset_omitted`) and the engine trims. `AcceptBound` takes any valid UTF-8 name of at most 1,024 bytes
 without CR or LF: `%`, control characters and non-ASCII names are sent as start bounds (query-escaped).
 Every request of a token chain repeats its `startOffset`, `endOffset`, prefix and delimiter with the
-`pageToken`, and empty continuing pages are followed by the engine. The engine's policy flags are the shared
-group (`cli.EngineGroup`, registered once by the command); the GCS flags are prefixed `--gcs-` because one flag set serves every provider.
+`pageToken`, and empty continuing pages are followed by the engine. The engine's policy flags are a [shared
+group](../providers.md#shared-flag-groups); the GCS flags are prefixed `--gcs-` because one flag set serves every provider.
 
 **Schema** `swath/gcs-objects/v1`: the key (the object name), `size`, `last_modified` (`updated`, µs),
 `etag`, `generation`, `metageneration`, `storage_class`, `md5` and `crc32c` (base64, as listed),

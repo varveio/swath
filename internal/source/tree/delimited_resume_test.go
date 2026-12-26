@@ -5,10 +5,13 @@ package tree
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/varveio/swath/internal/source"
 )
 
 // restartDelimited walks keys under sel restarted after k, size entries a
@@ -143,6 +146,28 @@ func TestDelimitedRestartValidates(t *testing.T) {
 	err := w.Expand(context.Background(), w.Root(), &recorder[struct{}, struct{}, int64]{items: &items})
 	if err == nil || len(items) != 0 || !strings.Contains(err.Error(), "listed twice") || d.opt.Counters.Snapshot().Value("tree.violations.duplicate") != 1 {
 		t.Fatalf("walk: %v", err)
+	}
+}
+
+// TestDelimitedRestartScopeAlias: a restarted walk refuses, as a first walk
+// does, a folder outside the scope that could hold its keys under another
+// spelling: the restart fails (protocol) before that folder is requested.
+func TestDelimitedRestartScopeAlias(t *testing.T) {
+	const decomposed, composed = "e\u0301/", "\u00e9/"
+	l := &aliasLister{folders: map[string]*FolderPage[int64]{
+		"":         {Folders: []string{decomposed, composed}},
+		decomposed: {Objects: objects(decomposed+"x", decomposed+"y")},
+		composed:   {Objects: objects(composed + "z")},
+	}}
+	d := NewDelimited(l, DelimitedOptions[int64]{Select: "e"})
+	if err := d.Restart(decomposed + "x"); err != nil {
+		t.Fatal(err)
+	}
+	w := NewWalker(d.Root(), d, Options[int64]{})
+	var items []any
+	err := w.Expand(t.Context(), w.Root(), &recorder[struct{}, struct{}, int64]{items: &items})
+	if !errors.Is(err, source.ErrProtocol) || len(items) != 0 || !slices.Equal(l.prefixes, []string{""}) {
+		t.Fatalf("err %v, emitted %q, requests %+q", err, items, l.prefixes)
 	}
 }
 

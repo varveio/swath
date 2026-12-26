@@ -494,9 +494,9 @@ func (c *Client) NamespaceInfo(ctx context.Context, container string) (bool, err
 	}
 	u := url.URL{Scheme: "https", Host: c.cfg.Account + dfsSuffix, Path: "/" + container,
 		RawQuery: encodeQuery(url.Values{"resource": {"filesystem"}})}
-	op := &observed{request: objfile.Request{Kind: objfile.MetadataRequest}}
+	r := &objfile.Request{Kind: objfile.MetadataRequest}
 	return objhttp.Do(ctx, c.Retry, &c.Tally, func(ctx context.Context) (_ bool, err error) {
-		end := op.begin(ctx)
+		end := observer.Begin(ctx, r, false)
 		defer func() { end(0, err) }()
 
 		hdr, err := c.head(ctx, &u)
@@ -568,7 +568,7 @@ func (c *Client) head(ctx context.Context, u *url.URL) (http.Header, error) {
 
 // responseError is a non-200 answer as an *Error: the header code, else
 // the code of the bounded body (errorDocument); the message from an XML
-// body, both scrubbed of the SAS; a redirect's target withheld, a 400's
+// body, both scrubbed of the SAS and the message of the marker; a redirect's target withheld, a 400's
 // query (without the SAS), the Retry-After wait.
 func (c *Client) responseError(resp *http.Response, body []byte, u *url.URL) *Error {
 	code, message := errorDocument(body)
@@ -593,21 +593,21 @@ func (c *Client) responseError(resp *http.Response, body []byte, u *url.URL) *Er
 	if e.Status == http.StatusBadRequest {
 		e.Query = u.RawQuery
 	}
-	e.Message = c.scrub(e.Message)
+	e.Message = objhttp.HideParam(c.scrub(e.Message), u, "marker")
 	return e
 }
 
-// redact keeps the SAS out of a request error: the URL net/http names
-// is the one without it. It runs before any wrapping that flattens the
+// redact keeps the SAS and the marker out of a request error: the URL
+// net/http names is the one without the SAS, shown as objhttp.ShownURL does. It runs before any wrapping that flattens the
 // error into text (objhttp.Timeout).
 func (c *Client) redact(err error, u *url.URL) error {
-	if c.sas == "" || err == nil {
-		return err
-	}
 	for e := err; e != nil; e = errors.Unwrap(e) {
 		if ue, ok := e.(*url.Error); ok {
-			ue.URL = u.String()
+			ue.URL = objhttp.ShownURL(u)
 		}
+	}
+	if c.sas == "" || err == nil {
+		return err
 	}
 	msg := err.Error()
 	if s := c.scrub(msg); s != msg {

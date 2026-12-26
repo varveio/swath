@@ -16,7 +16,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
-	"time"
+	"testing/synctest"
 
 	"github.com/klauspost/compress/zstd"
 	pq "github.com/parquet-go/parquet-go"
@@ -445,61 +445,61 @@ func TestLowerEncoderMemIsByteIdentical(t *testing.T) {
 
 // TestCodecLeasesFollowLimit: leases held at once (the overlap forced,
 // not left to scheduling) make states up to the limit and no further: a
-// lease past it waits (observed for 50 ms) until one is returned, or until
+// lease past it waits until one is returned, or until
 // setLimit raises the limit, which then makes the states asked for. Before (sol review 4, P3), the admission test
 // asserted growth from a run whose compressions need not overlap, and
 // failed at GOMAXPROCS 1.
 func TestCodecLeasesFollowLimit(t *testing.T) {
-	c := newCodec(2)
-	defer c.Close()
-	var held []*zstd.Encoder
-	lease := func() {
-		e, err := c.take()
-		if err != nil {
-			t.Fatal(err)
+	synctest.Test(t, func(t *testing.T) {
+		c := newCodec(2)
+		defer c.Close()
+		var held []*zstd.Encoder
+		lease := func() {
+			e, err := c.take()
+			if err != nil {
+				t.Fatal(err)
+			}
+			held = append(held, e)
 		}
-		held = append(held, e)
-	}
-	lease()
-	lease()
-	if c.states() != 2 {
-		t.Fatalf("%d states for 2 leases", c.states())
-	}
-	got := make(chan *zstd.Encoder, 4)
-	go func() {
-		e, _ := c.take()
-		got <- e
-	}()
-	select {
-	case <-got:
-		t.Fatal("a third lease past the limit of 2 did not wait")
-	case <-time.After(50 * time.Millisecond):
-	}
-	c.setLimit(6) // admission: the waiting lease makes a state
-	held = append(held, <-got)
-	lease()
-	lease()
-	lease()
-	if c.states() != 6 {
-		t.Fatalf("%d states for 6 leases at a limit of 6", c.states())
-	}
-	go func() {
-		e, _ := c.take()
-		got <- e
-	}()
-	select {
-	case <-got:
-		t.Fatal("a seventh lease past the limit of 6 did not wait")
-	case <-time.After(50 * time.Millisecond):
-	}
-	c.give(held[0]) // a returned state is reused, none made
-	if e := <-got; e != held[0] || c.states() != 6 {
-		t.Fatalf("the waiting lease got another state (%d made)", c.states())
-	}
-	for _, e := range held[1:] {
-		c.give(e)
-	}
-	c.give(held[0])
+		lease()
+		lease()
+		if c.states() != 2 {
+			t.Fatalf("%d states for 2 leases", c.states())
+		}
+		got := make(chan *zstd.Encoder, 4)
+		go func() {
+			e, _ := c.take()
+			got <- e
+		}()
+		synctest.Wait()
+		if len(got) != 0 {
+			t.Fatal("a third lease past the limit of 2 did not wait")
+		}
+		c.setLimit(6) // admission: the waiting lease makes a state
+		held = append(held, <-got)
+		lease()
+		lease()
+		lease()
+		if c.states() != 6 {
+			t.Fatalf("%d states for 6 leases at a limit of 6", c.states())
+		}
+		go func() {
+			e, _ := c.take()
+			got <- e
+		}()
+		synctest.Wait()
+		if len(got) != 0 {
+			t.Fatal("a seventh lease past the limit of 6 did not wait")
+		}
+		c.give(held[0]) // a returned state is reused, none made
+		if e := <-got; e != held[0] || c.states() != 6 {
+			t.Fatalf("the waiting lease got another state (%d made)", c.states())
+		}
+		for _, e := range held[1:] {
+			c.give(e)
+		}
+		c.give(held[0])
+	})
 }
 
 // TestValueLimits: a column with a Spec.MaxBytes (a local path's link

@@ -18,6 +18,8 @@ import (
 	"github.com/varveio/swath/internal/source"
 	"github.com/varveio/swath/internal/source/objhttp"
 	"github.com/varveio/swath/internal/source/objhttp/objhttptest"
+	"github.com/varveio/swath/objfile"
+	"github.com/varveio/swath/reader/listing"
 )
 
 const (
@@ -156,7 +158,15 @@ func (b brokenBody) Read([]byte) (int, error) { return 0, b.err }
 func (b brokenBody) Close() error             { return nil }
 
 func TestSecretSafeFailures(t *testing.T) {
+	// The secrets as they are sent: whole, their distinctive part, and escaped
+	// as a URL's query writes them.
 	const cursor = "opaque+cursor/="
+	secrets := []string{
+		"vercel_blob_", // of any token, cut short or not
+		"vercel_blob_rw_Store1_fixtureSecret", "fixtureSecret",
+		"vercel_blob_rw_Store2_foreignSecret", "foreignSecret",
+		"opaque+cursor/=", "opaque%2Bcursor%2F%3D",
+	}
 	for _, test := range []struct {
 		name  string
 		reply transportFunc
@@ -172,10 +182,19 @@ func TestSecretSafeFailures(t *testing.T) {
 			return response(403, body), nil
 		}, objhttp.ClassAccessDenied},
 		{"other-store-token", func(*http.Request) (*http.Response, error) {
-			return nil, errors.New("incoming error with vercel_blob_rw_Store2_secret")
+			return nil, errors.New("incoming error with vercel_blob_rw_Store2_foreignSecret")
+		}, objhttp.ClassOther},
+		{"truncated token", func(*http.Request) (*http.Response, error) {
+			return nil, errors.New("incoming error with vercel_blob_rw_Sto")
 		}, objhttp.ClassOther},
 		{"transport", func(r *http.Request) (*http.Response, error) {
 			return nil, fmt.Errorf("transport failed on %s using %s", r.URL, r.Header.Get("Authorization"))
+		}, objhttp.ClassOther},
+		{"cursor alone", func(*http.Request) (*http.Response, error) {
+			return nil, errors.New("transport failed at opaque+cursor/=")
+		}, objhttp.ClassOther},
+		{"escaped cursor alone", func(*http.Request) (*http.Response, error) {
+			return nil, errors.New("transport failed at cursor=opaque%2Bcursor%2F%3D")
 		}, objhttp.ClassOther},
 		{"body read", func(*http.Request) (*http.Response, error) {
 			r := response(200, "")
@@ -197,8 +216,10 @@ func TestSecretSafeFailures(t *testing.T) {
 				t.Fatalf("error = %v, class = %s, calls = %d", err, objhttp.Classify(err), calls)
 			}
 			for e := err; e != nil; e = errors.Unwrap(e) {
-				if containsCredential(e.Error(), fixtureToken, cursor) {
-					t.Fatal("credential or cursor retained in error")
+				for _, secret := range secrets {
+					if strings.Contains(e.Error(), secret) {
+						t.Errorf("%T retains %q: %v", e, secret, e)
+					}
 				}
 			}
 		})
@@ -245,5 +266,40 @@ func TestRetryAfter(t *testing.T) {
 		if got := retryAfter(tc.header, now, 5*time.Second); got != tc.want {
 			t.Errorf("Retry-After %q: got %v, want %v", tc.header, got, tc.want)
 		}
+	}
+}
+
+// attemptErrors is an objfile.Observer that keeps each attempt's error.
+type attemptErrors []error
+
+func (a *attemptErrors) Begin(objfile.Request) func(objfile.RequestResult) {
+	return func(res objfile.RequestResult) { *a = append(*a, res.Err) }
+}
+
+func (*attemptErrors) BatchPlanned(int64, int64, int64) {}
+
+func (*attemptErrors) CacheHit(int64) {}
+
+// TestObserverOmitsCode: an observer is told of a refusal's status, not of
+// its service code, one the call's own error names included.
+func TestObserverOmitsCode(t *testing.T) {
+	for _, tc := range []struct{ code, call string }{
+		{"store_suspended", "Vercel Blob returned HTTP 403 (store_suspended)"},
+		{"unknown-response-marker", "Vercel Blob returned HTTP 403"},
+	} {
+		t.Run(tc.code, func(t *testing.T) {
+			c := newClient(t, func(*http.Request) (*http.Response, error) {
+				return response(http.StatusForbidden, `{"error":{"code":"`+tc.code+`"}}`), nil
+			}, 1)
+			var seen attemptErrors
+			_, err := c.List(objfile.WithObserver(t.Context(), &seen), ListInput{Limit: 1})
+			if err == nil || err.Error() != tc.call {
+				t.Errorf("List error = %v, want %q", err, tc.call)
+			}
+			want := listing.ErrAuth.Error() + ": Vercel Blob 403"
+			if len(seen) != 1 || !errors.Is(seen[0], listing.ErrAuth) || seen[0].Error() != want {
+				t.Errorf("observed errors %v, want %q alone, wrapping ErrAuth", seen, want)
+			}
+		})
 	}
 }

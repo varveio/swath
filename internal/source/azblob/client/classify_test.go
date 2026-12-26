@@ -11,10 +11,12 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/Azure/azure-sdk-for-go/sdk/azcore"
@@ -22,6 +24,7 @@ import (
 	"github.com/Azure/azure-sdk-for-go/sdk/azidentity"
 
 	"github.com/varveio/swath/internal/source/objhttp"
+	"github.com/varveio/swath/internal/source/objhttp/objhttptest"
 )
 
 // Literal wire codes independently pin the SDK constants used in classification.
@@ -193,27 +196,28 @@ func TestRetryAfter(t *testing.T) {
 			t.Errorf("Retry-After %q: %s, want %s", v, got, want)
 		}
 	}
-	var n atomic.Int64
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if n.Add(1) == 1 {
-			w.Header().Set(headerRetryAfter, "1")
-			azureError(w, 503, codeServerBusy)
-			return
+	synctest.Test(t, func(t *testing.T) {
+		var n atomic.Int64
+		hc := objhttptest.InMemory(func(w http.ResponseWriter, r *http.Request) {
+			if n.Add(1) == 1 {
+				w.Header().Set(headerRetryAfter, "1")
+				azureError(w, 503, codeServerBusy)
+				return
+			}
+			fmt.Fprint(w, page("", "a"))
+		})
+		c := newTestClient(t, Config{Endpoint: "http://store.example", HTTPClient: hc, Anonymous: true, Retry: objhttp.Retry{BaseBackoff: time.Millisecond, MaxBackoff: time.Millisecond}})
+		start := time.Now()
+		if _, err := c.List(t.Context(), &ListInput{Container: "c"}); err != nil {
+			t.Fatal(err)
 		}
-		fmt.Fprint(w, page("", "a"))
-	}))
-	defer srv.Close()
-	c := newTestClient(t, Config{Endpoint: srv.URL, Anonymous: true, Retry: objhttp.Retry{BaseBackoff: time.Millisecond, MaxBackoff: time.Millisecond}})
-	start := time.Now()
-	if _, err := c.List(context.Background(), &ListInput{Container: "c"}); err != nil {
-		t.Fatal(err)
-	}
-	if d := time.Since(start); d < time.Second {
-		t.Fatalf("retried after %s, before the 1 s Retry-After", d)
-	}
-	if got := c.Counters(); got.Attempts != 2 || got.Throttles != 1 || got.Retries != 1 {
-		t.Fatalf("counters %+v", got)
-	}
+		if d := time.Since(start); d != time.Second {
+			t.Fatalf("retried after %s, want the 1 s Retry-After", d)
+		}
+		if got := c.Counters(); got.Attempts != 2 || got.Throttles != 1 || got.Retries != 1 {
+			t.Fatalf("counters %+v", got)
+		}
+	})
 }
 
 // TestInvalidPage: a parsed page that breaks the contract is an invalid
@@ -269,24 +273,62 @@ func TestConfigRefused(t *testing.T) {
 // requeued.
 func TestRetryAfterCapped(t *testing.T) {
 	for _, v := range []string{"86400", "9223372036854775807", "Fri, 31 Dec 9999 23:59:59 GMT"} {
-		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			w.Header().Set(headerRetryAfter, v)
-			azureError(w, 503, codeServerBusy)
-		}))
-		c := newTestClient(t, Config{Endpoint: srv.URL, Anonymous: true, Retry: objhttp.Retry{MaxAttempts: 3, BaseBackoff: time.Millisecond, MaxBackoff: time.Millisecond}, RequestTimeout: 200 * time.Millisecond})
-		start := time.Now()
-		_, err := c.List(context.Background(), &ListInput{Container: "c"})
-		d := time.Since(start)
-		srv.Close()
-		var ex *objhttp.ExhaustedError
-		if !errors.As(err, &ex) || ex.Attempts != 3 || !objhttp.Requeue(err) {
-			t.Errorf("%s: %v, want three attempts exhausted and requeued", v, err)
-		}
-		if d < 400*time.Millisecond || d > 3*time.Second {
-			t.Errorf("%s: took %s, want two waits of the 200 ms timeout", v, d)
-		}
-		if n := c.RetryAfterCapped(); n != 3 {
-			t.Errorf("%s: retry_after_capped %d, want 3", v, n)
-		}
+		synctest.Test(t, func(t *testing.T) {
+			hc := objhttptest.InMemory(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set(headerRetryAfter, v)
+				azureError(w, 503, codeServerBusy)
+			})
+			c := newTestClient(t, Config{Endpoint: "http://store.example", HTTPClient: hc, Anonymous: true, Retry: objhttp.Retry{MaxAttempts: 3, BaseBackoff: time.Millisecond, MaxBackoff: time.Millisecond}, RequestTimeout: 200 * time.Millisecond})
+			start := time.Now()
+			_, err := c.List(t.Context(), &ListInput{Container: "c"})
+			var ex *objhttp.ExhaustedError
+			if !errors.As(err, &ex) || ex.Attempts != 3 || !objhttp.Requeue(err) {
+				t.Errorf("%s: %v, want three attempts exhausted and requeued", v, err)
+			}
+			if d := time.Since(start); d != 400*time.Millisecond {
+				t.Errorf("%s: took %s, want two waits of the 200 ms timeout", v, d)
+			}
+			if n := c.RetryAfterCapped(); n != 3 {
+				t.Errorf("%s: retry_after_capped %d, want 3", v, n)
+			}
+		})
+	}
+}
+
+// TestBadRequestHidesMarker: the text of a 400 shows what the listing asked
+// for and not the marker it continues from, as the request log
+// does, also where the service's message repeats the request.
+func TestBadRequestHidesMarker(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		echoError(w, r, http.StatusBadRequest, "InvalidQueryParameterValue")
+	}))
+	defer srv.Close()
+	c := newTestClient(t, Config{Endpoint: srv.URL, SAS: testSAS, Retry: objhttp.Retry{MaxAttempts: 1}})
+	_, err := c.List(t.Context(), &ListInput{Container: "c", Prefix: "p/", StartFrom: "p/s", Marker: "2!92!CURSOR+/==", MaxResults: 7})
+	const want = "(request ?comp=list&[redacted]&maxresults=7&prefix=p%2F&restype=container&startFrom=p%2Fs)"
+	if err == nil || strings.Contains(err.Error(), "CURSOR") || !strings.Contains(err.Error(), want) ||
+		strings.Count(err.Error(), "marker=[redacted]") != 2 { // the message echoes the query as sent and decoded
+		t.Fatalf("%v, want %s", err, want)
+	}
+}
+
+// TestTransportErrorHidesMarker: a request that got no answer names its URL
+// without the marker, with a SAS and without credentials, and is still
+// the transport's failure, asked again.
+func TestTransportErrorHidesMarker(t *testing.T) {
+	srv := httptest.NewServer(http.NotFoundHandler())
+	srv.Close()
+	for name, cfg := range map[string]Config{"sas": {SAS: testSAS}, "anonymous": {Anonymous: true}} {
+		t.Run(name, func(t *testing.T) {
+			cfg.Endpoint, cfg.Retry = srv.URL, objhttp.Retry{MaxAttempts: 1}
+			_, err := newTestClient(t, cfg).List(t.Context(), &ListInput{Container: "c", Prefix: "p/", Marker: "2!92!CURSOR+/=="})
+			e, ok := errors.AsType[*url.Error](err)
+			if !ok || e.Op != "Get" || !errors.As(err, new(*net.OpError)) || !objhttp.Requeue(err) {
+				t.Fatalf("not a transport failure to ask again: %v", err)
+			}
+			if strings.Contains(err.Error(), "CURSOR") || !strings.HasSuffix(e.URL, "/acct/c?comp=list&[redacted]&prefix=p%2F&restype=container") {
+				t.Fatalf("the URL without the marker: %v", err)
+			}
+		})
 	}
 }

@@ -3,7 +3,7 @@
 
 // Package cli is what the command line composes providers with: the flag
 // table (Flag, Define, Described and the flag values), the help groups,
-// the flag groups the providers share (StoreGroup, EngineGroup), which
+// the flag groups the providers share (groups.go), which
 // fill the plain configuration of package source and of the range engine,
 // and each provider's registration, one file each (s3.go, gcs.go,
 // azblob.go, localfs.go). A registration defines the provider's own flags
@@ -66,16 +66,22 @@ type Flag struct {
 	// --s3-region): the unknown-flag error suggests the flag for them.
 	Familiar []string
 	// Shown is how a recorded or reported command line shows the value:
-	// as typed (""), as a URL (ShownURL: one that may carry a credential,
-	// its userinfo, query and fragment redacted), as typed unless the flag
+	// as typed (""), as a URL (ShownURL: a service's address, hidden whole
+	// unless it is an http or https URL that carries no credential), as a place
+	// (ShownPlace: a local path as typed, a URL with its userinfo, query and
+	// fragment redacted), as typed unless the flag
 	// refuses it (ShownAccepted: a name that a secret may be typed in place
 	// of) or never (ShownNever: a secret).
 	Shown string
+	// Repeatable: each time the flag is given adds to the ones before, so
+	// completion offers it again. Any other flag's last value wins.
+	Repeatable bool
 }
 
 // The values of Flag.Shown.
 const (
 	ShownURL      = "url"
+	ShownPlace    = "place"
 	ShownAccepted = "accepted"
 	ShownNever    = "never"
 )
@@ -89,6 +95,7 @@ const (
 	annCommands = "swath.commands"
 	annFamiliar = "swath.familiar"
 	annShown    = "swath.shown"
+	annRepeat   = "swath.repeatable"
 )
 
 // Define adds f to fs and returns the flag set's entry for it.
@@ -99,6 +106,7 @@ func Define(fs *pflag.FlagSet, f Flag) *pflag.Flag {
 	}
 	fl.Annotations = map[string][]string{
 		annMetavar: {f.Metavar}, annLong: {f.Long}, annDefault: {f.Default}, annGroup: {f.Group}, annCommands: f.Commands, annFamiliar: f.Familiar, annShown: {f.Shown},
+		annRepeat: {strconv.FormatBool(f.Repeatable)},
 	}
 	return fl
 }
@@ -113,7 +121,7 @@ func Described(fl *pflag.Flag) Flag {
 		return ""
 	}
 	return Flag{Name: fl.Name, Short: fl.Shorthand, Value: fl.Value, Usage: fl.Usage, Metavar: a(annMetavar), Long: a(annLong),
-		Default: a(annDefault), Group: a(annGroup), Commands: fl.Annotations[annCommands], Familiar: fl.Annotations[annFamiliar], Shown: a(annShown)}
+		Default: a(annDefault), Group: a(annGroup), Commands: fl.Annotations[annCommands], Familiar: fl.Annotations[annFamiliar], Shown: a(annShown), Repeatable: a(annRepeat) == "true"}
 }
 
 // Choices are an enum's values, from its Metavar (auto|table|tsv|jsonl);

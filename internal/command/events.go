@@ -13,7 +13,6 @@ import (
 	"net/http"
 	"net/url"
 	"path/filepath"
-	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -26,6 +25,7 @@ import (
 	"github.com/varveio/swath/internal/inventory"
 	"github.com/varveio/swath/internal/jsontime"
 	"github.com/varveio/swath/internal/source"
+	"github.com/varveio/swath/internal/source/objhttp"
 	"github.com/varveio/swath/internal/textout"
 )
 
@@ -249,13 +249,14 @@ func (f startFields) words() string {
 	return "to " + f.Destination
 }
 
-// start prints the start line (-v): the source, where its rows go (to
-// stdout, to DIR, to FILE, as totals, as a count) and the attempt.
-func (l *eventLog) start(f startFields) {
+// start prints the start line (-v): what is done (listing, importing), the
+// source, where its rows go (to stdout, to DIR, to FILE, as totals, as a
+// count) and the attempt.
+func (l *eventLog) start(doing string, f startFields) {
 	if !l.shows(lvInfo) {
 		return
 	}
-	msg := "listing " + f.Source + " " + f.words()
+	msg := doing + " " + f.Source + " " + f.words()
 	if l.json {
 		l.print(lvInfo, evStart, msg, f)
 		return
@@ -735,39 +736,13 @@ func watchRequests(w *failureWatch) (stop func()) {
 	return func() { source.SetWatch(nil) }
 }
 
-// shownQuery are the query parameters a request line shows: where and how
-// much a listing asks for. Any other (a token, a credential, an Azure SAS,
-// a continuation token) is [redacted], name and value.
-var shownQuery = []string{"comp", "delimiter", "endOffset", "include", "list-type", "max-keys", "maxResults", "maxresults", "prefix", "restype", "start-after", "startOffset", "versions"}
-
 // requestPath is a request's path and query as the request log shows it.
 func requestPath(u *url.URL) string {
 	p := u.EscapedPath()
-	q := u.Query()
-	if len(q) == 0 {
-		return p
+	if q := objhttp.ShownQuery(u.RawQuery); q != "" {
+		p += "?" + q
 	}
-	keys := make([]string, 0, len(q))
-	for k := range q {
-		keys = append(keys, k)
-	}
-	slices.Sort(keys)
-	var b strings.Builder
-	for i, k := range keys {
-		sep := "&"
-		if i == 0 {
-			sep = "?"
-		}
-		for _, v := range q[k] {
-			if slices.Contains(shownQuery, k) {
-				b.WriteString(sep + url.QueryEscape(k) + "=" + url.QueryEscape(v))
-			} else {
-				b.WriteString(sep + redacted) // name and value: a malformed SAS (?zSECRET) is all name
-			}
-			sep = "&"
-		}
-	}
-	return p + b.String()
+	return p
 }
 
 // unreadableShown is how many unreadable entries a run names on stderr.

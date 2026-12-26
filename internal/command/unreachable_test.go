@@ -20,24 +20,12 @@ import (
 	"github.com/varveio/swath/internal/dataset"
 	"github.com/varveio/swath/internal/faults"
 	"github.com/varveio/swath/internal/inventory"
+	"github.com/varveio/swath/internal/porttest"
 	"github.com/varveio/swath/internal/shellword"
 	"github.com/varveio/swath/internal/source"
 	"github.com/varveio/swath/internal/source/gcs/gcstest"
 	"github.com/varveio/swath/internal/source/s3/s3test"
 )
-
-// closedPort is a local address nothing listens on: connections to it
-// are refused.
-func closedPort(t *testing.T) string {
-	t.Helper()
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	host := ln.Addr().String()
-	ln.Close()
-	return host
-}
 
 // shortGrace shortens the clients' fail-fast grace for one test.
 func shortGrace(t *testing.T, d time.Duration) {
@@ -77,7 +65,7 @@ func TestUnreachableEndpoint(t *testing.T) {
 	s3test.NoCredentials(t)
 	t.Setenv("STORAGE_EMULATOR_HOST", "")
 	shortGrace(t, time.Second)
-	host := closedPort(t)
+	host := porttest.Refused(t)
 	ep := "http://" + host
 	for _, c := range []struct {
 		name      string
@@ -123,30 +111,32 @@ func TestUnreachableEndpoint(t *testing.T) {
 }
 
 // TestUnreachableGraceRecovers: an endpoint that starts answering inside
-// the grace (an emulator still starting) is listed as if it had been up.
+// the grace (an emulator still starting), here once it has refused the
+// first requests' retries, is listed as if it had been up.
 func TestUnreachableGraceRecovers(t *testing.T) {
-	captureSyncStderr(t)
+	stderr := watchStderr(t, `(?s)(refused.*\n.*){10}`) // two lines an attempt, two requests at once: retries
 	s3test.NoCredentials(t)
-	shortGrace(t, 20*time.Second)
-	host := closedPort(t)
+	shortGrace(t, time.Minute)
+	port := porttest.Reserve(t)
 	srv := &http.Server{Handler: s3test.Handler(s3test.Backend(t, s3test.Keys(5, 1)))}
 	t.Cleanup(func() { srv.Close() })
 	started := make(chan error, 1)
-	time.AfterFunc(time.Second, func() {
-		ln, err := net.Listen("tcp", host)
+	go func() {
+		<-stderr.seen
+		ln, err := port.Listen()
 		started <- err
 		if err == nil {
-			go srv.Serve(ln)
+			_ = srv.Serve(ln)
 		}
-	})
+	}()
 	var out strings.Builder
-	err := run(context.Background(), []string{"s3://bkt/", "--endpoint-url", "http://" + host, "--s3-path-style", "--s3-region", "us-east-1", "--anonymous",
-		"--columns", "key", "--format", "tsv"}, &out, false)
-	if lerr := <-started; lerr != nil {
-		t.Skipf("the port was taken meanwhile: %v", lerr)
-	}
+	err := run(context.Background(), []string{"s3://bkt/", "--endpoint-url", "http://" + port.Addr, "--s3-path-style", "--s3-region", "us-east-1", "--anonymous",
+		"--columns", "key", "--format", "tsv", "-vv"}, &out, false)
 	if err != nil {
-		t.Fatalf("a server that started inside the grace: %v", err)
+		t.Fatalf("a server that started inside the grace: %v\n%s", err, stderr)
+	}
+	if err := <-started; err != nil { // the run was answered: it has started
+		t.Fatal(err)
 	}
 	if n := strings.Count(out.String(), "\n"); n != 6 { // the header and five keys
 		t.Fatalf("%d lines: %q", n, out.String())
@@ -160,18 +150,26 @@ func TestUnreachableAfterAnswer(t *testing.T) {
 	captureSyncStderr(t)
 	s3test.NoCredentials(t)
 	shortGrace(t, 100*time.Millisecond)
+	var answered atomic.Bool
 	h := s3test.Handler(s3test.Backend(t, s3test.Keys(5, 1)))
-	var n atomic.Int64
-	var srv *httptest.Server
-	srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if n.Add(1) > 1 {
-			panic(http.ErrAbortHandler) // a connection still open: cut
-		}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Connection", "close")
 		h.ServeHTTP(w, r)
-		srv.Listener.Close() // every later connection is refused
+		answered.Store(true)
 	}))
 	t.Cleanup(srv.Close)
+	// The endpoint's own port cannot refuse without being free for others:
+	// the run's later connections go to one that does.
+	refused, transport := porttest.Refused(t), http.DefaultTransport
+	t.Cleanup(func() { http.DefaultTransport = transport })
+	after := transport.(*http.Transport).Clone()
+	after.DialContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
+		if answered.Load() {
+			addr = refused
+		}
+		return new(net.Dialer).DialContext(ctx, network, addr)
+	}
+	http.DefaultTransport = after
 	report := filepath.Join(t.TempDir(), "report.json")
 	err := run(context.Background(), []string{"s3://bkt/", "--endpoint-url", srv.URL, "--s3-path-style", "--s3-region", "us-east-1", "--anonymous",
 		"--sequential", "--page-size", "1", "--stall-timeout", "2s", "--report", report}, io.Discard, true)
@@ -198,7 +196,7 @@ func TestUnreachableLeavesNoRun(t *testing.T) {
 	captureSyncStderr(t)
 	s3test.NoCredentials(t)
 	shortGrace(t, 500*time.Millisecond)
-	host := closedPort(t)
+	host := porttest.Refused(t)
 	dir := filepath.Join(t.TempDir(), "ds")
 	report := filepath.Join(t.TempDir(), "report.json")
 	args := func(ep string, extra ...string) []string {
@@ -279,26 +277,18 @@ func TestOverwriteKeepsThePreviousDataset(t *testing.T) {
 	captureSyncStderr(t)
 	s3test.NoCredentials(t)
 	shortGrace(t, 500*time.Millisecond)
-	tree := t.TempDir()
-	mk := func(name string) {
-		if err := os.WriteFile(filepath.Join(tree, name), []byte("12"), 0o644); err != nil {
-			t.Fatal(err)
-		}
-	}
-	mk("a")
-	mk("b")
 	dir := filepath.Join(t.TempDir(), "ds")
-	if err := run(context.Background(), []string{tree, "-o", dir}, io.Discard, false); err != nil {
+	s3args := func(ep string, extra ...string) []string {
+		return append([]string{"s3://bkt/", "--endpoint-url", ep, "--s3-path-style", "--s3-region", "us-east-1", "--anonymous", "-o", dir}, extra...)
+	}
+	if err := run(context.Background(), s3args(s3test.Bucket(t, []string{"a", "b"})), io.Discard, false); err != nil {
 		t.Fatal(err)
 	}
 	var was strings.Builder
 	if err := show([]string{dir}, &was); err != nil {
 		t.Fatal(err)
 	}
-	s3args := func(ep string, extra ...string) []string {
-		return append([]string{"s3://bkt/", "--endpoint-url", ep, "--s3-path-style", "--s3-region", "us-east-1", "--anonymous", "-o", dir, "--overwrite"}, extra...)
-	}
-	err := run(context.Background(), s3args("http://"+closedPort(t)), io.Discard, false)
+	err := run(context.Background(), s3args("http://"+porttest.Refused(t), "--overwrite"), io.Discard, false)
 	if code := exitCode(t, err); code != exitStuck {
 		t.Fatalf("exit %d (%v)", code, err)
 	}
@@ -314,17 +304,8 @@ func TestOverwriteKeepsThePreviousDataset(t *testing.T) {
 	}
 	// Stopped by its deadline: the previous dataset stands beside the
 	// replacement's run, which a resume finishes and installs.
-	var slow atomic.Bool
-	slow.Store(true)
-	h := s3test.Handler(s3test.Backend(t, s3test.Keys(3000, 11)))
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if slow.Load() {
-			time.Sleep(400 * time.Millisecond)
-		}
-		h.ServeHTTP(w, r)
-	}))
-	t.Cleanup(srv.Close)
-	err = run(context.Background(), s3args(srv.URL, "--workers", "1", "--part-size", "4KiB", "--part-interval", "0", "--max-duration", "1s"), io.Discard, false)
+	url := s3test.Bucket(t, s3test.Keys(3000, 11))
+	err = run(deadlineAt(t, "recorded"), s3args(url, "--overwrite", "--workers", "1", "--part-size", "4KiB", "--part-interval", "0"), io.Discard, false)
 	if code := exitCode(t, err); code != exitDeadline {
 		t.Fatalf("exit %d (%v)", code, err)
 	}
@@ -332,11 +313,8 @@ func TestOverwriteKeepsThePreviousDataset(t *testing.T) {
 	if err := show([]string{dir}, &now); err != nil || !strings.HasPrefix(now.String(), was.String()) || !strings.Contains(now.String(), "swath resume "+shellword.Quote(dir)+" continues it") {
 		t.Fatalf("show after the stopped overwrite: %v\n%s", err, now.String())
 	}
-	slow.Store(false)
 	report := filepath.Join(t.TempDir(), "report.json")
-	// --max-duration 0 lifts the recorded 1 s deadline, as the advice says:
-	// the resume is not timed (a slow Windows runner reached it).
-	if err := dispatch(context.Background(), []string{"resume", dir, "--max-duration", "0", "--report", report}, io.Discard); err != nil {
+	if err := dispatch(context.Background(), []string{"resume", dir, "--report", report}, io.Discard); err != nil {
 		t.Fatalf("resume: %v", err)
 	}
 	var rep inventory.Report

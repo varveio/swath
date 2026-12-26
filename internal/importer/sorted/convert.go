@@ -6,9 +6,12 @@ package sorted
 import (
 	"context"
 	"errors"
+	"fmt"
 
 	"github.com/varveio/swath/internal/dataset"
 	"github.com/varveio/swath/internal/importer"
+	"github.com/varveio/swath/internal/inventory"
+	"github.com/varveio/swath/internal/registry"
 )
 
 // The modes of Encoder.Convert: how rows are put in key order.
@@ -30,6 +33,41 @@ type Conversion struct {
 	DuckDB   *importer.DuckDBInfo `json:"duckdb,omitempty"`
 }
 
+// Note is what the closing block says of c: why duckdb had to sort, if it had.
+func (c *Conversion) Note() string {
+	if c.Fallback == "" {
+		return ""
+	}
+	return "sorted by duckdb: " + c.Fallback
+}
+
+// Tallies are a kind's counts of the rows its files gave, a T for each: a file
+// is read again when its rows must be put in order, and all are when duckdb
+// sorts them, but a row counts once.
+type Tallies[T any] struct{ each []T }
+
+// NewTallies are the zero counts of n files.
+func NewTallies[T any](n int) *Tallies[T] { return &Tallies[T]{make([]T, n)} }
+
+// File is file i's count, from zero, as Files.Open opens it.
+func (t *Tallies[T]) File(i int) *T {
+	clear(t.each[i : i+1])
+	return &t.each[i]
+}
+
+// Sorted is the one count of the rows duckdb sorted, in place of the files'.
+func (t *Tallies[T]) Sorted() *T {
+	t.each = make([]T, 1)
+	return &t.each[0]
+}
+
+// Each calls add with every count.
+func (t *Tallies[T]) Each(add func(*T)) {
+	for i := range t.each {
+		add(&t.each[i])
+	}
+}
+
 // Convert puts the rows of a kind's files in key order, by mode, as the
 // dataset's parts.
 // source, called when they are sorted by range, all of them local then and
@@ -42,6 +80,11 @@ func (e *Encoder[P]) Convert(ctx context.Context, mode string, files Files[P], s
 	}
 	if len(files.Files) == 0 { // an empty bucket's report: an empty dataset
 		return nil, nil
+	}
+	if files.SeedFrom != "" { // before every row is read
+		if err := inventory.CheckDataset(files.SeedFrom, &files.Seed); err != nil {
+			return nil, fmt.Errorf("--seed-from %s: %w", registry.RedactPlace(files.SeedFrom), err)
+		}
 	}
 	if c.ModeUsed == ModeStream {
 		runs, st, err := e.byStream(ctx, files)
@@ -59,7 +102,11 @@ func (e *Encoder[P]) Convert(ctx context.Context, mode string, files Files[P], s
 			files.Log("stream: " + fb.Reason + "; sorting by range")
 		}
 	}
-	duck, err := files.Duck(ctx) // before the files are copied for it
+	// Both before the files are copied for duckdb.
+	if err := importer.CheckPaths(files.Files); err != nil {
+		return nil, err
+	}
+	duck, err := files.Duck(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -82,6 +129,7 @@ func (e *Encoder[P]) Convert(ctx context.Context, mode string, files Files[P], s
 		}
 	}
 	src.Duck, src.Bytes, src.Workers, src.Scratch = duck, files.Bytes, files.Workers, files.Scratch
+	src.SeedFrom, src.Seed = files.SeedFrom, files.Seed
 	runs, st, err := e.ByRange(ctx, src)
 	c.Range = st
 	if err != nil {

@@ -11,6 +11,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
@@ -30,7 +31,7 @@ type issuer struct {
 	calls   atomic.Int64
 
 	mu     sync.Mutex
-	issued []time.Time // when each call issued its credentials (wall clock)
+	issued []time.Time // when each call issued its credentials
 }
 
 func (p *issuer) Retrieve(context.Context) (aws.Credentials, error) {
@@ -49,7 +50,7 @@ func (p *issuer) Retrieve(context.Context) (aws.Credentials, error) {
 		n = 1
 	}
 	p.mu.Lock()
-	p.issued = append(p.issued, time.Now().Round(0))
+	p.issued = append(p.issued, time.Now())
 	p.mu.Unlock()
 	// Each fetch's expiry is later than the one before, as a renewed
 	// session's is, whatever the clock's resolution: two fetches within one
@@ -59,55 +60,42 @@ func (p *issuer) Retrieve(context.Context) (aws.Credentials, error) {
 		Expires: time.Now().Add(p.life + time.Duration(p.calls.Load())*time.Millisecond)}, nil
 }
 
-// TestRefreshAheadOncePerLifetime: through the SDK's cache, whose clock a
-// test cannot set (internal/sdk), credentials of 30 seconds and 1, 5 and 15
-// minutes, scaled down 200 times (the window is a quarter of each, as
-// unscaled), read by 8 workers for two lifetimes, are fetched once at the
-// start and then each time three quarters of a lifetime have passed since
-// the last fetch, never sooner and never once per read, and never read
-// expired. Three fetches when no reader is delayed; the count is not
-// gated: a reader held past the refresh point on a loaded runner (macOS
-// CI) moves that fetch, and so the next, later, which is no fault of the
-// cache.
+// TestRefreshAheadOncePerLifetime: through the SDK's cache, credentials of
+// 30 seconds and 1, 5 and 15 minutes, read by 8 workers for two lifetimes,
+// are fetched once at the start and then at the first read after three
+// quarters of a lifetime have passed since the last fetch, never once per
+// read, and never read expired.
 func TestRefreshAheadOncePerLifetime(t *testing.T) {
 	for _, life := range []time.Duration{30 * time.Second, time.Minute, 5 * time.Minute, 15 * time.Minute} {
-		life := life / 200
 		t.Run(life.String(), func(t *testing.T) {
-			t.Parallel()
-			p := &issuer{life: life}
-			c := RefreshAhead(p)
-			start := time.Now()
-			end := start.Add(2 * life)
-			var wg sync.WaitGroup
-			for range 8 {
-				wg.Go(func() {
-					for time.Now().Before(end) {
-						// The clock is read before the call, as wall time
-						// like the cache's: one read after it can fall past
-						// an expiry the cache checked a moment before
-						// (macOS CI, 2026-11-15).
-						asked := time.Now().Round(0)
-						creds, err := c.Retrieve(context.Background())
-						if err != nil || !asked.Before(creds.Expires) {
-							t.Errorf("%v, expires %v", err, creds.Expires)
-							return
+			synctest.Test(t, func(t *testing.T) {
+				p := &issuer{life: life}
+				c := RefreshAhead(p)
+				const pace = 100 * time.Millisecond
+				end := time.Now().Add(2 * life)
+				var wg sync.WaitGroup
+				for range 8 {
+					wg.Go(func() {
+						for time.Now().Before(end) {
+							creds, err := c.Retrieve(t.Context())
+							if err != nil || !time.Now().Before(creds.Expires) {
+								t.Errorf("%v, expires %v", err, creds.Expires)
+								return
+							}
+							time.Sleep(pace)
 						}
-						time.Sleep(time.Millisecond) // pace the readers
-					}
-				})
-			}
-			wg.Wait()
-			p.mu.Lock()
-			defer p.mu.Unlock()
-			if len(p.issued) < 2 {
-				t.Fatalf("%d fetches in two lifetimes: want a refresh", len(p.issued))
-			}
-			for i := 1; i < len(p.issued); i++ {
-				if d := p.issued[i].Sub(p.issued[i-1]); d < life*3/4 {
-					t.Fatalf("fetch %d %v after the one before, sooner than three quarters of %v", i+1, d, life)
+					})
 				}
-			}
-			t.Logf("%d fetches in %v", len(p.issued), time.Since(start))
+				wg.Wait()
+				if len(p.issued) != 3 {
+					t.Fatalf("%d fetches in two lifetimes, want 3", len(p.issued))
+				}
+				for i := 1; i < len(p.issued); i++ {
+					if d := p.issued[i].Sub(p.issued[i-1]); d < life*3/4 || d > life*3/4+2*pace {
+						t.Fatalf("fetch %d %v after the one before, want at three quarters of %v", i+1, d, life)
+					}
+				}
+			})
 		})
 	}
 }
@@ -137,25 +125,33 @@ func TestRefreshAheadPanic(t *testing.T) {
 // one fetch, and those still waiting get the credentials when the one that
 // started it gives up.
 func TestRefreshAheadOneFetchForMany(t *testing.T) {
-	p := &issuer{life: time.Hour, hold: 200 * time.Millisecond}
-	c := RefreshAhead(p)
-	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
-	defer cancel()
-	if _, err := c.Retrieve(ctx); err == nil {
-		t.Fatal("the starter did not give up")
-	}
-	var wg sync.WaitGroup
-	for range 32 {
-		wg.Go(func() {
-			if creds, err := c.Retrieve(context.Background()); err != nil || creds.AccessKeyID != "AK1" {
-				t.Errorf("%v %v", creds.AccessKeyID, err)
-			}
-		})
-	}
-	wg.Wait()
-	if p.calls.Load() != 1 {
-		t.Fatalf("%d fetches for overlapping callers", p.calls.Load())
-	}
+	synctest.Test(t, func(t *testing.T) {
+		p := &issuer{life: time.Hour, hold: 200 * time.Millisecond}
+		c := RefreshAhead(p)
+		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
+		defer cancel()
+		if _, err := c.Retrieve(ctx); !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("the starter did not give up: %v", err)
+		}
+		var wg sync.WaitGroup
+		var answered atomic.Int64
+		for range 32 {
+			wg.Go(func() {
+				if creds, err := c.Retrieve(context.Background()); err != nil || creds.AccessKeyID != "AK1" {
+					t.Errorf("%v %v", creds.AccessKeyID, err)
+				}
+				answered.Add(1)
+			})
+		}
+		synctest.Wait() // no time passes: all 32 wait for the starter's fetch
+		if answered.Load() != 0 || p.calls.Load() != 1 {
+			t.Errorf("%d answered and %d fetches while the first is out, want none and one", answered.Load(), p.calls.Load())
+		}
+		wg.Wait()
+		if p.calls.Load() != 1 {
+			t.Fatalf("%d fetches for overlapping callers", p.calls.Load())
+		}
+	})
 }
 
 // TestRenewOncePerGeneration: 64 requests hold the first generation's
@@ -234,19 +230,22 @@ func TestRenewFailureShared(t *testing.T) {
 // TestRenewWaitEndsWithContext: a request waiting for another's slow
 // renewal stops at its own deadline.
 func TestRenewWaitEndsWithContext(t *testing.T) {
-	p := &issuer{life: time.Hour, gate: make(chan struct{}), entered: make(chan struct{})}
-	defer close(p.gate)
-	c := RefreshAhead(p)
-	_, gen, err := c.Get(context.Background())
-	if err != nil {
-		t.Fatal(err)
-	}
-	go c.Renew(context.Background(), gen)
-	<-p.entered // that renewal holds the lock, fetching
-	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
-	defer cancel()
-	start := time.Now()
-	if err := c.Renew(ctx, gen); !errors.Is(err, context.DeadlineExceeded) || time.Since(start) > 5*time.Second {
-		t.Fatalf("%v after %v", err, time.Since(start))
-	}
+	synctest.Test(t, func(t *testing.T) {
+		p := &issuer{life: time.Hour, gate: make(chan struct{}), entered: make(chan struct{})}
+		defer close(p.gate)
+		c := RefreshAhead(p)
+		_, gen, err := c.Get(context.Background())
+		if err != nil {
+			t.Fatal(err)
+		}
+		go c.Renew(context.Background(), gen)
+		<-p.entered // that renewal holds the lock, fetching
+		const patience = 50 * time.Millisecond
+		ctx, cancel := context.WithTimeout(context.Background(), patience)
+		defer cancel()
+		start := time.Now()
+		if err := c.Renew(ctx, gen); !errors.Is(err, context.DeadlineExceeded) || time.Since(start) != patience {
+			t.Fatalf("%v after %v", err, time.Since(start))
+		}
+	})
 }

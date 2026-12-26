@@ -64,7 +64,7 @@ Loopback is always direct. For S3, `AWS_CA_BUNDLE` supplies trust when `--ca-bun
 
 ## Object-store requests
 
-S3, GCS, Azure Blob and Vercel Blob share the request options.
+S3, GCS, Azure Blob, Vercel Blob and HDFS share the request options.
 
 | Setting | Default | Effect |
 |---|---|---|
@@ -77,7 +77,8 @@ the client makes up to nine attempts in a retry loop. Its randomized exponential
 100 ms ceiling and grows to 5 s. A provider-supplied delay can take longer. When every attempt at a
 listing page fails that way, the page normally goes back on the queue and is asked again while the run
 lasts, with no limit on how often, after a randomized pause of 1–2 s that doubles each time up to 30–60 s.
-Vercel Blob is the exception for answers that do not parse: once its attempts are spent, the run fails.
+Vercel Blob and HDFS are the exceptions for answers that do not parse: once the attempts are spent, the run fails.
+So does an HDFS listing no NameNode has answered yet.
 Bound a run with `--stall-timeout` and `--max-duration`.
 [Watch throttling](../guide/tune-a-run.md#throttling).
 

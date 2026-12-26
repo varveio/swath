@@ -48,9 +48,9 @@ func (l *Live) listSorted(ctx context.Context, prefix []byte, token string, max 
 	}
 	// descent is a pair of the answer's objects, or of its common
 	// prefixes, that descend, before the answer is sorted.
-	descent := firstDescent(entries[:len(out.Contents)])
+	descent := live.FirstDescent(entries[:len(out.Contents)])
 	if descent == nil {
-		descent = firstDescent(entries[len(out.Contents):])
+		descent = live.FirstDescent(entries[len(out.Contents):])
 	}
 	slices.SortStableFunc(entries, func(a, b listing.Entry) int { return bytes.Compare(a.Key, b.Key) })
 
@@ -75,15 +75,11 @@ func (l *Live) listSorted(ctx context.Context, prefix []byte, token string, max 
 // (listing.ErrInvalidPage). The level goes on from the answer's next token
 // once the answer is served whole, else from the same answer asked again.
 func (l *Live) serveChain(prefix []byte, in *client.ListInput, out *client.Page, entries []listing.Entry, cur levelCursor, max int) (*live.Level, error) {
-	kept := entries
+	var served []byte // the answer's keys up to it were served before
 	switch {
 	case cur.last == nil:
 	case cur.repeat:
-		at, found := slices.BinarySearchFunc(entries, cur.last, func(e listing.Entry, k []byte) int { return bytes.Compare(e.Key, k) })
-		if found {
-			at++
-		}
-		kept = entries[at:]
+		served = cur.last
 	case len(entries) > 0 && bytes.Compare(entries[0].Key, cur.last) < 0:
 		return nil, l.unordered(prefix, entries[0].Key, cur.last)
 	}
@@ -91,14 +87,14 @@ func (l *Live) serveChain(prefix []byte, in *client.ListInput, out *client.Page,
 		return nil, fmt.Errorf("%w: a truncated answer without a continuation token, or with the one sent", listing.ErrInvalidPage)
 	}
 
-	n := min(len(kept), max)
-	lvl := split(kept[:n])
+	page, more := live.After(entries, served, max)
+	lvl := live.Split(page)
 	next := levelCursor{last: cur.last}
-	if n > 0 {
-		next.last = kept[n-1].Key
+	if len(page) > 0 {
+		next.last = page[len(page)-1].Key
 	}
 	switch {
-	case n < len(kept):
+	case more:
 		next.token, next.repeat = in.ContinuationToken, true
 	case out.IsTruncated:
 		next.token = out.NextContinuationToken
@@ -124,50 +120,16 @@ func (l *Live) unordered(prefix, key, prev []byte) error {
 // after last. A key listed twice is served twice, which the source's page
 // check refuses. A level that goes on carries a sorted cursor.
 func serveSorted(entries []listing.Entry, last []byte, max int) (*live.Level, error) {
-	if last != nil {
-		at, found := slices.BinarySearchFunc(entries, last, func(e listing.Entry, k []byte) int { return bytes.Compare(e.Key, k) })
-		if found {
-			at++
-		}
-		entries = entries[at:]
-	}
-
-	n := min(len(entries), max)
-	lvl := split(entries[:n])
-	if n < len(entries) {
-		tok, err := levelCursor{sorted: true, last: entries[n-1].Key}.encode()
+	page, more := live.After(entries, last, max)
+	lvl := live.Split(page)
+	if more {
+		tok, err := levelCursor{sorted: true, last: page[len(page)-1].Key}.encode()
 		if err != nil {
 			return nil, err
 		}
 		lvl.Truncated, lvl.Next = true, tok
 	}
 	return lvl, nil
-}
-
-// firstDescent is the first two neighboring entries whose keys descend,
-// or nil. A key listed twice is no descent: it is served twice, which the
-// source's page check refuses.
-func firstDescent(entries []listing.Entry) [][]byte {
-	for i := 1; i < len(entries); i++ {
-		if bytes.Compare(entries[i-1].Key, entries[i].Key) > 0 {
-			return [][]byte{entries[i-1].Key, entries[i].Key}
-		}
-	}
-	return nil
-}
-
-// split is entries, in byte order, as a level: its objects and its
-// prefixes.
-func split(entries []listing.Entry) *live.Level {
-	lvl := &live.Level{}
-	for _, e := range entries {
-		if e.Kind == listing.KindPrefix {
-			lvl.Prefixes = append(lvl.Prefixes, e.Key)
-			continue
-		}
-		lvl.Objects = append(lvl.Objects, e)
-	}
-	return lvl
 }
 
 // levelCursor is where a level of listSorted goes on, as a live page

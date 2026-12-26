@@ -139,7 +139,7 @@ func TestFinalMarkerShape(t *testing.T) {
 				c := &collect{}
 				switch o := inv.(type) {
 				case *OpenedTree:
-					_, err = order.Run[tree.FolderRange, Object](context.Background(), o.t, c, &Schema, order.Options{Workers: workers, Budget: 64 << 20})
+					_, err = order.Run[tree.FolderRange, Object](context.Background(), o.Walker, c, &Schema, order.Options{Workers: workers, Budget: 64 << 20})
 					if err != nil || !slices.Equal(keysOf(c.rows), keys) {
 						t.Errorf("tree page %d workers %d: %d of %d keys, err %v (%d final-marker answers): want every key and no error",
 							page, workers, len(c.rows), len(keys), err, f.hit)
@@ -149,7 +149,7 @@ func TestFinalMarkerShape(t *testing.T) {
 					if page < treeMinPage {
 						want = treeMinPage
 					}
-					if got := o.t.Stats().Counters.Value("tree.page_size_floor"); got != want {
+					if got := o.stats().Counters.Value("tree.page_size_floor"); got != want {
 						t.Errorf("tree page %d workers %d: tree.page_size_floor %d, want %d", page, workers, got, want)
 					}
 				case *Opened[Object]:

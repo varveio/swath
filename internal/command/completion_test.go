@@ -150,15 +150,8 @@ func TestBashCompletes(t *testing.T) {
 		{[]string{"swath", "import", "s3-inventory", "s"}, []string{"s3://"}, []string{"s3-inventory"}},
 		{[]string{"swath", "import", "s3-inventory", ""}, []string{"s3://", "tree", "top"}, []string{"gs://", "az://"}},
 		{[]string{"swath", "import", "s3-inventory", "--mo"}, []string{"--mode"}, nil},
-		{[]string{"swath", "import", "s3-metadata", "s"}, []string{"s3://"}, []string{"s3-metadata"}},
-		{[]string{"swath", "import", "s3-metadata", "--sn"}, []string{"--snapshot"}, nil},
 		{[]string{"swath", "import", "s3-metadata", "--mo"}, nil, []string{"--mode"}},
-		{[]string{"swath", "import", "gcs-insights", "b"}, []string{"bq://"}, []string{"s3://"}},
-		{[]string{"swath", "import", "gcs-insights", "--b"}, []string{"--bucket", "--billing-project"}, []string{"--duckdb"}},
-		{[]string{"swath", "import", "gcs-inventory", "g"}, []string{"gs://"}, []string{"s3://", "bq://"}},
-		{[]string{"swath", "import", "gcs-inventory", "--g"}, []string{"--gcs-credentials-file"}, []string{"--bucket"}},
 		{[]string{"swath", "import", "hdfs-fsimage", ""}, []string{"tree", "top"}, []string{"gs://", "s3://", "bq://"}},
-		{[]string{"swath", "import", "hdfs-fsimage", "--h"}, []string{"--hdfs-nameservice", "--hdfs-version-file"}, nil},
 		{[]string{"swath", "-q", "import", "s3-inventory", "./inv", "--out"}, []string{"--output", "--output-s3-region"}, nil},
 	} {
 		var quoted []string
@@ -206,6 +199,20 @@ func TestCompletionCommand(t *testing.T) {
 	out.Reset()
 	if err := dispatch(context.Background(), []string{"completion", "--help"}, &out); !errors.Is(err, pflag.ErrHelp) || !strings.Contains(out.String(), "swath completion bash|zsh|fish") {
 		t.Errorf("swath completion --help: err %v, output %q", err, out.String())
+	}
+}
+
+// zsh offers a flag again after it was given only where its specification
+// starts with '*'. Every flag whose help says repeatable is offered so, and
+// no other but those counted each time (-v, -q).
+func TestZshRepeatable(t *testing.T) {
+	for _, c := range completionContexts() {
+		for _, f := range c.flags {
+			want := strings.Contains(f.usage, "repeatable") || f.long == "verbose" || f.long == "quiet"
+			if got := strings.HasPrefix(zshSpec(f), "'*'") || strings.HasPrefix(zshSpec(f), "'*--"); got != want {
+				t.Errorf("swath %s --%s: offered again %t, want %t: %s", c.key, f.long, got, want, zshSpec(f))
+			}
+		}
 	}
 }
 

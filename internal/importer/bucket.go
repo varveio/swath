@@ -4,12 +4,28 @@
 package importer
 
 import (
+	"errors"
 	"fmt"
+	"io/fs"
+	"os"
 	"strings"
 	"unicode"
 
 	"github.com/varveio/swath/internal/registry"
 )
+
+// Stat is os.Stat of the local path the command line gives as what ("SOURCE",
+// "--hdfs-version-file"), its error worded alike for every kind.
+func Stat(what, path string) (fs.FileInfo, error) {
+	fi, err := os.Stat(path)
+	if pe := (*fs.PathError)(nil); errors.As(err, &pe) {
+		err = pe.Err
+	}
+	if err != nil {
+		return nil, fmt.Errorf("%s %s: %w", what, path, err)
+	}
+	return fi, nil
+}
 
 // IsS3 reports whether src is an s3:// URI.
 func IsS3(src string) bool { return strings.HasPrefix(src, "s3://") }

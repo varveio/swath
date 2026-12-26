@@ -41,6 +41,7 @@ import (
 	"github.com/varveio/swath/internal/dataset"
 	"github.com/varveio/swath/internal/faults"
 	"github.com/varveio/swath/internal/jsontime"
+	"github.com/varveio/swath/reader"
 )
 
 // Dir and Name locate the journal inside the dataset directory.
@@ -107,6 +108,14 @@ type Record struct {
 	// column and for a part with an object whose size is null, which leave
 	// the dataset's total unknown (never 0).
 	ObjectBytes *int64 `json:"object_bytes,omitempty"`
+
+	// Unread are the places before the part's last key that the listing
+	// could not read and went on past, and that no earlier record has; the
+	// final part's record has every other one too. A resume does not visit
+	// them again. UnreadMore counts those met past the bound of the places a
+	// manifest names, wherever they lie.
+	Unread     []reader.Unread `json:"unread,omitempty"`
+	UnreadMore int64           `json:"unread_more,omitempty"`
 
 	// Object and Identity name a remote dataset's part: its object name,
 	// relative to the dataset root, and the version created (the GCS

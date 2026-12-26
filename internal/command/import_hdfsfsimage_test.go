@@ -15,7 +15,7 @@ import (
 // (internal/importer/hdfsfsimage/testdata/README.md).
 var hdfsImage = filepath.Join("..", "importer", "hdfsfsimage", "testdata", "fsimage")
 
-// TestImportHDFSImage: the closing line of an import names the image's last
+// TestImportHDFSImage: the closing lines of an import name the image's last
 // transaction, and swath show calls the source a namespace and its rows
 // entries, for they are not objects.
 func TestImportHDFSImage(t *testing.T) {
@@ -24,7 +24,7 @@ func TestImportHDFSImage(t *testing.T) {
 	if err := dispatch(context.Background(), []string{"import", "hdfs-fsimage", hdfsImage, "--hdfs-nameservice", "ns1", "-o", out}, &bytes.Buffer{}); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(stderr.String(), "imported 813 rows") || !strings.Contains(stderr.String(), "(transaction 1870)") {
+	if !strings.Contains(stderr.String(), "complete: 813 entries, 8.95 MiB in ") || !strings.HasSuffix(stderr.String(), "\n  from an HDFS image at transaction 1870\n") {
 		t.Errorf("stderr %s", stderr)
 	}
 	var show bytes.Buffer

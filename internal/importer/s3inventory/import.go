@@ -17,10 +17,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"os"
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/varveio/swath/internal/dataset"
@@ -30,6 +30,7 @@ import (
 	"github.com/varveio/swath/internal/registry"
 	"github.com/varveio/swath/internal/schema"
 	"github.com/varveio/swath/internal/source"
+	"github.com/varveio/swath/internal/source/s3/client"
 	"github.com/varveio/swath/objfile"
 	"github.com/varveio/swath/reader"
 )
@@ -63,9 +64,19 @@ type Report struct {
 	SchemaID       string   `json:"schema_id"`
 	ExtraColumns   []string `json:"extra_columns"`
 	Dropped        []string `json:"dropped_columns"`
+	Counts         Counts   `json:"counts"`
 	ModeRequested  string   `json:"mode_requested"`
 	sorted.Conversion
 	importer.Result
+}
+
+// Counts account for the report's entries.
+type Counts struct {
+	// RowsRead is every entry, those a current-objects import and --prefix
+	// leave out included; absent when duckdb sorted the rows and left some
+	// out itself, uncounted, or failed before they were read back.
+	RowsRead    *int64 `json:"rows_read,omitempty"`
+	RowsEmitted int64  `json:"rows_emitted"`
 }
 
 // job is one import's state.
@@ -109,8 +120,8 @@ func Run(ctx context.Context, opt Options) (*Report, error) {
 		if im.bucket, err = openBucket(ctx, bucket, opt.Read); err != nil {
 			return rep, err
 		}
-	} else if _, err := os.Stat(opt.Source); err != nil {
-		return rep, fmt.Errorf("SOURCE: %w", err)
+	} else if _, err := importer.Stat("SOURCE", opt.Source); err != nil {
+		return rep, err
 	}
 	inv, err := load(ctx, opt.Source, im.root, im.bucket)
 	if err != nil {
@@ -143,9 +154,6 @@ func Run(ctx context.Context, opt Options) (*Report, error) {
 // the kind does not read, before anything is read; it returns an s3://
 // Source's bucket, "" for a local one.
 func (opt *Options) check() (bucket string, err error) {
-	if err := opt.Complete(); err != nil {
-		return "", err
-	}
 	if err := sorted.CheckMode(opt.Mode, opt.SeedFrom); err != nil {
 		return "", err
 	}
@@ -153,6 +161,9 @@ func (opt *Options) check() (bucket string, err error) {
 	case opt.Read.Anonymous && opt.Read.Profile != "":
 		return "", source.AnonymousConflict("--s3-profile")
 	case importer.IsS3(opt.Source):
+		if _, err := client.BaseEndpoint(opt.Read.Endpoint); err != nil {
+			return "", fmt.Errorf("--endpoint-url: %w", err)
+		}
 		bucket, _, err := importer.SplitURI(opt.Source)
 		return bucket, err
 	case strings.Contains(opt.Source, "://"):
@@ -221,8 +232,20 @@ func (im *job) convert(ctx context.Context, out importer.Output) ([]dataset.Part
 		return nil, err
 	}
 	defer im.rep.Timings.Convert(start, files.From)
-	files.Open = im.openInput
-	if im.inv.Format == FormatORC {
+	files.SeedFrom, files.Seed = im.opt.SeedFrom, source.Locator{Kind: "s3", Root: scheme + im.inv.Bucket, Container: im.inv.Bucket}
+	read := sorted.NewTallies[atomic.Int64](len(files.Files))
+	files.Open = func(ctx context.Context, i int) (sorted.Input[Object], error) {
+		return im.openInput(ctx, i, im.rules.counted(read.File(i)))
+	}
+	if im.inv.Format == FormatORC { // duckdb reads it in every mode
+		if err := importer.CheckPaths(im.inv.Files); err != nil {
+			return nil, err
+		}
+		if im.bucket != nil && len(im.inv.Files) > 0 {
+			if err := importer.CheckScratch(im.scratch); err != nil { // read_orc reads the copies
+				return nil, err
+			}
+		}
 		files.Duck = im.duckdb
 	}
 	if im.inv.Format == FormatParquet && im.opt.Mode != sorted.ModeRange {
@@ -231,5 +254,19 @@ func (im *job) convert(ctx context.Context, out importer.Output) ([]dataset.Part
 		}
 	}
 	enc := &sorted.Encoder[Object]{Out: out, Schema: im.schema, PartSize: im.opt.PartSize, Order: im.newOrder}
-	return enc.Convert(ctx, im.opt.Mode, files, im.source, &im.rep.Conversion)
+	var ranged atomic.Int64
+	parts, err := enc.Convert(ctx, im.opt.Mode, files, func(paths []string) (sorted.Source[Object], error) {
+		return im.source(paths, im.rules.counted(&ranged))
+	}, &im.rep.Conversion)
+	n := &im.rep.Counts
+	n.RowsEmitted = sorted.Rows(parts)
+	var streamed int64
+	read.Each(func(c *atomic.Int64) { streamed += c.Load() })
+	switch {
+	case im.rep.ModeUsed == sorted.ModeStream || err != nil && streamed > 0: // a range sort failed: what the stream read first
+		n.RowsRead = &streamed
+	case err == nil && !im.rules.drops(im.inv):
+		n.RowsRead = new(ranged.Load())
+	}
+	return parts, err
 }

@@ -1039,8 +1039,7 @@ func pipeline(ctx context.Context, cfg Config, sum Report, src registry.Source, 
 	a := &attempt{ctx: ctx, cfg: cfg, jr: jr, sum: sum, seeded: seeded}
 	if env.Router != nil {
 		// A dataset's manifest records where the listing could not read.
-		env.Unread = a.unread.add
-		a.unread.wired = true
+		env.Unread = jr.unread.add
 	}
 	oopt, scratch, err := orderOptions(cfg, jr, sum.Invocation.RowBudgetBytes, shared)
 	if err != nil {
@@ -1182,7 +1181,11 @@ func pipeline(ctx context.Context, cfg Config, sum Report, src registry.Source, 
 	listed := time.Now()
 	a.sum.Timings.ListingFinishedAt, a.sum.Timings.ListingMs = jsontime.Of(listed), listed.Sub(a.sum.Timings.StartedAt.Time).Milliseconds()
 	if r, ok := src.(source.Reporter); ok {
-		a.sum.setSource(r.Report())
+		rep := r.Report()
+		if jr != nil {
+			jr.unread.earlier(&rep.Coverage)
+		}
+		a.sum.setSource(rep)
 	}
 	// Rows the filters dropped were listed but never reached the order
 	// stage.
@@ -1470,9 +1473,6 @@ type attempt struct {
 	// interrupted run, and the committed dataset's once the manifest is
 	// installed (a run without a journal has no acknowledgement).
 	retained, committed atomic.Int64
-	// unread are the places the listing could not read, for the
-	// manifest's coverage.
-	unread unreadPlaces
 }
 
 // settleText commits the text output after a successful run, rows the
@@ -1750,12 +1750,8 @@ func (a *attempt) commit(s schema.Info, src registry.Source, listed time.Time) (
 	}
 	meta := manifestMeta(s, src.Locator(), sum.report, jr.listingStarted(sum.Timings.StartedAt.Time), listed)
 	meta.Coverage.Filters = append(meta.Coverage.Filters, cfg.Filter.Descriptions()...)
-	meta.Coverage.Unread, meta.Coverage.UnreadTruncated = a.unread.coverage(meta.Coverage.Unreadable, meta.Scope.Prefix, cfg.Output.Resume)
-	// A resumed listing does not record its places: those an earlier
-	// attempt met are not journaled. A source that reports none has none
-	// to lose, so its resumed manifest is the uninterrupted one's.
-	_, reports := src.(source.UnreadReporter)
-	meta.Coverage.UnreadRecorded = a.unread.wired && !(cfg.Output.Resume && reports)
+	meta.Coverage.Unread, meta.Coverage.UnreadTruncated = jr.unread.coverage(meta.Coverage.Unreadable, meta.Scope.Prefix)
+	meta.Coverage.UnreadRecorded = true // every listing into a dataset hands its places on (pipeline)
 	// The dataset's object bytes are the writers' counts, part by part
 	// (retained parts' from their records): each row once, however it
 	// reached its part (listed, replayed from spill, after a retry). A

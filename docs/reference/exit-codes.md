@@ -24,7 +24,7 @@ dataset it describes is partial or the job it describes stopped.
 | 130 | `interrupted` | SIGINT. Resume saved work. |
 | 143 | `terminated` | SIGTERM. Resume saved work. |
 
-S3 (including compatible stores and folder walks), GCS, flat Azure Blob and Vercel Blob can resume dataset
+S3 (including compatible stores and folder walks), GCS, flat Azure Blob, Vercel Blob and HDFS can resume dataset
 runs with an intact journal. Give `swath resume` the local output directory or the bucket destination’s
 local work directory. Repeat filesystem listings, Azure hierarchical listings, text exports and live
 totals from the beginning. A plain resume keeps a recorded spill budget. The default cap follows available
@@ -44,20 +44,22 @@ The ordinary closing line explains the partial verdict. With `-q` the error line
 | `not_found`, `region_redirect` | Correct the missing bucket or container, endpoint or S3 region and start a new run. |
 | Another process owns the output | Let the owner finish. This attempt cannot take over its lock. |
 | `protocol` | The journal cannot resume after an invalid service page, two latest versions of one key, or an R2 folder that could contain keys of the scope under another spelling. Correct the source or mode and start over. |
+| `parse` | The store, or a proxy before it, kept answering one listing request with success and a body that is no listing: five times over, the client's retries each time. The message says what was wrong with it. Check the endpoint, then resume a journaled run. |
 | `omitted_keys` | The store ended a page chain early and a recheck still missed known keys. Resume to recheck the range. |
 | `folder_limit` | Resume with fewer workers for a combined active-folder limit. One oversized folder requires a different scope or listing mode. |
 | `part_limit`, `manifest_limit` | More than 100,000 parts, or a manifest too large for readers (possible with long local keys). Start over with a larger `--part-size`, a larger or zero `--part-max-rows`, or a longer `--part-interval`. |
 | `prefix_limit`, `inode_limit` | The total exceeds `--max-prefixes`, or tracks more multiply linked files than `swath du --max-inodes` permits. Adjust the applicable limit and rerun. |
 | `unsafe_layout`, `lost_race`, `remote_altered`, `candidate_mismatch` | Inspect the local layout, competing manifest, changed part or ambiguous saved manifest before taking action. [Match the bucket failure](../guide/troubleshoot-a-run.md#a-dataset-in-a-bucket-fails). |
 
-A provider can also report `throttle`, `timeout`, `parse` or `unsupported`. Read the class with the cause.
+A provider can also report `throttle`, `timeout` or `unsupported`. Read the class with the cause.
 A destination upload that exhausts retries gives a fatal outcome. Resume from an intact journal when the
 destination answers.
 
 ## What exit 2 protects
 
 Usage errors include an unknown scheme, a malformed source (`s3://` without a bucket or `az://ACCOUNT`
-without a container) and values outside the option’s range, such as `--sort-buffer` below 128 KiB.
+without a container), an option of another
+source (`--anonymous` or `--seed-from` for Vercel Blob) and values outside the option’s range, such as `--sort-buffer` below 128 KiB.
 
 Swath refuses a nonempty output without `--overwrite`, overwrite of a stranger’s directory, a new run over
 interrupted work, an output equal to or above the local source, and replacement inside it. An existing
@@ -65,7 +67,7 @@ remote dataset or a destination overlapping the listed source also gives exit 2.
 [Match the output refusal](../troubleshooting.md#the-output-directory-is-refused).
 
 Other refusals include an S3 directory bucket, a B2 dataset destination, a hierarchical Azure prefix that
-names no directory, and options a folder walk, Vercel Blob or an Azure hierarchical listing cannot serve (versions,
+names no directory, and options an S3 folder walk or an Azure hierarchical listing cannot serve (versions,
 seeding or key ranges). Switching identity on resume preserves the journal and parts and can record a new
 `error.json` with class `refused` and `resumable` true. An initial output refusal, no interrupted run, or
 an option fixed for the run leaves the destination alone.

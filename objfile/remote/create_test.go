@@ -311,10 +311,12 @@ func s3Destination(t *testing.T) (*s3fake.Server, string, *sync.Map) {
 	t.Helper()
 	f := s3fake.New("bkt")
 	var auth sync.Map
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		auth.Store(r.Header.Get("Authorization"), true)
 		f.ServeHTTP(w, r)
 	}))
+	srv.Config.SetKeepAlivesEnabled(false) // for a client in a synctest bubble (TestOpenDestinationS3RefreshesAhead)
+	srv.Start()
 	t.Cleanup(srv.Close)
 	return f, srv.URL, &auth
 }

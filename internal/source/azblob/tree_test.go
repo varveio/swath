@@ -325,7 +325,10 @@ func TestTreeFailExhausted(t *testing.T) {
 }
 
 func treeExhausted() error {
-	err := &client.Error{Status: 503, Code: "ServerBusy"}
+	return exhaustedBy(&client.Error{Status: 503, Code: "ServerBusy"})
+}
+
+func exhaustedBy(err error) error {
 	return &objhttp.ExhaustedError{Attempts: 1, Err: objhttp.Normalize(err)}
 }
 
@@ -729,6 +732,31 @@ func TestTreeDirectoryKeyLimit(t *testing.T) {
 	}
 }
 
+// TestTreeProbeFailsExhausted: with Policy.FailExhausted a namespace
+// listing probe whose client retries are exhausted is admission's failure,
+// unavailable, after that one probe and before its context ends; an
+// asserted flat namespace does not stand in for it.
+func TestTreeProbeFailsExhausted(t *testing.T) {
+	defer keyrange.SetRequeueBackoff(time.Millisecond, time.Millisecond)()
+	for _, flat := range []bool{false, true} {
+		t.Run(fmt.Sprintf("flat=%v", flat), func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second) // bounds an admission that does not end
+			defer cancel()
+			store := azblobtest.NewTreeStore([]string{"a/b"})
+			store.Fail = func(n int) error {
+				if n == 3 { // it is asked again: end it
+					cancel()
+				}
+				return treeExhausted()
+			}
+			_, err := Open(ctx, "az://acct/c", Options{Client: refusedInfo{store}, Workers: 1, Flat: flat, Policy: keyrange.Policy{FailExhausted: true}})
+			if n := len(store.Log()); err == nil || !errors.Is(objhttp.Classed(err), listing.ErrUnavailable) || ctx.Err() != nil || n != 1 {
+				t.Fatalf("%v after %d probes, want the probe's failure, unavailable, after one", err, n)
+			}
+		})
+	}
+}
+
 func TestTreeProbeAdmissionRetries(t *testing.T) {
 	for _, canceled := range []bool{false, true} {
 		t.Run(fmt.Sprintf("canceled=%v", canceled), func(t *testing.T) {
@@ -875,6 +903,51 @@ func TestTreeAdmissionProbeCancelsBetweenPages(t *testing.T) {
 	_, err := Open(ctx, "az://acct/c", Options{Client: silentInfo{api}, Flat: true, Workers: 1})
 	if !errors.Is(err, cause) || !slices.Equal(markers, []string{""}) {
 		t.Fatalf("admission: err %v, markers %q, want cancellation before the next request", err, markers)
+	}
+}
+
+// malformedPages answers a listing of an empty page and then a page of
+// entry d/a, each page's requests failing rounds times first on an answer
+// that does not parse.
+func malformedPages(rounds int, asked *[]string) lookupPages {
+	return lookupPages{TreeStore: azblobtest.NewTreeStore(nil), list: func(in *client.ListInput) (*client.ListOutput, error) {
+		*asked = append(*asked, in.Marker)
+		n := 0
+		for _, m := range *asked {
+			if m == in.Marker {
+				n++
+			}
+		}
+		switch {
+		case n <= rounds:
+			return nil, exhaustedBy(objhttp.ErrSyntax)
+		case in.Marker == "":
+			return &client.ListOutput{NextMarker: "next"}, nil
+		}
+		return &client.ListOutput{Items: []client.Item{{Name: "d/a", Dir: true, Hierarchical: true}}}, nil
+	}}
+}
+
+// TestTreeMalformedRounds: a page of a directory lookup that does not parse
+// is asked again four times, each page counting its own rounds, and ends the
+// listing on the fifth. The namespace probe takes such an answer for none
+// and asks again without end.
+func TestTreeMalformedRounds(t *testing.T) {
+	defer keyrange.SetRequeueBackoff(time.Microsecond, time.Microsecond)()
+	for _, rounds := range []int{4, 5} {
+		var asked []string
+		o := mustOpenTree(t, malformedPages(rounds, &asked), "", 1, 1)
+		l := dirLister{c: o.t.client, p: o.t.p, t: o.t}
+		_, _, err := l.Lookup(t.Context(), "d/", "a")
+		if rounds == 4 && (err != nil || len(asked) != 10) || rounds == 5 && (!errors.Is(err, objhttp.ErrSyntax) || len(asked) != 5) {
+			t.Errorf("%d rounds a page: %v after requests at %q", rounds, err, asked)
+		}
+	}
+
+	var asked []string
+	opened, err := Open(t.Context(), "az://acct/c", Options{Client: silentInfo{malformedPages(6, &asked)}, Workers: 1})
+	if _, ok := opened.(*OpenedTree); !ok || len(asked) != 14 {
+		t.Errorf("admission: opened %T, %v after %d probes, want the namespace proved after six rounds a page", opened, err, len(asked))
 	}
 }
 

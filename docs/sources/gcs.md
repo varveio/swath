@@ -46,7 +46,9 @@ For this S3-compatible route, `--s3-bearer-token-command` supplies one line sent
 as `Authorization: Bearer TOKEN`, bypassing AWS credentials. It runs under `/bin/sh -c`
 (Windows: `cmd.exe /d /s /c`) and refreshes after `--s3-bearer-token-refresh-interval`
 (default 45 minutes). Failure, more than 30 seconds, empty output or multiple lines fails the
-request with cause `auth`. Pairing the command with `--s3-profile` is refused (exit 2). The published container has no shell. Use the binary or an image
+request with cause `auth`. The error gives the command's exit status but not what it wrote to stderr,
+which may hold the token: run it yourself to see why it failed. Pairing the command with
+`--s3-profile` is refused (exit 2). The published container has no shell. Use the binary or an image
 containing the shell and token program.
 
 ## Writing a dataset to GCS
@@ -58,7 +60,9 @@ destination credentials resolve again on resume. Give the new file path if you r
 
 Grant `storage.objects.create`, `storage.objects.get` and `storage.objects.delete` on the
 destination prefix. Swath deletes its proven orphans by generation. An explicit
-`--output-endpoint-url` uses the SDK's base URL form and stays fixed for the run. Unfinished
+`--output-endpoint-url` uses the SDK's base URL form. Without one, `STORAGE_EMULATOR_HOST`
+in the environment selects that emulator, and Swath sends it no credentials, even with
+`--output-gcs-credentials-file`. Either choice stays fixed for the run. Unfinished
 resumable upload sessions expire on their own, so no lifecycle rule is needed.
 [Bucket publication and cleanup](../guide/write-to-a-bucket.md#writing-to-a-bucket).
 

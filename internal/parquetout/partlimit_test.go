@@ -8,6 +8,7 @@ import (
 	"errors"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/varveio/swath/internal/dataset"
@@ -64,53 +65,55 @@ func TestRouterRefusesPartPastLimit(t *testing.T) {
 // slot back (sol review 2, P1: it waited for the publication alone, and the
 // run hung).
 func TestSegmentPastLimitCancels(t *testing.T) {
-	for _, failFirst := range []bool{false, true} {
-		const resumed = dataset.MaxParts - 1
-		parts := make([]dataset.Part, resumed)
-		parts[resumed-1] = dataset.Part{PartInfo: dataset.PartInfo{Rows: 1, MinKey: "a", MaxKey: "a"}}
-		r, err := NewRouter(Options{Out: t.TempDir(), PartSize: 1 << 20, Encoders: 2,
-			Resume: &Resume{Parts: parts, Limit: 1 << 20, Rows: resumed}}, &testSchema)
-		if err != nil {
-			t.Fatal(err)
-		}
-		ctx, cancel := context.WithCancelCause(context.Background())
-		if err := r.Write(ctx, [][]row{{{Key: "b", Data: tr{Kind: "FILE"}}}}); err != nil {
-			t.Fatal(err)
-		}
-		if _, ok := r.BeginSegments(); !ok {
-			t.Fatal("segments could not begin")
-		}
-		first, err := r.OpenSegment(ctx, true)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if err := first.Write(ctx, [][]row{{{Key: "c", Data: tr{Kind: "FILE"}}}}); err != nil {
-			t.Fatal(err)
-		}
-		got := make(chan error, 1)
-		go func() {
-			_, err := r.OpenSegment(ctx, false)
-			got <- err
-		}()
-		cause := errors.New("the first segment failed")
-		if failFirst {
-			time.Sleep(20 * time.Millisecond) // the second is waiting for the first's publication
-			cancel(cause)                     // what the order stage does when a segment fails
-		} else {
-			first.Close(ctx, false)
-		}
-		select {
-		case err := <-got:
-			if failFirst && !errors.Is(err, cause) || !failFirst && !errors.Is(err, dataset.ErrPartLimit) {
-				t.Fatalf("failFirst %v: %v", failFirst, err)
+	synctest.Test(t, func(t *testing.T) {
+		for _, failFirst := range []bool{false, true} {
+			const resumed = dataset.MaxParts - 1
+			parts := make([]dataset.Part, resumed)
+			parts[resumed-1] = dataset.Part{PartInfo: dataset.PartInfo{Rows: 1, MinKey: "a", MaxKey: "a"}}
+			r, err := NewRouter(Options{Out: t.TempDir(), PartSize: 1 << 20, Encoders: 2,
+				Resume: &Resume{Parts: parts, Limit: 1 << 20, Rows: resumed}}, &testSchema)
+			if err != nil {
+				t.Fatal(err)
 			}
-		case <-time.After(10 * time.Second):
-			t.Fatalf("failFirst %v: the part past the limit waits for a part that is never published", failFirst)
+			ctx, cancel := context.WithCancelCause(context.Background())
+			if err := r.Write(ctx, [][]row{{{Key: "b", Data: tr{Kind: "FILE"}}}}); err != nil {
+				t.Fatal(err)
+			}
+			if _, ok := r.BeginSegments(); !ok {
+				t.Fatal("segments could not begin")
+			}
+			first, err := r.OpenSegment(ctx, true)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := first.Write(ctx, [][]row{{{Key: "c", Data: tr{Kind: "FILE"}}}}); err != nil {
+				t.Fatal(err)
+			}
+			got := make(chan error, 1)
+			go func() {
+				_, err := r.OpenSegment(ctx, false)
+				got <- err
+			}()
+			cause := errors.New("the first segment failed")
+			if failFirst {
+				synctest.Wait() // the second is waiting for the first's publication
+				cancel(cause)   // what the order stage does when a segment fails
+			} else {
+				first.Close(ctx, false)
+			}
+			select {
+			case err := <-got:
+				if failFirst && !errors.Is(err, cause) || !failFirst && !errors.Is(err, dataset.ErrPartLimit) {
+					t.Fatalf("failFirst %v: %v", failFirst, err)
+				}
+			case <-time.After(10 * time.Second):
+				t.Fatalf("failFirst %v: the part past the limit waits for a part that is never published", failFirst)
+			}
+			if n := len(r.slots); n > 1 {
+				t.Fatalf("failFirst %v: %d slots held, want at most the first segment's", failFirst, n)
+			}
+			r.Abort()
+			cancel(nil)
 		}
-		if n := len(r.slots); n > 1 {
-			t.Fatalf("failFirst %v: %d slots held, want at most the first segment's", failFirst, n)
-		}
-		r.Abort()
-		cancel(nil)
-	}
+	})
 }

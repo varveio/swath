@@ -7,6 +7,13 @@ Notable changes per release. The human summary of the current release is in the
 
 ### Added
 
+- `swath list` and `swath du` read a live HDFS namespace (experimental): `hdfs://NAMESERVICE[/path]` with
+  `--hdfs-namenode URL` for each NameNode, over WebHDFS. The rows are those of `swath import hdfs-fsimage`, but for
+  `block_count` and, through an HttpFS gateway, `link_target`, which holds the last name of a link's target alone. A user
+  is taken from `HADOOP_USER_NAME`, and a cluster with Kerberos takes a delegation token from `HDFS_DELEGATION_TOKEN`,
+  over `https` only. A directory below the one listed that refuses the user leaves the listing `partial` (exit 3); the
+  one listed fails it. `swath resume` continues an interrupted dataset run, and still reports the directories the
+  earlier attempts could not read. `command.ListOptions` gains `HDFSNameNodes`.
 - `objfile/remote.Options.Anonymous` reads a dataset in a public bucket or container: `OpenWith` then sends no credentials,
   whatever the environment holds. `OpenDestination` refuses it.
 - `--vercel-token-env NAME` (`swath list`, `du` and `resume`), `source.Options.Vercel.TokenEnv` and `source/vercel.Options.TokenEnv`
@@ -105,9 +112,30 @@ Notable changes per release. The human summary of the current release is in the
   `--hdfs-nameservice` names the source, `hdfs://NAME`; `--hdfs-version-file` checks the image against the NameNode's
   VERSION file and records its cluster and block pool. The import indexes the whole namespace in memory, some 350 bytes
   for each inode. The manifest's `origin` (`reader.OriginHDFSImage`) records the image's last transaction, and there is
-  no `source_time`: an image states none. `swath du --from-dataset` and `reader/view` do not read the schema yet.
+  no `source_time`: an image states none. `reader/view` does not read the schema yet.
 - `swath import` to a bucket uploads each part as it is encoded, as `swath list` does, and keeps none on disk.
   The `--report` file counts the uploads it could not delete (`orphans_left`) or prove its own (`orphans_unproven`).
+- `swath import listing` (experimental) converts a listing another tool made, in Parquet, of a source Swath does not list.
+  Its datasets have a new schema, `swath/external-entries/v1`: a path and a kind, with a size, time and link target where
+  known, and the listing's other columns kept as typed extra columns that the manifest names. `swath show` and
+  `swath du --from-dataset` read them; `reader/view` and refresh refuse them. In Go, `reader.ExternalV1` and
+  `reader.DecodeExternalEntry`.
+- Every `swath import` kind ends and reports as `swath list` does:
+  - the closing lines are a listing's result line and what the dataset was made from, in place of
+    `imported N rows into OUT`, and `-v` prints a start line; the `start` and `outcome` events of `--log-format json` have
+    a listing's members;
+  - the `--report` file has `report_version`, `build`, `attempt` and `outcome` (status, error, exit code), so a failed
+    import no longer reads as an empty one, and `s3-inventory`'s has `counts`;
+  - exit codes are a listing's: an `-o` that may not be written exits 2 with the `--overwrite` hint, a full disk 74, an
+    unresolved bucket manifest 75, and a signal 130 or 143, where each exited 1;
+  - a `--seed-from` or `--duckdb` that cannot be used, and `s3-inventory`'s malformed `--endpoint-url`, are refused before
+    any row is read, and a local source that is not there is named alike by every kind.
+- `swath show` gives the time of an imported listing (`--listed-at`).
+- A third image, `ghcr.io/varveio/swath-import`: `swath` with the DuckDB command line and the extensions `swath import`
+  loads, so every kind works in it. It is about 300 MB larger uncompressed than `ghcr.io/varveio/swath`, which is
+  unchanged and has no DuckDB. Its licenses are in `/licenses/DUCKDB_NOTICES`.
+- `SWATH_DUCKDB_EXTENSION_DIR` names the directory `swath import` has `duckdb` load its extensions from, in place of the
+  one in the home directory.
 
 ### Changed
 
@@ -118,12 +146,45 @@ Notable changes per release. The human summary of the current release is in the
   (`Endpoint`), `CABundle`, `RequestRate`, `AzureAssumeFlat`, `AzureRefuseHNS`, `GCSCredentialsFile`,
   `GCSBillingProject` (`GCS.UserProject`), `S3Region`, `S3Profile`, `S3RequesterPays`, `S3PathStyle`, `S3FIPS`,
   `S3DualStack` and `S3Compat`. A `Connection` with an S3 endpoint sets `S3.PathStyle` itself: it is not on by default.
+- An option that Vercel Blob or a local source does not take is refused as an option of other sources, as it already was
+  elsewhere: `--anonymous`, `--endpoint-url`, `--all-versions`, `--seed-from` and the key-range options of `swath diag` for
+  `vercel://`, and `--seed-from` for a local source. The exit code is still 2, but the class in the report is `usage`
+  (it was `refused`), with no cause, and the message names the sources that take the option. Its value no longer matters:
+  `--anonymous=false`, `--no-anonymous` and `--endpoint-url=` for `vercel://`, and `--seed-from=` for a local source, were
+  let through. An interrupted run recorded with one of them cannot be resumed by this version: finish it with the one that
+  started it, or start over with `--overwrite`. A resume refused for such an option leaves the run's `error.json` as it was.
 
 ### Fixed
 
 - An S3 listing sends its `prefix` parameter also when it is empty, for current objects and versions alike. A bucket
   whose policy allows listing by a condition on `s3:prefix` refuses a request without the parameter, so listing such a
   bucket from its root failed with `AccessDenied` although the caller was allowed to.
+- A listing ends when a store's answers to one request do not parse, as when a proxy sends its error page with a 200: once
+  that page has spent its 9 attempts five times (about a minute), with exit 1, cause `parse` and the parse error.
+  A listing of S3, GCS or Azure Blob asked again until `--stall-timeout` ended it as `stuck` (exit 75), or for as long as
+  other requests progressed; one of Vercel Blob ended after the first 9 attempts. `swath resume` continues such a dataset
+  run where the listing can resume. A library walk with `listing.WalkRequest.RequeueExhausted` ends with
+  `listing.ErrUnavailable`. A store that is busy or cannot be reached is still waited for.
+- On Linux, a listing of a file system that gives no entry types stops as soon as it is cancelled in a large directory.
+  It went on to stat every entry of the directory first.
+- The text of a GCS or Azure Blob error no longer shows the page token or marker the request continued from: not in the
+  request's query, which a 400 shows as the request log does, not where the service's message repeats it, and not in the
+  URL of a request that got no answer. The request log now shows Azure's `startFrom`.
+- A library walk or page of an Azure Blob source fails as unavailable by default when the listing probe that establishes
+  the namespace spends its retries. It asked again until its context ended, as a walk with
+  `listing.WalkRequest.RequeueExhausted` still does.
+- A refresh (`refresh.Prepare`) of an Azure Blob prefix that holds `?sig=`, `?sv=` or another shared access signature
+  parameter's name lists exactly that prefix. It read the text from the `?` on as a signature: `?sig=` cut the prefix
+  short and `?sv=` without a signature failed the refresh.
+- When `--s3-bearer-token-command` fails, the error and the run report give its exit status only. They quoted its stderr,
+  which holds the token where a shell traces its commands. Run the command yourself to see its message.
+- `--overwrite` (`swath list` and `swath import`) refuses a dataset of another schema (exit 2) and names both schemas. It
+  replaced one: a listing of a local tree gave way to an import of a bucket's inventory, or to a listing of a bucket.
+- `swath import s3-inventory --all-versions` leaves a delete marker's `etag`, `storage_class` and `checksum_algorithm` null,
+  as its `size` was and as the schema says. They had what the report gives.
+- `swath import s3-inventory` and `gcs-inventory` refuse a local report at a path with `*`, `?` or `[` where `duckdb` is to
+  read it (to sort, or an ORC report). `duckdb` takes such a path as a pattern: beside `report1/`, the files of `report[1]/`
+  were not the ones imported.
 - An endpoint URL with a port and no host name (`https://:9000`) is refused as a bad `--endpoint-url`, before any request.
 - A listing no longer fails when the store lets it list the bucket and denies one folder in it, as an S3 bucket policy
   can. At its start a run asks for a few folders ahead of time, to share out the work; a denied one ended the run

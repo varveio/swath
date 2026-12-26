@@ -24,7 +24,6 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
-	"time"
 
 	"github.com/varveio/swath/internal/dataset"
 	"github.com/varveio/swath/internal/faults"
@@ -259,7 +258,7 @@ func TestRemoteListAndResume(t *testing.T) {
 	if _, ok := f.Get("ds/" + dataset.ManifestName); ok {
 		t.Fatal("committed before the resume")
 	}
-	if err := resume(ctx, []string{work, "--output-gcs-credentials-file", serviceAccount(t, "second"), "--max-duration", "0"}, io.Discard); err != nil {
+	if err := resume(ctx, []string{work, "--output-gcs-credentials-file", serviceAccount(t, "second")}, io.Discard); err != nil {
 		t.Fatalf("resume: %v", err)
 	}
 	if _, ok := f.Get("ds/" + dataset.ManifestName); !ok || !dataset.Committed(work) {
@@ -373,7 +372,7 @@ func awsProfiles(t *testing.T, names ...string) {
 // TestRemoteS3ListAndResume: swath list -o s3://... writes the dataset to
 // an S3-compatible endpoint, path-style, signing with its own profile
 // (the destination's key on every upload, no credential on the anonymous
-// source's requests), is stopped by its deadline, and swath resume
+// source's requests), is stopped by its deadline once a part is recorded, and swath resume
 // WORK_DIR, given another profile (rotated credentials), completes it
 // there. The region given is frozen in the journal's identity.
 func TestRemoteS3ListAndResume(t *testing.T) {
@@ -388,7 +387,6 @@ func TestRemoteS3ListAndResume(t *testing.T) {
 		if a := r.Header.Get("Authorization"); a != "" {
 			srcAuth.Store(a, true)
 		}
-		time.Sleep(100 * time.Millisecond) // 60 pages over 2 workers: the run outlasts its deadline
 		h.ServeHTTP(w, r)
 	}))
 	t.Cleanup(src.Close)
@@ -407,7 +405,7 @@ func TestRemoteS3ListAndResume(t *testing.T) {
 	work := filepath.Join(t.TempDir(), "work")
 	args := []string{"s3://bkt", "--endpoint-url", src.URL, "--s3-path-style", "--anonymous", "--workers", "2", "--part-size", "4KiB",
 		"-o", "s3://dst/ds", "--work-dir", work, "--output-endpoint-url", dst.URL, "--output-s3-profile", "first", "--output-s3-region", "eu-west-3"}
-	if c := exitCode(t, run(ctx, append(args, "--max-duration", "1500ms"), io.Discard, false)); c != exitDeadline {
+	if c := exitCode(t, run(deadlineAt(t, "recorded"), args, io.Discard, false)); c != exitDeadline {
 		t.Fatalf("first attempt: exit %d", c)
 	}
 	st, err := journal.Read(work)
@@ -417,7 +415,7 @@ func TestRemoteS3ListAndResume(t *testing.T) {
 	if _, ok := f.Get("ds/" + dataset.ManifestName); ok {
 		t.Fatal("committed before the resume")
 	}
-	if err := resume(ctx, []string{work, "--output-s3-profile", "second", "--max-duration", "0"}, io.Discard); err != nil {
+	if err := resume(ctx, []string{work, "--output-s3-profile", "second"}, io.Discard); err != nil {
 		t.Fatalf("resume: %v", err)
 	}
 	o, ok := f.Get("ds/" + dataset.ManifestName)
@@ -452,7 +450,7 @@ func TestRemoteS3ListAndResume(t *testing.T) {
 // TestRemoteAzureListAndResume: swath list -o az://... writes the dataset
 // to an emulator-style endpoint (the account its first path segment),
 // every request carrying the destination's SAS, is stopped by its
-// deadline, and swath resume WORK_DIR, refused without the SAS (never
+// deadline once a part is recorded, and swath resume WORK_DIR, refused without the SAS (never
 // recorded), completes it there given another (a rotated one). The
 // account is frozen in the journal's identity; no file of the work
 // directory holds a SAS.
@@ -460,10 +458,7 @@ func TestRemoteAzureListAndResume(t *testing.T) {
 	captureStderr(t)
 	s3test.NoCredentials(t)
 	h := s3test.Handler(s3test.Backend(t, s3test.Keys(60000, 7)))
-	src := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		time.Sleep(100 * time.Millisecond) // 60 pages over 2 workers: the run outlasts its deadline
-		h.ServeHTTP(w, r)
-	}))
+	src := httptest.NewServer(h)
 	t.Cleanup(src.Close)
 	f := azfake.New("acct", "dst")
 	var mu sync.Mutex
@@ -479,7 +474,7 @@ func TestRemoteAzureListAndResume(t *testing.T) {
 	work := filepath.Join(t.TempDir(), "work")
 	args := []string{"s3://bkt", "--endpoint-url", src.URL, "--s3-path-style", "--anonymous", "--workers", "2", "--part-size", "4KiB",
 		"-o", "az://acct/dst/ds", "--work-dir", work, "--output-endpoint-url", dst.URL, "--output-azure-sas-token", "sv=1&sig=FIRSTSIG"}
-	if c := exitCode(t, run(ctx, append(args, "--max-duration", "1500ms"), io.Discard, false)); c != exitDeadline {
+	if c := exitCode(t, run(deadlineAt(t, "recorded"), args, io.Discard, false)); c != exitDeadline {
 		t.Fatalf("first attempt: exit %d", c)
 	}
 	st, err := journal.Read(work)
@@ -489,10 +484,10 @@ func TestRemoteAzureListAndResume(t *testing.T) {
 	if _, ok := f.Get("ds/" + dataset.ManifestName); ok {
 		t.Fatal("committed before the resume")
 	}
-	if err := resume(ctx, []string{work, "--max-duration", "0"}, io.Discard); err == nil || !strings.Contains(err.Error(), "--output-azure-sas-token") {
+	if err := resume(ctx, []string{work}, io.Discard); err == nil || !strings.Contains(err.Error(), "--output-azure-sas-token") {
 		t.Fatalf("resume without the SAS: %v", err)
 	}
-	if err := resume(ctx, []string{work, "--output-azure-sas-token", "sv=1&sig=SECONDSIG", "--max-duration", "0"}, io.Discard); err != nil {
+	if err := resume(ctx, []string{work, "--output-azure-sas-token", "sv=1&sig=SECONDSIG"}, io.Discard); err != nil {
 		t.Fatalf("resume: %v", err)
 	}
 	o, ok := f.Get("ds/" + dataset.ManifestName)

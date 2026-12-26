@@ -13,15 +13,10 @@ import (
 	"github.com/varveio/swath/reader"
 )
 
-// Follow the registry when its table moves. An incidental mention elsewhere
-// on the profile page cannot replace the missing row.
+// An incidental mention elsewhere on the page cannot replace the missing row.
 func TestDocsSchemaRegistry(t *testing.T) {
 	page := docs.Path(t, "format/schemas.md")
 	b, err := os.ReadFile(page)
-	if os.IsNotExist(err) {
-		page = docs.Path(t, "dataset.md")
-		b, err = os.ReadFile(page)
-	}
 	if err != nil {
 		t.Fatal(err)
 	}

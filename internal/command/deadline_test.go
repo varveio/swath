@@ -348,6 +348,24 @@ func TestUnwritableReportAndStaleErrorJSON(t *testing.T) {
 // test the 15 s of shutdownGrace.
 const testGrace = 2 * time.Second
 
+// deadlineAt is a context for one run in this process that ends as its
+// --max-duration would, the first time the run reaches crash point point: a
+// run it stops with exitDeadline did reach it. The run cannot complete
+// first, as one stopped by a timer can on a fast machine, nor be stopped
+// before it has the state the test needs, as on a slow one.
+func deadlineAt(t *testing.T, point string) context.Context {
+	t.Helper()
+	ctx, cancel := context.WithCancelCause(context.Background())
+	t.Cleanup(func() { cancel(nil) })
+	t.Cleanup(faults.Set(func(p string) error {
+		if p == point {
+			cancel(errDeadline)
+		}
+		return nil
+	}))
+	return ctx
+}
+
 // graceEnv is a forced-exit test's environment: the process hangs at hang
 // (SWATH_TEST_HANG_AT, "point:n") and its shutdown grace is testGrace.
 func graceEnv(hang string) []string {
@@ -364,10 +382,11 @@ func TestDeadlineExitsAfterGrace(t *testing.T) {
 		t.Skip("builds the binary")
 	}
 	bin := buildSwath(t)
+	t.Parallel()
 	s := newRowlessService(t)
 	var stderr bytes.Buffer
 	dir := filepath.Join(t.TempDir(), "ds")
-	const deadline, hang = time.Second, "journal-sync:1"
+	const deadline, hang = 5 * time.Second, "journal-sync:1" // the sync hangs well before the deadline
 	cmd := exec.Command(bin, append([]string{"list"}, s.args(dir, "--max-duration", deadline.String())...)...)
 	cmd.Env = graceEnv(hang)
 	cmd.Stderr = &stderr

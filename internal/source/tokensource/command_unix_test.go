@@ -26,8 +26,8 @@ func TestShell(t *testing.T) {
 
 // TestCommand: Java's contract: the token is the command's trimmed stdout,
 // fetched again after the refresh interval; a failing command fails
-// closed with its exit code and bounded, escaped stderr, never a stale
-// token; String hides the command.
+// closed with its exit code and without its stderr, which may hold the
+// token (a shell's trace), never a stale token; String hides the command.
 func TestCommand(t *testing.T) {
 	dir := t.TempDir()
 	counter := filepath.Join(dir, "n")
@@ -52,12 +52,13 @@ func TestCommand(t *testing.T) {
 	}
 	_ = os.Remove(counter)
 	for _, tc := range []struct{ cmd, want string }{
-		{"echo 'denied\x1b[2J' >&2; exit 3", `--s3-bearer-token-command exited 3: denied\x1b[2J`},
+		{"echo TESTSECRET >&2; exit 3", "--s3-bearer-token-command exited 3 ("},
+		{"set -x; : TESTSECRET; exit 4", "--s3-bearer-token-command exited 4 ("},
 		{"true", "produced no output"},
 		{"printf 'a\\nb\\n'", "more than one line"},
 	} {
 		_, err := (&Command{Cmd: tc.cmd}).Token()
-		if err == nil || !strings.Contains(err.Error(), tc.want) {
+		if err == nil || !strings.Contains(err.Error(), tc.want) || strings.Contains(err.Error(), "TESTSECRET") {
 			t.Errorf("%s: %v", tc.cmd, err)
 		}
 	}

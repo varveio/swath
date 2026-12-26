@@ -103,10 +103,11 @@ func TestListFakeBucket(t *testing.T) {
 			t.Fatalf("%s: no requests counted", c.name)
 		}
 	}
-	opt := Options{Bucket: "bkt", Prefix: "data/year=2021/", Endpoint: ep}
-	got, _ := list(t, opt, 8)
-	if len(got) != 500 {
-		t.Fatalf("prefix: %d keys", len(got))
+	const prefix = "data/year=2021/"
+	want := slices.DeleteFunc(slices.Clone(keys), func(k string) bool { return !strings.HasPrefix(k, prefix) })
+	got, _ := list(t, Options{Bucket: "bkt", Prefix: prefix, Endpoint: ep}, 8)
+	if len(want) != 500 || !slices.Equal(got, want) {
+		t.Fatalf("prefix: %d keys %.200q, want %d", len(got), got, len(want))
 	}
 }
 

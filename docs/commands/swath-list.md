@@ -217,6 +217,13 @@ and its own credentials. See
 - <a id="option-s3-fetch-owner"></a>[`--s3-fetch-owner`](#option-s3-fetch-owner)\
   fill owner_id and owner_display_name
 
+### HDFS
+
+- <a id="option-hdfs-namenode"></a>[`--hdfs-namenode URL`](#option-hdfs-namenode)\
+  a NameNode's web address, http(s)://HOST:PORT (required; repeatable)
+
+  Give each NameNode of a high-availability nameservice: Swath asks the next when one is a standby or does not answer. An HttpFS gateway's address serves too. The nameservice in the source is a label for the dataset, which Swath never resolves. Experimental. HDFS is listed as the user HADOOP_USER_NAME names (default: yours), or with the delegation token in HDFS_DELEGATION_TOKEN, and by 4 --workers unless you ask for more: every request takes the NameNode's time.
+
 ### GCS
 
 - <a id="option-gcs-credentials-file"></a>[`--gcs-credentials-file FILE`](#option-gcs-credentials-file)\

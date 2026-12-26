@@ -5,6 +5,7 @@ package inventory
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -26,10 +27,23 @@ import (
 // TestVerifierFixtures writes real Go Parquet parts for the independent
 // Python verifier tests. Mutations preserve profile stamps, manifest bounds,
 // digests and all other columns, so each refusal exercises the schema check.
+// Beside them, schemas.json holds the columns of every reader schema.
 func TestVerifierFixtures(t *testing.T) {
 	base := os.Getenv("SWATH_VERIFIER_FIXTURES")
 	if base == "" {
 		t.Skip("Python verifier fixtures not requested")
+	}
+	columns := map[reader.SchemaID][]string{}
+	for _, id := range reader.SchemaIDs() {
+		s, _ := reader.Schema(id)
+		columns[id] = append([]string{s.Key.Name}, s.ColumnNames()...)
+	}
+	b, err := json.Marshal(columns)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(base, "schemas.json"), b, 0o644); err != nil {
+		t.Fatal(err)
 	}
 	writeVerifierFixtures(t, filepath.Join(base, "current"), "gcs", gcs.Schema, gcs.Object{Size: 7, Mtime: 10, Generation: 2, TimeCreated: 5})
 	writeVerifierFixtures(t, filepath.Join(base, "generations"), "gcs", gcs.GenerationSchema,
@@ -39,11 +53,19 @@ func TestVerifierFixtures(t *testing.T) {
 		azblob.Version{Object: azblob.Object{Size: 7, Mtime: 10, CreationTime: 5}, VersionID: "2026-01-01T00:00:00.0000000Z", IsLatest: true})
 	writeVerifierFixtures(t, filepath.Join(base, "vercel"), "vercel", vercel.Schema,
 		vercel.Object{Size: 7, UploadedAt: 1767314045123456, ETag: "opaque"})
+	writeVerifierFixtures(t, filepath.Join(base, "s3"), "s3", s3.Schema, s3.Object{Size: 7, Mtime: 10})
+	writeVerifierFixtures(t, filepath.Join(base, "s3versions"), "s3", s3.VersionsSchema, s3.Version{Object: s3.Object{Size: 7, Mtime: 10}, VersionID: "v", IsLatest: true})
 }
 
 func writeVerifierFixtures[P any](t *testing.T, base, kind string, original schema.Schema[P], value P) {
 	t.Helper()
-	variants := map[string]func(*schema.Schema[P]){"valid": func(*schema.Schema[P]) {}}
+	variants := map[string]func(*schema.Schema[P]){
+		"valid": func(*schema.Schema[P]) {},
+		// A column after the schema's, which a reader ignores.
+		"extra": func(s *schema.Schema[P]) {
+			s.Columns = append(s.Columns, schema.Column[P]{Spec: schema.Spec{Name: "extra", Type: schema.String}, Str: func(*P) (string, bool) { return "x", true }})
+		},
+	}
 	for _, col := range original.Columns {
 		name := col.Name
 		variants["missing_"+name] = func(s *schema.Schema[P]) {
@@ -51,6 +73,16 @@ func writeVerifierFixtures[P any](t *testing.T, base, kind string, original sche
 		}
 		if col.Required {
 			continue // nothing to mutate: the contract requires it already
+		}
+		if kind == "s3" && col.Int != nil {
+			// A value the schema lets an import lack, and a listing never does.
+			variants["null_"+name] = func(s *schema.Schema[P]) {
+				for i := range s.Columns {
+					if s.Columns[i].Name == name {
+						s.Columns[i].Int = func(*P) (int64, bool) { return 0, false }
+					}
+				}
+			}
 		}
 		variants["required_"+name] = func(s *schema.Schema[P]) {
 			for i := range s.Columns {

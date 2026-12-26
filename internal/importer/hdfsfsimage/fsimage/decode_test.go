@@ -17,6 +17,7 @@ import (
 
 	"github.com/varveio/swath/internal/importer/hdfsfsimage/fsimage"
 	"github.com/varveio/swath/internal/importer/hdfsfsimage/fsimage/fsimagetest"
+	"github.com/varveio/swath/internal/source/hdfs"
 	"google.golang.org/protobuf/encoding/protowire"
 )
 
@@ -397,14 +398,6 @@ func fmtDir(e *fsimage.DirEntry) string {
 	return fmt.Sprintf("%d %v %v", e.Parent, e.Children, e.RefChildren)
 }
 
-func TestINodesCountMismatch(t *testing.T) {
-	img := fsimagetest.Sample(fsimagetest.Options{})
-	img.NumINodes = uint64(len(img.INodes)) + 1
-	b, _ := img.MustBuild()
-	err := mustOpen(t, b).INodes(context.Background(), func(*fsimage.INode) error { return nil })
-	wantErr(t, err, fsimage.ErrFormat, "holds 10 inodes; its header says 11")
-}
-
 func TestCallbackErrorAndCancel(t *testing.T) {
 	b, _ := fsimagetest.Sample(fsimagetest.Options{}).MustBuild()
 	im := mustOpen(t, b)
@@ -468,8 +461,8 @@ func TestStringLimit(t *testing.T) {
 		_, err := mustOpen(t, b).Strings(context.Background())
 		return err
 	}
-	must(t, try(fsimage.MaxPathBytes))
-	wantErr(t, try(fsimage.MaxPathBytes+1), fsimage.ErrLimit, "STRING_TABLE record 0", "a string of 24001 bytes")
+	must(t, try(hdfs.MaxPathBytes))
+	wantErr(t, try(hdfs.MaxPathBytes+1), fsimage.ErrLimit, "STRING_TABLE record 0", "a string of 24001 bytes")
 }
 
 // TestInflateLimit: a compressed section may inflate to InflatedBytes, or

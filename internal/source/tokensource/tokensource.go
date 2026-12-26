@@ -57,8 +57,7 @@ const DefaultRefresh = 45 * time.Minute
 const (
 	cmdTimeout    = 30 * time.Second // one run of the command
 	cmdWaitDelay  = 2 * time.Second  // pipes held open after it exits
-	cmdMaxCapture = 64 << 10         // stdout and stderr, each
-	cmdMaxDiag    = 4096             // stderr quoted in an error
+	cmdMaxCapture = 64 << 10         // stdout
 )
 
 // Command is an oauth2.TokenSource running a shell command (/bin/sh -c)
@@ -66,7 +65,8 @@ const (
 // token is fetched again after the interval, not from its own expiry).
 // A command that fails, times out, prints nothing or more than one line
 // is an error: a stale token is never reused. String never shows the
-// command, which may hold a secret.
+// command, which may hold a secret, and no error quotes its stderr, which
+// may too (a shell's trace) and would reach the run report.
 type Command struct {
 	Cmd     string
 	Refresh time.Duration // 0: DefaultRefresh
@@ -116,8 +116,8 @@ func run(command string, timeout time.Duration) (string, error) {
 	defer cancel()
 	cmd := shellCommand(ctx, command)
 	cmd.WaitDelay = cmdWaitDelay
-	out, errb := &cappedBuffer{max: cmdMaxCapture}, &cappedBuffer{max: cmdMaxCapture}
-	cmd.Stdout, cmd.Stderr = out, errb
+	out := &cappedBuffer{max: cmdMaxCapture}
+	cmd.Stdout = out
 	err := cmd.Run()
 	switch {
 	case ctx.Err() != nil:
@@ -127,14 +127,7 @@ func run(command string, timeout time.Duration) (string, error) {
 		if !errors.As(err, &ee) {
 			return "", fmt.Errorf("--s3-bearer-token-command failed to start: %v", err)
 		}
-		msg := fmt.Sprintf("--s3-bearer-token-command exited %d", ee.ExitCode())
-		if d := diagText(strings.TrimSpace(errb.String())); d != "" {
-			msg += ": " + d
-		}
-		if errb.overflow {
-			msg += " [stderr truncated]"
-		}
-		return "", errors.New(msg)
+		return "", fmt.Errorf("--s3-bearer-token-command exited %d (its stderr is withheld, as it may hold the token: run the command yourself to see it)", ee.ExitCode())
 	case out.overflow:
 		return "", fmt.Errorf("--s3-bearer-token-command stdout exceeded %d bytes", cmdMaxCapture)
 	}
@@ -146,21 +139,4 @@ func run(command string, timeout time.Duration) (string, error) {
 		return "", errors.New("--s3-bearer-token-command printed more than one line")
 	}
 	return tok, nil
-}
-
-// diagText bounds the command's stderr and escapes control characters, so
-// it cannot forge lines in a log.
-func diagText(s string) string {
-	var b strings.Builder
-	for _, r := range s {
-		e := string(r)
-		if r < 0x20 || r == 0x7f {
-			e = fmt.Sprintf(`\x%02x`, r)
-		}
-		if b.Len()+len(e) > cmdMaxDiag {
-			break
-		}
-		b.WriteString(e)
-	}
-	return b.String()
 }

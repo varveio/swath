@@ -1189,7 +1189,7 @@ docker run --rm -p 127.0.0.1:19090:19090 -p 127.0.0.1:19192:19192 -v /data/sorte
 The server must bind `0.0.0.0` for a published port to reach it; it has no authentication, so bind the host
 side to loopback as shown unless an isolated container network is the boundary. The build context is the
 module's sources alone (`.dockerignore`, which also leaves out local build output). The build stage, shared with the
-lister's image, cross-compiles both commands for the target platform, so `--platform linux/arm64` builds on an
+lister images, cross-compiles both commands for the target platform, so `--platform linux/arm64` builds on an
 amd64 host without emulation. Build arguments: `SWATH_VERSION` is the version `--version` prints (`devel`
 without it), `SWATH_REVISION` the commit (the context carries no `.git`, so without it the binary names no
 revision), `GOFLAGS` passes through to the Go toolchain (`-p=2` bounds the compile on a
@@ -1218,7 +1218,7 @@ main/dispatch; `ci-gate` needs all of them. `go-lint`, `go-race`, `go-nonrace` a
 
 - `go-build`: when main is selected, the static builds of `swath` and `swath-replay` for linux/amd64, linux/arm64,
   darwin/amd64, darwin/arm64, windows/amd64 and windows/arm64 (each linux/amd64 binary's `--version` must name the commit). Packaging/dependency/full PRs
-  and all main/dispatch runs also build both images of the `Dockerfile`: built for linux/amd64 and linux/arm64 without pushing, the native ones loaded as
+  and all main/dispatch runs also build the lister and replay images of the `Dockerfile` (and the import image, which has a smoke of its own): built for linux/amd64 and linux/arm64 without pushing, the native ones loaded as
   `swath-go:ci` and `swath-replay-go:ci` and smoked on data written in the job, so none needs network or a
   recording. The lister image lists a `bench/s3fake` bucket of 2,000 keys into a dataset
   (`scripts/ci/smoke-container.sh`: read back with DuckDB, resumed as a no-op); the replay image

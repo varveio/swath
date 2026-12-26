@@ -11,7 +11,7 @@ from pathlib import Path
 import tempfile
 import unittest
 
-from dataset_schema import AZURE_CURRENT, AZURE_VERSIONS, COLUMNS, VERSION_IDS, compare_rows, schema_id, sql_string
+from dataset_schema import AZURE_CURRENT, AZURE_VERSIONS, COLUMNS, EXTERNAL, HDFS, LOCAL, SUPPORTED, VERSION_IDS, compare_rows, schema_id, sql_string
 from bench.diffds import compare
 
 FIXTURES = Path(__file__).parent / "testdata" / "readers"
@@ -31,6 +31,7 @@ class WholeRows(unittest.TestCase):
                 schema_id({"schema_id": sid})
         self.assertEqual(schema_id({"schema_id": "swath/local-entries/v1"}), "swath/local-entries/v1")
         self.assertEqual(schema_id({"schema_id": "swath/hdfs-entries/v1"}), "swath/hdfs-entries/v1")
+        self.assertEqual(schema_id({"schema_id": "swath/external-entries/v1"}), "swath/external-entries/v1")
 
     def test_sequences_multiplicity_metadata_and_nulls(self):
         self.assertEqual({f["schema_id"] for f in fixtures()}, VERSION_IDS)
@@ -280,6 +281,18 @@ class VerifierSchema(unittest.TestCase):
             status = main(str(path))
         return status, output.getvalue()
 
+    def test_same_schemas_and_columns_as_go(self):
+        go = json.loads((self.base / "schemas.json").read_text())
+        for sid, columns in go.items():
+            with self.subTest(schema=sid):
+                self.assertTrue(sid in SUPPORTED, f"dataset_schema.py lacks Go's schema {sid}")
+                if sid in (LOCAL, HDFS, EXTERNAL):
+                    continue  # read by another schema's columns: none are declared
+                self.assertTrue(sid in COLUMNS, f"dataset_schema.py declares no columns for {sid}")
+                self.assertFalse(set(columns) - set(COLUMNS[sid]), f"columns of {sid} that dataset_schema.py lacks")
+                self.assertFalse(set(COLUMNS[sid]) - set(columns), f"columns of {sid} that Go does not write")
+        self.assertFalse(set(COLUMNS) - set(go), "schemas of dataset_schema.py that Go does not write")
+
     def test_verifier_rejects_missing_generation_column(self):
         import subprocess
         import sys
@@ -300,15 +313,39 @@ class VerifierSchema(unittest.TestCase):
         self.assertIn("whole-row ordered sequence and multiset match reference", proc.stdout)
 
     def test_complete_object_contract_in_every_part(self):
-        for schema in ("current", "generations", "azure", "azureversions", "vercel"):
+        for schema in ("current", "generations", "azure", "azureversions", "vercel", "s3", "s3versions"):
             for dataset in sorted((self.base / schema).iterdir()):
+                if dataset.name.startswith("null_"):
+                    continue
                 with self.subTest(schema=schema, mutation=dataset.name):
                     status, output = self.verify(dataset)
-                    allowed = dataset.name == "valid"
+                    allowed = dataset.name in ("valid", "extra")
                     self.assertEqual(status == 0, allowed, output)
                     if not allowed:
                         column = dataset.name.split("_", 1)[1].removeprefix("type_")
                         self.assertIn("FAIL   " + column + ":", output)
+
+    def test_s3_size_and_time_null_only_in_an_import(self):
+        for schema in ("s3", "s3versions"):
+            for column in ("size", "last_modified"):
+                with self.subTest(schema=schema, column=column):
+                    dataset = self.base / schema / ("null_" + column)
+                    status, output = self.verify(dataset)
+                    self.assertEqual(status, 1, output)
+                    self.assertIn("FAIL every row agrees with the selected S3 schema", output)
+                    manifest = dataset / "manifest.json"
+                    original = manifest.read_text()
+                    try:
+                        for origin, want in (({"kind": "s3-inventory"}, 0), ({"kind": "s3-metadata"}, 0),
+                                             (None, 1), ("s3-inventory", 1), ({}, 1), ({"kind": "listing"}, 1)):
+                            with self.subTest(origin=origin):
+                                imported = json.loads(original)
+                                imported["extensions"]["swath"]["origin"] = origin
+                                manifest.write_text(json.dumps(imported))
+                                status, output = self.verify(dataset)
+                                self.assertEqual(status, want, output)
+                    finally:
+                        manifest.write_text(original)
 
     def test_azure_source_kind_must_match(self):
         dataset = self.base / "azure/valid"

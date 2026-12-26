@@ -19,6 +19,7 @@ import (
 
 	"github.com/varveio/swath/internal/importer"
 	"github.com/varveio/swath/internal/schema"
+	"github.com/varveio/swath/internal/source"
 	"github.com/varveio/swath/objfile"
 )
 
@@ -58,6 +59,9 @@ type Files[P any] struct {
 	Log     func(string)                                      // nil: none
 	Scratch string                                            // the range path's files
 	Duck    func(ctx context.Context) (*importer.Duck, error) // finds the range path's duckdb
+	// SeedFrom and Seed are the range path's (Source).
+	SeedFrom string
+	Seed     source.Locator
 }
 
 // NewFiles are files, in the bucket at root as importer.NewFetcher has them, to

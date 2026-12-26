@@ -49,8 +49,8 @@ with names of 20 bytes took 3.6 GiB at its peak. The import does not use `duckdb
 - A malformed image fails the import. So do a name, owner, group or symlink target over 24,000 bytes, more than the longest path HDFS
   takes, a key over 65,536 bytes, and file lengths that sum to 2^63 bytes or more.
 
-`swath show` reads the dataset, and so do SQL and the [reader package](../../reader/README.md).
-`swath du --from-dataset` does not yet.
+`swath show` and `swath du --from-dataset` read the dataset, and so do SQL and the [reader package](../../reader/README.md).
+To list a live namespace instead, see [HDFS](../sources/hdfs.md).
 
 ## Options
 

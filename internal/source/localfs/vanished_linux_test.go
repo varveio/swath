@@ -5,8 +5,10 @@ package localfs
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -37,7 +39,9 @@ func TestNativeVanishedTypes(t *testing.T) {
 			fd := rootFD(t, root)
 			if tc.resolve {
 				mk(t, root, "gone", false)
-				p.resolveUnknown(fd, &sc)
+				if err := p.resolveUnknown(t.Context(), fd, &sc); err != nil {
+					t.Fatal(err)
+				}
 				if sc.ents[0].typ != unix.DT_REG {
 					t.Fatalf("unknown-type resolution did not engage: %+v", sc.ents[0])
 				}
@@ -52,6 +56,42 @@ func TestNativeVanishedTypes(t *testing.T) {
 				t.Fatalf("vanished=%d, vanished_dirs=%d (want %d), stat_errors=%d, errors=%d; rows=%v err=%v", st.Vanished, st.VanishedDirs, tc.dirs, st.StatErrors, st.Errors(), rows, err)
 			}
 		})
+	}
+}
+
+// endingContext is cancelled from its Err's call number left+1 on.
+type endingContext struct {
+	context.Context
+	left int
+}
+
+func (c *endingContext) Err() error {
+	if c.left == 0 {
+		return context.Canceled
+	}
+	c.left--
+	return nil
+}
+
+// TestResolveUnknownStops: typing the entries that came without a type stats
+// none after the listing is cancelled.
+func TestResolveUnknownStops(t *testing.T) {
+	root := t.TempDir()
+	mk(t, root, "f", false)
+	p, err := New(root, Options{Fields: Stat})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sc := scratch{names: []byte("f"), ents: slices.Repeat([]entry{{nameLen: 1, typ: unix.DT_UNKNOWN}}, 5)}
+	err = p.resolveUnknown(&endingContext{t.Context(), 2}, rootFD(t, root), &sc)
+	statted := 0
+	for _, e := range sc.ents {
+		if e.typ != unix.DT_UNKNOWN {
+			statted++
+		}
+	}
+	if !errors.Is(err, context.Canceled) || statted != 2 {
+		t.Fatalf("%v after %d of %d entries were statted, want a stop after the 2 before the cancellation", err, statted, len(sc.ents))
 	}
 }
 

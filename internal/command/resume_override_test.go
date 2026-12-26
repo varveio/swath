@@ -14,7 +14,6 @@ import (
 	"strings"
 	"sync"
 	"testing"
-	"time"
 
 	"github.com/varveio/swath/internal/dataset"
 	"github.com/varveio/swath/internal/source/s3/s3test"
@@ -52,14 +51,13 @@ func TestResumeOperationalOverrides(t *testing.T) {
 			keys[strings.SplitN(a[i+len("Credential="):], "/", 2)[0]]++
 			mu.Unlock()
 		}
-		time.Sleep(100 * time.Millisecond)
 		h.ServeHTTP(w, r)
 	}))
 	t.Cleanup(srv.Close)
 	ctx := context.Background()
 	dir := filepath.Join(t.TempDir(), "ds")
 	args := []string{"s3://bkt/p0", "--endpoint-url", srv.URL, "--s3-path-style", "--s3-profile", "a", "--workers", "2", "--part-size", "4KiB", "-o", dir}
-	if c := exitCode(t, run(ctx, append(args, "--max-duration", "300ms"), io.Discard, false)); c != exitDeadline {
+	if c := exitCode(t, run(deadlineAt(t, "recorded"), args, io.Discard, false)); c != exitDeadline {
 		t.Fatalf("first attempt: exit %d", c)
 	}
 	// The source is frozen: another prefix is not an override.

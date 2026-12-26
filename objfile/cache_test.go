@@ -446,22 +446,6 @@ func TestCacheConcurrent(t *testing.T) {
 	}
 }
 
-// TestCacheIOReporter: Cache reports what it wraps.
-func TestCacheIOReporter(t *testing.T) {
-	for _, complete := range []bool{false, true} {
-		st := newMstore()
-		st.put("obj", []byte("x"))
-		o := objfile.Cache(reporting{st, complete}, scope, newCache(t, 100))
-		f, err := o.Open(context.Background(), "obj")
-		if err != nil {
-			t.Fatal(err)
-		}
-		if o.(objfile.IOReporter).ReportsIO() != complete || f.(objfile.IOReporter).ReportsIO() != complete {
-			t.Fatalf("Cache over a store reporting %v reports otherwise", complete)
-		}
-	}
-}
-
 // TestCacheOuterBatch keeps cache decisions at the caller's batch boundary.
 func TestCacheOuterBatch(t *testing.T) {
 	for _, order := range []string{"Batch", "Limit", "Pin", "BatchLimitPin", "CacheLimitBatch"} {

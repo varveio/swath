@@ -31,7 +31,9 @@ import (
 // source/<provider> package, its address in source.Open, its import in
 // source/all and its live.Lister; TestLiveParity fails while an entry
 // outlives that change.
-var cliOnly = map[string]string{}
+var cliOnly = map[string]string{
+	"hdfs": "a listing alone so far: refreshing one directory of a namespace needs its block pool, which WebHDFS does not state",
+}
 
 // TestLiveParity: every provider the command lists is one the live
 // library opens, or is in cliOnly. A scheme's provider opens by address

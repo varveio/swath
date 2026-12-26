@@ -36,7 +36,7 @@ type Error struct {
 	// body code (JSON included), scrubbed of the SAS and capped at 64 KiB.
 	Code    string
 	Message string
-	Query   string // the request's query without the SAS, on a 400
+	Query   string // the request's query without the SAS, on a 400; Error shows it redacted (objhttp.ShownQuery)
 	// Wait is the answer's Retry-After (0 when absent).
 	Wait time.Duration
 }
@@ -50,7 +50,7 @@ func (e *Error) Error() string {
 		s += ": " + e.Message
 	}
 	if e.Query != "" {
-		s += " (request ?" + e.Query + ")"
+		s += " (request ?" + objhttp.ShownQuery(e.Query) + ")"
 	}
 	return s
 }
@@ -112,4 +112,15 @@ func (e *Error) Failure() objhttp.Failure {
 		}
 	}
 	return f
+}
+
+// observer reports the client's attempts, their errors showing only exact
+// codes known to swath.
+var observer = objhttp.AttemptObserver{
+	Provider: "Azure Blob",
+	Codes: []string{
+		"AuthenticationFailed", "AuthorizationFailure", "AuthorizationPermissionMismatch", "BlobNotFound",
+		"ContainerNotFound", "InternalError", "InvalidAuthenticationInfo", "NoAuthenticationInformation",
+		"OperationTimedOut", "ServerBusy",
+	},
 }
