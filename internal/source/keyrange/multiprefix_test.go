@@ -753,7 +753,7 @@ func TestMultiPrefixResumeAtEveryBoundary(t *testing.T) {
 			api := newSorted(keys, false, 1)
 			api.PageCap = 2
 			fetch, refused := guardedFetch(fetchFrom(api), prefixes)
-			opt := Options{Prefixes: prefixes, Workers: 4, PageSize: 2, SplitCoin: func() bool { return true }}
+			opt := Options{Workers: 4, PageSize: 2, SplitCoin: func() bool { return true }}
 			if sc.after != "" {
 				opt.Resume = &Resume{After: sc.after}
 			}
@@ -761,6 +761,7 @@ func TestMultiPrefixResumeAtEveryBoundary(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
+			p.setMulti(prefixes)
 			p.Reuse(sc.spans)
 			var listed, combined []string
 			var replays []Range
@@ -910,11 +911,12 @@ func TestOpenRangeBelowTouchingPrefix(t *testing.T) {
 		fetch := func(context.Context, *Query) (*Page[Object], error) {
 			return &Page[Object]{Rows: []Row{{Key: "a/n"}}}, nil
 		}
-		p, err := New(Options{Prefix: "a", Prefixes: tc.prefixes, Workers: 2, PageSize: 10},
+		p, err := New(Options{Prefix: "a", Workers: 2, PageSize: 10},
 			Description[Object]{Target: "gcs://example-bucket/a", Listing: Listing}, fetch)
 		if err != nil {
 			t.Fatal(err)
 		}
+		p.setMulti(tc.prefixes)
 		e := &fenceEmitter{}
 		if err := p.Expand(context.Background(), Range{kind: interval, root: 0, lo: "a/m", open: true}, e); err != nil {
 			t.Fatal(err)
@@ -1009,8 +1011,8 @@ func TestMultiPrefixSequentialKeepsSinglePrefix(t *testing.T) {
 	}
 }
 
-// TestMultiPrefixValidation rejects invalid Prefixes slices at New and
-// ResolvePrefixes.
+// TestMultiPrefixValidation rejects prefixes that are not sorted, disjoint
+// and strictly inside the scope.
 func TestMultiPrefixValidation(t *testing.T) {
 	for _, tc := range []struct {
 		name     string
@@ -1025,9 +1027,6 @@ func TestMultiPrefixValidation(t *testing.T) {
 		{"nested", "", []string{"a/", "a/b/"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			if _, err := New(Options{Prefix: tc.scope, Prefixes: tc.prefixes}, Description[Object]{Target: "test", Listing: Listing}, nil); err == nil {
-				t.Fatalf("New accepted invalid prefixes %q under scope %q", tc.prefixes, tc.scope)
-			}
 			p, err := New(Options{Prefix: tc.scope}, Description[Object]{Target: "test", Listing: Listing}, nil)
 			if err != nil {
 				t.Fatal(err)

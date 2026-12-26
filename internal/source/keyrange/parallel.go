@@ -34,11 +34,10 @@ const (
 	interval kind = iota
 	whole         // sequential oracle: the scope as one continuation chain
 	seed          // delimiter listings of the folder hierarchy that emit the first tiling (of (after, ⊤] on a resume)
-	resume        // (after, ⊤] after a journaled run's last published key, without the seed
+	resume        // (after, ⊤] after a journaled run's last published key, without the seed; of several prefixes, each one's
 	warm          // the tiling at a prior's cuts (SeedFrom), of (after, ⊤] on a resume
 	reused        // a reused coverage certificate: the order stage replays it (Replay), the engine never lists it
 	planned       // a counted prior's plan (Planner): the order stage admits its tiles, never expands it
-	multi         // disjoint narrowed prefixes: emits one plain unseeded interval range per active prefix
 )
 
 type origin uint8
@@ -284,7 +283,7 @@ func (p *Engine[P]) Root() Range {
 	case p.opt.Sequential:
 		return Range{kind: whole}
 	case p.multi:
-		return Range{kind: multi}
+		return Range{kind: resume}
 	case p.plan != nil:
 		return Range{kind: planned}
 	case p.opt.Prior != nil:
@@ -302,8 +301,6 @@ func (p *Engine[P]) Expand(ctx context.Context, r Range, e source.Emitter[Range,
 	switch r.kind {
 	case whole:
 		return p.expandSequential(ctx, e)
-	case multi:
-		return p.expandMulti(e)
 	case seed:
 		return p.expandSeed(ctx, e)
 	case warm:
@@ -379,14 +376,16 @@ func (p *Engine[P]) cutReuse(rc *reuseCut, t Range, out []Range) []Range {
 		if !open && hi <= lo {
 			return
 		}
-		g := Range{lo: lo, hi: hi, open: open, id: p.ids.Add(1), born: t.born, gapEnd: gapEnd, tile: t.tile, ranOut: t.ranOut}
+		g := Range{root: t.root, lo: lo, hi: hi, open: open, id: p.ids.Add(1), born: t.born, gapEnd: gapEnd, tile: t.tile, ranOut: t.ranOut}
 		if lo == max(t.lo, t.after) {
 			g.lo, g.after = t.lo, t.after
 		}
 		out = append(out, g)
 	}
 	pos := max(t.lo, t.after)
-	inside := func(x string) bool { return t.open || x < t.hi }
+	inside := func(x string) bool {
+		return (t.open || x < t.hi) && (!p.multi || strings.HasPrefix(x, p.roots[t.root]))
+	}
 	for {
 		if rc.ci < len(p.reuse) && rc.begun {
 			// A span that began in an earlier tile (or at this tile's start).
@@ -412,99 +411,34 @@ func (p *Engine[P]) cutReuse(rc *reuseCut, t Range, out []Range) []Range {
 	return out
 }
 
-// expandMulti emits one plain unseeded interval range per active prefix in
-// p.roots, skipping prefixes at or below the resume key and splicing any
-// reused certificates wholly contained inside a prefix.
-func (p *Engine[P]) expandMulti(e source.Emitter[Range, P]) error {
+// expandResume hands on (after, ⊤], the rest of the scope after a
+// journaled run's last published key, when the seed is off (with it,
+// expandSeed tiles the same scope); splits ramp it up as on a fresh run.
+// A run that lists several prefixes starts here too: each is one range, but
+// those the journaled run finished. It lists nothing itself.
+func (p *Engine[P]) expandResume(e source.Emitter[Range, P]) error {
 	after := p.resumeKey()
 	p.lock()
-	tiles := make([]Range, 0, len(p.roots)+2*len(p.reuse))
-	ci := 0
-	for i, pref := range p.roots {
-		if after != "" {
-			if ceil, ok := prefixCeil(pref); ok && after >= ceil {
-				for ci < len(p.reuse) && strings.HasPrefix(p.reuse[ci].Lo, pref) {
-					ci++
-				}
+	var tiles []Range
+	for i, root := range p.roots {
+		t := Range{root: i, open: true, id: p.ids.Add(1), born: fromSeed}
+		if after >= root {
+			if ceil, ok := prefixCeil(root); ok && after >= ceil {
 				continue
 			}
-		}
-		lo, rem := "", ""
-		if after != "" && after >= pref {
-			if s := p.safeStartFor(i, after); s != after {
-				lo, rem = s, after
-			} else {
-				lo = after
+			if t.lo = p.safeStartFor(i, after); t.lo != after {
+				t.after = after
 			}
 		}
-		for ci < len(p.reuse) && p.reuse[ci].Lo < pref {
-			ci++
-		}
-		pos := max(lo, rem)
-		for ci < len(p.reuse) && !p.reuse[ci].HiOpen && strings.HasPrefix(p.reuse[ci].Lo, pref) && strings.HasPrefix(p.reuse[ci].Hi, pref) {
-			s := p.reuse[ci]
-			if s.Hi <= pos {
-				ci++
-				continue
-			}
-			start := max(s.Lo, after)
-			if start > pos {
-				g := Range{root: i, lo: pos, hi: start, id: p.ids.Add(1), born: fromSeed, gapEnd: true}
-				if pos == max(lo, rem) {
-					g.lo, g.after = lo, rem
-				} else if safe := p.safeStartFor(i, pos); safe != pos {
-					g.lo, g.after = safe, pos
-				}
-				tiles = append(tiles, g)
-			}
-			tiles = append(tiles, Range{kind: reused, root: i, cert: ci, lo: start, hi: s.Hi, id: p.ids.Add(1), born: fromSeed})
-			pos = s.Hi
-			ci++
-		}
-		g := Range{root: i, lo: pos, open: true, id: p.ids.Add(1), born: fromSeed}
-		if pos == max(lo, rem) {
-			g.lo, g.after = lo, rem
-		} else if safe := p.safeStartFor(i, pos); safe != pos {
-			g.lo, g.after = safe, pos
-		}
-		tiles = append(tiles, g)
+		tiles = append(tiles, t)
 	}
+	tiles = p.aroundReuse(tiles)
 	p.account(time.Now())
 	p.queued += p.queue(tiles)
 	p.c.Max(cMaxQueued, int64(p.queued))
 	if p.opt.Resume != nil {
 		p.c.Set(cResumedRanges, int64(len(tiles)))
 	}
-	p.unlock()
-	if p.tr != nil {
-		p.traceTiles(tiles)
-	}
-	for _, t := range tiles {
-		if err := e.Child(t); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
-// expandResume hands on (after, ⊤], the rest of the scope after a
-// journaled run's last published key, when the seed is off (with it,
-// expandSeed tiles the same scope); splits ramp it up as on a fresh run.
-// It lists nothing itself.
-func (p *Engine[P]) expandResume(e source.Emitter[Range, P]) error {
-	after := p.resumeKey()
-	p.lock()
-	t := Range{lo: after, open: true, id: p.ids.Add(1), born: fromSeed}
-	// K is a real key and may not be a bound the provider accepts: start at
-	// its longest accepted prefix and drop keys up to K there.
-	if s := p.safeStart(after); s != after {
-		t.lo, t.after = s, after
-	}
-	tiles := p.aroundReuse([]Range{t})
-	p.account(time.Now())
-	p.queued += p.queue(tiles)
-	p.c.Max(cMaxQueued, int64(p.queued))
-	p.c.Set(cResumedRanges, int64(len(tiles)))
 	p.unlock()
 	if p.tr != nil {
 		p.traceTiles(tiles)
@@ -661,7 +595,7 @@ func (p *Engine[P]) expandRange(ctx context.Context, r Range, e source.Emitter[R
 	wait, _ := e.(source.Awaiter) // the account's only: whether the output waits for r
 	llo := max(r.lo, r.after)
 	k := p.resumeKey()
-	spanLo, spanHi, spanOpen := llo, r.hi, r.open
+	spanHi, spanOpen := r.hi, r.open
 	if fence != nil && p.multi {
 		// In multi-prefix mode every sealed certificate must stay wholly
 		// inside its prefix (so certificates across prefixes never overlap
@@ -683,12 +617,12 @@ func (p *Engine[P]) expandRange(ctx context.Context, r Range, e source.Emitter[R
 		}
 	}
 	fenceAt := func(x string, top bool) {
-		if fence != nil && (top || (x >= spanLo && x >= k && (p.safe(x) || x == k))) {
+		if fence != nil && (top || (x >= llo && x >= k && (p.safe(x) || x == k))) {
 			fence.Fence(x, top)
 		}
 	}
 	if fence != nil {
-		fence.Span(spanLo, spanHi, spanOpen)
+		fence.Span(llo, spanHi, spanOpen)
 	}
 	p.maybeProbe(pctx, st, r, c)
 	// The end check (endcheck.go): afterKey, the chain started after a key;

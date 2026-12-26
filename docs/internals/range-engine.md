@@ -659,8 +659,8 @@ multi-prefix for its whole life, with no mid-run transition.
     feature off). Seed, prior, plan, trace, and report run unchanged; the one small probe is the only extra
     request.
   - *`access_denied`:* `setMulti` configures `roots = prefixes`, allocates per-root `witnesses`, sets
-    `multi = true`, clears `Seed`/`Prior` (so `Planner()` returns `nil` and `Root()` is `kind: multi`), and
-    sets `narrowed.prefixes`. `expandMulti` emits one plain unseeded `interval` range per active prefix and
+    `multi = true`, clears `Seed`/`Prior` (so `Planner()` returns `nil` and `Root()` is `kind: resume`), and
+    sets `narrowed.prefixes`. `expandResume` emits one plain unseeded `interval` range per active prefix and
     lets existing adaptive owner-side splitting spread the work. The shared prefix is never requested again.
   - *Any other error:* `ResolvePrefixes` returns the error and the run fails as an ordinary first request.
   - Runs without disjoint sub-prefixes (or with `--sequential`) send no probe.
@@ -694,7 +694,7 @@ multi-prefix for its whole life, with no mid-run transition.
     later prefixes start from `""` so an exact key equal to `P_i` is included.
   - Before `order.Cache.Start`, `inventory.startCache` calls `Cache.Keep` with `source.SpanWithinPrefixes`
     so any certificate from an earlier single-prefix attempt that crosses a prefix boundary or is open at `⊤`
-    is retired and relisted cleanly, while certificates wholly inside one prefix are spliced by `expandMulti`
+    is retired and relisted cleanly, while certificates wholly inside one prefix are spliced by `aroundReuse`
     and replayed.
 - **Sequential and non-range modes.** `--sequential` skips the probe and keeps one chain over the shared
   prefix, and providers not built on the range engine (S3 tree walks, Azure HNS, Vercel Blob) do not

@@ -198,13 +198,9 @@ func ExclusiveEnd(through string, accept func(string) bool) (string, bool) {
 
 // Options configure an Engine.
 type Options struct {
-	Prefix string // the scope
-	// Prefixes, when non-empty (and !Sequential), configures the engine from
-	// the start to list these disjoint, byte-sorted literal prefixes strictly
-	// inside Prefix as independent unseeded root ranges.
-	Prefixes   []string
-	Sequential bool // one continuation-token chain, no ranges (the oracle)
-	Seed       bool // parallel: tile the scope (or a resumed (K, ⊤]) from delimiter listings of its folders first
+	Prefix     string // the scope
+	Sequential bool   // one continuation-token chain, no ranges (the oracle)
+	Seed       bool   // parallel: tile the scope (or a resumed (K, ⊤]) from delimiter listings of its folders first
 	// SeedFirstPage: with Seed, the scope's first data page is sent with
 	// the seed's first wave and emitted by it; untruncated, it is the
 	// whole listing and the seed stops (Policy sets it with Seed).
@@ -325,9 +321,6 @@ func New[P any](opt Options, d Description[P], fetch Fetch[P]) (*Engine[P], erro
 	if d.Groups && d.Unbounded && d.GroupID == nil {
 		return nil, fmt.Errorf("%s: a grouped listing with the end check needs Description.GroupID", d.Target)
 	}
-	if err := validatePrefixes(opt.Prefix, opt.Prefixes, d.Target); err != nil {
-		return nil, err
-	}
 	if opt.Workers < 1 {
 		opt.Workers = 1
 	}
@@ -338,12 +331,11 @@ func New[P any](opt Options, d Description[P], fetch Fetch[P]) (*Engine[P], erro
 	p := &Engine[P]{opt: opt, d: d, fetch: fetch, running: map[uint64]*running{}, tiles: map[int32]*tileAccount{}, start: now, areaAt: now,
 		roots: []string{opt.Prefix}, seen: []*witnesses{{}}, snapshot: now.Add(-endSkew).UnixMicro()}
 	p.c = counters.New(append(append([]counters.Def(nil), Counters...), d.Counters...))
-	if !opt.Sequential && len(opt.Prefixes) > 0 {
-		p.setMulti(opt.Prefixes)
-	}
 	return p, nil
 }
 
+// validatePrefixes: prefixes are byte-sorted, disjoint and strictly inside
+// scope.
 func validatePrefixes(scope string, prefixes []string, target string) error {
 	for i, pref := range prefixes {
 		if pref == "" {
@@ -359,6 +351,8 @@ func validatePrefixes(scope string, prefixes []string, target string) error {
 	return nil
 }
 
+// setMulti makes the run list prefixes, each on its own, in place of the
+// scope: unseeded, since the seed's and a prior's requests are the scope's.
 func (p *Engine[P]) setMulti(prefixes []string) {
 	p.roots = slices.Clone(prefixes)
 	p.seen = make([]*witnesses, len(p.roots))
