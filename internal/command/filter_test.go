@@ -23,6 +23,7 @@ import (
 
 	"github.com/varveio/swath/internal/dataset"
 	"github.com/varveio/swath/internal/filter"
+	"github.com/varveio/swath/internal/inventory"
 	"github.com/varveio/swath/internal/journal"
 	"github.com/varveio/swath/internal/source/s3/s3test"
 )
@@ -567,5 +568,50 @@ func TestMultiPrefixThroughTheCommand(t *testing.T) {
 		if r.Invocation.Narrowing != tc.wantWhy || len(r.Invocation.NarrowedPrefixes) != 0 || r.Invocation.Source != tc.wantSrc {
 			t.Fatalf("%s fallback invocation %+v, want narrowing=%q source=%q", tc.name, r.Invocation, tc.wantWhy, tc.wantSrc)
 		}
+	}
+}
+
+// TestStopDuringTheProbe: a run stopped while the store has not answered the
+// request for the includes' shared prefix ends as one stopped later does, with
+// what stopped it and, for the stall timeout, what the service answered. The
+// stop is an interrupt or a deadline once that request is held, or the stall
+// timeout of a service that answers only throttles (3 s: a slower start would
+// be stuck_no_rows, as in TestEndlessEmptyPagesAreStuck).
+func TestStopDuringTheProbe(t *testing.T) {
+	s3test.NoCredentials(t)
+	for _, c := range []struct {
+		name  string
+		stop  error // nil: the stall timeout
+		class string
+		want  string
+	}{
+		{"interrupt", &signalError{os.Interrupt}, inventory.ClassInterrupted, "stopped by interrupt"},
+		{"deadline", errDeadline, inventory.ClassDeadline, "deadline: --max-duration reached"},
+		{"stall", nil, inventory.ClassStuck, "stuck: no progress within the stall timeout (stuck_throttle)"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			captureStderr(t)
+			ctx, cancel := context.WithCancelCause(context.Background())
+			defer cancel(nil)
+			endpoint := s3test.Serve(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if c.stop == nil {
+					w.WriteHeader(http.StatusServiceUnavailable)
+					return
+				}
+				cancel(c.stop)
+				<-r.Context().Done()
+			}))
+			report := filepath.Join(t.TempDir(), "report.json")
+			err := run(ctx, []string{"s3://bkt", "--endpoint-url", endpoint, "--anonymous", "--stall-timeout", "3s",
+				"--include", "a/1/**", "--include", "a/2/**", "-o", filepath.Join(t.TempDir(), "ds"), "--report", report}, io.Discard, false)
+			if err == nil || !strings.HasPrefix(err.Error(), c.want) {
+				t.Errorf("error %v, want %q", err, c.want)
+			}
+			var rep inventory.Report
+			readJSON(t, report, &rep)
+			if rep.Outcome.Class != c.class {
+				t.Errorf("outcome %+v, want class %s", rep.Outcome, c.class)
+			}
+		})
 	}
 }

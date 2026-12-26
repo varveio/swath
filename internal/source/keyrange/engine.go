@@ -390,6 +390,9 @@ func (p *Engine[P]) ResolvePrefixes(ctx context.Context, prefixes []string) erro
 		p.setMulti(prefixes)
 		return nil
 	}
+	if ctx.Err() != nil {
+		return context.Cause(ctx)
+	}
 	return err
 }
 

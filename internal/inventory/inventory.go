@@ -960,6 +960,10 @@ func owned(ctx context.Context, cfg Config, sum Report, src registry.Source, s s
 		}
 	}
 	sum.Output.PartsRetained, sum.Output.RowsRetained = jr.resumedParts(), jr.resumedRows()
+	if cfg.Progress == nil {
+		cfg.Progress = &Progress{} // the history reads it
+	}
+	watchSource(cfg.Progress, &sum, src)
 	if len(cfg.Source.Prefixes) > 0 && !jr.complete() {
 		if mp, ok := src.(source.MultiPrefix); ok {
 			if err := mp.ResolvePrefixes(ctx, cfg.Source.Prefixes); err != nil {
@@ -1038,9 +1042,6 @@ func pipeline(ctx context.Context, cfg Config, sum Report, src registry.Source, 
 	// disk, the journal) cancels listing at once, and is what Run returns.
 	ctx, cancel := context.WithCancelCause(ctx)
 	defer cancel(nil)
-	if cfg.Progress == nil {
-		cfg.Progress = &Progress{} // the history reads it
-	}
 	// One byte budget for rows in flight, shared by the order stage and the
 	// encoders' queues (--sort-buffer; pages being parsed, codecs and the
 	// garbage collector are outside it).
@@ -1048,7 +1049,7 @@ func pipeline(ctx context.Context, cfg Config, sum Report, src registry.Source, 
 	// The final part is durable: listing again could only add a second
 	// final part on a changed source. Publish what is recorded.
 	env := registry.Env{Empty: jr.complete()}
-	watchSource(cfg.Progress, &sum, src, &env)
+	env.Ordered = &cfg.Progress.ordered
 	if cfg.Output.Dir != "" {
 		ropt, err := routerOptions(ctx, cfg, jr, shared, cancel)
 		if err != nil {
@@ -1139,9 +1140,7 @@ func pipeline(ctx context.Context, cfg Config, sum Report, src registry.Source, 
 	}
 	sizes := &registry.Sizes{}
 	env.Sizes = sizes
-	if cfg.Progress != nil {
-		cfg.Progress.sizes.Store(sizes)
-	}
+	cfg.Progress.sizes.Store(sizes)
 	versions := &registry.VersionCounts{}
 	env.Versions = versions
 	env.Totals = cfg.Totals
@@ -1288,12 +1287,8 @@ func historyDisk(cfg Config, oopt order.Options) string {
 	return ""
 }
 
-// watchSource hands the progress file the source's live counters and the
-// order stage's counter of rows handed on.
-func watchSource(pr *Progress, sum *Report, src registry.Source, env *registry.Env) {
-	if pr == nil {
-		return
-	}
+// watchSource hands the progress file the source's live counters.
+func watchSource(pr *Progress, sum *Report, src registry.Source) {
 	pr.started.Store(sum.Timings.StartedAt.UnixNano())
 	listed := src.Listed
 	pr.listed.Store(&listed)
@@ -1323,7 +1318,6 @@ func watchSource(pr *Progress, sum *Report, src registry.Source, env *registry.E
 		}
 	}
 	pr.retained.Store(sum.Output.RowsRetained)
-	env.Ordered = &pr.ordered
 }
 
 // routerOptions configures the Parquet router: parts journaled as they
