@@ -397,13 +397,18 @@ func TestOrderedFirstPageRequeued(t *testing.T) {
 type malformedPages struct {
 	*hns
 	rounds int
+	mu     sync.Mutex
 	asked  map[DirQuery]int
 }
 
 func (m *malformedPages) List(ctx context.Context, q *DirQuery) (*DirPage[obj], error) {
 	in := *q
 	in.Max = 0 // the engine may ask a page again for fewer names
-	if m.asked[in]++; m.asked[in] <= m.rounds {
+	m.mu.Lock()
+	m.asked[in]++
+	n := m.asked[in]
+	m.mu.Unlock()
+	if n <= m.rounds {
 		return nil, &objhttp.ExhaustedError{Attempts: 9, Err: objhttp.Normalize(objhttp.ErrSyntax)}
 	}
 	if q.After == "" && q.Token == "" {
