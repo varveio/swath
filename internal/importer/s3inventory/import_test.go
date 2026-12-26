@@ -908,7 +908,8 @@ const orcSchema = "struct<bucket:string,key:string,version_id:string,is_latest:b
 // orcInventory is an ORC inventory of testdata/orc's files, as named: a
 // manifest in a new directory, the files in its data/.
 //
-// DuckDB cannot write ORC; the files were written with pyarrow 26.0.1:
+// DuckDB cannot write ORC; the files were written with pyarrow 26.0.1
+// (intflag.orc with 27.0.0):
 //
 //	import datetime, pyarrow as pa, pyarrow.orc as orc
 //	t = datetime.datetime(2026, 11, 30, 10, 0, 0, 123000)
@@ -919,6 +920,7 @@ const orcSchema = "struct<bucket:string,key:string,version_id:string,is_latest:b
 //	write("f000.orc", (("a", "v1", True, False, 1), ('"ea"', "STANDARD")), (("b", "v2", True, False, 2), ('"eb2"', "STANDARD")), (("b", "v1", False, False, 3), ('"eb1"', "GLACIER")))
 //	write("f001.orc", (("c", "v1", True, False, 4), ('"ec"', "STANDARD")), (("d", "v2", True, True, None), (None, None)), (("d", "v1", False, False, 5), ('"ed"', "STANDARD")))
 //	write("nosize.orc", (("e", "v1", True, False, 6), ('"ee"', "STANDARD")), drop=["size"])
+//	write("intflag.orc", (("a", "v1", 0, False, 7), ('"ea"', "STANDARD")))
 func orcInventory(t *testing.T, files ...string) string {
 	t.Helper()
 	dir := t.TempDir()
@@ -1052,6 +1054,34 @@ func TestORCColumnsDeclared(t *testing.T) {
 				t.Errorf("%v (committed %v, %d rows); want nosize.orc refused", err, dataset.Committed(out), rep.Rows)
 			}
 		})
+	}
+}
+
+// TestORCColumnTypes: an ORC file whose is_latest is no boolean is refused in
+// every mode, also beside a file with a boolean one, and where a prior
+// dataset's cuts route no entry of it.
+func TestORCColumnTypes(t *testing.T) {
+	bin := needORC(t)
+	seedSrc, _ := interleaved(t, 1, 3000)
+	seed, _, err := importInto(t, seedSrc, Options{Mode: sorted.ModeStream, Common: importer.Common{PartSize: 4 << 10}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, files := range [][]string{{"intflag.orc"}, {"f000.orc", "intflag.orc"}} {
+		src := orcInventory(t, files...)
+		for name, o := range map[string]Options{
+			"stream":       {Mode: sorted.ModeStream},
+			"range":        {Mode: sorted.ModeRange},
+			"range seeded": {Mode: sorted.ModeRange, SeedFrom: seed},
+		} {
+			t.Run(fmt.Sprintf("%s/%d files", name, len(files)), func(t *testing.T) {
+				o.DuckDB = bin
+				out, rep, err := importInto(t, src, o)
+				if want := "column is_latest: type INT(64,true) is not a boolean"; err == nil || !strings.Contains(err.Error(), want) || dataset.Committed(out) {
+					t.Errorf("%v (committed %v, %d rows), want %q", err, dataset.Committed(out), rep.Rows, want)
+				}
+			})
+		}
 	}
 }
 

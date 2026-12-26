@@ -312,8 +312,8 @@ func TestParquetColumnsChecked(t *testing.T) {
 		write("f000.parquet", parquet.Int(32), map[string]any{"bucket": testBucket, "key": "a", "size": int32(1), "replication_status": int32(5)})
 		want := "column size: type DECIMAL(10,2) is not an integer"
 		if out, _, err = importInto(t, src, o); mode == sorted.ModeRange {
-			if want = "f001.parquet: column size is "; err == nil || !strings.Contains(err.Error(), want) {
-				t.Errorf("%v, want %q", err, want)
+			if mixed := "f001.parquet: column size is "; err == nil || !strings.Contains(err.Error(), mixed) {
+				t.Errorf("%v, want %q", err, mixed)
 			}
 		} else if err != nil {
 			t.Fatalf("%s: %v", mode, err)

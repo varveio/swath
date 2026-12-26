@@ -46,6 +46,7 @@ func (r *Reader) Convert(ctx context.Context, enc *sorted.Encoder[Object], mode 
 	parts, err = enc.Convert(ctx, mode, files, func(paths []string) (sorted.Source[Object], error) {
 		n := counts.Sorted()
 		src := r.source(paths)
+		src.Input = func(path string) (sorted.File[Object], error) { return r.open(path, "name", n) }
 		src.Open = func(path string) (sorted.File[Object], error) { return r.open(path, "key", n) }
 		return src, nil
 	}, c)

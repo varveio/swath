@@ -86,6 +86,12 @@ type Source[P any] struct {
 	// named key; every phase that reads the source runs it again, so it
 	// must read the same rows each time.
 	Select string
+	// Input opens one of the Parquet files Select reads as Files.Open does.
+	// Encoder.Convert opens each before any of its rows is read, so that both
+	// paths refuse the same columns: Open sees only the rows Select keeps, and
+	// no file where it keeps none. nil: Select reads no Parquet file, or the
+	// kind has checked their columns.
+	Input func(path string) (File[P], error)
 	// Columns are those Select reads of Parquet files, which Encoder.Convert
 	// checks are of one type in all of them (SameColumns); nil: none are.
 	Columns []string

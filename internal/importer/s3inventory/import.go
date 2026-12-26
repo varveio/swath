@@ -256,7 +256,7 @@ func (im *job) convert(ctx context.Context, out importer.Output) ([]dataset.Part
 	enc := &sorted.Encoder[Object]{Out: out, Schema: im.schema, PartSize: im.opt.PartSize, Order: im.newOrder}
 	var ranged atomic.Int64
 	parts, err := enc.Convert(ctx, im.opt.Mode, files, func(paths []string) (sorted.Source[Object], error) {
-		return im.source(paths, im.rules.counted(&ranged))
+		return im.source(ctx, paths, im.rules.counted(&ranged))
 	}, &im.rep.Conversion)
 	n := &im.rep.Counts
 	n.RowsEmitted = sorted.Rows(parts)
