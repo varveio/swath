@@ -249,6 +249,8 @@ func checkDest(o options, p string, opened bool, prefix string) error {
 
 // protectLocalOperands collects every path an operand might list, even on
 // a refused command line. A file:// URL is unsupported but still names data.
+// An operand that is a symbolic link is protected as what it reaches and as
+// itself, which a rename over its name would replace.
 func (o *options) protectLocalOperands(operands []string) {
 	local, _ := registry.Lookup("")
 	for _, operand := range operands {
@@ -264,8 +266,18 @@ func (o *options) protectLocalOperands(operands []string) {
 				continue
 			}
 		}
-		if abs, err := filepath.Abs(path); err == nil {
-			o.localSources = append(o.localSources, resolvePath(abs))
+		// After a link, .. is another directory in the path as given than in
+		// the path cleaned: some readers open the one, some the other.
+		spellings := []string{path}
+		if c := filepath.Clean(path); path != "" && c != path {
+			spellings = append(spellings, c)
+		}
+		for _, p := range spellings {
+			dest, through := sideDest(p)
+			o.localSources = append(o.localSources, through)
+			if dest != through {
+				o.localSources = append(o.localSources, dest)
+			}
 		}
 	}
 }

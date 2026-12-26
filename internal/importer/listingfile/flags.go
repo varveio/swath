@@ -28,7 +28,7 @@ var Kind = importer.Kind{
 		Group:   "Listing",
 		About:   "Convert a listing made by another tool, of a source swath does not list, into a sorted Parquet dataset. Experimental. FILE is a Parquet file, or a directory of them, with a row per entry; OUT a dataset directory or a bucket prefix.",
 		Detail: "The key column, a path in UTF-8, is the one a listing must have. size, last_modified, kind and link_target are read when it has them (external-entries/v1), and any other column of strings, bytes, integers, times, dates or booleans is kept as an extra column. " +
-			"Rows need not be in order: files that overlap are merged and those out of order sorted in memory. More than 102 files that overlap, or 5 million rows in a group with one out of order, need the duckdb command line. " +
+			"Rows need not be in order: files that overlap are merged and those out of order sorted in memory. More than 102 files that overlap, or 5 million rows or 4 GiB of them in a group with one out of order, need the duckdb command line. " +
 			"The manifest records the listing as made elsewhere, not a listing time.",
 		Prefix: "A path prefix (docs/): the dataset holds the paths that start with it, and the manifest records it as the scope.",
 		Examples: []string{
@@ -37,6 +37,10 @@ var Kind = importer.Kind{
 		},
 	},
 	Define: define,
+	Inputs: func(source string, _ *pflag.FlagSet) []string { // those in a directory may be links
+		files, _ := find(source)
+		return files
+	},
 	// The origin records no time: source_time has --listed-at's.
 	Origin: func(json.RawMessage) (string, time.Time) { return "a listing another tool made", time.Time{} },
 }

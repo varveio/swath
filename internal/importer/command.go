@@ -45,6 +45,10 @@ type Kind struct {
 	// imports source with those flags and the shared ones. A flag without
 	// a help group is shown in the kind's (Help.Group).
 	Define func(f *pflag.FlagSet) RunFunc
+	// Inputs, if set, are the local files an import of source with the flags f
+	// reads that source neither is nor holds, as far as they are there, before
+	// anything checks source: --report must not replace one.
+	Inputs func(source string, f *pflag.FlagSet) []string
 	// Origin words the origin an import recorded, for swath show: what the
 	// dataset was made from, up to the time that dates it, zero if none
 	// does. What it cannot read of raw it leaves out.
