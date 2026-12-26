@@ -7,15 +7,18 @@ import (
 	"context"
 	"errors"
 	"io/fs"
+	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/varveio/swath/internal/faults"
 	"github.com/varveio/swath/internal/source/keyrange"
 	"github.com/varveio/swath/internal/source/s3/s3test"
 	"github.com/varveio/swath/internal/source/scalefake"
@@ -26,21 +29,64 @@ import (
 // a 128 KiB row budget held behind a slow first range spills.
 var scratchShape = scalefake.Shape{Keys: 40_000, Fanout: []int{20}, KeyLen: 60, Seed: 3}
 
-// textRun lists scratchShape (the first 1,000 keys' requests delayed by
-// slow) to the text file out under ctx.
-func textRun(ctx context.Context, t *testing.T, out string, slow time.Duration) (Report, error) {
+// spillingRun is textRun with the held requests answered once the run
+// spills. fault, if not nil, is the run's faults.IOFault.
+func spillingRun(ctx context.Context, t *testing.T, out textout.Config, encoders int, fault faults.IOFault) (Report, error) {
 	t.Helper()
+	spilled := make(chan struct{})
+	var once sync.Once
+	defer faults.SetIO(func(op, name string, b []byte) (int, error) {
+		if spillWrite(op, name) {
+			once.Do(func() { close(spilled) })
+		}
+		if fault == nil {
+			return 0, nil
+		}
+		return fault(op, name, b)
+	})()
+	return textRun(ctx, t, out, encoders, spilled)
+}
+
+// textRun lists scratchShape to the text file out under ctx, the requests
+// for the first 1,000 keys, after the seed's one, held until release closes
+// (a minute at most: the run is then stopped).
+func textRun(ctx context.Context, t *testing.T, out textout.Config, encoders int, release <-chan struct{}) (Report, error) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(ctx, time.Minute)
+	defer cancel()
 	ks, err := scalefake.New(scratchShape)
 	if err != nil {
 		t.Fatal(err)
 	}
-	srv := httptest.NewServer(slowFirst(scalefake.NewServer(ks, scalefake.Options{}), ks.Key(1000), slow, 0))
-	t.Cleanup(srv.Close)
+	h := scalefake.NewServer(ks, scalefake.Options{})
+	var requests atomic.Int64
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if requests.Add(1) > 1 && below(r, ks.Key(1000)) {
+			select {
+			case <-release:
+			case <-r.Context().Done():
+				return
+			}
+		}
+		h.ServeHTTP(w, r)
+	}))
+	defer srv.Close()
 	return Run(ctx, Config{
 		Source:  SourceConfig{URI: "s3://bkt", Options: &S3Config{Endpoint: srv.URL, PathStyle: true, Anonymous: true, Policy: keyrange.Policy{}}},
-		Output:  OutputConfig{Text: &textout.Config{Path: out, Format: textout.TSV, Compression: textout.Zstd}},
+		Output:  OutputConfig{Text: &out},
 		Attempt: &Attempt{ID: "0123456789abcdef0123456789abcdef"},
-		Limits:  Limits{Workers: 16, RowBudget: MinRowBudget}})
+		Limits:  Limits{Workers: 16, Encoders: encoders, RowBudget: MinRowBudget}})
+}
+
+// spillWrite reports whether op is a write to the file name of a text run's
+// spill (SCRATCH/spill/spill-*/FILE).
+func spillWrite(op, name string) bool {
+	return op == "write" && filepath.Base(filepath.Dir(filepath.Dir(name))) == "spill"
+}
+
+// zstdTSV is a .tsv.zst file at out.
+func zstdTSV(out string) textout.Config {
+	return textout.Config{Path: out, Format: textout.TSV, Compression: textout.Zstd}
 }
 
 // entries is the names in dir.
@@ -68,7 +114,7 @@ func TestTextSpillBesideOutput(t *testing.T) {
 	tmp, dir := t.TempDir(), t.TempDir()
 	t.Setenv("TMPDIR", tmp)
 	out := filepath.Join(dir, "keys.tsv.zst")
-	sum, err := textRun(context.Background(), t, out, 500*time.Millisecond)
+	sum, err := spillingRun(context.Background(), t, zstdTSV(out), 0, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -109,24 +155,15 @@ func TestTextScratchGoneAfterFailure(t *testing.T) {
 		t.Fatal(err)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	seen := make(chan bool, 1)
-	go func() { // cancel once the scratch directory holds spill files
-		defer cancel()
-		for range 10_000 {
-			if m, _ := filepath.Glob(filepath.Join(dir, ".keys.tsv.zst.swath-*", "spill", "spill-*", "*")); len(m) > 0 {
-				seen <- true
-				return
-			}
-			time.Sleep(time.Millisecond)
+	defer cancel()
+	_, err := spillingRun(ctx, t, zstdTSV(out), 0, func(op, name string, _ []byte) (int, error) {
+		if spillWrite(op, name) {
+			cancel()
 		}
-		seen <- false
-	}()
-	_, err := textRun(ctx, t, out, 2*time.Second)
+		return 0, nil
+	})
 	if !errors.Is(err, context.Canceled) {
-		t.Fatalf("err %v, want the cancellation", err)
-	}
-	if !<-seen {
-		t.Fatal("no spill file appeared before the cancellation: the test proves nothing")
+		t.Fatalf("err %v, want the cancellation at the first write of a spill file", err)
 	}
 	if got := entries(t, dir); len(got) != 1 || got[0] != "keys.tsv.zst" {
 		t.Fatalf("output directory holds %v after a failure", got)
@@ -138,7 +175,8 @@ func TestTextScratchGoneAfterFailure(t *testing.T) {
 
 // TestTextScratchPerAttempt: two attempts at once, on sibling outputs and
 // on the same one, each own a scratch directory of their own; each run
-// succeeds and leaves nothing beside its file.
+// succeeds and leaves nothing beside its file. Neither goes on until both
+// have spilled.
 func TestTextScratchPerAttempt(t *testing.T) {
 	s3test.NoCredentials(t)
 	dir := t.TempDir()
@@ -156,12 +194,29 @@ func TestTextScratchPerAttempt(t *testing.T) {
 	}
 	os.Remove(a)
 	os.Remove(b)
+	both := make(chan struct{})
+	var mu sync.Mutex
+	spilled := map[string]bool{} // by scratch directory
+	defer faults.SetIO(func(op, name string, _ []byte) (int, error) {
+		if spillWrite(op, name) {
+			mu.Lock()
+			defer mu.Unlock()
+			scratch := filepath.Dir(filepath.Dir(filepath.Dir(name)))
+			if !spilled[scratch] {
+				spilled[scratch] = true
+				if len(spilled) == 2 {
+					close(both)
+				}
+			}
+		}
+		return 0, nil
+	})()
 	var wg sync.WaitGroup
 	sums := make([]Report, 2)
 	errs := make([]error, 2)
 	for i, name := range []string{"a.tsv.zst", "b.tsv.zst"} {
 		wg.Go(func() {
-			sums[i], errs[i] = textRun(context.Background(), t, filepath.Join(dir, name), 300*time.Millisecond)
+			sums[i], errs[i] = textRun(context.Background(), t, zstdTSV(filepath.Join(dir, name)), 0, both)
 		})
 	}
 	wg.Wait()

@@ -13,6 +13,7 @@ import (
 	"sync/atomic"
 	"syscall"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/varveio/swath/internal/dataset"
@@ -20,12 +21,20 @@ import (
 	"github.com/varveio/swath/internal/textout"
 )
 
-// TestTextWriteFailureStopsListing: the text file's first write fails in
-// the sequencer while the source holds its next page. The failure cancels
+// TestTextWriteFailureStopsListing: the text file's first write stalls,
+// then fails in the sequencer while the source holds its next page. The failure cancels
 // the listing at once and is what the run reports; before, the sequencer
 // only stored it, nothing sent again, and the run waited for its deadline,
 // which Abort then reported instead.
 func TestTextWriteFailureStopsListing(t *testing.T) {
+	synctest.Test(t, testTextWriteFailureStopsListing)
+}
+
+// stall is how long a failing write takes: in a bubble it ends once the
+// rows before the held range are handed on.
+const stall = time.Second
+
+func testTextWriteFailureStopsListing(t *testing.T) {
 	var keys []string
 	for i := range 3000 { // about 0.7 MB of TSV before the held range: past the 256 KiB buffer
 		keys = append(keys, fmt.Sprintf("k%05d/%s", i, strings.Repeat("x", 200)))
@@ -39,6 +48,7 @@ func TestTextWriteFailureStopsListing(t *testing.T) {
 	out := filepath.Join(dir, "keys.tsv")
 	defer faults.SetIO(func(op, name string, b []byte) (int, error) {
 		if op == "write" && strings.HasPrefix(filepath.Base(name), ".keys.tsv.") && strings.HasSuffix(name, ".tmp") {
+			time.Sleep(stall)
 			return 0, syscall.EIO
 		}
 		return 0, nil
@@ -52,8 +62,8 @@ func TestTextWriteFailureStopsListing(t *testing.T) {
 	if !errors.Is(err, syscall.EIO) {
 		t.Fatalf("err %v after %v, want the write's EIO", err, time.Since(start))
 	}
-	if d := time.Since(start); d > 10*time.Second {
-		t.Fatalf("the failure stopped the run after %v", d)
+	if d := time.Since(start); d != stall {
+		t.Fatalf("the failure stopped the run after %v, want at once when the write failed, after %v", d, stall)
 	}
 }
 
@@ -63,6 +73,10 @@ func TestTextWriteFailureStopsListing(t *testing.T) {
 // background flusher. The disk's error stops the run at once and is what
 // it reports; before, nothing saw it and the run reported its deadline.
 func TestTextCompressorFailureStopsListing(t *testing.T) {
+	synctest.Test(t, testTextCompressorFailureStopsListing)
+}
+
+func testTextCompressorFailureStopsListing(t *testing.T) {
 	var keys []string
 	for i := range 22_000 { // about 5 MB of TSV before the held range: one 4 MiB section to a job
 		keys = append(keys, fmt.Sprintf("k%05d/%s", i, strings.Repeat("x", 200)))
@@ -74,7 +88,7 @@ func TestTextCompressorFailureStopsListing(t *testing.T) {
 	scriptMu.Unlock()
 	go func() {
 		<-held
-		time.Sleep(500 * time.Millisecond) // the rows before the held range handed on
+		time.Sleep(stall)
 		close(release)
 	}()
 	out := filepath.Join(t.TempDir(), "keys.tsv.zst")
@@ -100,8 +114,8 @@ func TestTextCompressorFailureStopsListing(t *testing.T) {
 	if c := sum.Text.Compressor; c == nil || c.Jobs < 2 {
 		t.Fatalf("compressor %+v: the test needs parallel jobs", c)
 	}
-	if d := time.Since(start); d > 10*time.Second {
-		t.Fatalf("the failure stopped the run after %v", d)
+	if d := time.Since(start); d != stall {
+		t.Fatalf("the failure stopped the run after %v, want at once when the disk failed, after %v", d, stall)
 	}
 }
 
