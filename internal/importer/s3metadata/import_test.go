@@ -403,6 +403,20 @@ func TestNoCurrentSnapshot(t *testing.T) {
 	}
 }
 
+// TestCommitTimeRefused: a snapshot whose commit time no manifest can hold
+// fails the import, which publishes nothing.
+func TestCommitTimeRefused(t *testing.T) {
+	bin := needIceberg(t)
+	for name, ms := range map[string]string{"year 10000": "253402300800000", "negative": "-1"} {
+		dir := edited(t, "", replace(`"timestamp-ms"\s*:\s*[0-9]+`, `"timestamp-ms": `+ms))
+		out, _, err := importInto(t, Options{Source: dir, DuckDB: bin}, openSource)
+		if err == nil || !strings.Contains(err.Error(), "snapshot "+current+" was committed at ") || dataset.Committed(out) {
+			_, sw := manifest(t, out)
+			t.Errorf("%s: %v, source_time %v; want the commit time refused", name, err, sw["source_time"])
+		}
+	}
+}
+
 // TestMissingExtension: without the iceberg extension the import fails
 // before it writes anything, naming the command that installs it, and does
 // not have duckdb download it.

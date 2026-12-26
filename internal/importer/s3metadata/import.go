@@ -186,6 +186,9 @@ func (im *job) pin(ctx context.Context, want int64) error {
 		return err
 	}
 	if s := im.pinned; s != nil {
+		if !importer.StatesTime(s.committed) {
+			return fmt.Errorf("snapshot %d was committed at %s: want a time from 1970 to 9999", s.id, s.committed.Format(time.RFC3339Nano))
+		}
 		im.rep.Snapshot = &SnapshotID{strconv.FormatInt(s.id, 10), s.committed.Format(time.RFC3339Nano)}
 		if im.opt.Log != nil {
 			im.opt.Log(fmt.Sprintf("reading snapshot %s of the inventory table of bucket %s, committed %s", im.rep.Snapshot.ID, t.bucket, im.rep.Snapshot.CommittedAt))

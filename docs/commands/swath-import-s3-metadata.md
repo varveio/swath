@@ -24,8 +24,8 @@ The output and the options every kind shares are described with [`swath import`]
 The table follows the bucket with a delay, usually within an hour. The dataset is the bucket as the snapshot
 has it: a change AWS had not yet written to the table is not in it. The manifest records the snapshot under
 `origin`, and when AWS committed it as `source_time`, not as a listing time: the rows are the table's as of that
-commit, and the bucket's as of some time before it. The dataset is recorded as `eventual`: a key that is missing
-may have been written before the commit. The journal table, S3 Metadata's log of changes, is not read.
+commit. The dataset is recorded as `eventual`: a key that is missing may have been written before the commit. The
+journal table, S3 Metadata's log of changes, is not read.
 
 ## Source
 

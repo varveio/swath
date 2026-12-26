@@ -65,6 +65,8 @@ func parseManifest(b []byte, name string) (*inventory, error) {
 	switch {
 	case inv.bucket == "" || m.Taken.IsZero() || len(m.Names) == 0:
 		return nil, fmt.Errorf("manifest %s: not one this version reads: it wants reportConfig with its storageFilters.bucket, snapshotTime and reportNames", name)
+	case !importer.StatesTime(inv.taken):
+		return nil, fmt.Errorf("manifest %s: snapshotTime %s: want a time from 1970 to 9999", name, inv.taken.Format(time.RFC3339Nano))
 	case m.Config.Parquet == nil:
 		return nil, fmt.Errorf("manifest %s: the report is not in Parquet (reportConfig.parquetOptions), the one format this version reads", name)
 	case m.Shards != len(m.Names):
