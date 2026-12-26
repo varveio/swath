@@ -48,9 +48,9 @@ func (l *Live) listSorted(ctx context.Context, prefix []byte, token string, max 
 	}
 	// descent is a pair of the answer's objects, or of its common
 	// prefixes, that descend, before the answer is sorted.
-	descent := firstDescent(entries[:len(out.Contents)])
+	descent := live.FirstDescent(entries[:len(out.Contents)])
 	if descent == nil {
-		descent = firstDescent(entries[len(out.Contents):])
+		descent = live.FirstDescent(entries[len(out.Contents):])
 	}
 	slices.SortStableFunc(entries, func(a, b listing.Entry) int { return bytes.Compare(a.Key, b.Key) })
 
@@ -88,7 +88,7 @@ func (l *Live) serveChain(prefix []byte, in *client.ListInput, out *client.Page,
 	}
 
 	page, more := live.After(entries, served, max)
-	lvl := split(page)
+	lvl := live.Split(page)
 	next := levelCursor{last: cur.last}
 	if len(page) > 0 {
 		next.last = page[len(page)-1].Key
@@ -121,7 +121,7 @@ func (l *Live) unordered(prefix, key, prev []byte) error {
 // check refuses. A level that goes on carries a sorted cursor.
 func serveSorted(entries []listing.Entry, last []byte, max int) (*live.Level, error) {
 	page, more := live.After(entries, last, max)
-	lvl := split(page)
+	lvl := live.Split(page)
 	if more {
 		tok, err := levelCursor{sorted: true, last: page[len(page)-1].Key}.encode()
 		if err != nil {
@@ -130,32 +130,6 @@ func serveSorted(entries []listing.Entry, last []byte, max int) (*live.Level, er
 		lvl.Truncated, lvl.Next = true, tok
 	}
 	return lvl, nil
-}
-
-// firstDescent is the first two neighboring entries whose keys descend,
-// or nil. A key listed twice is no descent: it is served twice, which the
-// source's page check refuses.
-func firstDescent(entries []listing.Entry) [][]byte {
-	for i := 1; i < len(entries); i++ {
-		if bytes.Compare(entries[i-1].Key, entries[i].Key) > 0 {
-			return [][]byte{entries[i-1].Key, entries[i].Key}
-		}
-	}
-	return nil
-}
-
-// split is entries, in byte order, as a level: its objects and its
-// prefixes.
-func split(entries []listing.Entry) *live.Level {
-	lvl := &live.Level{}
-	for _, e := range entries {
-		if e.Kind == listing.KindPrefix {
-			lvl.Prefixes = append(lvl.Prefixes, e.Key)
-			continue
-		}
-		lvl.Objects = append(lvl.Objects, e)
-	}
-	return lvl
 }
 
 // levelCursor is where a level of listSorted goes on, as a live page

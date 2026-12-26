@@ -644,10 +644,7 @@ func TestAbort(t *testing.T) {
 				if r.URL.Query().Get("comp") == "block" && blocks.Add(1) == 2 {
 					_, _ = io.Copy(io.Discard, r.Body) // the server notices a closed connection only after the body
 					cancel()
-					select {
-					case <-r.Context().Done():
-					case <-time.After(10 * time.Second):
-					}
+					<-r.Context().Done()
 					return
 				}
 				h.ServeHTTP(w, r)
@@ -667,31 +664,75 @@ func TestAbort(t *testing.T) {
 			t.Fatal("blob made")
 		}
 	})
-	// Abort from another goroutine while Write stages blocks (go test -race).
-	t.Run("concurrent", func(t *testing.T) {
-		for range 20 {
+	// Abort between two writes, the first left in the buffer or past blocks
+	// already sent: the buffer is released, and the next Write is refused.
+	for _, n := range []int{block / 2, 2*block + block/2} {
+		t.Run(fmt.Sprintf("between writes after %d bytes", n), func(t *testing.T) {
 			x := newFixture(t, nil, azblob.WriteOptions{})
 			u, _ := x.w.NewWriter(context.Background(), "obj", objfile.CreateOnly)
-			done := make(chan struct{})
+			buffered, aborted, wrote := make(chan error, 1), make(chan struct{}), make(chan error, 1)
 			go func() {
-				defer close(done)
-				for range 8 {
-					if _, err := u.Write(objfiletest.Data(block/2, 1)); err != nil {
+				_, err := u.Write(objfiletest.Data(n, 1))
+				buffered <- err
+				<-aborted
+				_, err = u.Write(objfiletest.Data(block/2, 1))
+				wrote <- err
+			}()
+			err := <-buffered
+			aerr := u.Abort()
+			close(aborted)
+			if werr := <-wrote; err != nil || aerr != nil || werr == nil {
+				t.Fatalf("Write %v, Abort %v, then Write %v: want only the last refused", err, aerr, werr)
+			}
+			if err := u.Close(); err == nil {
+				t.Fatal("Close after Abort succeeded")
+			}
+			if _, ok := x.f.Get("obj"); ok {
+				t.Fatal("blob made")
+			}
+		})
+	}
+	// Abort from another goroutine while Write has a block in flight, which
+	// ends only by its cancellation.
+	for held := int32(1); held <= 3; held++ {
+		t.Run(fmt.Sprint("concurrent with block ", held), func(t *testing.T) {
+			inFlight := make(chan struct{})
+			var blocks atomic.Int32
+			x := newFixture(t, func(h http.Handler) http.Handler {
+				return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					if r.URL.Query().Get("comp") == "block" && blocks.Add(1) == held {
+						_, _ = io.Copy(io.Discard, r.Body) // the server notices a closed connection only after the body
+						close(inFlight)
+						<-r.Context().Done()
 						return
 					}
-				}
-			}()
-			time.Sleep(time.Millisecond)
-			_ = u.Abort()
-			<-done
+					h.ServeHTTP(w, r)
+				})
+			}, azblob.WriteOptions{})
+			u, _ := x.w.NewWriter(context.Background(), "obj", objfile.CreateOnly)
+			wrote := make(chan error, 1)
+			go func() { _, err := u.Write(objfiletest.Data(4*block, 1)); wrote <- err }()
+			select {
+			case <-inFlight:
+			case err := <-wrote:
+				t.Fatalf("Write returned with no block held: %v", err)
+			case <-time.After(20 * time.Second):
+				t.Fatal("the hold never engaged")
+			}
+			if err := u.Abort(); err != nil {
+				t.Fatal(err)
+			}
+			if err := <-wrote; err == nil {
+				t.Fatal("a Write aborted mid-block succeeded")
+			}
 			if err := u.Close(); err == nil {
 				t.Fatal("Close after a concurrent Abort succeeded")
 			}
 			if _, ok := x.f.Get("obj"); ok {
 				t.Fatal("blob made")
 			}
-		}
-	})
+		})
+	}
 }
 
 // TestPutIfAbsent: one request; a blob already there is ErrExists.

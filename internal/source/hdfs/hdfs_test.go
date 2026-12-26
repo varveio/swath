@@ -19,12 +19,14 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/varveio/swath/internal/schema"
 	"github.com/varveio/swath/internal/source"
 	"github.com/varveio/swath/internal/source/hdfs/hdfstest"
+	"github.com/varveio/swath/internal/source/keyrange"
 	"github.com/varveio/swath/internal/source/objhttp"
 	"github.com/varveio/swath/internal/source/tree"
 	"github.com/varveio/swath/reader/listing"
@@ -503,6 +505,47 @@ func TestNoPage(t *testing.T) {
 		ns.Fault = func(w http.ResponseWriter, _ hdfstest.Request) bool { fmt.Fprint(w, body); return true }
 		if _, rep, err := list(t, t.Context(), "hdfs://ns1", Options{NameNodes: []string{ns.NameNode(t, 0).URL}}); err == nil || rep.Coverage.Complete {
 			t.Errorf("%q lists an empty directory", body)
+		}
+	}
+}
+
+// TestMalformedPageStops: a directory whose answer does not parse is asked
+// again after the client's retries, and ends the listing once they are
+// spent five times, though its NameNode would answer next; a busy one is
+// asked again without end. So for the root, before anything has parsed.
+func TestMalformedPageStops(t *testing.T) {
+	defer keyrange.SetRequeueBackoff(time.Millisecond, time.Millisecond)()
+	asUser(t, "alice")
+	for _, tc := range []struct {
+		path   string
+		status int
+		bad    int64 // list's client asks 4 times a round
+		ends   bool
+	}{
+		{"/d", http.StatusOK, 16, false},
+		{"/d", http.StatusOK, 20, true},
+		{"/", http.StatusOK, 16, false},
+		{"/", http.StatusOK, 20, true},
+		{"/d", http.StatusServiceUnavailable, 28, false},
+	} {
+		ns := hdfstest.New()
+		ns.Add("/d/", "/d/a")
+		var asked atomic.Int64
+		ns.Fault = func(w http.ResponseWriter, r hdfstest.Request) bool {
+			if r.Path != tc.path || asked.Add(1) > tc.bad {
+				return false
+			}
+			w.WriteHeader(tc.status)
+			fmt.Fprint(w, `{"DirectoryListing":`)
+			return true
+		}
+		got, _, err := list(t, t.Context(), "hdfs://ns1", Options{NameNodes: []string{ns.NameNode(t, 0).URL}})
+		if tc.ends {
+			if !errors.Is(err, objhttp.ErrSyntax) || asked.Load() != tc.bad {
+				t.Errorf("%+v: %v after %d requests, want the malformed answer's failure", tc, err, asked.Load())
+			}
+		} else if err != nil || !slices.Equal(got.keys(), []string{"d/", "d/a"}) || asked.Load() != tc.bad+1 {
+			t.Errorf("%+v: %q, %v after %d requests, want every key", tc, got.keys(), err, asked.Load())
 		}
 	}
 }

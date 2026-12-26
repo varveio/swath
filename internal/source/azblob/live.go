@@ -87,7 +87,7 @@ func OpenLive(ctx context.Context, opt Options) (*Live, error) {
 	opt.Client = nil
 	p, _, err := connect[Object](ctx, opt)
 	if err != nil {
-		return nil, failure(ctx, err)
+		return nil, objhttp.CallError(ctx, err)
 	}
 
 	location := strings.Join([]string{"azure", opt.Account, opt.Container, objhttp.CanonicalRoute(p.route)}, "\x00")
@@ -118,14 +118,14 @@ func (l *Live) OpenListing(ctx context.Context, prefix string, workers int, as r
 
 	o, err := openScope(ctx, opt, "")
 	if err != nil {
-		return nil, failure(ctx, err)
+		return nil, objhttp.CallError(ctx, err)
 	}
 	t := bind.Typed[Object]{Entries: entries, Report: o.Report, Workers: workers}
 	if tree, ok := o.(*OpenedTree); ok {
 		t.Lookup = func(ctx context.Context, key string) (bind.Looked[Object], error) {
 			r, err := tree.Lookup(ctx, key)
 			if r.Reason != nil {
-				r.Reason = failure(ctx, r.Reason)
+				r.Reason = objhttp.CallError(ctx, r.Reason)
 			}
 			return r, err
 		}
@@ -317,7 +317,7 @@ func (l *Live) List(ctx context.Context, prefix []byte, token string, max int) (
 
 	out, err := l.client.List(ctx, in)
 	if err != nil {
-		return nil, failure(ctx, err)
+		return nil, objhttp.CallError(ctx, err)
 	}
 	hns, err := l.marked(ctx, out.Items)
 	if err != nil {
@@ -408,7 +408,7 @@ func directory(it *client.Item) bool {
 func serveSorted(entries []listing.Entry, last []byte, max int) *live.Level {
 	slices.SortFunc(entries, func(a, b listing.Entry) int { return bytes.Compare(a.Key, b.Key) })
 	page, more := live.After(entries, last, max)
-	lvl := split(page)
+	lvl := live.Split(page)
 	if more {
 		lvl.Truncated = true
 		lvl.Next, _ = cursor{sorted: true, last: page[len(page)-1].Key}.encode() // a sorted cursor always encodes
@@ -441,7 +441,7 @@ func serveChain(container string, prefix []byte, in *client.ListInput, next stri
 	}
 
 	n := min(len(kept), max)
-	lvl := split(kept[:n])
+	lvl := live.Split(kept[:n])
 	c := cursor{last: last, from: in.StartFrom, marker: next}
 	if n > 0 {
 		c.last = kept[n-1].Key
@@ -469,20 +469,6 @@ func ascending(entries []listing.Entry) bool {
 	return true
 }
 
-// split is entries, in byte order, as a level: its objects and its
-// prefixes.
-func split(entries []listing.Entry) *live.Level {
-	lvl := &live.Level{}
-	for _, e := range entries {
-		if e.Kind == listing.KindPrefix {
-			lvl.Prefixes = append(lvl.Prefixes, e.Key)
-			continue
-		}
-		lvl.Objects = append(lvl.Objects, e)
-	}
-	return lvl
-}
-
 // Lookup is Get Blob Properties of key (live.Store): present with what the
 // answer says of the blob, or, for a hierarchical namespace's directory,
 // present as its prefix. A 404 that says the blob is not there
@@ -498,7 +484,7 @@ func (l *Live) Lookup(ctx context.Context, key []byte) (listing.LookupResult, er
 	case ctx.Err() != nil:
 		return listing.LookupResult{}, ctx.Err()
 	case !blobAbsent(err):
-		return unknown(objhttp.Classed(err)), nil
+		return live.Unknown(objhttp.Classed(err)), nil
 	}
 
 	_, err = l.client.List(ctx, &client.ListInput{Container: l.container, Prefix: string(key), MaxResults: 1})
@@ -508,7 +494,7 @@ func (l *Live) Lookup(ctx context.Context, key []byte) (listing.LookupResult, er
 	case ctx.Err() != nil:
 		return listing.LookupResult{}, ctx.Err()
 	}
-	return unknown(objhttp.Classed(err)), nil
+	return live.Unknown(objhttp.Classed(err)), nil
 }
 
 // present is the entry a Get Blob Properties answer describes: a blob
@@ -522,7 +508,7 @@ func (l *Live) present(ctx context.Context, key []byte, h *client.Head) (listing
 		case err != nil && ctx.Err() != nil:
 			return listing.LookupResult{}, ctx.Err()
 		case err != nil:
-			return unknown(err), nil
+			return live.Unknown(err), nil
 		case hns:
 			dir := append(bytes.Clone(key), '/')
 			return listing.LookupResult{State: listing.LookupPresent, Entry: &listing.Entry{Key: dir, Kind: listing.KindPrefix}}, nil
@@ -539,19 +525,6 @@ func (l *Live) present(ctx context.Context, key []byte, h *client.Head) (listing
 func blobAbsent(err error) bool {
 	e, ok := errors.AsType[*client.Error](err)
 	return ok && e.Status == http.StatusNotFound && (e.Code == string(bloberror.BlobNotFound) || e.Code == "")
-}
-
-func unknown(reason error) listing.LookupResult {
-	return listing.LookupResult{State: listing.LookupUnknown, Reason: reason}
-}
-
-// failure is a failed call's error: ctx's own once it has ended, else err
-// in its class.
-func failure(ctx context.Context, err error) error {
-	if ctx.Err() != nil {
-		return ctx.Err()
-	}
-	return objhttp.Classed(err)
 }
 
 // Close closes the client's idle connections (live.Store).

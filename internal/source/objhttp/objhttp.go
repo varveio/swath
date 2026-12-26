@@ -226,8 +226,40 @@ func Label(err error) string {
 func Requeue(err error) bool {
 	var ex *ExhaustedError
 	var f *Failure
-	return errors.As(err, &ex) && errors.As(ex.Err, &f) && f.Transient
+	return errors.As(err, &ex) && errors.As(ex.Err, &f) && f.Transient && !errors.As(err, new(*malformedPageError))
 }
+
+// maxMalformedRounds is how often one page may spend the client's retries
+// on answers that do not parse, to outlast a gateway's blip: five take about
+// a minute for one page, about 47 s for the first of 256 workers.
+const maxMalformedRounds = 5
+
+// MalformedRounds counts how often one page of a listing spent the
+// client's retries on an answer that does not parse (ErrSyntax). Its zero
+// value is for a page not asked yet: the page's listing keeps one from its
+// first request to its first usable answer.
+type MalformedRounds int
+
+// Failed counts err, the failure of a request for the page, and returns
+// it, wrapped on the last round so that Requeue refuses it. Another
+// failure between two rounds neither counts nor starts the count again.
+func (n *MalformedRounds) Failed(err error) error {
+	if !errors.Is(err, ErrSyntax) || !Requeue(err) {
+		return err
+	}
+	if *n++; *n < maxMalformedRounds {
+		return err
+	}
+	return &malformedPageError{err}
+}
+
+// malformedPageError is the failure of a page not to be asked again.
+type malformedPageError struct{ error }
+
+func (e *malformedPageError) Error() string {
+	return fmt.Sprintf("%v (the page was asked for %d times)", e.error, maxMalformedRounds)
+}
+func (e *malformedPageError) Unwrap() error { return e.error }
 
 // Retry is a client's retry policy and admission. Zero values take the
 // defaults.

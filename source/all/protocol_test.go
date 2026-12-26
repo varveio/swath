@@ -287,6 +287,9 @@ func TestProtocolsMatchCommand(t *testing.T) {
 			}
 			delete(unplaced, fl.Name)
 			flag := cli.Described(fl)
+			if want := "The " + vercel.TokenEnv + " environment variable"; o.Name == "token_env" && (p.Credentials != want || flag.Default != vercel.TokenEnv) {
+				t.Errorf("%s: published credentials %q, --%s by default %q; the provider reads %s", o.Name, p.Credentials, fl.Name, flag.Default, vercel.TokenEnv)
+			}
 			if choices := flag.Choices(); !slices.Equal(choices, o.Values) || len(choices) > 0 && flag.Default != o.Values[0] {
 				t.Errorf("%s %s: values %q, --%s takes %q by default %q", p.Name, o.Name, o.Values, fl.Name, choices, flag.Default)
 			}

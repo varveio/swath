@@ -194,7 +194,7 @@ func (l *Live) Lookup(ctx context.Context, key []byte) (listing.LookupResult, er
 	case ctx.Err() != nil:
 		return listing.LookupResult{}, ctx.Err()
 	case !notFound(err):
-		return unknown(classed(err)), nil
+		return live.Unknown(classed(err)), nil
 	}
 
 	err = l.client.HeadBucket(ctx, l.bucket)
@@ -204,9 +204,9 @@ func (l *Live) Lookup(ctx context.Context, key []byte) (listing.LookupResult, er
 	case ctx.Err() != nil:
 		return listing.LookupResult{}, ctx.Err()
 	case notFound(err):
-		return unknown(fmt.Errorf("%w: bucket %q: %w", listing.ErrNotFound, l.bucket, err)), nil
+		return live.Unknown(fmt.Errorf("%w: bucket %q: %w", listing.ErrNotFound, l.bucket, err)), nil
 	}
-	return unknown(classed(err)), nil
+	return live.Unknown(classed(err)), nil
 }
 
 // headed is the entry a HeadObject answer describes. S3 names the storage
@@ -223,10 +223,6 @@ func headed(key []byte, h *client.Head) *listing.Entry {
 func notFound(err error) bool {
 	var e *client.Error
 	return errors.As(err, &e) && e.Status == http.StatusNotFound
-}
-
-func unknown(reason error) listing.LookupResult {
-	return listing.LookupResult{State: listing.LookupUnknown, Reason: reason}
 }
 
 // failure is a failed call's error: ctx's own once it has ended, else err

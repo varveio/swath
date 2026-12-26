@@ -15,9 +15,11 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/varveio/swath/internal/source/objhttp"
+	"github.com/varveio/swath/internal/source/objhttp/objhttptest"
 )
 
 // tokenServer is a local OAuth2 token endpoint: each refresh issues
@@ -33,28 +35,30 @@ type tokenServer struct {
 
 func newTokenServer(t *testing.T, expires int) *tokenServer {
 	ts := &tokenServer{expires: expires}
-	ts.Server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		n := ts.refreshes.Add(1)
-		if err := r.ParseForm(); err != nil || r.Form.Get("grant_type") != "refresh_token" || r.Form.Get("refresh_token") != "rt" {
-			http.Error(w, "bad grant", 400)
-			return
-		}
-		select {
-		case <-time.After(ts.delay):
-		case <-r.Context().Done():
-			return
-		}
-		if ts.status != 0 {
-			w.Header().Set("Content-Type", "application/json")
-			w.WriteHeader(ts.status)
-			fmt.Fprint(w, `{"error":"invalid_grant","error_description":"Token has been expired or revoked."}`)
-			return
-		}
-		w.Header().Set("Content-Type", "application/json")
-		fmt.Fprintf(w, `{"access_token":"tok-%d","token_type":"Bearer","expires_in":%d}`, n, ts.expires)
-	}))
+	ts.Server = httptest.NewServer(http.HandlerFunc(ts.answer))
 	t.Cleanup(ts.Close)
 	return ts
+}
+
+func (ts *tokenServer) answer(w http.ResponseWriter, r *http.Request) {
+	n := ts.refreshes.Add(1)
+	if err := r.ParseForm(); err != nil || r.Form.Get("grant_type") != "refresh_token" || r.Form.Get("refresh_token") != "rt" {
+		http.Error(w, "bad grant", 400)
+		return
+	}
+	select {
+	case <-time.After(ts.delay):
+	case <-r.Context().Done():
+		return
+	}
+	if ts.status != 0 {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(ts.status)
+		fmt.Fprint(w, `{"error":"invalid_grant","error_description":"Token has been expired or revoked."}`)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	fmt.Fprintf(w, `{"access_token":"tok-%d","token_type":"Bearer","expires_in":%d}`, n, ts.expires)
 }
 
 // listServer answers objects.list with one object and records each
@@ -67,18 +71,35 @@ type listServer struct {
 
 func newListServer(t *testing.T) *listServer {
 	ls := &listServer{}
-	ls.Server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		ls.mu.Lock()
-		ls.auths = append(ls.auths, r.Header.Get("Authorization"))
-		ls.mu.Unlock()
-		if r.Header.Get("Authorization") == "" {
-			http.Error(w, `{"error":{"code":401,"message":"no credentials","errors":[{"reason":"required"}]}}`, 401)
-			return
-		}
-		fmt.Fprint(w, `{"kind":"storage#objects","items":[{"name":"a","size":"1"}]}`)
-	}))
+	ls.Server = httptest.NewServer(http.HandlerFunc(ls.answer))
 	t.Cleanup(ls.Close)
 	return ls
+}
+
+func (ls *listServer) answer(w http.ResponseWriter, r *http.Request) {
+	ls.mu.Lock()
+	ls.auths = append(ls.auths, r.Header.Get("Authorization"))
+	ls.mu.Unlock()
+	if r.Header.Get("Authorization") == "" {
+		http.Error(w, `{"error":{"code":401,"message":"no credentials","errors":[{"reason":"required"}]}}`, 401)
+		return
+	}
+	fmt.Fprint(w, `{"kind":"storage#objects","items":[{"name":"a","size":"1"}]}`)
+}
+
+// slowTokens are a token endpoint, delay before each answer, and a listing
+// endpoint, with the config of a client that reaches both in memory: the
+// delay is synctest's.
+func slowTokens(t *testing.T, delay time.Duration) (*tokenServer, *listServer, Config) {
+	tok, ls := &tokenServer{expires: 3600, delay: delay}, &listServer{}
+	hc := objhttptest.InMemory(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Host == "tokens.example" {
+			tok.answer(w, r)
+			return
+		}
+		ls.answer(w, r)
+	})
+	return tok, ls, Config{Endpoint: "http://store.example/storage/v1/", CredentialsFile: adc(t, authorizedUser("http://tokens.example/")), HTTPClient: hc}
 }
 
 func (ls *listServer) seen() []string {
@@ -174,34 +195,34 @@ func TestCredentialsFileLifetime(t *testing.T) {
 // request ends bounded by the attempts and is a credential failure; no
 // listing request goes out unauthenticated.
 func TestSlowRefreshBounded(t *testing.T) {
-	tok := newTokenServer(t, 3600)
-	tok.delay = 10 * time.Second
-	adc(t, authorizedUser(tok.URL))
-	ls := newListServer(t)
-	c, err := New(context.Background(), Config{Endpoint: ls.URL + "/storage/v1/", RequestTimeout: 150 * time.Millisecond,
-		Retry: objhttp.Retry{MaxAttempts: 2, BaseBackoff: time.Millisecond}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	start := time.Now()
-	_, err = c.List(context.Background(), &ListInput{Bucket: "b"})
-	if d := time.Since(start); d > 2*time.Second {
-		t.Fatalf("List took %s with a 150 ms request timeout", d)
-	}
-	var ex *objhttp.ExhaustedError
-	var ce *objhttp.CredentialError
-	if !errors.As(err, &ex) || ex.Attempts != 2 || !errors.As(err, &ce) || !ce.Timeout {
-		t.Fatalf("err %v, want two attempts exhausted on a credential timeout", err)
-	}
-	if objhttp.Classify(err) != objhttp.ClassTimeout || !objhttp.Requeue(err) {
-		t.Fatalf("class %q: an exhausted token timeout is a requeued timeout, not a stop", objhttp.Classify(err))
-	}
-	if n := c.Counters(); n.Timeouts != 2 || n.Retries != 1 || n.Attempts != 0 || n.InflightMax != 0 {
-		t.Fatalf("counters %+v, want two timeouts (one retried) and no HTTP attempt", n)
-	}
-	if len(ls.seen()) != 0 {
-		t.Fatalf("listing requests %q without a token", ls.seen())
-	}
+	synctest.Test(t, func(t *testing.T) {
+		_, ls, cfg := slowTokens(t, 10*time.Second)
+		cfg.CredentialsFile = "" // Application Default Credentials find the same file
+		cfg.RequestTimeout, cfg.Retry = 150*time.Millisecond, objhttp.Retry{MaxAttempts: 2, BaseBackoff: time.Millisecond}
+		c, err := New(context.Background(), cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		start := time.Now()
+		_, err = c.List(context.Background(), &ListInput{Bucket: "b"})
+		if d := time.Since(start); d < 2*cfg.RequestTimeout || d > 2*cfg.RequestTimeout+cfg.BaseBackoff {
+			t.Fatalf("List took %s, want two attempts of %s", d, cfg.RequestTimeout)
+		}
+		var ex *objhttp.ExhaustedError
+		var ce *objhttp.CredentialError
+		if !errors.As(err, &ex) || ex.Attempts != 2 || !errors.As(err, &ce) || !ce.Timeout {
+			t.Fatalf("err %v, want two attempts exhausted on a credential timeout", err)
+		}
+		if objhttp.Classify(err) != objhttp.ClassTimeout || !objhttp.Requeue(err) {
+			t.Fatalf("class %q: an exhausted token timeout is a requeued timeout, not a stop", objhttp.Classify(err))
+		}
+		if n := c.Counters(); n.Timeouts != 2 || n.Retries != 1 || n.Attempts != 0 || n.InflightMax != 0 {
+			t.Fatalf("counters %+v, want two timeouts (one retried) and no HTTP attempt", n)
+		}
+		if len(ls.seen()) != 0 {
+			t.Fatalf("listing requests %q without a token", ls.seen())
+		}
+	})
 }
 
 // TestRefusedGrant: a token endpoint that refuses the grant (revoked
@@ -280,32 +301,35 @@ func TestADCConfiguredButBroken(t *testing.T) {
 // TestConcurrentBearerRequests checks the client's token-source wiring and
 // bearer injection. Shared's waiter and refresh mechanics live in tokensource.
 func TestConcurrentBearerRequests(t *testing.T) {
-	tok := newTokenServer(t, 3600)
-	tok.delay = 10 * time.Millisecond
-	file := adc(t, authorizedUser(tok.URL))
-	listings := newListServer(t)
-	c, err := New(context.Background(), Config{Endpoint: listings.URL + "/storage/v1/", CredentialsFile: file})
-	if err != nil {
-		t.Fatal(err)
-	}
-	var wg sync.WaitGroup
-	for range 4 {
-		wg.Go(func() {
-			if _, err := c.List(context.Background(), &ListInput{Bucket: "b"}); err != nil {
-				t.Error(err)
-			}
-		})
-	}
-	wg.Wait()
-	if got := listings.seen(); len(got) != 4 || tok.refreshes.Load() != 1 {
-		t.Fatalf("headers %q after %d refreshes", got, tok.refreshes.Load())
-	} else {
-		for _, auth := range got {
-			if auth != "Bearer tok-1" {
-				t.Errorf("Authorization %q", auth)
+	synctest.Test(t, func(t *testing.T) {
+		tok, listings, cfg := slowTokens(t, time.Second)
+		c, err := New(context.Background(), cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var wg sync.WaitGroup
+		for range 4 {
+			wg.Go(func() {
+				if _, err := c.List(context.Background(), &ListInput{Bucket: "b"}); err != nil {
+					t.Error(err)
+				}
+			})
+		}
+		synctest.Wait() // no time passes: all four wait for the token
+		if got := listings.seen(); len(got) != 0 || tok.refreshes.Load() != 1 {
+			t.Fatalf("while a token is asked for: %d refreshes, listing requests %q, want one and none", tok.refreshes.Load(), got)
+		}
+		wg.Wait()
+		if got := listings.seen(); len(got) != 4 || tok.refreshes.Load() != 1 {
+			t.Fatalf("headers %q after %d refreshes", got, tok.refreshes.Load())
+		} else {
+			for _, auth := range got {
+				if auth != "Bearer tok-1" {
+					t.Errorf("Authorization %q", auth)
+				}
 			}
 		}
-	}
+	})
 }
 
 // TestAnonymousPrecedence: Anonymous sends no credentials, whatever the

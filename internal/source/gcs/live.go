@@ -44,7 +44,7 @@ func OpenLive(ctx context.Context, opt Options) (*Live, error) {
 	opt.Client = nil
 	p, _, err := connect[Object](ctx, opt)
 	if err != nil {
-		return nil, failure(ctx, err)
+		return nil, objhttp.CallError(ctx, err)
 	}
 
 	// The client was built from this endpoint, so it parses.
@@ -70,7 +70,7 @@ func (l *Live) OpenListing(ctx context.Context, prefix string, workers int, as r
 
 	o, err := Open(ctx, "gs://"+l.bucket+"/"+prefix, Options{Workers: workers, Client: l.client, Policy: keyrange.Policy{FailExhausted: true}})
 	if err != nil {
-		return nil, failure(ctx, err)
+		return nil, objhttp.CallError(ctx, err)
 	}
 	return bind.Erase(o.Bound(), bind.Typed[Object]{Entries: entries, Report: o.Report, Workers: workers}), nil
 }
@@ -96,7 +96,7 @@ func (l *Live) List(ctx context.Context, prefix []byte, token string, max int) (
 	in := &client.ListInput{Bucket: l.bucket, Prefix: string(prefix), Delimiter: "/", PageToken: token, MaxResults: min(max, maxListResults)}
 	out, err := l.client.List(ctx, in)
 	if err != nil {
-		return nil, failure(ctx, err)
+		return nil, objhttp.CallError(ctx, err)
 	}
 
 	lvl := &live.Level{
@@ -148,7 +148,7 @@ func (l *Live) Lookup(ctx context.Context, key []byte) (listing.LookupResult, er
 	case ctx.Err() != nil:
 		return listing.LookupResult{}, ctx.Err()
 	case !notFound(err):
-		return unknown(objhttp.Classed(err)), nil
+		return live.Unknown(objhttp.Classed(err)), nil
 	}
 
 	err = l.client.Bucket(ctx, l.bucket)
@@ -158,7 +158,7 @@ func (l *Live) Lookup(ctx context.Context, key []byte) (listing.LookupResult, er
 	case ctx.Err() != nil:
 		return listing.LookupResult{}, ctx.Err()
 	}
-	return unknown(objhttp.Classed(err)), nil
+	return live.Unknown(objhttp.Classed(err)), nil
 }
 
 // notFound: GCS answered 404 with its reason notFound. A 404 without that
@@ -166,19 +166,6 @@ func (l *Live) Lookup(ctx context.Context, key []byte) (listing.LookupResult, er
 func notFound(err error) bool {
 	var e *client.Error
 	return errors.As(err, &e) && e.Status == http.StatusNotFound && e.Reason == "notFound"
-}
-
-func unknown(reason error) listing.LookupResult {
-	return listing.LookupResult{State: listing.LookupUnknown, Reason: reason}
-}
-
-// failure is a failed call's error: ctx's own once it has ended, else err
-// in its class.
-func failure(ctx context.Context, err error) error {
-	if ctx.Err() != nil {
-		return ctx.Err()
-	}
-	return objhttp.Classed(err)
 }
 
 // Close closes the client's idle connections (live.Store).

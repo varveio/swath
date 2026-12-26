@@ -6,8 +6,8 @@ package order
 import (
 	"context"
 	"errors"
-	"runtime"
 	"testing"
+	"testing/synctest"
 
 	"github.com/varveio/swath/internal/source/azblob/azblobtest"
 	"github.com/varveio/swath/internal/source/keyrange"
@@ -16,10 +16,11 @@ import (
 // TestAbandonedChains is §7.5: chains abandoned after every page, and
 // after a failed page, stay registered until Release, which drops them
 // all and refuses their tokens; a chain read to its end releases itself;
-// the adapter starts no goroutine.
-func TestAbandonedChains(t *testing.T) {
+// no goroutine of the adapter outlives them (synctest fails on one).
+func TestAbandonedChains(t *testing.T) { synctest.Test(t, testAbandonedChains) }
+
+func testAbandonedChains(t *testing.T) {
 	keys := []string{"a", "a" + E, "a" + E + S, "a" + S, "a" + S + E, "b", "c", "d"}
-	goroutines := runtime.NumGoroutine()
 	st := azblobtest.NewStore(keys)
 	st.Short = every(1)
 	a := New(st, "c", nil, 0)
@@ -74,8 +75,5 @@ func TestAbandonedChains(t *testing.T) {
 				t.Fatalf("an abandoned chain's token after Release: %v", err)
 			}
 		}
-	}
-	if n := runtime.NumGoroutine(); n > goroutines {
-		t.Errorf("%d goroutines, %d before", n, goroutines)
 	}
 }

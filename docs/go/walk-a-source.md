@@ -44,7 +44,7 @@ Each live entry is checked for scope, NUL in its key and required size before de
 
 A nil error means traversal finished. `WalkSummary.Complete` also requires zero unread places and, for a saved listing, no unlocated gap in the covered scope. On failure the summary counts entries and unread places in batches the callback accepted before it stopped. Cancellation returns the context error even if every batch was delivered. A store entry that already failed the walk’s validation still returns `listing.ErrInvalidPage`, even if the context expired. Other store failures after cancellation yield the context error.
 
-An object-store listing failure ends a walk. By default a page that exhausts the client’s retries returns `listing.ErrUnavailable`. To requeue exhausted pages after backoff, set `RequeueExhausted` and supply a deadline so your program bounds the wait.
+An object-store listing failure ends a walk. By default a page that exhausts the client’s retries returns `listing.ErrUnavailable`. To requeue exhausted pages after backoff, set `RequeueExhausted` and supply a deadline so your program bounds the wait. A page that spends its retries five times on answers that do not parse still ends the walk.
 
 ## Check it worked
 

@@ -146,18 +146,20 @@ func run(t *testing.T, newStore NewStore, open opener) {
 		s.Put(t, "obj", Data(1<<16, 1))
 		f := open(t, s, "obj", 1<<16)
 		rctx, cancel := context.WithCancel(ctx)
-		go func() {
-			select {
-			case <-stalled:
-			case <-time.After(10 * time.Second):
-			}
-			cancel()
-		}()
+		defer cancel()
 		done := make(chan error, 1)
 		go func() {
 			_, err := f.WithContext(rctx).ReadAt(make([]byte, 1<<15), 100)
 			done <- err
 		}()
+		select {
+		case <-stalled:
+			cancel()
+		case err := <-done:
+			t.Fatalf("ReadAt returned %v with half its body sent", err)
+		case <-time.After(20 * time.Second):
+			t.Fatal("the hold never engaged")
+		}
 		select {
 		case err := <-done:
 			if !errors.Is(err, context.Canceled) {

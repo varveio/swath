@@ -4,6 +4,7 @@
 package objhttp
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"net"
@@ -65,6 +66,15 @@ func ListingClass(err error) error {
 // both, and its message is the class's, then err's.
 func Classed(err error) error {
 	return fmt.Errorf("%w: %w", ListingClass(err), err)
+}
+
+// CallError is a failed call's error: ctx's own once it has ended, else err
+// in its class (Classed).
+func CallError(ctx context.Context, err error) error {
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	return Classed(err)
 }
 
 // PlacementError keeps a placement failure's classification, numeric status,

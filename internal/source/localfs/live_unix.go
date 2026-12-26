@@ -411,7 +411,7 @@ func (l *Live) lookup(ctx context.Context, key string) (listing.LookupResult, er
 	case listing.LookupAbsent:
 		return listing.LookupResult{State: listing.LookupAbsent}, nil
 	}
-	return listing.LookupResult{State: listing.LookupUnknown, Reason: r.Err}, nil
+	return live.Unknown(r.Err), nil
 }
 
 func readRootFacts(fd uintptr) RootFacts {
