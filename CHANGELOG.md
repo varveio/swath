@@ -16,14 +16,14 @@ Notable changes per release. The human summary of the current release is in the
   earlier attempts could not read. `command.ListOptions` gains `HDFSNameNodes`.
 - `--include` and `--include-regex` work on a bucket that refuses to list the prefix the includes share but allows the
   folders below it. On S3, GCS and flat Azure, when the includes name folders below that prefix (`--include
-  'raw/2025/**' --include 'raw/2026/**'`), swath asks for the shared prefix once, for one key, before it starts. If the store
-  answers, the run is what it was; on `access_denied` it lists each folder on its own, in one run and one dataset, and
-  never asks for the shared prefix again. A refused folder fails the run and is named. The bucket must allow listing
+  'raw/2025/**' --include 'raw/2026/**'`), swath asks for the shared prefix once, for one key, before it starts. If the
+  store answers, the run is what it was; on `access_denied` it lists each folder on its own, in one run and one dataset,
+  and never asks for the shared prefix again. A refused folder fails the run and is named. The bucket must allow listing
   at and below each folder. The dataset's `source` and `scope` stay the shared prefix; the run report says
-  `invocation.narrowing: "narrowed_prefixes"` with the folders in `invocation.narrowed_prefixes`. `--sequential`,
-  folder walks and Azure's hierarchical namespaces keep listing the shared prefix, and GCS with `--anonymous` fails as
-  before (it answers 401). Such a run does not use `--seed-from` (warning `seed_from_unused`), and names the folders
-  that hold no key (warning `prefix_not_found`, `output.empty_prefixes`).
+  `invocation.narrowing: "narrowed_prefixes"` with the folders in `invocation.narrowed_prefixes`. `--sequential`, folder
+  walks and Azure's hierarchical namespaces keep listing the shared prefix, and GCS with `--anonymous` fails as before
+  (it answers 401). Such a run does not use `--seed-from` (warning `seed_from_unused`), and names the folders that hold
+  no key (warning `prefix_not_found`, `output.empty_prefixes`).
 - GCS and Azure: a page holding a key or a folder outside the prefix asked for stops the run, `protocol`, as on S3;
   `violations.raw_prefix` counts it on every range listing.
 - A literal in `--include` or `--include-regex` that holds `U+FFFD` narrows the listing only up to it: narrowing past
