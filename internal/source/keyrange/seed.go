@@ -373,6 +373,11 @@ func (p *Engine[P]) seedFirst(ctx context.Context, nodes []seedNode, b *seedBudg
 		}
 	}()
 	chains, err = p.seedLevel(sctx, nodes, b)
+	if o := p.outside.Load(); o != nil {
+		cancel(o)
+		<-done
+		return chains, nil, false, o
+	}
 	if errors.Is(err, objhttp.ErrSyntax) {
 		// A folder that never parses ends the seed: the data page may be
 		// asked again without end.

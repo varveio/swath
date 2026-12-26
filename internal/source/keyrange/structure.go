@@ -177,7 +177,7 @@ func (p *Engine[P]) probeStructure(ctx context.Context, root int, c, hi string) 
 			p.c.Inc(cStructureRequests)
 			out, err := p.list(ctx, in)
 			if err != nil {
-				return // structure is advice: a failed probe is no folder
+				return // structure is advice: a failed probe is no folder; a page outside its prefix fails the range (Engine.outside)
 			}
 			got[i] = level{out.Prefixes, out.Truncated}
 		})

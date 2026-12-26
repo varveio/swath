@@ -401,7 +401,7 @@ func (p *Engine[P]) cutReuse(rc *reuseCut, t Range, out []Range) []Range {
 		}
 		if rc.ci < len(p.reuse) && inside(start(rc.ci)) {
 			piece(t, pos, start(rc.ci), false, true)
-			out = append(out, Range{kind: reused, cert: rc.ci, lo: start(rc.ci), hi: p.reuse[rc.ci].Hi, open: p.reuse[rc.ci].HiOpen, id: p.ids.Add(1), born: fromSeed})
+			out = append(out, Range{kind: reused, root: t.root, cert: rc.ci, lo: start(rc.ci), hi: p.reuse[rc.ci].Hi, open: p.reuse[rc.ci].HiOpen, id: p.ids.Add(1), born: fromSeed})
 			rc.begun = true
 			continue
 		}
@@ -572,6 +572,9 @@ func (p *Engine[P]) expandRange(ctx context.Context, r Range, e source.Emitter[R
 		p.unlock()
 		if ch != nil {
 			<-ch
+		}
+		if o := p.outside.Load(); o != nil && err == nil {
+			err = o
 		}
 	}()
 	in := p.queryFor(r.root)

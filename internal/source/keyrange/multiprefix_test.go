@@ -337,6 +337,45 @@ func TestRefusedSharedPrefixListsFully(t *testing.T) {
 	})
 }
 
+// TestProbeKeyIsAWitness: the shared prefix's probe saw a key after a
+// resume's K; a store that then answers the listing after K with an empty
+// last page omits it, and the run fails instead of ending there.
+func TestProbeKeyIsAWitness(t *testing.T) {
+	defer SetRequeueBackoff(time.Microsecond, time.Microsecond)()
+	fetch := func(_ context.Context, q *Query) (*Page[Object], error) {
+		if q.After != "" {
+			return &Page[Object]{}, nil
+		}
+		return &Page[Object]{Rows: []Row{{Key: "p/2"}}}, nil
+	}
+	p := resolved(t, Options{Prefix: "p/", Workers: 2, Resume: &Resume{After: "p/1"}}, Description[Object]{Unbounded: true}, fetch, []string{"p/1", "p/2"})
+	if _, err := order.Run[Range, Object](context.Background(), p, &collect{}, &Schema, order.Options{Workers: 2, Budget: 1 << 20}); !errors.Is(err, source.ErrOmitted) {
+		t.Errorf("error %v, want source.ErrOmitted", err)
+	}
+}
+
+// TestRefusedPriorPageSize: a counted prior raises the page size; the run
+// that lists prefixes apart uses neither.
+func TestRefusedPriorPageSize(t *testing.T) {
+	fetch, _ := guardedFetch(nil, nil)
+	p, err := New(Options{PageSize: 100, PriorPageSize: 500}, Description[Object]{Target: "test", Listing: Listing}, fetch)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := p.SeedFrom(&Prior{Unscoped: true, Counted: true, Cuts: []source.Cut{{Key: "a", Rows: 1}}}); err != nil {
+		t.Fatal(err)
+	}
+	if n := p.Options().PageSize; n != 500 {
+		t.Fatalf("page size %d with the prior, want 500", n)
+	}
+	if err := p.ResolvePrefixes(context.Background(), []string{"a/", "b/"}); err != nil {
+		t.Fatal(err)
+	}
+	if n := p.Options().PageSize; n != 100 {
+		t.Errorf("page size %d without it, want 100", n)
+	}
+}
+
 // TestRefusalMidListingStillFails verifies that an access_denied returned
 // after the probe succeeded fails as today and never switches to separate
 // prefixes.
@@ -651,6 +690,9 @@ func driveMulti(t *testing.T, p *Engine[Object], r Range, reuse []source.Span, f
 			*combined = append(*combined, ev.key)
 		case 'c':
 			if ev.child.kind == reused {
+				if pref := p.roots[ev.child.root]; !strings.HasPrefix(reuse[ev.child.cert].Lo, pref) {
+					t.Fatalf("certificate %+v replayed for prefix %q", reuse[ev.child.cert], pref)
+				}
 				*replays = append(*replays, ev.child)
 				s := reuse[ev.child.cert]
 				*intervals = append(*intervals, span{lo: s.Lo, hi: s.Hi, open: s.HiOpen})
@@ -696,34 +738,58 @@ func TestOpenRangeBelowTouchingPrefix(t *testing.T) {
 
 // TestPrefixMismatchRejected: a page holding a key or a folder outside the
 // request's prefix stops the run before the seed follows the folder, and is
-// counted, also where the provider refused it.
+// counted, also where the provider refused it, and where the run needs
+// nothing from the page: a structure probe's, or the seed's beside a data
+// page that holds the whole scope.
 func TestPrefixMismatchRejected(t *testing.T) {
-	more := &Page[Object]{Rows: []Row{{Key: "raw/a/1"}}, Truncated: true, Token: "t"}
+	probeInline = true
+	defer func() { probeInline = false }()
+	page := func(more bool, key string) *Page[Object] {
+		return &Page[Object]{Rows: []Row{{Key: key}}, Truncated: more, Token: "t"}
+	}
+	stray := &Page[Object]{Prefixes: []string{"raw/b/"}}
 	for _, c := range []struct {
 		name  string
-		seed  bool
+		opt   Options
 		fetch func(q *Query) (*Page[Object], error)
 	}{
-		{"key", false, func(*Query) (*Page[Object], error) { return &Page[Object]{Rows: []Row{{Key: "raw/b/escape"}}}, nil }},
-		{"key the provider refused", false, func(q *Query) (*Page[Object], error) {
+		{"key", Options{}, func(*Query) (*Page[Object], error) { return &Page[Object]{Rows: []Row{{Key: "raw/b/escape"}}}, nil }},
+		{"key the provider refused", Options{}, func(q *Query) (*Page[Object], error) {
 			return nil, &OutsidePrefix{Prefix: q.Prefix, Name: "raw/b/escape"}
 		}},
-		{"folder", true, func(q *Query) (*Page[Object], error) {
+		{"folder", Options{Seed: true}, func(q *Query) (*Page[Object], error) {
 			if q.Delimiter == "" {
-				return more, nil
+				return page(true, "raw/a/1"), nil
 			}
-			return &Page[Object]{Prefixes: []string{"raw/b/"}}, nil
+			return stray, nil
+		}},
+		{"folder beside the whole scope", Options{Seed: true, SeedFirstPage: true}, func(q *Query) (*Page[Object], error) {
+			if q.Delimiter == "" {
+				return page(false, "raw/a/1"), nil
+			}
+			return stray, nil
+		}},
+		{"structure probe", Options{Structure: StructureOn, SplitCoin: func() bool { return false }}, func(q *Query) (*Page[Object], error) {
+			switch {
+			case q.Delimiter != "":
+				return stray, nil
+			case q.Token == "" && q.After == "":
+				return page(true, "raw/a/x/1"), nil
+			}
+			return &Page[Object]{}, nil
 		}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			var outside atomic.Bool
 			fetch := func(_ context.Context, q *Query) (*Page[Object], error) {
-				if q.Prefix != "raw/a/" {
+				if !strings.HasPrefix(q.Prefix, "raw/a/") {
 					outside.Store(true)
 				}
 				return c.fetch(q)
 			}
-			p, err := New(Options{Prefix: "raw/a/", Seed: c.seed, Workers: 2}, Description[Object]{Target: "test", Listing: Listing}, fetch)
+			opt := c.opt
+			opt.Prefix, opt.Workers = "raw/a/", 4
+			p, err := New(opt, Description[Object]{Target: "test", Listing: Listing}, fetch)
 			if err != nil {
 				t.Fatal(err)
 			}

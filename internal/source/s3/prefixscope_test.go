@@ -51,6 +51,33 @@ func TestKeysOutsidePrefixStop(t *testing.T) {
 	}
 }
 
+// strayRiskyKey answers a truncated page ending on a key outside its prefix
+// that XML cannot carry, and refuses every later request.
+type strayRiskyKey struct {
+	API
+	calls int
+}
+
+func (s *strayRiskyKey) ListObjectsV2(context.Context, *client.ListInput) (*client.Page, error) {
+	if s.calls++; s.calls > 1 {
+		return nil, errors.New("asked again")
+	}
+	return &client.Page{Contents: []client.Object{{Key: "d/x\x01"}}, IsTruncated: true, NextContinuationToken: "t"}, nil
+}
+
+// TestStrayKeyBeforeTokenCheck: a key outside the prefix is the violation
+// the run reports and counts, before the token check asks after it.
+func TestStrayKeyBeforeTokenCheck(t *testing.T) {
+	p, err := New(context.Background(), Options{Bucket: "b", Prefix: "d/a/", Client: &strayRiskyKey{}, Workers: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = order.Run(context.Background(), p, &collect{}, &Schema, order.Options{Workers: 1, Budget: 1 << 20})
+	if !errors.Is(err, source.ErrProtocol) || p.Stats().Counters.Value("violations.raw_prefix") != 1 {
+		t.Errorf("error %v, violations.raw_prefix %d: want one violation", err, p.Stats().Counters.Value("violations.raw_prefix"))
+	}
+}
+
 // foldedVersions is SeaweedFS's prefix folding on ListObjectVersions.
 type foldedVersions struct{ textMarkers }
 

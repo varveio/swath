@@ -673,7 +673,8 @@ multi-prefix for its whole life, with no mid-run transition.
   mode is wrapped with `(prefix %q)` and cancels the run through `order.Run`'s normal cancellation (including
   bad credentials across many prefixes). Before using any response for output, witnesses, or seed descent,
   `listFollowing` verifies that every returned key and common prefix starts with the request's prefix,
-  rejecting violations as `source.ErrProtocol` (`OutsidePrefix`, counted as `violations.raw_prefix`); Azure's
+  rejecting violations as `source.ErrProtocol` (`OutsidePrefix`, counted as `violations.raw_prefix`), which fails the run also
+  where nothing needed the page (a structure probe); Azure's
   ordering adapter also validates every raw blob and roll-up prefix immediately after `List`, before discarding
   out-of-prefix items.
 - **Prefixes with no key.** A range that starts at its prefix's start, ends open and emitted nothing marks its

@@ -88,8 +88,9 @@ func (e *OutsidePrefix) Error() string {
 // Is: a protocol violation.
 func (e *OutsidePrefix) Is(target error) bool { return target == source.ErrProtocol }
 
-// contains refuses rows and folders outside q's prefix (OutsidePrefix).
-func contains[P any](q *Query, rows []schema.Row[P], folders []string) error {
+// Contains refuses rows and folders outside q's prefix (OutsidePrefix). The
+// engine calls it on every page; a provider only before it acts on one.
+func Contains[P any](q *Query, rows []schema.Row[P], folders []string) error {
 	for i := range rows {
 		if !strings.HasPrefix(rows[i].Key, q.Prefix) {
 			return &OutsidePrefix{Prefix: q.Prefix, Name: rows[i].Key}
@@ -345,7 +346,13 @@ type Engine[P any] struct {
 	roots []string
 	seen  []*witnesses
 	multi bool
-	empty []int // the roots listed whole with no key (EmptyPrefixes); mu held
+	// outside is the last page's violation seen: the run fails by it also
+	// where nothing needed the page (a structure probe, the seed's folders
+	// beside a data page that holds the scope).
+	outside atomic.Pointer[OutsidePrefix]
+	// pageSize is Options.PageSize before a prior raised it (0: none did).
+	pageSize int
+	empty    []int // the roots listed whole with no key (EmptyPrefixes); mu held
 	// snapshot: the run's start less endSkew, in epoch microseconds; a key
 	// modified at or after it is no end-check witness.
 	snapshot int64
@@ -405,6 +412,9 @@ func (p *Engine[P]) setMulti(prefixes []string) {
 	}
 	p.multi = true
 	p.opt.Seed, p.opt.Prior = false, nil
+	if p.pageSize > 0 {
+		p.opt.PageSize = p.pageSize
+	}
 	p.c.Set(cNarrowedPrefixes, int64(len(p.roots)))
 }
 
@@ -421,7 +431,7 @@ func (p *Engine[P]) ResolvePrefixes(ctx context.Context, prefixes []string) erro
 		return err
 	}
 	p.c.Set(cNarrowedProbes, 1)
-	_, err := p.listFollowing(ctx, &Query{Prefix: p.opt.Prefix, Max: 1, Probe: true, Access: true, scoped: true}, func() bool { return false })
+	_, err := p.listFollowing(ctx, &Query{Prefix: p.opt.Prefix, Max: 1, Probe: true, Access: true}, func() bool { return false })
 	if err == nil {
 		return nil
 	}
@@ -564,10 +574,11 @@ func (p *Engine[P]) listFollowing(ctx context.Context, in *Query, follow func() 
 	for {
 		out, err := p.fetch(ctx, in)
 		if err == nil {
-			err = contains(in, out.Rows, out.Prefixes)
+			err = Contains(in, out.Rows, out.Prefixes)
 		}
-		if _, ok := errors.AsType[*OutsidePrefix](err); ok {
+		if o, ok := errors.AsType[*OutsidePrefix](err); ok {
 			p.c.Inc(cRawPrefix)
+			p.outside.Store(o)
 			return nil, err
 		}
 		if err == nil {
