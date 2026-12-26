@@ -266,8 +266,14 @@ func (o *options) protectLocalOperands(operands []string) {
 				continue
 			}
 		}
-		if abs, err := filepath.Abs(path); err == nil {
-			dest, through := sideDest(abs)
+		// After a link, .. is another directory in the path as given than in
+		// the path cleaned: some readers open the one, some the other.
+		spellings := []string{path}
+		if c := filepath.Clean(path); path != "" && c != path {
+			spellings = append(spellings, c)
+		}
+		for _, p := range spellings {
+			dest, through := sideDest(p)
 			o.localSources = append(o.localSources, through)
 			if dest != through {
 				o.localSources = append(o.localSources, dest)

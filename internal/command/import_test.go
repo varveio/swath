@@ -265,6 +265,20 @@ func TestImportReportInputs(t *testing.T) {
 			}
 			return version, []string{"hdfs-fsimage", hdfsImage, "--hdfs-nameservice", "ns", "--hdfs-version-file", version}
 		},
+		"hdfs-fsimage, the VERSION file above a link's directory": func(t *testing.T) (string, []string) {
+			b, err := os.ReadFile(filepath.Join(filepath.Dir(hdfsImage), "VERSION"))
+			dir, name := t.TempDir(), filepath.Join(t.TempDir(), "link")
+			version := filepath.Join(dir, "VERSION")
+			if err = errors.Join(err, os.WriteFile(version, b, 0o644), os.Mkdir(filepath.Join(dir, "current"), 0o755)); err != nil {
+				t.Fatal(err)
+			}
+			link(t, filepath.Join(dir, "current"), name)
+			given := name + string(filepath.Separator) + ".." + string(filepath.Separator) + "VERSION"
+			if _, err := os.Stat(given); err != nil {
+				t.Skip("the system takes the .. from the link's name:", err)
+			}
+			return version, []string{"hdfs-fsimage", hdfsImage, "--hdfs-nameservice", "ns", "--hdfs-version-file", given}
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			report, args := input(t)
