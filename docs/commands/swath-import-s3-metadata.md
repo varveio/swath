@@ -22,8 +22,10 @@ The output and the options every kind shares are described with [`swath import`]
 ## How current the dataset is
 
 The table follows the bucket with a delay, usually within an hour. The dataset is the bucket as the snapshot
-has it: a change AWS had not yet written to the table is not in it, and the manifest records the snapshot and
-when it was committed, not a listing time. The journal table, S3 Metadata's log of changes, is not read.
+has it: a change AWS had not yet written to the table is not in it. The manifest records the snapshot under
+`origin`, and when AWS committed it as `source_time`, not as a listing time: the rows are the table's as of that
+commit. The dataset is recorded as `eventual`: a key that is missing may have been written before the commit. The
+journal table, S3 Metadata's log of changes, is not read.
 
 ## Source
 
@@ -76,7 +78,7 @@ to the table in S3 Tables.
   later snapshot may not have it.
 - The manifest records the bucket as the source (the whole bucket, or `--prefix`), and the table and snapshot
   under `origin`.
-- A table without a snapshot gives an empty dataset.
+- A table without a snapshot gives an empty dataset, without `source_time`.
 
 ## Ordering
 

@@ -300,7 +300,9 @@ func TestManifestRefused(t *testing.T) {
 			delete(c, "parquetOptions")
 			c["csvOptions"] = map[string]any{"headerRequired": true}
 		}, "not in Parquet"},
-		"shard count": {func(m, _ map[string]any) { m["shardsCount"] = "3" }, "shardsCount is 3, reportNames has 2"},
+		"year 10000 in UTC": {func(m, _ map[string]any) { m["snapshotTime"] = "9999-12-31T23:59:59-01:00" }, "snapshotTime 10000-01-01"},
+		"before 1970":       {func(m, _ map[string]any) { m["snapshotTime"] = "1969-12-31T23:59:59Z" }, "snapshotTime 1969-12-31"},
+		"shard count":       {func(m, _ map[string]any) { m["shardsCount"] = "3" }, "shardsCount is 3, reportNames has 2"},
 	}
 	for _, f := range needed {
 		cases["no "+f] = struct {

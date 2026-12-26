@@ -36,6 +36,9 @@ import (
 
 var snapshot = time.Date(2026, 12, 1, 2, 3, 4, 567891000, time.UTC)
 
+// snapshotSourceTime is the manifest's source_time of its rows.
+const snapshotSourceTime = `{"basis":"report","at":"2026-12-01T02:03:04.567891Z"}`
+
 func at(s string) time.Time {
 	t, err := time.Parse(time.RFC3339Nano, s)
 	if err != nil {
@@ -185,7 +188,8 @@ func TestImport(t *testing.T) {
 	for member, want := range map[string]string{
 		"source":                 `{"kind":"gcs","uri":"gs://logs","container":"logs"}`,
 		"scope":                  `{"kind":"whole"}`,
-		"coverage":               `{"complete":true,"stop_reason":"end_of_scope","unreadable":0,"exclusions":[],"filters":[]}`,
+		"coverage":               `{"complete":true,"stop_reason":"end_of_scope","unreadable":0,"exclusions":[],"filters":[],"consistency":"eventual"}`,
+		"source_time":            snapshotSourceTime,
 		"committed_object_bytes": "20",
 		"origin":                 `{"kind":"gcs-insights","project":"my-project","dataset":"my_insights","view":"object_attributes_latest_snapshot_view","snapshot_time":"2026-12-01T02:03:04.567891Z","job_id":"job_1"}`,
 	} {
@@ -345,6 +349,9 @@ func TestImportEmpty(t *testing.T) {
 		if rows := importertest.Scan(t, dir, nil); len(rows) != 0 || rep.SnapshotTime != "2026-12-01T02:03:04.567891Z" || rep.JobID != "" || strings.Join(asked, " ") != name {
 			t.Errorf("%s: rows %q, queries %q, report %+v", name, rows, asked, rep)
 		}
+		if st := compact(t, manifest(t, dir)["source_time"]); st != snapshotSourceTime {
+			t.Errorf("%s: source_time %s, want %s", name, st, snapshotSourceTime)
+		}
 	}
 }
 
@@ -407,26 +414,28 @@ func TestRefused(t *testing.T) {
 		"two snapshots": {set: func(s *bigquerytest.Server) {
 			s.Results["survey"], s.MaxRows = bigquerytest.Result{Columns: survey.Columns, Rows: append(survey.Rows, survey.Rows...)}, 1
 		}, is: importer.ErrMalformed, want: "2 snapshot times", early: true},
-		"no snapshot time":      {set: result("survey", bigquerytest.Result{Columns: survey.Columns, Rows: [][]any{{nil, 1, 1, 0, 0}}}), is: importer.ErrMalformed, want: "snapshotTime", early: true},
-		"other columns":         {set: result("survey", bigquerytest.Result{Columns: []string{"snapshotTime", "bucket_rows", "noncurrent_rows", "live_rows", "soft_deleted_rows"}, Rows: survey.Rows}), want: "BigQuery answered with columns", early: true},
-		"bill not said":         {set: billed(""), want: "job job_0: BigQuery does not say what it billed", early: true},
-		"bill below nothing":    {set: billed("-1"), want: "job job_0: BigQuery does not say what it billed", early: true},
-		"no name":               {set: rows(object("", 1, bigquerytest.Row{"name": nil})), is: importer.ErrMalformed, want: "no name"},
-		"no generation":         {set: rows(object("z", 1, bigquerytest.Row{"generation": nil})), is: importer.ErrMalformed, want: `object "z": no generation`},
-		"no size":               {set: rows(object("z", 1, bigquerytest.Row{"size": nil})), is: importer.ErrMalformed, want: `object "z": no size`},
-		"size below nothing":    {set: rows(object("z", 1, bigquerytest.Row{"size": int64(-1)})), is: importer.ErrMalformed, want: `object "z": size -1`},
-		"later in a page":       {set: rows(object("a", 1, nil), object("b", 2, nil), object("c", 3, nil), object("z", 4, bigquerytest.Row{"size": nil})), is: importer.ErrMalformed, want: `object "z": no size`, emitted: 2, read: []int{2, 4}},
-		"MD5 not base64":        {set: rows(object("z", 1, bigquerytest.Row{"md5Hash": "!"})), is: importer.ErrMalformed, want: `object "z": md5Hash "!"`},
-		"MD5 too short":         {set: rows(object("z", 1, bigquerytest.Row{"md5Hash": "XUE="})), is: importer.ErrMalformed, want: `object "z": md5Hash "XUE=": 2 bytes, not 16`},      // 5d41
-		"CRC32C of 33 bits":     {set: rows(object("z", 1, bigquerytest.Row{"crc32c": "AQAAAAA="})), is: importer.ErrMalformed, want: `object "z": crc32c "AQAAAAA=": 5 bytes, not 4`}, // 1 << 32
-		"name too long":         {set: rows(object(strings.Repeat("z", 1025), 1, nil)), is: importer.ErrMalformed, want: "1025 bytes"},
-		"another bucket's row":  {set: rows(object("z", 1, bigquerytest.Row{"bucket": "media"})), is: importer.ErrMalformed, want: `of bucket "media", not "logs"`},
-		"names out of order":    {set: rows(object("b", 1, nil), object("c", 2, nil), object("a", 3, nil)), is: importer.ErrMalformed, want: "sorts before the previous key"}, // over a page's end
-		"two live generations":  {set: rows(object("a", 50, nil), object("a", 51, nil)), is: importer.ErrMalformed, want: `object "a" has two live generations, 50 and 51`},
-		"two live, versions":    {set: every(object("a", 50, nil), object("a", 51, nil)), opt: all, is: importer.ErrMalformed, want: "two live generations"},
-		"live not newest":       {set: every(object("a", 50, nil), object("a", 51, deleted)), opt: all, is: importer.ErrMalformed, want: "newer than the live one, 50"},
-		"generation twice":      {set: every(object("a", 70, deleted), object("a", 70, deleted)), opt: all, is: importer.ErrMalformed, want: "generation 70 after 70"},
-		"generations unordered": {set: every(object("a", 1, deleted), object("a", 60, deleted), object("a", 59, deleted)), opt: all, is: importer.ErrMalformed, want: "generation 59 after 60"},
+		"no snapshot time":       {set: result("survey", bigquerytest.Result{Columns: survey.Columns, Rows: [][]any{{nil, 1, 1, 0, 0}}}), is: importer.ErrMalformed, want: "snapshotTime", early: true},
+		"snapshot in year 10000": {set: result("survey", bigquerytest.Survey(time.Date(10000, 1, 1, 0, 0, 0, 0, time.UTC), 10, 5, 3, 2)), want: "snapshotTime 10000-01-01", early: true},
+		"snapshot before 1970":   {set: result("survey", bigquerytest.Survey(time.UnixMicro(-1), 10, 5, 3, 2)), want: "snapshotTime 1969-12-31", early: true},
+		"other columns":          {set: result("survey", bigquerytest.Result{Columns: []string{"snapshotTime", "bucket_rows", "noncurrent_rows", "live_rows", "soft_deleted_rows"}, Rows: survey.Rows}), want: "BigQuery answered with columns", early: true},
+		"bill not said":          {set: billed(""), want: "job job_0: BigQuery does not say what it billed", early: true},
+		"bill below nothing":     {set: billed("-1"), want: "job job_0: BigQuery does not say what it billed", early: true},
+		"no name":                {set: rows(object("", 1, bigquerytest.Row{"name": nil})), is: importer.ErrMalformed, want: "no name"},
+		"no generation":          {set: rows(object("z", 1, bigquerytest.Row{"generation": nil})), is: importer.ErrMalformed, want: `object "z": no generation`},
+		"no size":                {set: rows(object("z", 1, bigquerytest.Row{"size": nil})), is: importer.ErrMalformed, want: `object "z": no size`},
+		"size below nothing":     {set: rows(object("z", 1, bigquerytest.Row{"size": int64(-1)})), is: importer.ErrMalformed, want: `object "z": size -1`},
+		"later in a page":        {set: rows(object("a", 1, nil), object("b", 2, nil), object("c", 3, nil), object("z", 4, bigquerytest.Row{"size": nil})), is: importer.ErrMalformed, want: `object "z": no size`, emitted: 2, read: []int{2, 4}},
+		"MD5 not base64":         {set: rows(object("z", 1, bigquerytest.Row{"md5Hash": "!"})), is: importer.ErrMalformed, want: `object "z": md5Hash "!"`},
+		"MD5 too short":          {set: rows(object("z", 1, bigquerytest.Row{"md5Hash": "XUE="})), is: importer.ErrMalformed, want: `object "z": md5Hash "XUE=": 2 bytes, not 16`},      // 5d41
+		"CRC32C of 33 bits":      {set: rows(object("z", 1, bigquerytest.Row{"crc32c": "AQAAAAA="})), is: importer.ErrMalformed, want: `object "z": crc32c "AQAAAAA=": 5 bytes, not 4`}, // 1 << 32
+		"name too long":          {set: rows(object(strings.Repeat("z", 1025), 1, nil)), is: importer.ErrMalformed, want: "1025 bytes"},
+		"another bucket's row":   {set: rows(object("z", 1, bigquerytest.Row{"bucket": "media"})), is: importer.ErrMalformed, want: `of bucket "media", not "logs"`},
+		"names out of order":     {set: rows(object("b", 1, nil), object("c", 2, nil), object("a", 3, nil)), is: importer.ErrMalformed, want: "sorts before the previous key"}, // over a page's end
+		"two live generations":   {set: rows(object("a", 50, nil), object("a", 51, nil)), is: importer.ErrMalformed, want: `object "a" has two live generations, 50 and 51`},
+		"two live, versions":     {set: every(object("a", 50, nil), object("a", 51, nil)), opt: all, is: importer.ErrMalformed, want: "two live generations"},
+		"live not newest":        {set: every(object("a", 50, nil), object("a", 51, deleted)), opt: all, is: importer.ErrMalformed, want: "newer than the live one, 50"},
+		"generation twice":       {set: every(object("a", 70, deleted), object("a", 70, deleted)), opt: all, is: importer.ErrMalformed, want: "generation 70 after 70"},
+		"generations unordered":  {set: every(object("a", 1, deleted), object("a", 60, deleted), object("a", 59, deleted)), opt: all, is: importer.ErrMalformed, want: "generation 59 after 60"},
 		"resources exceeded": {set: func(s *bigquerytest.Server) {
 			refuse("getQueryResults", "objects", 0, bigquerytest.ResourcesExceeded)(s)
 			s.Polls = 1
