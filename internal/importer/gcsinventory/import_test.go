@@ -300,7 +300,9 @@ func TestManifestRefused(t *testing.T) {
 			delete(c, "parquetOptions")
 			c["csvOptions"] = map[string]any{"headerRequired": true}
 		}, "not in Parquet"},
-		"shard count": {func(m, _ map[string]any) { m["shardsCount"] = "3" }, "shardsCount is 3, reportNames has 2"},
+		"year 10000 in UTC": {func(m, _ map[string]any) { m["snapshotTime"] = "9999-12-31T23:59:59-01:00" }, "snapshotTime 10000-01-01"},
+		"before 1970":       {func(m, _ map[string]any) { m["snapshotTime"] = "1969-12-31T23:59:59Z" }, "snapshotTime 1969-12-31"},
+		"shard count":       {func(m, _ map[string]any) { m["shardsCount"] = "3" }, "shardsCount is 3, reportNames has 2"},
 	}
 	for _, f := range needed {
 		cases["no "+f] = struct {
@@ -456,7 +458,7 @@ func TestSeedFrom(t *testing.T) {
 }
 
 // TestColumnsRefused: a shard without a column the manifest declares, or with
-// one of another type than the first shard's, is refused, also one of no
+// one of a type it is not read from, is refused in every mode, also one of no
 // rows: without timeDeleted a noncurrent generation would pass as live.
 func TestColumnsRefused(t *testing.T) { eachMode(t, testColumnsRefused) }
 
@@ -484,10 +486,7 @@ func testColumnsRefused(t *testing.T, mode string) {
 		files := inventorytest.Report(t, nil, nil, shards()[1]) // which lists the last first
 		files[inventorytest.Dir+"6b1f_2026-12-01T01:51_0.parquet"] = b.Bytes()
 		dir, _, err := run(t, inventorytest.Local(t, files), Options{Mode: mode})
-		if mode == sorted.ModeRange { // which reads the shards together
-			c.want = "_0.parquet: column " + field + " is "
-		}
-		if err == nil || !strings.Contains(err.Error(), c.want) || dataset.Committed(dir) {
+		if err == nil || !strings.Contains(err.Error(), "_0.parquet: "+c.want) || dataset.Committed(dir) {
 			t.Errorf("%s: %v, want %q", field, err, c.want)
 		}
 	}

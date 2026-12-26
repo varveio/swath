@@ -22,9 +22,9 @@ recorded as the dataset's scope.
 ## Origin and time
 
 The manifest records the source as complete for its scope (`listing` can say otherwise), with no listing time. Under `origin` it says what
-it was made from, its `kind` the KIND ([The dataset format](../dataset.md#the-swath-extension)). Only
-`s3-inventory`, `gcs-inventory` and `listing` write `source_time` and `consistency` `eventual` so far. The `--report` file
-names the KIND in its `kind` member too. Varve 0.3.0 cannot read an imported dataset, because it has no
+it was made from, its `kind` the KIND ([The dataset format](../dataset.md#the-swath-extension)). Every kind
+but `hdfs-fsimage` writes `consistency` `eventual`, and `source_time` when its source, or `--listed-at`,
+states a time. The `--report` file names the KIND in its `kind` member too. Varve 0.3.0 cannot read an imported dataset, because it has no
 listing time ([#872](https://github.com/varveio/swath/issues/872)).
 
 ## Kinds
@@ -53,7 +53,8 @@ and files out of order are read again and sorted in memory. The rows are sorted 
 when that is not enough:
 
 - more than 102 files form one connected group, in which key ranges overlap or touch from one file to the next; or
-- a file is out of order, and it and the files merged with it hold more than 5 million rows to import.
+- a file is out of order, and it and the files merged with it hold more than 5 million rows to import, or 4 GiB of
+  them in memory.
 
 `duckdb` sorts the rows a key range at a time. Anything else wrong with the source fails the import.
 

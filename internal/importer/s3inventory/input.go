@@ -25,7 +25,7 @@ func (im *job) openInput(ctx context.Context, i int, r *rules) (sorted.Input[Obj
 	case FormatCSV:
 		return openCSV(f.Path, im.inv, r)
 	case FormatParquet:
-		return openParquet(f.Path, r, &im.inv.present)
+		return openParquet(f.Path, r, im.inv)
 	case FormatORC:
 		return im.openORC(ctx, i, r)
 	}
@@ -48,7 +48,7 @@ func (im *job) openORC(ctx context.Context, i int, r *rules) (sorted.Input[Objec
 	s.TempName = name
 	// Every entry, none dropped in SQL: the Go side checks and filters
 	// each, and counts them against the rows written.
-	n, err := d.Transcode(ctx, s, sourceSQL(im.inv, []string{im.inv.Files[i].Path}, false, nil), out)
+	n, err := d.Transcode(ctx, s, sourceSQL(im.inv, []string{im.inv.Files[i].Path}, nil, nil), out)
 	if err != nil {
 		_ = os.Remove(out)
 		return nil, err

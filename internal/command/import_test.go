@@ -203,6 +203,160 @@ func TestImportReportSidePath(t *testing.T) {
 	}
 }
 
+// TestImportReportInputs: --report is refused where it would replace a file an
+// import reads that SOURCE does not name or hold, and the file is left as it
+// was, with nothing at OUT. The import may fail before it knows the file.
+func TestImportReportInputs(t *testing.T) {
+	captureStderr(t)
+	link := func(t *testing.T, file, name string) {
+		t.Helper()
+		if err := os.Symlink(file, name); err != nil {
+			t.Skip(err)
+		}
+	}
+	const line = `"bkt","a","1","2026-11-30T10:00:00.000Z"`
+	for name, input := range map[string]func(t *testing.T) (report string, args []string){
+		"s3-inventory, a file beside the SOURCE directory": func(t *testing.T) (string, []string) {
+			dir := csvInventory(t, line)
+			src := filepath.Join(dir, "2026-12-01T01-00Z")
+			manifest, err := os.ReadFile(filepath.Join(dir, "manifest.json"))
+			// Its first file is not there, so the import would fail.
+			manifest = bytes.Replace(manifest, []byte(`"files":[`), []byte(`"files":[{"key":"inv/data/gone.csv.gz","size":1},`), 1)
+			if err = errors.Join(err, os.Mkdir(src, 0o755), os.WriteFile(filepath.Join(src, "manifest.json"), manifest, 0o644)); err != nil {
+				t.Fatal(err)
+			}
+			return filepath.Join(dir, "data", "f.csv.gz"), []string{"s3-inventory", src}
+		},
+		"s3-inventory, a file that is a link": func(t *testing.T) (string, []string) {
+			dir := csvInventory(t, line)
+			file, moved := filepath.Join(dir, "data", "f.csv.gz"), filepath.Join(t.TempDir(), "f")
+			if err := os.Rename(file, moved); err != nil {
+				t.Fatal(err)
+			}
+			link(t, moved, file)
+			return file, []string{"s3-inventory", filepath.Join(dir, "manifest.json")}
+		},
+		"gcs-inventory": func(t *testing.T) (string, []string) {
+			manifest := inventorytest.Local(t, gcsInventory(t, "a", "b"))
+			shards, err := filepath.Glob(filepath.Join(filepath.Dir(manifest), "*.parquet"))
+			if err != nil || len(shards) != 2 {
+				t.Fatal(shards, err)
+			}
+			return shards[1], []string{"gcs-inventory", manifest}
+		},
+		"gcs-inventory, named with a slash at its end": func(t *testing.T) (string, []string) {
+			manifest := inventorytest.Local(t, gcsInventory(t, "a"))
+			shards, err := filepath.Glob(filepath.Join(filepath.Dir(manifest), "*.parquet"))
+			if err != nil || len(shards) == 0 {
+				t.Fatal(shards, err)
+			}
+			return shards[0] + "/", []string{"gcs-inventory", manifest}
+		},
+		"s3-inventory, the file of a manifest that is a link in SOURCE": func(t *testing.T) (string, []string) {
+			src, manifest := t.TempDir(), filepath.Join(t.TempDir(), "m") // and is no manifest
+			if err := os.WriteFile(manifest, []byte("{"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			link(t, manifest, filepath.Join(src, "manifest.json"))
+			return manifest, []string{"s3-inventory", src}
+		},
+		"listing, a link's file": func(t *testing.T) (string, []string) {
+			src, file := t.TempDir(), listingFile(t, filepath.Join(t.TempDir(), "l"))
+			link(t, file, filepath.Join(src, "l.parquet"))
+			return file, []string{"listing", src, "--source-uri", "https://example.org/pub/"}
+		},
+		"hdfs-fsimage, the VERSION file": func(t *testing.T) (string, []string) {
+			b, err := os.ReadFile(filepath.Join(filepath.Dir(hdfsImage), "VERSION"))
+			version := filepath.Join(t.TempDir(), "VERSION")
+			if err = errors.Join(err, os.WriteFile(version, b, 0o644)); err != nil {
+				t.Fatal(err)
+			}
+			return version, []string{"hdfs-fsimage", hdfsImage, "--hdfs-nameservice", "ns", "--hdfs-version-file", version}
+		},
+		"hdfs-fsimage, the VERSION file above a link's directory": func(t *testing.T) (string, []string) {
+			b, err := os.ReadFile(filepath.Join(filepath.Dir(hdfsImage), "VERSION"))
+			dir, name := t.TempDir(), filepath.Join(t.TempDir(), "link")
+			version := filepath.Join(dir, "VERSION")
+			if err = errors.Join(err, os.WriteFile(version, b, 0o644), os.Mkdir(filepath.Join(dir, "current"), 0o755)); err != nil {
+				t.Fatal(err)
+			}
+			link(t, filepath.Join(dir, "current"), name)
+			given := name + string(filepath.Separator) + ".." + string(filepath.Separator) + "VERSION"
+			if _, err := os.Stat(given); err != nil {
+				t.Skip("the system takes the .. from the link's name:", err)
+			}
+			return version, []string{"hdfs-fsimage", hdfsImage, "--hdfs-nameservice", "ns", "--hdfs-version-file", given}
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			report, args := input(t)
+			file := strings.TrimSuffix(report, "/")
+			before, err := os.ReadFile(file)
+			if err != nil {
+				t.Fatal(err)
+			}
+			out := filepath.Join(t.TempDir(), "ds")
+			err = dispatch(context.Background(), slices.Concat([]string{"import"}, args, []string{"-o", out, "-q", "--report", report}), &bytes.Buffer{})
+			var u usageError
+			if !errors.As(err, &u) || !strings.Contains(err.Error(), "--report "+report+": is the local source") {
+				t.Errorf("%v, want a usage error", err)
+			}
+			if after, err := os.ReadFile(file); err != nil || !bytes.Equal(after, before) {
+				t.Errorf("the file was replaced (%v): %.200s", err, after)
+			}
+			if _, err := os.Stat(out); !os.IsNotExist(err) {
+				t.Errorf("left %s (%v)", out, err)
+			}
+		})
+	}
+}
+
+// TestImportReportRemoteSource: the files of a local directory whose name reads
+// as a URI are not those of the report in the bucket.
+func TestImportReportRemoteSource(t *testing.T) {
+	captureStderr(t)
+	for _, c := range []struct {
+		kind, source string
+		report       func(t *testing.T) string // a directory with a report, its manifest "manifest.json"
+	}{
+		{"s3-inventory", "s3://b/manifest.json", func(t *testing.T) string {
+			return csvInventory(t, `"bkt","a","1","2026-11-30T10:00:00.000Z"`)
+		}},
+		{"gcs-inventory", "gs://b/manifest.json", func(t *testing.T) string {
+			manifest := inventorytest.Local(t, gcsInventory(t, "a"))
+			dir := filepath.Dir(manifest)
+			if err := os.Rename(manifest, filepath.Join(dir, "manifest.json")); err != nil {
+				t.Fatal(err)
+			}
+			return dir
+		}},
+	} {
+		t.Run(c.kind, func(t *testing.T) {
+			report := c.report(t)
+			t.Chdir(t.TempDir())
+			dir := filepath.FromSlash(strings.TrimSuffix(c.source, "/manifest.json"))
+			if err := os.MkdirAll(filepath.Dir(dir), 0o755); err != nil {
+				t.Skip(err)
+			}
+			if err := os.CopyFS(dir, os.DirFS(report)); err != nil {
+				t.Fatal(err)
+			}
+			var files []string
+			for _, pattern := range []string{"*.parquet", filepath.Join("data", "*")} {
+				m, _ := filepath.Glob(filepath.Join(dir, pattern))
+				files = append(files, m...)
+			}
+			if len(files) == 0 {
+				t.Fatal("no file")
+			}
+			err := dispatch(context.Background(), []string{"import", c.kind, c.source, "-o", "ds", "--report", files[0], "--mode", "bogus"}, &bytes.Buffer{})
+			if err == nil || !strings.Contains(err.Error(), `--mode "bogus"`) {
+				t.Errorf("%v, want --mode refused alone", err)
+			}
+		})
+	}
+}
+
 // TestImportRedacted: credentials in SOURCE, a form the kind refuses as a
 // usage error, reach neither the error nor stderr, and no report is
 // written (s3inventory's TestRedacted checks the report Run returns).
@@ -392,16 +546,32 @@ func TestImportHelp(t *testing.T) {
 
 // TestImportKinds pins the kinds' names, which are reader's origin kinds, and
 // that each is the origin kind its import records, in the manifest and the
-// report: one spelling for the command word and the dataset. Each kind also asks whether
-// OUT can be written before it reads SOURCE.
+// report: one spelling for the command word and the dataset. The manifest says
+// what time the rows describe and that they are eventual, unless the kind's
+// source cannot (untimed). Each kind also asks whether OUT can be written
+// before it reads SOURCE.
 func TestImportKinds(t *testing.T) {
 	captureStderr(t)
 	sources := map[string][]string{
-		"s3-inventory": {csvInventory(t, `"bkt","a","1","2026-11-30T10:00:00.000Z"`)},
 		"hdfs-fsimage": {hdfsImage, "--hdfs-nameservice", "ns"},
+	}
+	untimed := map[string]string{
+		"hdfs-fsimage": "an image is exact at one transaction, and states no time",
 	}
 	check := func(t *testing.T, k importer.Kind) {
 		switch k.Name {
+		case "s3-inventory":
+			dir := csvInventory(t, `"bkt","a","1","2026-11-30T10:00:00.000Z"`)
+			manifest := filepath.Join(dir, "manifest.json")
+			b, err := os.ReadFile(manifest)
+			if err != nil {
+				t.Fatal(err)
+			}
+			b = bytes.Replace(b, []byte("{"), []byte(`{"creationTimestamp":"1796086800000",`), 1)
+			if err := os.WriteFile(manifest, b, 0o644); err != nil {
+				t.Fatal(err)
+			}
+			sources[k.Name] = []string{dir}
 		case "s3-metadata":
 			table, bin := metadataTable(t)
 			sources[k.Name] = []string{table, "--duckdb", bin}
@@ -410,7 +580,7 @@ func TestImportKinds(t *testing.T) {
 		case "gcs-inventory":
 			sources[k.Name] = []string{inventorytest.Local(t, gcsInventory(t, "a", "b"))}
 		case "listing":
-			sources[k.Name] = []string{listingFile(t, filepath.Join(t.TempDir(), "l.parquet")), "--source-uri", "https://example.org/pub/"}
+			sources[k.Name] = []string{listingFile(t, filepath.Join(t.TempDir(), "l.parquet")), "--source-uri", "https://example.org/pub/", "--listed-at", "2026-11-30T10:00:00Z"}
 		}
 		out := filepath.Join(t.TempDir(), "ds")
 		var stdout bytes.Buffer
@@ -434,11 +604,29 @@ func TestImportKinds(t *testing.T) {
 					Origin struct {
 						Kind string `json:"kind"`
 					} `json:"origin"`
+					SourceTime *reader.SourceTime `json:"source_time"`
+					Coverage   reader.Coverage    `json:"coverage"`
 				} `json:"swath"`
 			} `json:"extensions"`
 		}
 		if err := json.Unmarshal(b, &m); err != nil || m.Extensions.Swath.Origin.Kind != k.Name {
 			t.Errorf("%s: the manifest's origin kind %q (%v), want %q", k.Name, m.Extensions.Swath.Origin.Kind, err, k.Name)
+		}
+		st, cov := m.Extensions.Swath.SourceTime, m.Extensions.Swath.Coverage
+		if cov.ListingStartedAt != nil || cov.ListingFinishedAt != nil {
+			t.Errorf("listing times %v and %v, want none: no listing made it", cov.ListingStartedAt, cov.ListingFinishedAt)
+		}
+		if why, ok := untimed[k.Name]; ok {
+			if st != nil || cov.Consistency != nil {
+				t.Errorf("source_time %+v and consistency %v, want none: %s", st, cov.Consistency, why)
+			}
+			return
+		}
+		if st == nil || st.Basis == nil || st.At == nil {
+			t.Errorf("source_time %+v, want a basis and a time", st)
+		}
+		if cov.Consistency == nil || *cov.Consistency != reader.ConsistencyEventual {
+			t.Errorf("consistency %v, want %s", cov.Consistency, reader.ConsistencyEventual)
 		}
 	}
 	// An OUT that cannot be written is refused before SOURCE, which is not

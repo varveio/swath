@@ -13,6 +13,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/spf13/pflag"
+
 	"github.com/varveio/swath/internal/importer"
 	"github.com/varveio/swath/internal/importer/gcsobject"
 	"github.com/varveio/swath/internal/registry"
@@ -65,6 +67,8 @@ func parseManifest(b []byte, name string) (*inventory, error) {
 	switch {
 	case inv.bucket == "" || m.Taken.IsZero() || len(m.Names) == 0:
 		return nil, fmt.Errorf("manifest %s: not one this version reads: it wants reportConfig with its storageFilters.bucket, snapshotTime and reportNames", name)
+	case !importer.StatesTime(inv.taken):
+		return nil, fmt.Errorf("manifest %s: snapshotTime %s: want a time from 1970 to 9999", name, inv.taken.Format(time.RFC3339Nano))
 	case m.Config.Parquet == nil:
 		return nil, fmt.Errorf("manifest %s: the report is not in Parquet (reportConfig.parquetOptions), the one format this version reads", name)
 	case m.Shards != len(m.Names):
@@ -90,6 +94,39 @@ func parseManifest(b []byte, name string) (*inventory, error) {
 		inv.shards = append(inv.shards, importer.File{Key: n})
 	}
 	return inv, nil
+}
+
+// shardPath is where the shard named key of the local manifest is: beside it.
+func shardPath(manifest, key string) string {
+	return filepath.Join(filepath.Dir(manifest), filepath.Base(key))
+}
+
+// inputs are the shards of the local manifest source (importer.Kind.Inputs).
+// A pipe is not read: the import could not read it again.
+func inputs(source string, _ *pflag.FlagSet) []string {
+	if strings.Contains(source, "://") {
+		return nil
+	}
+	source, err := filepath.Abs(source) // as load
+	if err != nil {
+		return nil
+	}
+	if fi, err := os.Stat(source); err != nil || !fi.Mode().IsRegular() {
+		return nil
+	}
+	b, err := importer.ReadManifest(source)
+	if err != nil {
+		return nil
+	}
+	inv, err := parseManifest(b, source)
+	if err != nil {
+		return nil
+	}
+	var out []string
+	for _, f := range inv.shards {
+		out = append(out, shardPath(source, f.Key))
+	}
+	return out
 }
 
 // load reads the manifest src names: a local one, whose shards are beside
@@ -136,7 +173,7 @@ func load(ctx context.Context, src, root string, bucket objfile.Opener) (*invent
 		}
 		// Errors and progress name the local file, not its URI, which may
 		// hold user information.
-		f.Key, f.Path = at, filepath.Join(filepath.Dir(src), at)
+		f.Key, f.Path = at, shardPath(src, f.Key)
 		fi, err := os.Stat(f.Path)
 		if err != nil {
 			return nil, fmt.Errorf("manifest %s: a shard is not beside it: %w", src, err)

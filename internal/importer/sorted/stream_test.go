@@ -388,16 +388,31 @@ func TestStreamCanceled(t *testing.T) {
 	}
 }
 
-// TestSortBounded: rows out of order past what is sorted in memory end the
-// stream path.
+// TestSortBounded: rows out of order past what is sorted in memory, by their
+// number or their bytes, end the stream path, and no more of them are read.
 func TestSortBounded(t *testing.T) {
-	files := Files[from]{Files: []importer.File{{Key: "f0"}}, Workers: 1, Open: func(context.Context, int) (Input[from], error) {
-		return &descending{rows: make([]row, 1<<20)}, nil
-	}}
-	_, _, err := newEncoder(t).byStream(t.Context(), files)
-	var fb *importer.FallbackError
-	if !errors.As(err, &fb) || !strings.Contains(fb.Reason, "f0: rows out of order") {
-		t.Error(err)
+	var open atomic.Int64
+	for name, c := range map[string]struct {
+		file func() Input[from]
+		heap int64 // of each row
+		want string
+	}{
+		"rows":  {func() Input[from] { return &descending{rows: make([]row, 1<<20)} }, 0, "f0: rows out of order, more than the 5000000 sorted in memory"},
+		"bytes": {func() Input[from] { return &input{keys: []string{"b", "a", "c", "!"}, open: &open} }, DuckBudget / 3, "f0: rows out of order, more than the 4 GiB sorted in memory"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := fromSchema
+			s.Heap = func(*from) int64 { return c.heap }
+			e := newEncoder(t)
+			e.Schema = &s
+			_, _, err := e.byStream(t.Context(), Files[from]{Files: []importer.File{{Key: "f0"}}, Workers: 1, Open: func(context.Context, int) (Input[from], error) {
+				return c.file(), nil
+			}})
+			var fb *importer.FallbackError
+			if !errors.As(err, &fb) || fb.Reason != c.want {
+				t.Errorf("%v, want %q", err, c.want)
+			}
+		})
 	}
 }
 

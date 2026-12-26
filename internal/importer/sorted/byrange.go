@@ -35,7 +35,8 @@ import (
 // files by bucket_id.)
 
 // DuckBudget is the memory the range sorts running at once share; past its
-// share a duckdb process spills to the scratch directory.
+// share a duckdb process spills to the scratch directory. It bounds the rows
+// the stream path sorts in memory too.
 const DuckBudget = 4 << 30
 
 // MaxRanges bounds the key ranges: the routing expression's depth and the
@@ -70,12 +71,14 @@ type RangeStats struct {
 	SortMs     int64 `json:"sort_encode_ms"`
 }
 
-// File is a Reader of a file duckdb sorted: Rows is the rows it has
-// read, those it did not keep included.
+// File is a Reader of a Parquet file, a report's or one duckdb sorted: Rows is
+// the rows it has read, those it did not keep included, and Columns the
+// columns it reads.
 type File[P any] interface {
 	Reader[P]
 	io.Closer
 	Rows() int64
+	Columns() []Column
 }
 
 // Source is what a kind's range path sorts.
@@ -85,9 +88,13 @@ type Source[P any] struct {
 	// named key; every phase that reads the source runs it again, so it
 	// must read the same rows each time.
 	Select string
-	// Columns are those Select reads of Parquet files, which Encoder.Convert
-	// checks are of one type in all of them (SameColumns); nil: none are.
-	Columns []string
+	// Input opens one of the Parquet files Select reads as Files.Open does.
+	// Encoder.Convert opens each before any of its rows is read, so that both
+	// paths refuse the same columns: Open sees only the rows Select keeps, and
+	// no file where it keeps none. The columns read must be of one type in all
+	// the files. nil: Select reads no Parquet file, or the kind has checked
+	// their columns.
+	Input func(path string) (File[P], error)
 	// Within are the SQL ORDER BY terms a key's rows are sorted by, after
 	// its bytes; none leaves their order to duckdb.
 	Within []string

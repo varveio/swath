@@ -94,11 +94,12 @@ Notable changes per release. The human summary of the current release is in the
 - A dataset `swath import s3-inventory` makes says what time it describes and how far to trust it:
   `extensions.swath.source_time` (`basis` `report` and `at`, the report's creation time) and `coverage.consistency`
   (`eventual`: the report can lack recent writes and deletes). `reader.Metadata.SourceTime` and `reader.Coverage.Consistency` read them. A listing's dataset
-  has neither, and readers that do not know them ignore them. A report whose `creationTimestamp` is negative or past
+  has neither, and readers that do not know them ignore them. A source that states a time before 1970 or past
   year 9999 is refused, and an inventory view (`reader/view`) no longer proves a key absent from an imported dataset (#872).
   Outside the ranges a later refresh listed, such a dataset's `WalkSummary.Complete` and `TargetSummary.Complete` are now
-  false, even for a target that holds only present objects. The `s3-metadata` and `gcs-insights` kinds record neither
-  member yet; the view proves no key absent from their datasets either.
+  false, even for a target that holds only present objects. The `s3-metadata` and `gcs-insights` kinds record both
+  members too, `at` the time AWS committed the table's snapshot or Cloud Storage took the dataset's; an S3 Metadata table
+  without a snapshot has only `consistency`.
 - `swath import s3-metadata` (experimental) converts a bucket's AWS S3 Metadata live inventory table into the Swath
   dataset a listing of the bucket would write, without listing the bucket: the current objects, or with
   `--all-versions` every version and delete marker. SOURCE is `s3://BUCKET` or a local copy of the table's directory.
@@ -200,6 +201,21 @@ Notable changes per release. The human summary of the current release is in the
 - `swath import s3-inventory` and `gcs-inventory` refuse a local report at a path with `*`, `?` or `[` where `duckdb` is to
   read it (to sort, or an ORC report). `duckdb` takes such a path as a pattern: beside `report1/`, the files of `report[1]/`
   were not the ones imported.
+- `swath import s3-inventory` sorts a CSV report by range also when only some of its files are gzipped. `duckdb` was told that
+  all of them were as the first one is, and the import failed. Reading them in order already took each as it is.
+- `swath import` refuses a `--report` that names a local file the import reads (exit 2), also one that SOURCE does not hold:
+  a file of the report beside its manifest, in `data/` next to it or behind a symbolic link, or the
+  `--hdfs-version-file`. The JSON report replaced that file, whether the import succeeded or not.
+- `swath import` sorts at most 4 GiB of rows in memory where files are out of order, beside the limit of 5 million rows: with
+  long keys those could take several GiB more. Past it `--mode auto` sorts by range with `duckdb`, and `stream` fails.
+- `swath import s3-inventory` and `gcs-inventory` refuse a Parquet or ORC report with a column of the wrong type also when
+  they sort by range with `--seed-from` and no entry is left to import. An `is_latest` of integers, all 0, was read as
+  no entry being the latest, and the import succeeded with an empty dataset. Nor does a range sort cast a boolean `size`
+  in one ORC file of a report to the integers of another. The error now names the report's file, where it named a
+  temporary one.
+- `swath import s3-inventory` reads a Parquet file that holds the `e_tag` its manifest names and an `etag` beside it. Of
+  columns that could be one field it takes the one the manifest names, as sorting by range already did; reading the files
+  in order refused the import.
 - An endpoint URL with a port and no host name (`https://:9000`) is refused as a bad `--endpoint-url`, before any request.
 - A listing no longer fails when the store lets it list the bucket and denies one folder in it, as an S3 bucket policy
   can. At its start a run asks for a few folders ahead of time, to share out the work; a denied one ended the run

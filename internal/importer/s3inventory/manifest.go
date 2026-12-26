@@ -17,6 +17,7 @@ import (
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	awss3 "github.com/aws/aws-sdk-go-v2/service/s3"
+	"github.com/spf13/pflag"
 
 	"github.com/varveio/swath/internal/importer"
 	"github.com/varveio/swath/internal/source/s3/client"
@@ -104,7 +105,7 @@ func parseManifest(b []byte, name string) (*Inventory, error) {
 			return nil, fmt.Errorf("manifest %s: creationTimestamp %q: %w", name, m.CreationTimestamp, err)
 		}
 		inv.Created = time.UnixMilli(ms).UTC()
-		if ms < 0 || inv.Created.Year() > 9999 { // before S3, or no RFC 3339 form: the dataset would not reopen
+		if !importer.StatesTime(inv.Created) {
 			return nil, fmt.Errorf("manifest %s: creationTimestamp %q is not a time in milliseconds", name, m.CreationTimestamp)
 		}
 	}
@@ -219,13 +220,82 @@ func openBucket(ctx context.Context, bucket string, o SourceOptions) (objfile.Op
 	return objs3.New(c, bucket), nil
 }
 
-// load reads the manifest src names: a local manifest.json, a directory
-// holding one, or in bucket, at root, a manifest.json or the prefix holding
-// it. A local manifest's data files are found beside it (data/NAME, NAME,
-// or ../data/NAME, as S3 Inventory lays out a report's date folder and its
-// data folder); a remote one's are copied (job.produce). NAME is the file key's
-// last element, by the platform's separators (on Windows a \ too), so no
-// key names a file outside those directories.
+// localManifest is the manifest src names: a manifest.json, or a directory
+// holding one.
+func localManifest(src string) (string, error) {
+	p, err := filepath.Abs(src)
+	if err != nil {
+		return "", err
+	}
+	if fi, err := os.Stat(p); err == nil && fi.IsDir() {
+		p = filepath.Join(p, "manifest.json")
+	}
+	return p, nil
+}
+
+// readLocal reads the manifest src names (localManifest).
+func readLocal(src string) (*Inventory, error) {
+	p, err := localManifest(src)
+	if err != nil {
+		return nil, err
+	}
+	b, err := importer.ReadManifest(p)
+	if err != nil {
+		return nil, err
+	}
+	return parseManifest(b, p)
+}
+
+// beside are the places the data file of a key may be, of a local manifest:
+// data/NAME, NAME, or ../data/NAME, as S3 Inventory lays out a report's date
+// folder and its data folder. NAME is the key's last element, by the
+// platform's separators (on Windows a \ too), so no key names a file outside
+// those directories.
+func (inv *Inventory) beside(key string) []string {
+	dir, base := filepath.Dir(inv.Manifest), filepath.Base(key)
+	return []string{filepath.Join(dir, "data", base), filepath.Join(dir, base), filepath.Join(dir, "..", "data", base)}
+}
+
+// regular is the first of paths that is a regular file; nil: none is.
+func regular(paths []string) (string, os.FileInfo) {
+	for _, p := range paths {
+		if fi, err := os.Stat(p); err == nil && fi.Mode().IsRegular() {
+			return p, fi
+		}
+	}
+	return "", nil
+}
+
+// inputs are the local manifest source names and the data files of its report
+// (importer.Kind.Inputs). A pipe is not read: the import could not read it
+// again.
+func inputs(source string, _ *pflag.FlagSet) []string {
+	if strings.Contains(source, "://") {
+		return nil
+	}
+	p, err := localManifest(source)
+	if err != nil {
+		return nil
+	}
+	out := []string{p}
+	if _, fi := regular(out); fi == nil {
+		return out
+	}
+	inv, err := readLocal(source)
+	if err != nil {
+		return out
+	}
+	for _, f := range inv.Files {
+		if p, fi := regular(inv.beside(f.Key)); fi != nil {
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
+// load reads the manifest src names: a local one (readLocal), whose data
+// files are found beside it, or in bucket, at root, a manifest.json or the
+// prefix holding it, whose files are copied (job.produce).
 func load(ctx context.Context, src, root string, bucket objfile.Opener) (*Inventory, error) {
 	if bucket != nil {
 		key := manifestKey(strings.TrimPrefix(strings.TrimPrefix(src, root), "/"))
@@ -235,43 +305,26 @@ func load(ctx context.Context, src, root string, bucket objfile.Opener) (*Invent
 		}
 		return parseManifest(b, root+"/"+key)
 	}
-	p, err := filepath.Abs(src)
-	if err != nil {
-		return nil, err
-	}
-	if fi, err := os.Stat(p); err == nil && fi.IsDir() {
-		p = filepath.Join(p, "manifest.json")
-	}
-	b, err := importer.ReadManifest(p)
-	if err != nil {
-		return nil, err
-	}
-	inv, err := parseManifest(b, p)
+	inv, err := readLocal(src)
 	if err != nil {
 		return nil, err
 	}
 	// The files found, compared as files: two names may be of one. Only those
 	// of one size and time can be.
 	type stat struct{ size, modified int64 }
-	dir, seen := filepath.Dir(p), map[stat][]os.FileInfo{}
+	seen := map[stat][]os.FileInfo{}
 	for i := range inv.Files {
 		f := &inv.Files[i]
 		base := filepath.Base(f.Key)
-		tried := []string{filepath.Join(dir, "data", base), filepath.Join(dir, base), filepath.Join(dir, "..", "data", base)}
+		tried := inv.beside(f.Key)
 		var found os.FileInfo
-		for _, c := range tried {
-			if fi, err := os.Stat(c); err == nil && fi.Mode().IsRegular() {
-				f.Path, found = c, fi
-				break
-			}
-		}
-		if found == nil {
-			return nil, fmt.Errorf("manifest %s: data file %s not found (looked at %s)", p, base, strings.Join(tried, ", "))
+		if f.Path, found = regular(tried); found == nil {
+			return nil, fmt.Errorf("manifest %s: data file %s not found (looked at %s)", inv.Manifest, base, strings.Join(tried, ", "))
 		}
 		at := stat{found.Size(), found.ModTime().UnixNano()}
 		if slices.ContainsFunc(seen[at], func(fi os.FileInfo) bool { return os.SameFile(fi, found) }) {
 			// In place of another, whose rows would be missed.
-			return nil, fmt.Errorf("manifest %s: it names the data file %s twice", p, base)
+			return nil, fmt.Errorf("manifest %s: it names the data file %s twice", inv.Manifest, base)
 		}
 		seen[at] = append(seen[at], found)
 	}

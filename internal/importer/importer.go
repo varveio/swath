@@ -54,6 +54,11 @@ func CheckKey(k string) error {
 	return nil
 }
 
+// StatesTime reports whether t can be a dataset's source_time: from 1970,
+// before which no store wrote anything, to 9999, the last year with an RFC
+// 3339 form, or the dataset would not reopen.
+func StatesTime(t time.Time) bool { return t.Unix() >= 0 && t.UTC().Year() <= 9999 }
+
 // OrderError is a row out of order: its key sorts before the previous
 // row's, or (current objects) repeats it.
 type OrderError struct {
