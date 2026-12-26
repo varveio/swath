@@ -120,6 +120,7 @@ func (o *gcsFlagged) options() (gcs.Options, error) {
 	v := o.shared.values()
 	opt.Endpoint, opt.Anonymous, opt.Timeout, opt.Trust = v.Endpoint, v.Anonymous, v.Timeout, v.Trust
 	opt.Policy, opt.Admission, opt.AllVersions = v.Policy, v.Admission, v.AllVersions
+	opt.HTTPClient = gcs.CommandHTTPClient
 	if opt.Anonymous && opt.CredentialsFile != "" {
 		return gcs.Options{}, source.AnonymousConflict("--gcs-credentials-file")
 	}

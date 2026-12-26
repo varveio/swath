@@ -17,68 +17,93 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
-	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/varveio/swath/internal/dataset"
 	"github.com/varveio/swath/internal/faults"
 	"github.com/varveio/swath/internal/inventory"
+	"github.com/varveio/swath/internal/source/gcs"
 	"github.com/varveio/swath/internal/source/gcs/gcstest"
 	"github.com/varveio/swath/internal/source/keyrange"
+	"github.com/varveio/swath/internal/source/objhttp/objhttptest"
 )
 
 // rowlessService is a GCS bucket of 20,000 keys that, in mode "empty",
-// answers its first 12 requests (more rows than the row budget holds, so
-// parts are published) and then every one with an empty page
-// continuing to a token never sent before; in mode "hung" it never
-// answers; in mode "healthy" it is the bucket.
+// answers every page of the range that starts at rowlessFrom after its first
+// with an empty page continuing to a token never sent before, and lists
+// every other range (those before it are more rows than the row budget
+// holds, so parts are published): one chain of empty pages, whatever ranges
+// the worker and the drainer list at once; in mode "hung" it never answers;
+// in mode "healthy" it is the bucket.
 type rowlessService struct {
-	mode              atomic.Value
-	listed            atomic.Int64
-	fresh             atomic.Int64
-	firstNs, latestNs atomic.Int64
-	liveEndNs         atomic.Int64  // the keyrange.EmptyChainLive-th fresh page's
-	pace              time.Duration // each empty page's delay (5 ms unless set before the run)
-	url               string
+	bucket http.Handler
+	mode   atomic.Value
+	fresh  atomic.Int64  // the empty pages sent
+	pace   time.Duration // each empty page's delay
+	url    string
 }
 
+// rowlessFrom is where the run's tiling starts a range.
+const rowlessFrom = "d05/"
+
+// newRowlessService serves the service on a socket.
 func newRowlessService(t *testing.T) *rowlessService {
-	s := &rowlessService{pace: 5 * time.Millisecond}
-	s.set("healthy")
-	h := gcstest.Handler(gcstest.Keys(20000), 0)
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		switch s.mode.Load().(string) {
-		case "hung":
-			<-r.Context().Done()
-			return
-		case "empty":
-			if s.listed.Add(1) > 12 {
-				time.Sleep(s.pace)
-				now := time.Now().UnixNano()
-				s.firstNs.CompareAndSwap(0, now)
-				s.latestNs.Store(now)
-				w.Header().Set("Content-Type", "application/json")
-				n := s.fresh.Add(1)
-				if n == keyrange.EmptyChainLive {
-					s.liveEndNs.Store(now)
-				}
-				fmt.Fprintf(w, `{"kind":"storage#objects","nextPageToken":"fresh-%d"}`, n)
-				return
-			}
-		}
-		h.ServeHTTP(w, r)
-	}))
+	s := rowless(5 * time.Millisecond)
+	srv := httptest.NewServer(s)
 	t.Cleanup(srv.Close)
 	s.url = srv.URL + gcstest.Path
 	return s
 }
 
+// inMemoryRowless is the service in a synctest bubble (inMemoryGCS). At
+// 9 ms an empty page none comes at the instant a deadline or a stall
+// timeout of whole seconds fires.
+func inMemoryRowless(t *testing.T) *rowlessService {
+	s := rowless(9 * time.Millisecond)
+	s.url = inMemoryGCS(t, s.ServeHTTP)
+	return s
+}
+
+func rowless(pace time.Duration) *rowlessService {
+	s := &rowlessService{bucket: gcstest.Handler(gcstest.Keys(20000), 0), pace: pace}
+	s.set("healthy")
+	return s
+}
+
+// inMemoryGCS has h answer the GCS requests of the runs of this process
+// without a connection, for a test in a synctest bubble, and returns the
+// endpoint to give them.
+func inMemoryGCS(t *testing.T, h http.HandlerFunc) string {
+	gcs.CommandHTTPClient = objhttptest.InMemory(h)
+	t.Cleanup(func() { gcs.CommandHTTPClient = nil })
+	return "http://gcs.example" + gcstest.Path
+}
+
+func (s *rowlessService) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	switch s.mode.Load().(string) {
+	case "hung":
+		<-r.Context().Done()
+		return
+	case "empty":
+		if q := r.URL.Query(); q.Get("startOffset") == rowlessFrom && q.Get("pageToken") != "" {
+			select {
+			case <-time.After(s.pace):
+			case <-r.Context().Done():
+				return
+			}
+			w.Header().Set("Content-Type", "application/json")
+			fmt.Fprintf(w, `{"kind":"storage#objects","nextPageToken":"fresh-%d"}`, s.fresh.Add(1))
+			return
+		}
+	}
+	s.bucket.ServeHTTP(w, r)
+}
+
 func (s *rowlessService) set(m string) {
 	s.mode.Store(m)
-	s.listed.Store(0)
-	s.firstNs.Store(0)
 }
 
 func (s *rowlessService) args(dir string, extra ...string) []string {
@@ -97,21 +122,22 @@ func readJSON(t *testing.T, path string, v any) []byte {
 
 // TestInfiniteEmptyPagesHonorsDeadline: a service that answers every
 // request with an empty page and a fresh continuation token keeps the stall
-// clock alive for the first keyrange.EmptyChainLive pages of the run (at
-// 8 ms a page, over 8 s, past the deadline here; TestEndlessEmptyPagesAreStuck
-// covers what follows), so --max-duration stops the run: exit 124,
+// clock alive for the first keyrange.EmptyChainLive pages of the run (9.2 s
+// of them here, and the stall timeout's 3 s after those: past the deadline;
+// TestEndlessEmptyPagesAreStuck covers what follows), so --max-duration
+// stops the run, at its 10 s exactly: exit 124,
 // with the report and error.json naming the same attempt, no manifest and
 // the published parts kept; once the service lists again, swath resume
 // completes the dataset of an uninterrupted run byte for byte, the kept
-// parts unchanged (durability review). The stall timeout is 3 s: the
-// run's start, before its first page, has no progress to show, and its
-// journal's creation (a file and two directory syncs) took over 1 s on a
-// loaded Windows runner, so a 1 s timeout stopped some runs as stuck
-// before the scenario began.
+// parts unchanged (durability review).
 func TestInfiniteEmptyPagesHonorsDeadline(t *testing.T) {
-	const stall = 3 * time.Second
+	synctest.Test(t, testInfiniteEmptyPagesHonorsDeadline)
+}
+
+func testInfiniteEmptyPagesHonorsDeadline(t *testing.T) {
+	const deadline = 10 * time.Second
 	captureStderr(t)
-	s := newRowlessService(t)
+	s := inMemoryRowless(t)
 	ctx := context.Background()
 	ref := filepath.Join(t.TempDir(), "ref")
 	if err := run(ctx, s.args(ref), io.Discard, false); err != nil {
@@ -119,18 +145,16 @@ func TestInfiniteEmptyPagesHonorsDeadline(t *testing.T) {
 	}
 	dir := filepath.Join(t.TempDir(), "ds")
 	report := filepath.Join(t.TempDir(), "report.json")
-	s.pace = 8 * time.Millisecond // before the mode's store, which the handler loads first
 	s.set("empty")
-	// The deadline leaves room for slow data pages (the race detector on
-	// a shared CI runner took 1.2 s for them) before over twice the stall
-	// timeout of empty pages, and comes before the watchdog could: the
-	// empty pages count for at least 8.2 s, then the stall timeout.
-	err := run(ctx, s.args(dir, "--stall-timeout", stall.String(), "--max-duration", "10s", "--report", report), io.Discard, false)
+	start := time.Now()
+	err := run(ctx, s.args(dir, "--no-progress", "--stall-timeout", "3s", "--max-duration", deadline.String(), "--report", report), io.Discard, false)
+	took := time.Since(start)
 	if c := exitCode(t, err); c != exitDeadline || !strings.HasSuffix(err.Error(), "--max-duration reached (swath resume "+shellOperand(dir)+" --max-duration 0 continues it without a deadline; a plain resume keeps the recorded one)") {
 		t.Fatalf("exit %d (%v), want %d naming swath resume\n%s", c, err, exitDeadline, stuckEvidence(dir))
 	}
-	if d := time.Duration(s.latestNs.Load() - s.firstNs.Load()); d < 2*stall || s.fresh.Load() < 100 {
-		t.Fatalf("%d fresh empty pages over %s, not over twice the stall timeout", s.fresh.Load(), d)
+	// The data pages take no time: the empty ones fill the run.
+	if n := int64(deadline / s.pace); took != deadline || s.fresh.Load() != n {
+		t.Fatalf("stopped after %s and %d fresh empty pages, want %s and %d", took, s.fresh.Load(), deadline, n)
 	}
 	var rep inventory.Report
 	readJSON(t, report, &rep)
@@ -153,9 +177,7 @@ func TestInfiniteEmptyPagesHonorsDeadline(t *testing.T) {
 	}
 	s.set("healthy")
 	// As the advice says: --max-duration 0 lifts the recorded deadline.
-	// The resume is not about stalls: the default stall timeout replaces
-	// the recorded 3 s, which its recovery outlasted on Windows.
-	if err := resume(ctx, []string{dir, "--max-duration", "0", "--stall-timeout", "10m"}, io.Discard); err != nil {
+	if err := resume(ctx, []string{dir, "--max-duration", "0"}, io.Discard); err != nil {
 		t.Fatalf("resume: %v\n%s", err, stuckEvidence(dir))
 	}
 	sameParts(t, "resume", ref, dir)
@@ -204,38 +226,24 @@ func TestDeadlineWithoutJournal(t *testing.T) {
 // the run of empty pages passes keyrange.EmptyChainLive and the stall
 // timeout passes after it; before, every answered page kept the watchdog
 // alive and the run went on forever (review R3, 2026-11-06). The watchdog
-// stops it within the stall timeout of the later of that bound and the
-// run's last other progress: the first pages' rows are still being
-// published, and where syncs are slow (a loaded runner) that outlasts the
-// bound's pages (nightly CI: 2,236 pages; 300 ms syncs reproduce it). The
-// stall timeout is 3 s, as in TestInfiniteEmptyPagesHonorsDeadline: a
-// slower start than that stops the run before its first page, with cause
-// stuck_no_rows (a loaded Windows runner at 1 s).
+// stops it the stall timeout after its first tick past that bound.
 func TestEndlessEmptyPagesAreStuck(t *testing.T) {
+	synctest.Test(t, testEndlessEmptyPagesAreStuck)
+}
+
+func testEndlessEmptyPagesAreStuck(t *testing.T) {
 	const stall = 3 * time.Second
-	var stuckAt atomic.Int64 // when the watchdog warns that it stops the run
-	errOut = stuckStamp{captureStderr(t), &stuckAt}
-	s := newRowlessService(t)
+	stderr := captureStderr(t)
+	s := inMemoryRowless(t)
 	s.set("empty")
-	// The run's durable work (parts, journal) reaches crash points: the
-	// last one reached before the watchdog's stop bounds its other progress.
-	// Every answer is read at response-read: that one is the pages'.
-	var mu sync.Mutex
-	var work []int64
-	defer faults.Set(func(p string) error {
-		if p != "response-read" {
-			mu.Lock()
-			work = append(work, time.Now().UnixNano())
-			mu.Unlock()
-		}
-		return nil
-	})()
 	dir := filepath.Join(t.TempDir(), "ds")
 	report := filepath.Join(t.TempDir(), "report.json")
 	// A guard only: the run used to go on until this.
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
 	defer cancel()
-	err := run(ctx, s.args(dir, "--stall-timeout", stall.String(), "--report", report), io.Discard, false)
+	start := time.Now()
+	err := run(ctx, s.args(dir, "--no-progress", "--stall-timeout", stall.String(), "--report", report), io.Discard, false)
+	took := time.Since(start)
 	if c := exitCode(t, err); c != exitStuck {
 		t.Fatalf("exit %d (%v) after %d fresh empty pages, want %d", c, err, s.fresh.Load(), exitStuck)
 	}
@@ -244,35 +252,23 @@ func TestEndlessEmptyPagesAreStuck(t *testing.T) {
 	if rep.Outcome.Cause != stuckEmptyChain || !rep.Outcome.Resumable {
 		t.Fatalf("outcome %+v, want cause %s, resumable\n%s", rep.Outcome, stuckEmptyChain, stuckEvidence(dir))
 	}
-	// The bound's worth of empty pages, then the stop within the stall
-	// timeout of the later of the bound and the last other progress, with
-	// slack for the watchdog's tick.
-	chain := int64(keyrange.EmptyChainLive)
-	stop, from := stuckAt.Load(), s.liveEndNs.Load()
-	mu.Lock()
-	for _, at := range work {
-		if at < stop {
-			from = max(from, at)
-		}
+	if warned := "no progress for 3s (" + stuckEmptyChain + "): stopping the run as stuck"; !strings.Contains(stderr.String(), warned) {
+		t.Fatalf("stderr %q does not say %q", stderr.String(), warned)
 	}
-	mu.Unlock()
-	if n, after := s.fresh.Load(), time.Duration(stop-from); n <= chain || stop == 0 || after > 2*stall {
-		t.Fatalf("%d fresh empty pages, stopped %s after the bound's and the run's other progress; want over %d, within the stall timeout", n, after, chain)
+	want := stuckAfter(keyrange.EmptyChainLive*s.pace, stall)
+	if n := int64(want / s.pace); took != want || s.fresh.Load() != n {
+		t.Fatalf("stopped after %s and %d fresh empty pages, want %s and %d", took, s.fresh.Load(), want, n)
 	}
 }
 
-// stuckStamp writes to w and records in at when the watchdog's warning
-// that it stops the run as stuck is written.
-type stuckStamp struct {
-	w  io.Writer
-	at *atomic.Int64
-}
-
-func (s stuckStamp) Write(b []byte) (int, error) {
-	if bytes.Contains(b, []byte("stopping the run as stuck")) {
-		s.at.CompareAndSwap(0, time.Now().UnixNano())
-	}
-	return s.w.Write(b)
+// stuckAfter is how long after its start a run in a synctest bubble is
+// stopped as stuck, its last progress made at last: the stall timeout after
+// the first of the watchdog's ticks past last. The run is given
+// --no-progress: a live display, which a terminal on stderr turns on, may
+// tick the watchdog sooner (supervise).
+func stuckAfter(last, stall time.Duration) time.Duration {
+	tick := min(progressEvery, stall/4)
+	return (last/tick+1)*tick + stall
 }
 
 // TestUnwritableReportAndStaleErrorJSON: an attempt that can write neither
