@@ -18,6 +18,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime/pprof"
 	"slices"
 	"strings"
 	"sync"
@@ -508,9 +509,19 @@ func (b *blockedWriter) Write(p []byte) (int, error) {
 	return len(p), nil
 }
 
+// bubbleGoroutines is how many goroutines are in a synctest bubble.
+func bubbleGoroutines(t *testing.T) int {
+	t.Helper()
+	var stacks bytes.Buffer
+	if err := pprof.Lookup("goroutine").WriteTo(&stacks, 2); err != nil {
+		t.Fatal(err)
+	}
+	return len(regexp.MustCompile(`(?m)^goroutine .*synctest bubble`).FindAll(stacks.Bytes(), -1))
+}
+
 // TestBlockedStderrBounded: a stderr that does not drain holds bounded
-// work. Thousands of request events from many goroutines leave one write
-// under way and the queue's lines, the rest dropped and counted; only the
+// work. Thousands of request events from many goroutines leave one goroutine,
+// its write under way, and the queue's lines, the rest dropped and counted; only the
 // events sent before the first wait ends wait (diagWait, together), and the
 // outcome line still gets its bounded attempt (two waits: before and after
 // the kept lines ahead of it are shed). The bubble ends only once every
@@ -525,6 +536,7 @@ func testBlockedStderrBounded(t *testing.T) {
 	t.Cleanup(func() { close(b.release); errOut = os.Stderr; logs.Store(nil) })
 	setLog(termOptions{logFormat: logJSON, verbose: 3}, "a")
 	base := dropped.Load()
+	before := bubbleGoroutines(t)
 	start := time.Now()
 	var wg sync.WaitGroup
 	const workers, each = 64, 100
@@ -543,6 +555,10 @@ func testBlockedStderrBounded(t *testing.T) {
 	}
 	if n := b.writes.Load(); n != 1 {
 		t.Errorf("%d writes under way, want one", n)
+	}
+	synctest.Wait()
+	if n := bubbleGoroutines(t) - before; before == 0 || n != 1 {
+		t.Errorf("%d goroutines more than the %d before hold the lines, want one", n, before)
 	}
 	if n := dropped.Load() - base; n != workers*each-diagQueue-1 {
 		t.Errorf("%d dropped of %d, want all but the queue's %d and the one being written", n, workers*each, diagQueue)
