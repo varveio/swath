@@ -17,6 +17,7 @@ import (
 	"github.com/varveio/swath/internal/schema"
 	"github.com/varveio/swath/internal/source"
 	"github.com/varveio/swath/internal/source/keyrange"
+	"github.com/varveio/swath/internal/source/objhttp"
 )
 
 // The ordered mode: a store whose directory listing is ordered by name and
@@ -175,6 +176,7 @@ func (o *Ordered[P]) Read(ctx context.Context, r OrderedRange, out *OrderedOut[P
 	q := &keyrange.Query{Prefix: r.Prefix, Max: o.page}
 	var pg *keyrange.Page[P]
 	var wait time.Duration
+	var malformed objhttp.MalformedRounds
 	var empty emptyChain
 	for {
 		var err error
@@ -183,6 +185,7 @@ func (o *Ordered[P]) Read(ctx context.Context, r OrderedRange, out *OrderedOut[P
 			// were exhausted is asked again after a backoff, for as long as
 			// the run lives (tree mode cannot resume, so failing would lose
 			// the run).
+			err = malformed.Failed(err)
 			if o.requeue == nil || !o.requeue(err) || ctx.Err() != nil {
 				return err
 			}
@@ -204,7 +207,7 @@ func (o *Ordered[P]) Read(ctx context.Context, r OrderedRange, out *OrderedOut[P
 		if ctx.Err() != nil {
 			return context.Cause(ctx)
 		}
-		q.Token, wait = pg.Token, 0
+		q.Token, wait, malformed = pg.Token, 0, 0
 	}
 	if !pg.Truncated {
 		o.forget(r.Prefix)
@@ -371,6 +374,7 @@ func (o *Ordered[P]) list(ctx context.Context, q *keyrange.Query, k *known[P]) (
 	in := &DirQuery{Dir: dir, After: name, Token: token, Max: q.Max}
 	prev := name
 	var wait time.Duration
+	var malformed objhttp.MalformedRounds
 	var emptyPages emptyChain
 	for first := true; ; first = false {
 		if !first {
@@ -384,6 +388,7 @@ func (o *Ordered[P]) list(ctx context.Context, q *keyrange.Query, k *known[P]) (
 			// Earlier successful reads consumed their adapter tokens. Retrying
 			// the logical page would replay one of those stale tokens and lose
 			// its held rows. Only the failing inner read is safe to repeat.
+			err = malformed.Failed(err)
 			if first || o.requeue == nil || !o.requeue(err) || ctx.Err() != nil {
 				return nil, err
 			}
@@ -393,7 +398,7 @@ func (o *Ordered[P]) list(ctx context.Context, q *keyrange.Query, k *known[P]) (
 			}
 			continue
 		}
-		wait = 0
+		wait, malformed = 0, 0
 		if len(pg.Entries) > 0 {
 			o.advanced.Add(1)
 			emptyPages = emptyChain{}

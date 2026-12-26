@@ -29,7 +29,12 @@ clients are described in [providers.md](providers.md) and the page of each provi
   full-jitter backoff, honors a provider-supplied `Retry-After`, admits each attempt through the limiter and
   the request rate, counts attempts, retries, throttles, timeouts and parse failures, and hands an exhausted
   engine listing failure to the engine, whose `Description.Requeue` is `objhttp.Requeue`: only an exhausted
-  call with a stored transient signal is requeued, and a library walk (`Policy.FailExhausted`) fails with it instead. Provider admission runs before the engine exists and
+  call with a stored transient signal is requeued, and a library walk (`Policy.FailExhausted`) fails with it instead.
+  One page may spend its retries five times on a last answer that is a 200 and does not parse (`ErrSyntax`), in every
+  mode, folder walks included: on the fifth the listing ends (exit 1, cause `parse`), resumable where its mode is
+  (`objhttp.MalformedRounds`, which each loop that asks for a page keeps until the page is read). A round that ended on
+  another transient failure neither counts nor clears the count. Azure's page here is the byte-order adapter's, which
+  can take several requests, all sent again. Its namespace probe is not a page and has no such end. Provider admission runs before the engine exists and
   can refuse instead; see [Azure admission](providers/azblob.md#provider-implementation). A nil
   requeue predicate does not authorize requeue. The counted unit is an application attempt: `net/http` may replay an idempotent GET on a reused connection below it.
 - **A run in which nothing answers stops early.** The command arms one fail-fast for the run

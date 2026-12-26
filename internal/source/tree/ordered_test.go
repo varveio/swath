@@ -21,6 +21,7 @@ import (
 	"github.com/varveio/swath/internal/schema"
 	"github.com/varveio/swath/internal/source"
 	"github.com/varveio/swath/internal/source/keyrange"
+	"github.com/varveio/swath/internal/source/objhttp"
 )
 
 // obj is the test payload: the entry's name length, so rows can be checked
@@ -168,7 +169,7 @@ func walkOrdered(t *testing.T, h Lister[obj], workers, page int, split bool) (*c
 	if split {
 		eo.SplitCoin = func() bool { return true }
 	}
-	o, err := NewOrdered[obj](h, eo, keyrange.Description[obj]{Target: "hns", Listing: keyrange.Listing})
+	o, err := NewOrdered[obj](h, eo, keyrange.Description[obj]{Target: "hns", Listing: keyrange.Listing, Requeue: objhttp.Requeue})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -387,6 +388,57 @@ func TestOrderedFirstPageRequeued(t *testing.T) {
 	}
 	if !slices.Equal(c.keys, h.oracle()) || counter(o, "tree.first_page_requeues") != 1 {
 		t.Fatalf("requeues %d", counter(o, "tree.first_page_requeues"))
+	}
+}
+
+// malformedPages is hns with an empty page before each directory's first,
+// every page's requests failing rounds times first on an answer that does
+// not parse.
+type malformedPages struct {
+	*hns
+	rounds int
+	mu     sync.Mutex
+	asked  map[DirQuery]int
+}
+
+func (m *malformedPages) List(ctx context.Context, q *DirQuery) (*DirPage[obj], error) {
+	in := *q
+	in.Max = 0 // the engine may ask a page again for fewer names
+	m.mu.Lock()
+	m.asked[in]++
+	n := m.asked[in]
+	m.mu.Unlock()
+	if n <= m.rounds {
+		return nil, &objhttp.ExhaustedError{Attempts: 9, Err: objhttp.Normalize(objhttp.ErrSyntax)}
+	}
+	if q.After == "" && q.Token == "" {
+		return &DirPage[obj]{Truncated: true, Token: "first"}, nil
+	}
+	if in = *q; in.Token == "first" {
+		in.Token = ""
+	}
+	return m.hns.List(ctx, &in)
+}
+
+// TestOrderedMalformedRounds: every page the mode reads, a directory's
+// first, the one after an empty page and one that resolves names, is asked
+// again after four rounds of answers that do not parse, counting its own; a
+// fifth ends the listing.
+func TestOrderedMalformedRounds(t *testing.T) {
+	defer keyrange.SetRequeueBackoff(time.Microsecond, time.Microsecond)()
+	for _, rounds := range []int{4, 5} {
+		h := newHNS([]string{"0", "1", "2", "a/", "a-/", "a--/", "z"})
+		m := &malformedPages{hns: h, rounds: rounds, asked: map[DirQuery]int{}}
+		c, _, o, err := walkOrdered(t, m, 1, 1, false)
+		if rounds == 5 {
+			if !errors.Is(err, objhttp.ErrSyntax) || m.asked[DirQuery{}] != 5 || counter(o, "tree.first_page_requeues") != 4 {
+				t.Errorf("five rounds: %v, asked %v", err, m.asked)
+			}
+			continue
+		}
+		if err != nil || !slices.Equal(c.keys, h.oracle()) || counter(o, "tree.resolve_requeues") < 8 {
+			t.Errorf("four rounds a page: %v, %q, %d resolve requeues", err, c.keys, counter(o, "tree.resolve_requeues"))
+		}
 	}
 }
 

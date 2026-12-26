@@ -300,3 +300,20 @@ func TestTextConnectionReset(t *testing.T) {
 		t.Fatal("unrelated text is transport")
 	}
 }
+
+// TestMalformedRounds: the fifth round of attempts that one page spends on
+// an answer that does not parse is not asked again. Another failure
+// between them neither counts nor clears the count.
+func TestMalformedRounds(t *testing.T) {
+	malformed := &ExhaustedError{Attempts: 9, Err: Normalize(ErrSyntax)}
+	timeout := &ExhaustedError{Attempts: 9, Err: Normalize(ErrTimeout)}
+	var n MalformedRounds
+	for i, err := range []error{malformed, timeout, malformed, timeout, timeout, ErrSyntax, malformed, malformed} {
+		if got := n.Failed(err); got != err {
+			t.Fatalf("failure %d: %v, want it unchanged", i, got)
+		}
+	}
+	if err := n.Failed(malformed); Requeue(err) || !errors.Is(err, malformed) || Classify(err) != ClassParse {
+		t.Fatalf("fifth round: %v, requeued %v, class %s", err, Requeue(err), Classify(err))
+	}
+}

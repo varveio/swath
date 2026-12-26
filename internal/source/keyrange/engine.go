@@ -30,6 +30,7 @@ import (
 	"github.com/varveio/swath/internal/runtrace"
 	"github.com/varveio/swath/internal/schema"
 	"github.com/varveio/swath/internal/source"
+	"github.com/varveio/swath/internal/source/objhttp"
 )
 
 // Query is one listing request in the engine's terms.
@@ -416,6 +417,7 @@ func (p *Engine[P]) listFollowing(ctx context.Context, in *Query, follow func() 
 	// pages followed here).
 	chainStart := in.Token == ""
 	wait := requeueBase
+	var malformed objhttp.MalformedRounds
 	for {
 		out, err := p.fetch(ctx, in)
 		if err == nil {
@@ -482,7 +484,7 @@ func (p *Engine[P]) listFollowing(ctx context.Context, in *Query, follow func() 
 			}
 			next := *in
 			next.Token = out.Token
-			in, wait = &next, requeueBase
+			in, wait, malformed = &next, requeueBase, 0
 			p.c.Inc(cRequests)
 			p.c.Inc(cEmptyPages)
 			if empties++; !p.d.Groups && empties > EmptyChainLive {
@@ -496,8 +498,9 @@ func (p *Engine[P]) listFollowing(ctx context.Context, in *Query, follow func() 
 		if errors.Is(ctx.Err(), context.Canceled) {
 			return nil, ctx.Err()
 		}
+		err = malformed.Failed(err)
 		if p.d.Requeue != nil && p.d.Requeue(err) && ctx.Err() == nil && !p.opt.FailExhausted {
-			// Never fail the run on retry exhaustion: the page is asked
+			// Never fail the run on such a failure: the page is asked
 			// again after a backoff, for as long as the run lives. Whether
 			// the run still makes progress is the command's watchdog's
 			// decision, not this one's. A caller without one sets
