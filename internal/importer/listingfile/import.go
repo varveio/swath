@@ -158,6 +158,9 @@ func (opt *Options) check() (*time.Time, error) {
 	if err != nil {
 		return nil, fmt.Errorf("--listed-at %q: want a time in RFC 3339, such as 2026-12-01T00:00:00Z", opt.ListedAt)
 	}
+	if !importer.StatesTime(at) {
+		return nil, fmt.Errorf("--listed-at %q: want a time from 1970 to 9999", opt.ListedAt)
+	}
 	at = at.UTC()
 	return &at, nil
 }

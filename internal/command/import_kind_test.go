@@ -152,6 +152,7 @@ func TestImportKindUsage(t *testing.T) {
 		{"listing", []string{"l.parquet", "--source-uri", "s3://logs/"}, "swath lists this itself"},
 		{"listing", []string{"l.parquet", "--source-uri", "https://example.org/", "--mode", "bogus"}, `--mode "bogus"`},
 		{"listing", []string{"l.parquet", "--source-uri", "https://example.org/", "--listed-at", "yesterday"}, "want a time in RFC 3339"},
+		{"listing", []string{"l.parquet", "--source-uri", "https://example.org/", "--listed-at", "9999-12-31T23:59:59-01:00"}, "want a time from 1970 to 9999"},
 	} {
 		out := filepath.Join(t.TempDir(), "ds")
 		report := filepath.Join(t.TempDir(), "r.json")

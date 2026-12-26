@@ -469,16 +469,32 @@ func TestImportHelp(t *testing.T) {
 
 // TestImportKinds pins the kinds' names, which are reader's origin kinds, and
 // that each is the origin kind its import records, in the manifest and the
-// report: one spelling for the command word and the dataset. Each kind also asks whether
-// OUT can be written before it reads SOURCE.
+// report: one spelling for the command word and the dataset. The manifest says
+// what time the rows describe and that they are eventual, unless the kind's
+// source cannot (untimed). Each kind also asks whether OUT can be written
+// before it reads SOURCE.
 func TestImportKinds(t *testing.T) {
 	captureStderr(t)
 	sources := map[string][]string{
-		"s3-inventory": {csvInventory(t, `"bkt","a","1","2026-11-30T10:00:00.000Z"`)},
 		"hdfs-fsimage": {hdfsImage, "--hdfs-nameservice", "ns"},
+	}
+	untimed := map[string]string{
+		"hdfs-fsimage": "an image is exact at one transaction, and states no time",
 	}
 	check := func(t *testing.T, k importer.Kind) {
 		switch k.Name {
+		case "s3-inventory":
+			dir := csvInventory(t, `"bkt","a","1","2026-11-30T10:00:00.000Z"`)
+			manifest := filepath.Join(dir, "manifest.json")
+			b, err := os.ReadFile(manifest)
+			if err != nil {
+				t.Fatal(err)
+			}
+			b = bytes.Replace(b, []byte("{"), []byte(`{"creationTimestamp":"1796086800000",`), 1)
+			if err := os.WriteFile(manifest, b, 0o644); err != nil {
+				t.Fatal(err)
+			}
+			sources[k.Name] = []string{dir}
 		case "s3-metadata":
 			table, bin := metadataTable(t)
 			sources[k.Name] = []string{table, "--duckdb", bin}
@@ -487,7 +503,7 @@ func TestImportKinds(t *testing.T) {
 		case "gcs-inventory":
 			sources[k.Name] = []string{inventorytest.Local(t, gcsInventory(t, "a", "b"))}
 		case "listing":
-			sources[k.Name] = []string{listingFile(t, filepath.Join(t.TempDir(), "l.parquet")), "--source-uri", "https://example.org/pub/"}
+			sources[k.Name] = []string{listingFile(t, filepath.Join(t.TempDir(), "l.parquet")), "--source-uri", "https://example.org/pub/", "--listed-at", "2026-11-30T10:00:00Z"}
 		}
 		out := filepath.Join(t.TempDir(), "ds")
 		var stdout bytes.Buffer
@@ -511,11 +527,29 @@ func TestImportKinds(t *testing.T) {
 					Origin struct {
 						Kind string `json:"kind"`
 					} `json:"origin"`
+					SourceTime *reader.SourceTime `json:"source_time"`
+					Coverage   reader.Coverage    `json:"coverage"`
 				} `json:"swath"`
 			} `json:"extensions"`
 		}
 		if err := json.Unmarshal(b, &m); err != nil || m.Extensions.Swath.Origin.Kind != k.Name {
 			t.Errorf("%s: the manifest's origin kind %q (%v), want %q", k.Name, m.Extensions.Swath.Origin.Kind, err, k.Name)
+		}
+		st, cov := m.Extensions.Swath.SourceTime, m.Extensions.Swath.Coverage
+		if cov.ListingStartedAt != nil || cov.ListingFinishedAt != nil {
+			t.Errorf("listing times %v and %v, want none: no listing made it", cov.ListingStartedAt, cov.ListingFinishedAt)
+		}
+		if why, ok := untimed[k.Name]; ok {
+			if st != nil || cov.Consistency != nil {
+				t.Errorf("source_time %+v and consistency %v, want none: %s", st, cov.Consistency, why)
+			}
+			return
+		}
+		if st == nil || st.Basis == nil || st.At == nil {
+			t.Errorf("source_time %+v, want a basis and a time", st)
+		}
+		if cov.Consistency == nil || *cov.Consistency != reader.ConsistencyEventual {
+			t.Errorf("consistency %v, want %s", cov.Consistency, reader.ConsistencyEventual)
 		}
 	}
 	// An OUT that cannot be written is refused before SOURCE, which is not

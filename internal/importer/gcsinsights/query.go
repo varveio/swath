@@ -128,6 +128,9 @@ func (im *job) survey(ctx context.Context) (*survey, error) {
 		}
 	}
 	s := &survey{snapshot: time.UnixMicro(row[0]).UTC(), bucketRows: row[1]}
+	if !importer.StatesTime(s.snapshot) {
+		return nil, fmt.Errorf("bucket %s: snapshotTime %s: want a time from 1970 to 9999", im.opt.Bucket, s.snapshot.Format(time.RFC3339Nano))
+	}
 	if empty {
 		if s.bucketRows != 0 {
 			return nil, fmt.Errorf("bucket %s had no object, and has %d a moment later: %w", im.opt.Bucket, s.bucketRows, errChanged)

@@ -265,8 +265,8 @@ func currentOf(vs []listed) []listed {
 // TestCurrent: the fixture's current objects are the bucket's own listing:
 // a key whose latest is a delete marker is absent (its older version never
 // stands in for it), a key restored after a delete is there. The manifest
-// names the bucket, the table and the snapshot, its ID whole, and no
-// listing time.
+// names the bucket, the table and the snapshot, its ID whole, and when it
+// was committed, not as a listing time.
 func TestCurrent(t *testing.T) {
 	bin := needIceberg(t)
 	want := readExpected(t)
@@ -297,8 +297,12 @@ func TestCurrent(t *testing.T) {
 	if _, err := time.Parse(time.RFC3339, rep.Snapshot.CommittedAt); err != nil || !strings.HasSuffix(rep.Snapshot.CommittedAt, "Z") || !strings.HasPrefix(rep.Table.ARN, "arn:aws:s3tables:") {
 		t.Errorf("snapshot %+v, table %+v", rep.Snapshot, rep.Table)
 	}
-	if _, ok := sw["listing_started_at"]; ok {
-		t.Error("the manifest has a listing time")
+	if want := map[string]any{"basis": "report", "at": "2026-12-23T14:39:20.846000Z"}; fmt.Sprint(sw["source_time"]) != fmt.Sprint(want) {
+		t.Errorf("source_time %v, want %v, when the snapshot was committed", sw["source_time"], want)
+	}
+	cov := sw["coverage"].(map[string]any)
+	if cov["listing_started_at"] != nil || cov["listing_finished_at"] != nil || cov["consistency"] != "eventual" {
+		t.Errorf("coverage %v, want no listing time and eventual", cov)
 	}
 	if s := fmt.Sprint(sw["source"], sw["scope"]); !strings.Contains(s, "s3://"+want.Bucket) || !strings.Contains(s, "whole") {
 		t.Errorf("source and scope %s", s)
@@ -399,6 +403,20 @@ func TestNoCurrentSnapshot(t *testing.T) {
 	}
 }
 
+// TestCommitTimeRefused: a snapshot whose commit time no manifest can hold
+// fails the import, which publishes nothing.
+func TestCommitTimeRefused(t *testing.T) {
+	bin := needIceberg(t)
+	for name, ms := range map[string]string{"year 10000": "253402300800000", "negative": "-1"} {
+		dir := edited(t, "", replace(`"timestamp-ms"\s*:\s*[0-9]+`, `"timestamp-ms": `+ms))
+		out, _, err := importInto(t, Options{Source: dir, DuckDB: bin}, openSource)
+		if err == nil || !strings.Contains(err.Error(), "snapshot "+current+" was committed at ") || dataset.Committed(out) {
+			_, sw := manifest(t, out)
+			t.Errorf("%s: %v, source_time %v; want the commit time refused", name, err, sw["source_time"])
+		}
+	}
+}
+
 // TestMissingExtension: without the iceberg extension the import fails
 // before it writes anything, naming the command that installs it, and does
 // not have duckdb download it.
@@ -473,8 +491,8 @@ func replace(re, with string) func(string) string {
 }
 
 // TestEmptyTable: a table with no snapshot is an empty dataset, its extra
-// columns the table's, its origin without a snapshot; a snapshot asked for
-// is not there.
+// columns the table's, its origin without a snapshot and its time unknown;
+// a snapshot asked for is not there.
 func TestEmptyTable(t *testing.T) {
 	bin := needIceberg(t)
 	dir := edited(t, "", func(s string) string {
@@ -490,7 +508,10 @@ func TestEmptyTable(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	origin, _ := manifest(t, out)
+	origin, sw := manifest(t, out)
+	if sw["source_time"] != nil {
+		t.Errorf("source_time %v, want none", sw["source_time"])
+	}
 	if _, ok := origin["snapshot_id"]; ok || rep.Rows != 0 || rep.Snapshot != nil || len(rep.ExtraColumns) != 5 || origin["kind"] != Name {
 		t.Fatalf("report %+v, origin %v", rep, origin)
 	}
