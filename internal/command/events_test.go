@@ -369,6 +369,7 @@ func TestRequestPathRedacted(t *testing.T) {
 // the outcome line, --log-format json prints only events. The report is
 // written either way.
 func TestOneLineFailures(t *testing.T) {
+	t.Setenv("GOOGLE_APPLICATION_CREDENTIALS", "") // --anonymous warns of the developer's
 	stderr := captureSyncStderr(t)
 	ctx := context.Background()
 	src := t.TempDir()

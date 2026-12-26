@@ -58,6 +58,10 @@ workflows are in `.github/workflows/`. The one required check is `ci.yml` `ci-ga
   goroutine left behind fails it. A run over a socket cannot, and a child process cannot: the test holds a
   request or a fault point. A test of a watchdog, a deadline or a grace
   period blocks at a fault point and lets the timer fire.
+- **It never uses the host's cloud credentials.** On a developer's machine a client opened without an endpoint
+  finds them and reaches the real service. A test gives every source and destination it opens a fake, through
+  its endpoint or the `Open` of a `RemoteOutput`, and hides the credentials that would change its result:
+  `s3test.NoCredentials` for AWS, `t.Setenv(NAME, "")` for `GOOGLE_APPLICATION_CREDENTIALS` and Azure's variables.
 - **It fails for the reason it names**, not because a fixture, a port or an earlier step broke.
 - **It has been seen to fail, by breaking the product.** For a fix, run the test without the fix; for new
   behavior, break that behavior. The same test executes, fails because the targeted behavior is broken, then

@@ -167,6 +167,7 @@ func TestAzblobIncludeKeepsTheSAS(t *testing.T) {
 	stderr := captureStderr(t)
 	t.Setenv(azblob.EnvSAS, "")
 	t.Setenv(azblob.EnvKey, "")
+	t.Setenv("AZURE_CLIENT_SECRET", "") // --anonymous warns of it by name, which noSecret finds
 	keys, want, _ := narrowCorpus()
 	px := newListProxy(t, keys)
 	ctx := context.Background()
