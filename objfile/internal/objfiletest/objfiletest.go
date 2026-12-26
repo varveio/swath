@@ -157,6 +157,8 @@ func run(t *testing.T, newStore NewStore, open opener) {
 			cancel()
 		case err := <-done:
 			t.Fatalf("ReadAt returned %v with half its body sent", err)
+		case <-time.After(20 * time.Second):
+			t.Fatal("the hold never engaged")
 		}
 		select {
 		case err := <-done:

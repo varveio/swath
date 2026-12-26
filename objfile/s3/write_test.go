@@ -711,6 +711,34 @@ func TestAbort(t *testing.T) {
 			t.Fatalf("uploads left open: %v", x.f.Uploads())
 		}
 	})
+	// Abort between two writes, the first left in the buffer or past parts
+	// already sent: the buffer is released, and the next Write is refused.
+	for _, n := range []int{part / 2, 2*part + part/2} {
+		t.Run(fmt.Sprintf("between writes after %d bytes", n), func(t *testing.T) {
+			x := newFixture(t, false, nil, s3.WriteOptions{})
+			u, _ := x.w.NewWriter(context.Background(), "obj", objfile.CreateOnly)
+			buffered, aborted, wrote := make(chan error, 1), make(chan struct{}), make(chan error, 1)
+			go func() {
+				_, err := u.Write(objfiletest.Data(n, 1))
+				buffered <- err
+				<-aborted
+				_, err = u.Write(objfiletest.Data(part/2, 1))
+				wrote <- err
+			}()
+			err := <-buffered
+			aerr := u.Abort()
+			close(aborted)
+			if werr := <-wrote; err != nil || aerr != nil || werr == nil {
+				t.Fatalf("Write %v, Abort %v, then Write %v: want only the last refused", err, aerr, werr)
+			}
+			if err := u.Close(); err == nil {
+				t.Fatal("Close after Abort succeeded")
+			}
+			if _, ok := x.f.Get("obj"); ok || len(x.f.Uploads()) != 0 {
+				t.Fatalf("object made, or upload open: %v", x.f.Uploads())
+			}
+		})
+	}
 	// Abort from another goroutine while Write has a part in flight, which
 	// ends only by its cancellation.
 	for held := 1; held <= 3; held++ {
@@ -734,6 +762,8 @@ func TestAbort(t *testing.T) {
 			case <-inFlight:
 			case err := <-wrote:
 				t.Fatalf("Write returned with no part held: %v", err)
+			case <-time.After(20 * time.Second):
+				t.Fatal("the hold never engaged")
 			}
 			if err := u.Abort(); err != nil {
 				t.Fatal(err)
