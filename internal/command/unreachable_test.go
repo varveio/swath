@@ -110,10 +110,10 @@ func TestUnreachableEndpoint(t *testing.T) {
 }
 
 // TestUnreachableGraceRecovers: an endpoint that starts answering inside
-// the grace (an emulator still starting), here once it has refused a
-// request, is listed as if it had been up.
+// the grace (an emulator still starting), here once it has refused the
+// first requests' retries, is listed as if it had been up.
 func TestUnreachableGraceRecovers(t *testing.T) {
-	stderr := watchStderr(t, `refused`)
+	stderr := watchStderr(t, `(?s)(refused.*\n.*){10}`) // two lines an attempt, two requests at once: retries
 	s3test.NoCredentials(t)
 	shortGrace(t, time.Minute)
 	port := porttest.Reserve(t)
