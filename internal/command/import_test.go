@@ -244,6 +244,14 @@ func TestImportReportInputs(t *testing.T) {
 			}
 			return shards[1], []string{"gcs-inventory", manifest}
 		},
+		"gcs-inventory, named with a slash at its end": func(t *testing.T) (string, []string) {
+			manifest := inventorytest.Local(t, gcsInventory(t, "a"))
+			shards, err := filepath.Glob(filepath.Join(filepath.Dir(manifest), "*.parquet"))
+			if err != nil || len(shards) == 0 {
+				t.Fatal(shards, err)
+			}
+			return shards[0] + "/", []string{"gcs-inventory", manifest}
+		},
 		"listing, a link's file": func(t *testing.T) (string, []string) {
 			src, file := t.TempDir(), listingFile(t, filepath.Join(t.TempDir(), "l"))
 			link(t, file, filepath.Join(src, "l.parquet"))
@@ -260,7 +268,8 @@ func TestImportReportInputs(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			report, args := input(t)
-			before, err := os.ReadFile(report)
+			file := strings.TrimSuffix(report, "/")
+			before, err := os.ReadFile(file)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -270,7 +279,7 @@ func TestImportReportInputs(t *testing.T) {
 			if !errors.As(err, &u) || !strings.Contains(err.Error(), "--report "+report+": is the local source") {
 				t.Errorf("%v, want a usage error", err)
 			}
-			if after, err := os.ReadFile(report); err != nil || !bytes.Equal(after, before) {
+			if after, err := os.ReadFile(file); err != nil || !bytes.Equal(after, before) {
 				t.Errorf("the file was replaced (%v): %.200s", err, after)
 			}
 			if _, err := os.Stat(out); !os.IsNotExist(err) {

@@ -159,7 +159,8 @@ func runImport(ctx context.Context, k importer.Kind, args []string, stdout io.Wr
 		// local output.
 		side := options{}
 		side.protectLocalOperands(p.operands)
-		if _, err := os.Lstat(c.Report); err == nil && k.Inputs != nil { // else it is no input
+		at, _ := sideDest(c.Report)
+		if _, err := os.Lstat(at); err == nil && k.Inputs != nil { // else it is no input
 			side.protectLocalOperands(k.Inputs(p.operands[0], f))
 		}
 		if c.Remote == nil {
