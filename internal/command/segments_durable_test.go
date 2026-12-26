@@ -17,6 +17,7 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/varveio/swath/internal/buildinfo"
 	"github.com/varveio/swath/internal/faults"
 	"github.com/varveio/swath/internal/journal"
 	"github.com/varveio/swath/internal/order"
@@ -166,9 +167,11 @@ func TestSegmentsReplayDurableFiles(t *testing.T) {
 	if testing.Short() {
 		t.Skip("builds the binary")
 	}
-	// Without a VCS stamp its build is this test process's, which the parts'
-	// created_by names: resumeSlowScan writes the same bytes.
-	bin := buildSwath(t, "-buildvcs=false")
+	// The child's build is this test process's, which the parts' created_by
+	// names: resumeSlowScan writes the same bytes.
+	const pkg = buildinfo.Module + "/internal/buildinfo"
+	b := buildinfo.Read()
+	bin := buildSwath(t, "-buildvcs=false", "-ldflags=-X "+pkg+".Version="+b.Version+" -X "+pkg+".Revision="+b.Revision)
 	h := s3test.Handler(s3test.Backend(t, gcstest.Keys(150000)))
 	var gate atomic.Pointer[frontierGate] // the run's; nil on a resume, which lists only gaps
 	url := s3test.Serve(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -367,14 +370,20 @@ func resumeSlowScan(t *testing.T, h http.Handler, args []string) {
 			return nil
 		})()
 		// The drainer starts once every range is listed, as in the child
-		// processes' resumes (SWATH_TEST_DRAIN_AFTER_LISTING).
+		// processes' resumes (SWATH_TEST_DRAIN_AFTER_LISTING). A failed
+		// range ends the listing without the event: the drainer then goes
+		// on, so that the run ends with that failure.
 		listed := make(chan struct{})
 		defer order.SetDurableEvents(func(e string) {
 			switch e {
 			case "listing-done":
 				close(listed)
 			case "drain-start":
-				<-listed
+				select {
+				case <-listed:
+				case <-time.After(2 * time.Minute):
+					t.Error("slow scan resume: no listing-done within two minutes of the drainer's start")
+				}
 			}
 		})()
 		if err := resume(t.Context(), append([]string{"--no-progress", "--stall-timeout", "3s"}, args...), io.Discard); err != nil {
