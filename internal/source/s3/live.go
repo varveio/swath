@@ -12,7 +12,6 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
-	"time"
 
 	"github.com/varveio/swath/internal/bind"
 	"github.com/varveio/swath/internal/live"
@@ -151,18 +150,9 @@ func (l *Live) List(ctx context.Context, prefix []byte, token string, max int) (
 // listed is a listed object's entry, with no size when the store sent
 // none.
 func listed(o *client.Object) listing.Entry {
-	e := listing.Entry{Key: []byte(o.Key), Kind: listing.KindObject}
-	if !o.NoSize {
-		size := o.Size
-		e.Size = &size
-	}
-	if o.Mtime != 0 {
-		t := time.UnixMicro(o.Mtime).UTC()
-		e.LastModified = &t
-	}
-	if o.StorageClass != "" {
-		class := o.StorageClass
-		e.StorageClass = &class
+	e := live.Object([]byte(o.Key), o.Size, o.Mtime, o.StorageClass)
+	if o.NoSize {
+		e.Size = nil
 	}
 	return e
 }

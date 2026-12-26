@@ -18,6 +18,8 @@ import (
 	"github.com/varveio/swath/internal/source"
 	"github.com/varveio/swath/internal/source/objhttp"
 	"github.com/varveio/swath/internal/source/objhttp/objhttptest"
+	"github.com/varveio/swath/objfile"
+	"github.com/varveio/swath/reader/listing"
 )
 
 const (
@@ -264,5 +266,40 @@ func TestRetryAfter(t *testing.T) {
 		if got := retryAfter(tc.header, now, 5*time.Second); got != tc.want {
 			t.Errorf("Retry-After %q: got %v, want %v", tc.header, got, tc.want)
 		}
+	}
+}
+
+// attemptErrors is an objfile.Observer that keeps each attempt's error.
+type attemptErrors []error
+
+func (a *attemptErrors) Begin(objfile.Request) func(objfile.RequestResult) {
+	return func(res objfile.RequestResult) { *a = append(*a, res.Err) }
+}
+
+func (*attemptErrors) BatchPlanned(int64, int64, int64) {}
+
+func (*attemptErrors) CacheHit(int64) {}
+
+// TestObserverOmitsCode: an observer is told of a refusal's status, not of
+// its service code, one the call's own error names included.
+func TestObserverOmitsCode(t *testing.T) {
+	for _, tc := range []struct{ code, call string }{
+		{"store_suspended", "Vercel Blob returned HTTP 403 (store_suspended)"},
+		{"unknown-response-marker", "Vercel Blob returned HTTP 403"},
+	} {
+		t.Run(tc.code, func(t *testing.T) {
+			c := newClient(t, func(*http.Request) (*http.Response, error) {
+				return response(http.StatusForbidden, `{"error":{"code":"`+tc.code+`"}}`), nil
+			}, 1)
+			var seen attemptErrors
+			_, err := c.List(objfile.WithObserver(t.Context(), &seen), ListInput{Limit: 1})
+			if err == nil || err.Error() != tc.call {
+				t.Errorf("List error = %v, want %q", err, tc.call)
+			}
+			want := listing.ErrAuth.Error() + ": Vercel Blob 403"
+			if len(seen) != 1 || !errors.Is(seen[0], listing.ErrAuth) || seen[0].Error() != want {
+				t.Errorf("observed errors %v, want %q alone, wrapping ErrAuth", seen, want)
+			}
+		})
 	}
 }

@@ -49,8 +49,8 @@ type Factory struct {
 	// shared holds the values of the groups the provider names (Shared),
 	// read with Shared.
 	Flags func(fs *pflag.FlagSet, diag bool, shared SharedValues) any
-	// Shared are the flag groups the provider shares with others (the
-	// store's, the range engine's): the command registers each once and
+	// Shared are the flag groups the provider takes in common with others
+	// (the transport's, the range engine's): the command registers each once and
 	// passes its value to every provider naming it.
 	Shared []*FlagGroup
 	// Operational are the provider's own flags a resume may change: how

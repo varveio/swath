@@ -182,32 +182,43 @@ func TestProtocolDestinations(t *testing.T) {
 	}
 }
 
+// Why the flags of the stores on the range engine are not options.
+const (
+	allVersionsNotOption = "which entries to list, not how to connect"
+	anonymousNotOption   = "Options.Anonymous, which the caller sets"
+)
+
 // notOptions are the command's flags that no option stands for, by the
 // scheme or "" for every one, each with its reason. A flag the command
 // gains fails TestProtocolsMatchCommand until it is an option or here.
 var notOptions = map[string]map[string]string{
 	"": {
-		"all-versions":      "which entries to list, not how to connect",
-		"anonymous":         "Options.Anonymous, which the caller sets",
 		"no-adaptive-limit": "a limit, which the caller sets",
 		"request-rate":      "a limit, which the caller sets",
 		"no-verify-ssl":     "turns off certificate checks; Options has no such field",
 		"request-timeout":   "Options has no such field; a context bounds each call",
 	},
 	"az": {
+		"all-versions":             allVersionsNotOption,
+		"anonymous":                anonymousNotOption,
 		"azure-sas-token":          "a secret",
 		"azure-fetch-immutability": "a column",
 		"azure-fetch-metadata":     "a column",
 		"azure-fetch-tags":         "a column",
 	},
+	"gs": {
+		"all-versions": allVersionsNotOption,
+		"anonymous":    anonymousNotOption,
+	},
 	"s3": {
+		"all-versions":                     allVersionsNotOption,
+		"anonymous":                        anonymousNotOption,
 		"s3-bearer-token-command":          "a command to run, which prints a secret",
 		"s3-bearer-token-refresh-interval": "only for the bearer token command",
 		"s3-fetch-owner":                   "a column",
 		"s3-listing":                       "which list API a listing uses",
 		"no-s3-path-style":                 "path_style=false",
 	},
-	"vercel": {"endpoint-url": "refused: the endpoint is fixed"},
 }
 
 // TestProtocolsMatchCommand: the published data is what the command has:

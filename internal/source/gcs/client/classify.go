@@ -31,3 +31,12 @@ func (e *Error) Failure() objhttp.Failure {
 	}
 	return f
 }
+
+// observer reports the client's attempts, their errors showing only exact
+// reasons known to swath.
+var observer = objhttp.AttemptObserver{
+	Provider: "GCS",
+	Codes: []string{
+		"authError", "backendError", "forbidden", "invalid", "notFound", "rateLimitExceeded", "userRateLimitExceeded",
+	},
+}
