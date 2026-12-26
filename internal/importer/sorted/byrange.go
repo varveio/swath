@@ -35,7 +35,8 @@ import (
 // files by bucket_id.)
 
 // DuckBudget is the memory the range sorts running at once share; past its
-// share a duckdb process spills to the scratch directory.
+// share a duckdb process spills to the scratch directory. It bounds the rows
+// the stream path sorts in memory too.
 const DuckBudget = 4 << 30
 
 // MaxRanges bounds the key ranges: the routing expression's depth and the

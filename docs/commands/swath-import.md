@@ -53,7 +53,8 @@ and files out of order are read again and sorted in memory. The rows are sorted 
 when that is not enough:
 
 - more than 102 files form one connected group, in which key ranges overlap or touch from one file to the next; or
-- a file is out of order, and it and the files merged with it hold more than 5 million rows to import.
+- a file is out of order, and it and the files merged with it hold more than 5 million rows to import, or 4 GiB of
+  them in memory.
 
 `duckdb` sorts the rows a key range at a time. Anything else wrong with the source fails the import.
 

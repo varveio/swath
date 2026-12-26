@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 
@@ -37,7 +38,8 @@ import (
 // the range path gives duckdb.
 const maxMerge = DuckBudget / (40 << 20)
 
-// repairRows is the most rows sorted in memory at a time.
+// repairRows is the most rows sorted in memory at a time, and DuckBudget their
+// most bytes.
 const repairRows = 5_000_000
 
 // Input is one file to read.
@@ -343,18 +345,21 @@ func (s *stream[P]) encodeMerged(ctx context.Context, files []int, encoders int)
 	return s.Encode(ctx, m, encoders)
 }
 
-// sort reads files whole and sorts their rows by key in memory.
+// sort reads files whole and sorts their rows by key in memory, unless they are
+// more than repairRows or DuckBudget.
 func (s *stream[P]) sort(ctx context.Context, files []int) (*rowsReader[P], error) {
 	var all []schema.Row[P]
+	var bytes int64
 	for _, i := range files {
 		rd, err := s.openFile(ctx, i)
 		if err != nil {
 			return nil, err
 		}
-		for err == nil && len(all) <= repairRows {
+		for err == nil && len(all) <= repairRows && bytes <= DuckBudget {
 			var rows []schema.Row[P]
 			if rows, err = rd.Read(); err == nil {
 				all = append(all, rows...)
+				bytes += s.Schema.RowsBytes(rows)
 				err = context.Cause(ctx)
 			}
 		}
@@ -364,9 +369,16 @@ func (s *stream[P]) sort(ctx context.Context, files []int) (*rowsReader[P], erro
 		if err = errors.Join(err, rd.Close()); err != nil {
 			return nil, err
 		}
-		if len(all) > repairRows {
-			return nil, &importer.FallbackError{Reason: fmt.Sprintf("%s: rows out of order, more than the %d sorted in memory", s.names(files), repairRows)}
+		var limit string
+		switch {
+		case len(all) > repairRows:
+			limit = strconv.Itoa(repairRows)
+		case bytes > DuckBudget:
+			limit = fmt.Sprintf("%d GiB", DuckBudget>>30)
+		default:
+			continue
 		}
+		return nil, &importer.FallbackError{Reason: fmt.Sprintf("%s: rows out of order, more than the %s sorted in memory", s.names(files), limit)}
 	}
 	slices.SortStableFunc(all, func(a, b schema.Row[P]) int { return strings.Compare(a.Key, b.Key) })
 	return &rowsReader[P]{all}, nil

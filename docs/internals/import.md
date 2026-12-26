@@ -39,7 +39,7 @@ written with those it read or was promised.
 |---|---|---|
 | `maxMerge` | 102 (`DuckBudget` / 40 MiB) | the files merged into one run, and those open at once |
 | `repairRows` | 5,000,000 | the rows sorted in memory, for one group at a time |
-| `DuckBudget` | 4 GiB | the memory the range sorts running at once share; past its share a `duckdb` process spills |
+| `DuckBudget` | 4 GiB | the bytes of those rows; and the memory the range sorts running at once share, where a `duckdb` process past its share spills |
 | `MaxRanges` | 256 | the target number of key ranges: one for each 256 MiB of input, at least 16. The splitters found can give fewer |
 
 A BigQuery result is already one sorted stream. `gcs-insights` hands it to `Encoder.Encode` alone: its pages are fetched
@@ -50,9 +50,11 @@ index. Memory bounds the namespace it can import, and nothing falls back.
 ## The fallback
 
 An `importer.FallbackError` ends the ordered pass when a connected group of more than `maxMerge` files overlap or touch,
-by their footers or once encoded, or when a group out of order has more than `repairRows` rows. With `--mode auto`,
-`Convert` drops the runs it made, records the reason in the report's `fallback_reason` and sorts by range. With `stream`
-the import fails, and only its error names the limit. `mode_used` has the way taken.
+by their footers or once encoded, or when a group out of order has more than `repairRows` rows, or `DuckBudget` bytes of
+them. Those are the kept rows' own bytes (`Schema.RowsBytes`): where `--prefix` drops most rows, each one kept also
+holds the whole arena its strings are in, 256 KiB, which is not counted. With `--mode auto`, `Convert` drops the runs it
+made, records the reason in the report's `fallback_reason` and sorts by range. With `stream` the import fails, and only
+its error names the limit. `mode_used` has the way taken.
 
 Nothing else falls back: a malformed row, a key or version listed twice, a file copied from a bucket
 that changed or does not match the size or MD5 its manifest gives, and a cancellation fail the import, as sorting would

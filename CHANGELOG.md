@@ -205,6 +205,8 @@ Notable changes per release. The human summary of the current release is in the
 - `swath import` refuses a `--report` that names a local file the import reads (exit 2), also one that SOURCE does not hold:
   a file of the report beside its manifest, in `data/` next to it or behind a symbolic link, or the
   `--hdfs-version-file`. The JSON report replaced that file, whether the import succeeded or not.
+- `swath import` sorts at most 4 GiB of rows in memory where files are out of order, beside the limit of 5 million rows: with
+  long keys those could take several GiB more. Past it `--mode auto` sorts by range with `duckdb`, and `stream` fails.
 - An endpoint URL with a port and no host name (`https://:9000`) is refused as a bad `--endpoint-url`, before any request.
 - A listing no longer fails when the store lets it list the bucket and denies one folder in it, as an S3 bucket policy
   can. At its start a run asks for a few folders ahead of time, to share out the work; a denied one ended the run
