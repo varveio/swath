@@ -652,7 +652,7 @@ multi-prefix for its whole life, with no mid-run transition.
 - **Pre-start probe (`ResolvePrefixes`).** For a parallel range run (`!Sequential`) with candidate disjoint
   prefixes, `ResolvePrefixes` sends one small listing request (`Prefix: opt.Prefix, Max: 1, Access: true`, no
   delimiter, not following empty pages) through `listFollowing` so it shares the engine's normal retries,
-  requeue backoff, and prefix containment validation (`narrowed.probed`). It consumes exactly one wire listing
+  requeue backoff, and prefix containment validation (`narrowed.probes`). It consumes exactly one wire listing
   answer (`Query.Access`): S3 skips continuation-token verification, and Azure's ordering adapter stops after its
   first wire response without following empty continuing pages:
   - *Answered:* the engine stays single-prefix (`roots = [opt.Prefix]`, `multi = false`, `narrowed_prefixes`

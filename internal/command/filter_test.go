@@ -259,8 +259,8 @@ func TestMultiPrefixThroughTheCommand(t *testing.T) {
 		if inv := r.Invocation; inv.Source != "s3://bkt/raw/202" || inv.Narrowing != filter.Narrowed || inv.NarrowedPrefixes != nil {
 			t.Errorf("invocation %+v", inv)
 		}
-		if _, split := counters["narrowed.prefixes"]; split || string(counters["narrowed.probed"]) != "true" {
-			t.Errorf("counters %s, want narrowed.probed without narrowed.prefixes", counters["narrowed.probed"])
+		if _, split := counters["narrowed.prefixes"]; split || string(counters["narrowed.probes"]) != "1" {
+			t.Errorf("counters %s, want narrowed.probes without narrowed.prefixes", counters["narrowed.probes"])
 		}
 	})
 
@@ -299,7 +299,7 @@ func TestMultiPrefixThroughTheCommand(t *testing.T) {
 		if inv := r.Invocation; inv.Source != "s3://bkt/raw/202" || inv.Narrowing != filter.NarrowPrefixes || !slices.Equal(inv.NarrowedPrefixes, folders) {
 			t.Errorf("invocation %+v", inv)
 		}
-		if string(counters["narrowed.probed"]) != "true" || string(counters["narrowed.prefixes"]) != "3" {
+		if string(counters["narrowed.probes"]) != "1" || string(counters["narrowed.prefixes"]) != "3" {
 			t.Errorf("counters %s", counters)
 		}
 		if got := r.Output.EmptyPrefixes; !slices.Equal(got, []string{"raw/2026/"}) {

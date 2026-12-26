@@ -420,7 +420,7 @@ func (p *Engine[P]) ResolvePrefixes(ctx context.Context, prefixes []string) erro
 	if err := validatePrefixes(p.opt.Prefix, prefixes, p.d.Target); err != nil {
 		return err
 	}
-	p.c.Set(cNarrowedProbed, 1)
+	p.c.Set(cNarrowedProbes, 1)
 	_, err := p.listFollowing(ctx, &Query{Prefix: p.opt.Prefix, Max: 1, Probe: true, Access: true, scoped: true}, func() bool { return false })
 	if err == nil {
 		return nil
