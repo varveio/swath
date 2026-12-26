@@ -61,9 +61,9 @@ workflows are in `.github/workflows/`. The one required check is `ci.yml` `ci-ga
 - **A test that runs by default never uses the host's cloud credentials or reaches a cloud service.** What
   isolates it is a fake for every source and destination it opens (the client's endpoint, or the `Open` of a
   `RemoteOutput`), used anonymously or with credentials the test made. Clearing `GOOGLE_APPLICATION_CREDENTIALS`
-  does not: a signed GCS client goes on to gcloud's file in the home directory and to the metadata server. A
-  test clears that variable, or Azure's, with `t.Setenv(NAME, "")` only to keep warnings that depend on the
-  environment out of the output it asserts. The exception is an opt-in live test, which is skipped unless its
+  does not: a signed GCS client goes on to gcloud's file in the home directory and to the metadata server.
+  `t.Setenv(NAME, "")` on that variable, or on Azure's, keeps warnings that depend on the environment out of
+  the output a test asserts; it is not isolation. The exception is an opt-in live test, which is skipped unless its
   variable is set: `TestLiveAnonymous` lists the public container `AZBLOB_LIVE_ROOT` names
   ([opt-in tiers](#opt-in-tiers)).
 - **It fails for the reason it names**, not because a fixture, a port or an earlier step broke.
