@@ -58,20 +58,14 @@ possible. Test tiers are documented in
 
 ## Tests that come with a change
 
-Most tests here are written by the agent that wrote the code, in the same change. These rules keep such a
-test worth having; a reviewer checks each one.
+Most tests here are written by the agent that wrote the code, in the same change. A reviewer checks each one
+against [the standard for a test](docs/internals/testing.md#the-standard-for-a-test): what it covers, where it
+belongs, and that it was seen to fail.
 
-- **Show that the test can fail.** For a fix, run the regression test without the fix; for new behavior,
-  deliberately break that behavior. Record the change and the failing assertion output in the pull request.
-  The test must execute and fail because the targeted behavior is broken, then pass with the intended code.
-- **A changed test is a reviewed change.** For each changed or removed assertion, fixture or execution path,
-  the pull request explains whether coverage is stronger, equal or weaker. For weaker coverage, identify and
-  verify the replacement test, including whether it compares exact output. Never weaken coverage merely to
-  make a run green.
-- **Build the state; do not wait for it.** Do not use sleeps or retries to obtain a required interleaving.
-  Use barriers or holds, and fail if they do not engage. A test of a watchdog, a deadline or a grace period
-  blocks at a fault point and lets the timer fire. The policy and its history are in
-  [`docs/internals/testing.md`](docs/internals/testing.md#flakes).
+**A changed test is a reviewed change.** For each changed or removed assertion, fixture or execution path,
+the pull request explains whether coverage is stronger, equal or weaker. For weaker coverage, identify and
+verify the replacement test, including whether it compares exact output. Never weaken coverage merely to
+make a run green.
 
 ## Instrument algorithm changes
 

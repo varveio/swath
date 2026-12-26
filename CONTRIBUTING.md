@@ -65,7 +65,8 @@ By contributing, you agree that your contribution is licensed under the
 ## Pull requests
 
 1. Fork the repository or create a topic branch.
-2. Keep the change focused and add tests for behavior that could regress.
+2. Keep the change focused and add tests that meet
+   [the standard](docs/internals/testing.md#the-standard-for-a-test).
 3. Update the canonical documentation owner rather than adding a second detailed copy.
 4. For Go code, run the tests of the packages you changed (`go vet ./... && go test -race` on
    them); CI runs the rest.
