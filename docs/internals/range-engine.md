@@ -652,14 +652,14 @@ multi-prefix for its whole life, with no mid-run transition.
 - **Pre-start probe (`ResolvePrefixes`).** For a parallel range run (`!Sequential`) with candidate disjoint
   prefixes, `ResolvePrefixes` sends one small listing request (`Prefix: opt.Prefix, Max: 1, Access: true`, no
   delimiter, not following empty pages) through `listFollowing` so it shares the engine's normal retries,
-  requeue backoff, and prefix containment validation. It consumes exactly one wire listing answer (`Query.Access`): S3 skips
-  continuation-token verification, and Azure's ordering adapter stops after its
+  requeue backoff, and prefix containment validation (`narrowed.probed`). It consumes exactly one wire listing
+  answer (`Query.Access`): S3 skips continuation-token verification, and Azure's ordering adapter stops after its
   first wire response without following empty continuing pages:
   - *Answered:* the engine stays single-prefix (`roots = [opt.Prefix]`, `multi = false`, `narrowed_prefixes`
     feature off). Seed, prior, plan, trace, and report run unchanged; the one small probe is the only extra
     request.
   - *`access_denied`:* `setMulti` configures `roots = prefixes`, allocates per-root `witnesses`, sets
-    `multi = true`, clears `Seed`/`Prior` (so `Planner()` returns `nil` and `Root()` is `kind: resume`), and
+    `multi = true`, clears `Seed`/`Prior` (`inventory` warns and drops `invocation.prior`; so `Planner()` returns `nil` and `Root()` is `kind: resume`), and
     sets `narrowed.prefixes`. `expandResume` emits one plain unseeded `interval` range per active prefix and
     lets existing adaptive owner-side splitting spread the work. The shared prefix is never requested again.
   - *Any other error:* `ResolvePrefixes` returns the error and the run fails as an ordinary first request.
@@ -673,8 +673,11 @@ multi-prefix for its whole life, with no mid-run transition.
   mode is wrapped with `(prefix %q)` and cancels the run through `order.Run`'s normal cancellation (including
   bad credentials across many prefixes). Before using any response for output, witnesses, or seed descent,
   `listFollowing` verifies that every returned key and common prefix starts with the request's prefix,
-  rejecting violations as `source.ErrProtocol` (`OutsidePrefix`, counted as `violations.raw_prefix`); Azure's ordering adapter also validates every raw blob and
-  roll-up prefix immediately after `List`, before discarding out-of-prefix items.
+  rejecting violations as `source.ErrProtocol` (`OutsidePrefix`, counted as `violations.raw_prefix`); Azure's
+  ordering adapter also validates every raw blob and roll-up prefix immediately after `List`, before discarding
+  out-of-prefix items.
+- **Prefixes with no key.** A range that starts at its prefix's start, ends open and emitted nothing marks its
+  root empty (`EmptyPrefixes`): the report's `output.empty_prefixes`, and the command's warning.
 - **Global order.** Because `roots` are disjoint and sorted by unsigned bytes
   (`prefixCeil(P_i) <= P_{i+1}`), emitting one range per prefix in order preserves global byte order across
   the whole dataset without merging.
