@@ -122,7 +122,7 @@ func TestWithinIgnoresFlatScope(t *testing.T) {
 	if got := keysOf(c.rows); !slices.Equal(got, keys[1:]) {
 		t.Fatalf("got %d keys, want exactly the %d keys after %q", len(got), total-1, keys[0])
 	}
-	if e.seen.key.Load() != nil {
+	if e.seen[0].key.Load() != nil {
 		t.Fatal("a directory row became a flat end-check witness")
 	}
 }

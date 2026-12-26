@@ -30,4 +30,5 @@ type Registered interface {
 	source.Reusing
 	source.Fencing
 	source.Traced
+	source.MultiPrefix
 }

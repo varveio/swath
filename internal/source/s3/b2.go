@@ -14,6 +14,7 @@ import (
 
 	"github.com/varveio/swath/internal/counters"
 	"github.com/varveio/swath/internal/source"
+	"github.com/varveio/swath/internal/source/keyrange"
 	"github.com/varveio/swath/internal/source/objhttp"
 	"github.com/varveio/swath/internal/source/s3/client"
 )
@@ -117,9 +118,9 @@ func acceptBound(b2 bool) func(string) bool {
 }
 
 // The B2 repairs' counters in the versions listing's table
-// (versionsCounters), after the range listing's.
+// (versionsCounters), after the client's.
 const (
-	cB2Reordered = cRawPrefix + 1 + iota
+	cB2Reordered = cTokenCheckRepaired + 1 + iota
 	cB2LatestCleared
 )
 
@@ -211,8 +212,15 @@ func b2List(ctx context.Context, c API, in client.ListInput) (out *client.Page, 
 	last := lastEntry(out)
 	if restart {
 		// Checked here, before an entry that shows a broken page is dropped.
-		if err := inPrefix(in.Prefix, out.Contents, func(o *client.Object) string { return o.Key }, out.CommonPrefixes); err != nil {
-			return nil, false, err
+		for _, o := range out.Contents {
+			if !strings.HasPrefix(o.Key, in.Prefix) {
+				return nil, false, &keyrange.OutsidePrefix{Prefix: in.Prefix, Name: o.Key}
+			}
+		}
+		for _, cp := range out.CommonPrefixes {
+			if !strings.HasPrefix(cp, in.Prefix) {
+				return nil, false, &keyrange.OutsidePrefix{Prefix: in.Prefix, Name: cp, Folder: true}
+			}
 		}
 		if !slices.IsSortedFunc(out.Contents, func(a, b client.Object) int { return strings.Compare(a.Key, b.Key) }) {
 			return nil, false, fmt.Errorf("%w: the page after %q is not in key order", objhttp.ErrInvalidPage, key)

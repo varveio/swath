@@ -77,6 +77,9 @@ func bounds(e runtrace.Event, r Range) runtrace.Event {
 func (p *Engine[P]) traceTiles(tiles []Range) {
 	for _, t := range tiles {
 		e := bounds(p.tr.Event("seeded").Int("id", int64(t.id)), t)
+		if p.multi {
+			e = e.Key("prefix", p.rootPrefix(t.root))
+		}
 		if t.kind == reused {
 			e = e.Bool("reused", true)
 		}
@@ -116,8 +119,12 @@ func (p *Engine[P]) traceClaim(r Range, st *running) {
 	if r.born == fromRoot {
 		p.emitTrace(bounds(p.tr.Event("seeded").Int("id", int64(r.id)), r))
 	}
-	p.emitTrace(bounds(p.tr.Event("claimed").Int("id", int64(r.id)).Int("worker", int64(st.lane)), r).
-		Int("depth", r.depth).Str("born", bornName[r.born]))
+	e := bounds(p.tr.Event("claimed").Int("id", int64(r.id)).Int("worker", int64(st.lane)), r).
+		Int("depth", r.depth).Str("born", bornName[r.born])
+	if p.multi {
+		e = e.Key("prefix", p.rootPrefix(r.root))
+	}
+	p.emitTrace(e)
 }
 
 // tracePage records one page of r: the cursor before (after) and after

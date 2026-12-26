@@ -36,6 +36,7 @@ import (
 // Query is one listing request in the engine's terms.
 type Query struct {
 	scoped    bool        // a caller-defined scope (Within), outside flat end checks
+	root      int         // index into Engine.roots (0 for single-prefix)
 	chain     *chainState // raw group ordering/progress, owned by this request chain
 	Prefix    string
 	Delimiter string // "" or "/"
@@ -57,6 +58,50 @@ type Query struct {
 	// Probe: the page's objects are not emitted (the seed page and
 	// structure probes); a provider may leave optional fields out.
 	Probe bool
+	// Access: the request asks only whether the store lists Prefix
+	// (ResolvePrefixes); its page is never continued. A provider sends one
+	// request for it and leaves its token unchecked.
+	Access bool
+}
+
+// OutsidePrefix is the violation of a page that holds an entry, or a
+// folder, that does not start with the request's prefix: listed, it would
+// land outside the scope. SeaweedFS 4.55 matches a prefix holding "//" as if
+// folded to "/", so a listing of d/a// answered d/a/b (measured 2026-11-29);
+// Cloudflare R2 matches by the NFC form. The engine checks every page, and
+// counts it (violations.raw_prefix); an adapter that drops entries first
+// checks before it does. The live paging checks its levels itself
+// (live.Source.level).
+type OutsidePrefix struct {
+	Prefix, Name string
+	Folder       bool
+}
+
+func (e *OutsidePrefix) Error() string {
+	what := ""
+	if e.Folder {
+		what = "the folder "
+	}
+	return fmt.Sprintf("the listing of prefix %q returned %s%q, which does not start with it", e.Prefix, what, e.Name)
+}
+
+// Is: a protocol violation.
+func (e *OutsidePrefix) Is(target error) bool { return target == source.ErrProtocol }
+
+// Contains refuses rows and folders outside q's prefix (OutsidePrefix). The
+// engine calls it on every page; a provider only before it acts on one.
+func Contains[P any](q *Query, rows []schema.Row[P], folders []string) error {
+	for i := range rows {
+		if !strings.HasPrefix(rows[i].Key, q.Prefix) {
+			return &OutsidePrefix{Prefix: q.Prefix, Name: rows[i].Key}
+		}
+	}
+	for _, f := range folders {
+		if !strings.HasPrefix(f, q.Prefix) {
+			return &OutsidePrefix{Prefix: q.Prefix, Name: f, Folder: true}
+		}
+	}
+	return nil
 }
 
 // Page is one listing page, in listing order.
@@ -295,7 +340,19 @@ type Engine[P any] struct {
 	// lanes its events name, held by the ranges in Expand (lane).
 	tr    *runtrace.Writer
 	lanes []bool
-	seen  witnesses // the greatest key and folder listed (endcheck.go)
+	// roots are the prefix(es) this engine lists: [opt.Prefix] for a normal
+	// single-prefix run, or the disjoint prefixes when multi is true. Chosen
+	// before listing starts (ResolvePrefixes), never mid-run.
+	roots []string
+	seen  []*witnesses
+	multi bool
+	// outside is the last page's violation seen: the run fails by it also
+	// where nothing needed the page (a structure probe, the seed's folders
+	// beside a data page that holds the scope).
+	outside atomic.Pointer[OutsidePrefix]
+	// pageSize is Options.PageSize before a prior raised it (0: none did).
+	pageSize int
+	empty    []int // the roots listed whole with no key (EmptyPrefixes); mu held
 	// snapshot: the run's start less endSkew, in epoch microseconds; a key
 	// modified at or after it is no end-check witness.
 	snapshot int64
@@ -323,9 +380,105 @@ func New[P any](opt Options, d Description[P], fetch Fetch[P]) (*Engine[P], erro
 	}
 	now := time.Now()
 	p := &Engine[P]{opt: opt, d: d, fetch: fetch, running: map[uint64]*running{}, tiles: map[int32]*tileAccount{}, start: now, areaAt: now,
-		snapshot: now.Add(-endSkew).UnixMicro()}
+		roots: []string{opt.Prefix}, seen: []*witnesses{{}}, snapshot: now.Add(-endSkew).UnixMicro()}
 	p.c = counters.New(append(append([]counters.Def(nil), Counters...), d.Counters...))
 	return p, nil
+}
+
+// validatePrefixes: prefixes are byte-sorted, disjoint and strictly inside
+// scope.
+func validatePrefixes(scope string, prefixes []string, target string) error {
+	for i, pref := range prefixes {
+		if pref == "" {
+			return fmt.Errorf("%s: narrowed prefix %d is empty", target, i)
+		}
+		if len(pref) <= len(scope) || !strings.HasPrefix(pref, scope) {
+			return fmt.Errorf("%s: narrowed prefix %q must strictly extend scope %q", target, pref, scope)
+		}
+		if i > 0 && (pref <= prefixes[i-1] || strings.HasPrefix(pref, prefixes[i-1])) {
+			return fmt.Errorf("%s: narrowed prefixes %q and %q must be disjoint and sorted", target, prefixes[i-1], pref)
+		}
+	}
+	return nil
+}
+
+// setMulti makes the run list prefixes, each on its own, in place of the
+// scope: unseeded, since the seed's and a prior's requests are the scope's.
+func (p *Engine[P]) setMulti(prefixes []string) {
+	p.roots = slices.Clone(prefixes)
+	p.seen = make([]*witnesses, len(p.roots))
+	for i := range p.seen {
+		p.seen[i] = &witnesses{}
+	}
+	p.multi = true
+	p.opt.Seed, p.opt.Prior = false, nil
+	if p.pageSize > 0 {
+		p.opt.PageSize = p.pageSize
+	}
+	p.c.Set(cNarrowedPrefixes, int64(len(p.roots)))
+}
+
+// ResolvePrefixes probes the shared prefix once (max 1 key, no delimiter)
+// before listing starts when prefixes is non-empty and the run is parallel
+// (source.MultiPrefix). If the store answers, the engine stays single-prefix;
+// on access_denied, the engine is configured to list prefixes independently
+// for its whole life; any other error fails as an ordinary first request.
+func (p *Engine[P]) ResolvePrefixes(ctx context.Context, prefixes []string) error {
+	if p.opt.Sequential || len(prefixes) == 0 {
+		return nil
+	}
+	if err := validatePrefixes(p.opt.Prefix, prefixes, p.d.Target); err != nil {
+		return err
+	}
+	p.c.Set(cNarrowedProbes, 1)
+	_, err := p.listFollowing(ctx, &Query{Prefix: p.opt.Prefix, Max: 1, Probe: true, Access: true}, func() bool { return false })
+	if err == nil {
+		return nil
+	}
+	if f := objhttp.Normalize(err); f != nil && f.Class == objhttp.ClassAccessDenied {
+		p.setMulti(prefixes)
+		return nil
+	}
+	if ctx.Err() != nil {
+		return context.Cause(ctx)
+	}
+	return err
+}
+
+// rootPrefix is the prefix of root r.
+func (p *Engine[P]) rootPrefix(root int) string { return p.roots[root] }
+
+// ListedPrefixes reports the disjoint prefixes this engine lists independently,
+// or nil when it lists a single prefix (source.MultiPrefix).
+func (p *Engine[P]) ListedPrefixes() []string {
+	if p.multi {
+		return slices.Clone(p.roots)
+	}
+	return nil
+}
+
+// safeStartFor is safeStart(k), clamped to "" in multi-prefix mode when the
+// safe prefix falls below root's prefix so no request sends a start bound
+// outside root's prefix.
+func (p *Engine[P]) safeStartFor(root int, k string) string {
+	s := p.safeStart(k)
+	if p.multi && s < p.roots[root] {
+		return ""
+	}
+	return s
+}
+
+// EmptyPrefixes are the prefixes of ListedPrefixes whose whole listing, once
+// the run completes, found no key (source.MultiPrefix); not one an earlier
+// attempt listed.
+func (p *Engine[P]) EmptyPrefixes() []string {
+	p.lock()
+	defer p.unlock()
+	var out []string
+	for _, root := range slices.Sorted(slices.Values(p.empty)) {
+		out = append(out, p.roots[root])
+	}
+	return out
 }
 
 // lock takes the decision mutex, counting the wait (mutex.wait_ns).
@@ -421,6 +574,14 @@ func (p *Engine[P]) listFollowing(ctx context.Context, in *Query, follow func() 
 	for {
 		out, err := p.fetch(ctx, in)
 		if err == nil {
+			err = Contains(in, out.Rows, out.Prefixes)
+		}
+		if o, ok := errors.AsType[*OutsidePrefix](err); ok {
+			p.c.Inc(cRawPrefix)
+			p.outside.Store(o)
+			return nil, err
+		}
+		if err == nil {
 			if p.d.Groups {
 				if err := p.observe(in, out); err != nil {
 					return nil, err
@@ -463,7 +624,7 @@ func (p *Engine[P]) listFollowing(ctx context.Context, in *Query, follow func() 
 					p.frontier.Add(1)
 				}
 				if !in.scoped && p.endChecks() {
-					p.witness(out)
+					p.witness(in.root, out)
 				}
 				return out, nil
 			}
@@ -510,6 +671,9 @@ func (p *Engine[P]) listFollowing(ctx context.Context, in *Query, follow func() 
 				return nil, err
 			}
 			continue
+		}
+		if p.multi {
+			return nil, fmt.Errorf("list %s (prefix %q): %w", p.d.Target, in.Prefix, err)
 		}
 		return nil, fmt.Errorf("list %s: %w", p.d.Target, err)
 	}
@@ -733,9 +897,12 @@ func (p *Engine[P]) emit(rows []schema.Row[P], e source.Emitter[Range, P]) error
 	return err
 }
 
-// query is the request for the engine's scope.
-func (p *Engine[P]) query() *Query {
-	return &Query{Prefix: p.opt.Prefix, Max: p.opt.PageSize}
+// query is the request for the engine's scope (root 0).
+func (p *Engine[P]) query() *Query { return p.queryFor(0) }
+
+// queryFor is the request for root's prefix.
+func (p *Engine[P]) queryFor(root int) *Query {
+	return &Query{root: root, Prefix: p.roots[root], Max: p.opt.PageSize}
 }
 
 // Listed is the number of objects emitted so far.

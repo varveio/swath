@@ -56,7 +56,7 @@ the current attempt.
 | `namespace_unread`, `firmlinks_counted_twice` | Azure's namespace could not be established and Swath listed it as flat, or a macOS walk of `/` opened `System/Volumes/Data/`. |
 | `lock_unenforced`, `unresumable_not_marked` | The platform cannot enforce the output lock, or the journal could not record that a resume must be refused. |
 | `durable_spill_off`, `spill_not_removed`, `spill_in_memory` | Durable spill could not start (a crash requires relisting), spill cleanup failed, or spill uses a memory filesystem such as tmpfs or ramfs. |
-| `seed_from_cuts_refused`, `seed_from_unavailable` | A prior dataset's cuts were refused (Swath uses its key page index), or resume proceeds without the unavailable prior. |
+| `seed_from_cuts_refused`, `seed_from_unavailable`, `seed_from_unused` | A prior dataset's cuts were refused (Swath uses its key page index), resume proceeds without the unavailable prior, or the run lists the includes' prefixes one by one, without a prior. |
 | `encoders_limited` | Requested encoders or compression jobs exceed the estimated memory or descriptor capacity. |
 | `run_report_unwritten`, `cuts_unwritten` | The dataset committed, but its run report or cut file could not be written. |
 | `commit_marker_unwritten`, `aftermath_unfinished` | The bucket dataset committed, but the local commit record, orphan cleanup or report is unfinished. |

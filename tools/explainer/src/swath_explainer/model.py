@@ -89,7 +89,7 @@ def build_model(events, skipped, title, anonymize):
             cur = parent_of[cur]
         return cur
 
-    open_seg, seed_info, claimed_bounds = {}, {}, {}
+    open_seg, seed_info, claimed_bounds, root_prefix = {}, {}, {}, {}
     segments, stream, mechanisms = [], [], []
     mech_count, reason_count, families = (collections.Counter(), collections.Counter(),
                                           collections.Counter())
@@ -99,6 +99,7 @@ def build_model(events, skipped, title, anonymize):
     seed_keys, seed_splits, seed_workers = (collections.Counter(), collections.Counter(),
                                             collections.defaultdict(set))
     lineage_order, leaves = [], []
+    prefix_leaves = collections.defaultdict(list)
     keys_bin = [0.0] * TIME_BINS
     busy_bin = [0] * TIME_BINS
     lanes = set()
@@ -147,11 +148,20 @@ def build_model(events, skipped, title, anonymize):
             lo, hi = at(event, "lo", 0.0), hi_of(event)
             if event.get("reused"):
                 # A resume's reused span: replayed by the order stage, never listed.
-                leaves.append((key_bytes(event.get("lo")),
-                               None if event.get("open") else key_bytes(event.get("hi"))))
+                leaf = (key_bytes(event.get("lo")),
+                        None if event.get("open") else key_bytes(event.get("hi")))
+                leaves.append(leaf)
+                if event.get("prefix") is not None:
+                    pfx = key_bytes(event.get("prefix"))
+                    root_prefix[node] = pfx
+                    prefix_leaves[pfx].append(leaf)
                 continue
             seeds_made += 1
             lineage_order.append(node)
+            if event.get("prefix") is not None:
+                pfx = key_bytes(event.get("prefix"))
+                root_prefix[node] = pfx
+                prefix_leaves[pfx]
             seed_info[node] = {"lo": show(event.get("lo")), "hi": show(event.get("hi")),
                                "x0": lo, "x1": hi, "open": bool(event.get("open"))}
             stream.append([t, K_SEED, node, lo, hi])
@@ -211,7 +221,10 @@ def build_model(events, skipped, title, anonymize):
             live = max(0, live - 1)
             bounds = claimed_bounds.get(node)
             if bounds:
-                leaves.append((bounds[0], key_bytes(event.get("cursor"))))
+                leaf = (bounds[0], key_bytes(event.get("cursor")))
+                leaves.append(leaf)
+                if root in root_prefix:
+                    prefix_leaves[root_prefix[root]].append(leaf)
             stream.append([t, K_SPLIT, node, event.get("lower", -1), event.get("upper", -1), worker,
                            cursor, pivot, hi, index(mechanisms, mech), root])
 
@@ -219,7 +232,11 @@ def build_model(events, skipped, title, anonymize):
             if kind == "completed":
                 completed += 1
                 if node in claimed_bounds:
-                    leaves.append(claimed_bounds[node])
+                    leaf = claimed_bounds[node]
+                    leaves.append(leaf)
+                    root = ancestor(node)
+                    if root in root_prefix:
+                        prefix_leaves[root_prefix[root]].append(leaf)
             else:
                 failed += 1
             close_segment(node, t)
@@ -291,7 +308,13 @@ def build_model(events, skipped, title, anonymize):
         "dropped": dropped,
         "ledgerOk": (seeds_made + 2 * splits == claimed == completed + splits
                      and failed == 0 and dropped == 0),
-        "tiled": tiles_scope(leaves, key_bytes(start.get("resume_after")) or b""),
+        "tiled": (
+            failed == 0 and dropped == 0 and bool(prefix_leaves) and all(
+                tiles_scope(pl, (key_bytes(start.get("resume_after")) or b"")
+                            if (key_bytes(start.get("resume_after")) or b"") >= pfx else b"")
+                for pfx, pl in prefix_leaves.items()
+            )
+        ) if root_prefix else tiles_scope(leaves, key_bytes(start.get("resume_after")) or b""),
         "reqPer1k": round(1000.0 * pages_seen / total_keys, 3) if total_keys else None,
         "busySec": round(busy_ms / 1000.0, 1),
         "idealSec": round(ideal_ms / 1000.0, 1),

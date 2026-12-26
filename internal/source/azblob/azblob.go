@@ -381,6 +381,14 @@ func (p *provider[P]) Expand(ctx context.Context, r Range, e source.Emitter[Rang
 	return p.Engine.Expand(context.WithValue(ctx, adapterKey{}, a), r, e)
 }
 
+// ResolvePrefixes probes the shared prefix through a byte-order adapter so
+// fetch has its Expand-style adapter on ctx (source.MultiPrefix).
+func (p *provider[P]) ResolvePrefixes(ctx context.Context, prefixes []string) error {
+	a := p.adapter()
+	defer a.Release()
+	return p.Engine.ResolvePrefixes(context.WithValue(ctx, adapterKey{}, a), prefixes)
+}
+
 // admit establishes the namespace. namespaceOf reads the account or Data
 // Lake headers, or recognizes a Data Lake response specific to flat
 // accounts. Admission requeues transient failures for as long as the run

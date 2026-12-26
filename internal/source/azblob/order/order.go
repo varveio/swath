@@ -287,7 +287,7 @@ func (a *Adapter) Fetch(ctx context.Context, q *keyrange.Query) (*Page, error) {
 		}()
 		c = base.clone()
 	}
-	page, err := a.fill(ctx, c, limit)
+	page, err := a.fill(ctx, c, limit, q.Access)
 	if err != nil {
 		return nil, err
 	}
@@ -378,8 +378,9 @@ func parseToken(t string) (id, seq uint64, err error) {
 // surplus. Buffered items are still emitted without a read, and reads
 // that bring the page no member (empty continuing pages, empty spans) do
 // not count as its read.
-func (a *Adapter) fill(ctx context.Context, c *chain, limit int) (*Page, error) {
+func (a *Adapter) fill(ctx context.Context, c *chain, limit int, oneRead bool) (*Page, error) {
 	p := &Page{}
+	reads := 0
 	for len(p.Items) < limit && len(c.stack) > 0 {
 		top := &c.stack[len(c.stack)-1]
 		if len(top.buf) == 0 {
@@ -392,6 +393,10 @@ func (a *Adapter) fill(ctx context.Context, c *chain, limit int) (*Page, error) 
 				a.add(CShortRows, int64(limit-len(p.Items)))
 				break
 			}
+			if oneRead && reads > 0 {
+				break
+			}
+			reads++
 			if err := a.read(ctx, c, len(c.stack)-1, limit); err != nil {
 				return nil, err
 			}
@@ -439,6 +444,11 @@ func (a *Adapter) read(ctx context.Context, c *chain, i, limit int) error {
 		return err
 	}
 	a.add(CResponses, 1)
+	for k := range out.Items { // here, before consume drops the entries outside the span
+		if it := &out.Items[k]; !strings.HasPrefix(it.Name, c.prefix) {
+			return &keyrange.OutsidePrefix{Prefix: c.prefix, Name: it.Name, Folder: it.Prefix}
+		}
+	}
 	if len(out.Items) == 0 && out.NextMarker != "" {
 		a.add(CEmptyPages, 1)
 		// The adapter consumes empty wire pages before its caller can

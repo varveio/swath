@@ -171,7 +171,7 @@ func TestEndCheckWitnessGoneAfterLastAsk(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	p.witness(&Page[Object]{Rows: []Row{{Key: "b/0"}}})
+	p.witness(0, &Page[Object]{Rows: []Row{{Key: "b/0"}}})
 	err = p.expandRange(t.Context(), Range{lo: "a/1", open: true, id: 1, born: fromSeed}, &batches{})
 	if st := p.Stats(); !errors.Is(err, source.ErrOmitted) || !strings.Contains(err.Error(), `"c/0"`) ||
 		st.Get(cEndRacedGone) != 1 || st.Get(cEndAskedAgain) != endTries {
@@ -205,7 +205,7 @@ func TestEndCheckWitnessesKeepVanishing(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	p.witness(&Page[Object]{Rows: []Row{{Key: "b/000"}}})
+	p.witness(0, &Page[Object]{Rows: []Row{{Key: "b/000"}}})
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second) // a looping check fails, not hangs
 	defer cancel()
 	v, l, err := p.checkEnd(ctx, &Query{After: "a/1", Max: 5}, &Page[Object]{}, chainEnd[Object]{c: "a/1", g: &groups[Object]{}, emitted: "a/1"})
@@ -331,7 +331,7 @@ func checkOne(t *testing.T, api lister, witness, after string, out *Page[Object]
 		} else {
 			seen.Rows = []Row{{Key: witness}}
 		}
-		p.witness(seen)
+		p.witness(0, seen)
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second) // a looping check fails, not hangs
 	defer cancel()
@@ -506,7 +506,7 @@ func TestEndCheckStreamsRecoveredPages(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	p.witness(&Page[Object]{Prefixes: []string{"z/"}})
+	p.witness(0, &Page[Object]{Prefixes: []string{"z/"}})
 	b := &batches{}
 	if err := p.expandRange(t.Context(), Range{lo: "a/", open: true, id: 1, born: fromSeed}, b); err != nil {
 		t.Fatal(err)
@@ -542,7 +542,7 @@ func TestEndCheckRestartWithoutProgress(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	p.witness(&Page[Object]{Rows: []Row{{Key: "b/1"}}})
+	p.witness(0, &Page[Object]{Rows: []Row{{Key: "b/1"}}})
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
 	err = p.expandRange(ctx, Range{lo: "a/1", open: true, id: 1, born: fromSeed}, &batches{})
@@ -702,7 +702,7 @@ func TestEndCheckRestartAfterRefusedKey(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	p.witness(&Page[Object]{Prefixes: []string{"z/"}})
+	p.witness(0, &Page[Object]{Prefixes: []string{"z/"}})
 	b := &batches{}
 	if err := p.expandRange(t.Context(), Range{lo: "a/", open: true, id: 1, born: fromSeed}, b); err != nil {
 		t.Fatal(err)
@@ -730,7 +730,7 @@ func TestEndCheckSequentialRestartAfterRefusedKey(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	p.witness(&Page[Object]{Prefixes: []string{"z/"}})
+	p.witness(0, &Page[Object]{Prefixes: []string{"z/"}})
 	b := &batches{}
 	if err := p.expandSequential(t.Context(), b); err != nil {
 		t.Fatal(err)
@@ -928,10 +928,10 @@ func TestLadderAfterRefusedKey(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if w, err := p.confirm(t.Context(), "a/\x01k1"); err != nil || w != "a/\x01k2" {
+	if w, err := p.confirm(t.Context(), 0, "a/\x01k1"); err != nil || w != "a/\x01k2" {
 		t.Fatalf("confirm after a refused key: %q, %v", w, err)
 	}
-	if w, err := p.confirm(t.Context(), "a/\x01k3"); err != nil || w != "" {
+	if w, err := p.confirm(t.Context(), 0, "a/\x01k3"); err != nil || w != "" {
 		t.Fatalf("confirm after the last key: %q, %v", w, err)
 	}
 }
@@ -945,7 +945,7 @@ func TestEndCheckSkipsPagesThatEndAnyway(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	p.witness(&Page[Object]{Prefixes: []string{"zz/"}})
+	p.witness(0, &Page[Object]{Prefixes: []string{"zz/"}})
 	if err := p.expandRange(t.Context(), Range{lo: "a/1", hi: "a/3", id: 1, born: fromSeed}, &batches{}); err != nil {
 		t.Fatal(err)
 	}
@@ -957,7 +957,7 @@ func TestEndCheckSkipsPagesThatEndAnyway(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	q.witness(&Page[Object]{Prefixes: []string{"zz/"}})
+	q.witness(0, &Page[Object]{Prefixes: []string{"zz/"}})
 	if err := q.expandSequential(t.Context(), &batches{}); err != nil {
 		t.Fatal(err)
 	}
@@ -1027,7 +1027,7 @@ func TestEndCheckYoungPagesBeyondBound(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		p.witness(&Page[Object]{Rows: v.rows[1:2]}) // b's newest version, young
+		p.witness(0, &Page[Object]{Rows: v.rows[1:2]}) // b's newest version, young
 		b := &batches{}
 		if sequential {
 			err = p.expandSequential(t.Context(), b)
@@ -1098,9 +1098,9 @@ func TestEndCheckYoungBurstNotOmitted(t *testing.T) {
 				_, err = order.Run[Range, Object](t.Context(), p, c, &Schema, order.Options{Workers: 1, Budget: 500 * 256})
 				got = keysOf(c.rows)
 			default:
-				p.witness(&Page[Object]{Rows: []Row{{Key: "c/9", Data: Object{Size: time.Now().UnixMicro()}}}})
+				p.witness(0, &Page[Object]{Rows: []Row{{Key: "c/9", Data: Object{Size: time.Now().UnixMicro()}}}})
 				if floor != "" {
-					lower(&p.seen.floor, floor)
+					lower(&p.seen[0].floor, floor)
 				}
 				b := &batches{}
 				if chain == "range" {
@@ -1166,7 +1166,7 @@ func TestEndCheckYoungBurstRecurs(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		p.witness(&Page[Object]{Rows: []Row{{Key: "c/9", Data: Object{Size: time.Now().UnixMicro()}}}})
+		p.witness(0, &Page[Object]{Rows: []Row{{Key: "c/9", Data: Object{Size: time.Now().UnixMicro()}}}})
 		b := &batches{}
 		switch chain {
 		case "sequential":
@@ -1230,7 +1230,7 @@ func TestEndCheckRanOutInherited(t *testing.T) {
 	}
 	t.Run("split", func(t *testing.T) {
 		p := engine(t, Options{Workers: 1, PageSize: 1, SplitCoin: func() bool { return true }})
-		p.witness(&Page[Object]{Rows: []Row{{Key: "c/9", Data: Object{Size: time.Now().UnixMicro()}}}})
+		p.witness(0, &Page[Object]{Rows: []Row{{Key: "c/9", Data: Object{Size: time.Now().UnixMicro()}}}})
 		e := &splits{}
 		if err := p.expandRange(t.Context(), Range{lo: "a/2", open: true, id: 1, born: fromSeed}, e); err != nil {
 			t.Fatal(err)

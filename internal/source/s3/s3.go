@@ -192,7 +192,7 @@ func New(ctx context.Context, opt Options) (*Provider, error) {
 		Requeue:     objhttp.Requeue,
 		InvalidPage: objhttp.ErrInvalidPage,
 		Size:        func(o *Object) int64 { return o.Size },
-		Counters:    rangeCounters,
+		Counters:    clientCounters,
 		Unbounded:   true,
 		Modified:    func(o *Object) int64 { return o.Mtime },
 	}, p.fetch)
@@ -369,11 +369,11 @@ func (p *provider[P]) fetch(ctx context.Context, q *keyrange.Query) (*keyrange.P
 	if err != nil {
 		return nil, err
 	}
-	if err := inPrefix(in.Prefix, out.Contents, func(o *client.Object) string { return o.Key }, out.CommonPrefixes); err != nil {
-		p.Set().Inc(p.ID(cRawPrefix))
-		return nil, err
-	}
-	if !p.b2 { // B2's token is the key in base64, not XML text; its bounds stop at 1,023 bytes
+	rows := p.rows(out)
+	if !p.b2 && !q.Access { // B2's token is the key in base64, not XML text
+		if err := keyrange.Contains(q, rows, out.CommonPrefixes); err != nil {
+			return nil, err // before the check asks after a key that is not the scope's
+		}
 		if textToken(out) {
 			p.tokens.repaired.Add(1)
 		}
@@ -384,29 +384,8 @@ func (p *provider[P]) fetch(ctx context.Context, q *keyrange.Query) (*keyrange.P
 	if p.opt.NeedSize && slices.ContainsFunc(out.Contents, func(o client.Object) bool { return o.NoSize }) {
 		return nil, source.Violation(errors.New("s3: a listed object has no size"))
 	}
-	return &keyrange.Page[Object]{Rows: p.rows(out), Prefixes: out.CommonPrefixes, Truncated: out.IsTruncated,
+	return &keyrange.Page[Object]{Rows: rows, Prefixes: out.CommonPrefixes, Truncated: out.IsTruncated,
 		Token: out.NextContinuationToken}, nil
-}
-
-// inPrefix refuses a page holding an entry or a folder that does not start
-// with the request's prefix: listed, it would land outside the scope. The
-// caller counts it (violations.raw_prefix).
-// SeaweedFS 4.55 matches a prefix holding "//" as if folded to "/", so a
-// listing of d/a// answered d/a/b (measured 2026-11-29); Cloudflare R2
-// matches by the NFC form. The live paging checks its levels itself
-// (live.Source.level).
-func inPrefix[E any](prefix string, entries []E, key func(*E) string, folders []string) error {
-	for i := range entries {
-		if k := key(&entries[i]); !strings.HasPrefix(k, prefix) {
-			return source.Violation(fmt.Errorf("s3: the listing of prefix %q returned %q, which does not start with it", prefix, k))
-		}
-	}
-	for _, cp := range folders {
-		if !strings.HasPrefix(cp, prefix) {
-			return source.Violation(fmt.Errorf("s3: the listing of prefix %q returned the folder %q, which does not start with it", prefix, cp))
-		}
-	}
-	return nil
 }
 
 // rows converts a page's objects to rows (Swath's mapping). Rows share

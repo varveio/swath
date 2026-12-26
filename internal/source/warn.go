@@ -18,6 +18,7 @@ const (
 	WarnUnresumableNotMarked = "unresumable_not_marked"        // the journal could not mark the run unresumable
 	WarnSeedFromCuts         = "seed_from_cuts_refused"        // --seed-from: the dataset's cut file is not used
 	WarnSeedFromUnavailable  = "seed_from_unavailable"         // a resume goes on without its --seed-from prior
+	WarnSeedFromUnused       = "seed_from_unused"              // --seed-from: the run lists folder by folder, which no prior tiles
 	WarnEncodersLimited      = "encoders_limited"              // --encoders asks for more than the memory and descriptors carry
 	WarnSpillNotRemoved      = "spill_not_removed"             // spill files or the durable spill directory were not removed
 	WarnSpillInMemory        = "spill_in_memory"               // spill is on a memory filesystem (tmpfs, ramfs)
@@ -32,6 +33,6 @@ const (
 
 // WarningCodes are the codes above, for the documentation's check.
 var WarningCodes = []string{WarnAnonymous, WarnTLSUnverified, WarnFlatAssumed, WarnDirectoryTooLarge, WarnFirmlinksTwice, WarnLockUnenforced,
-	WarnDurableSpillOff, WarnUnresumableNotMarked, WarnSeedFromCuts, WarnSeedFromUnavailable, WarnEncodersLimited,
+	WarnDurableSpillOff, WarnUnresumableNotMarked, WarnSeedFromCuts, WarnSeedFromUnavailable, WarnSeedFromUnused, WarnEncodersLimited,
 	WarnSpillNotRemoved, WarnSpillInMemory, WarnRunReportUnwritten, WarnCutsUnwritten, WarnCommitMarker, WarnAftermath,
 	WarnReplacedNotRemoved, WarnTreeListing, WarnUnorderedRange}

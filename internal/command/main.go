@@ -1158,13 +1158,13 @@ func runWith(ctx context.Context, cmd command, args []string, stdout io.Writer, 
 		// meant the listing a dataset holds learns the command for it.
 		noteKept(errOut, "hint: "+escapeControl(root)+" is a swath dataset; to total what it lists: swath du --from-dataset "+shellOperand(root)+"\n")
 	}
-	root, narrowing := narrowRoot(root, &o.filter)
+	root, prefixes, narrowing := narrowRoot(root, &o.filter)
 	var original string
 	if cmd.held() == nil && root != given {
 		original = given
 	}
 	cfg := inventory.Config{
-		Source: inventory.SourceConfig{URI: root, OriginalURI: original, Options: o.sources[pf.Scheme], SeedFrom: o.seedFrom, Narrowing: narrowing, Held: cmd.held(), Diag: cmd.diag},
+		Source: inventory.SourceConfig{URI: root, OriginalURI: original, Prefixes: prefixes, Options: o.sources[pf.Scheme], SeedFrom: o.seedFrom, Narrowing: narrowing, Held: cmd.held(), Diag: cmd.diag},
 		// A text file is always replaced (written beside its name and
 		// renamed into place): --overwrite asks for what happens anyway.
 		Output: inventory.OutputConfig{Replace: o.overwrite && o.text == nil, Resume: resumed, NoJournal: o.noJournal, Text: o.text},
@@ -1290,14 +1290,20 @@ func runWith(ctx context.Context, cmd command, args []string, stdout io.Writer, 
 		sum.Profiles = prof.account() // the files' final status, for --report
 	}
 	err, out := term.classify(sum, err)
-	if resumed && narrowing == filter.Narrowed && narrowedSince(err, pf, given, root) {
-		err = &narrowedResume{err}
+	if resumed {
+		err = narrowedSince(err, pf, given, root)
 	}
-	if err == nil && sum.Outcome.Complete && sum.Output.RowsFetched+sum.Output.RowsRetained == 0 && pf.KeyPrefix != nil {
+	if err == nil && sum.Outcome.Complete {
 		// A mistyped prefix lists nothing, which is no failure: it says so,
 		// as swath du --from-dataset does.
-		if p, perr := pf.KeyPrefix(root); perr == nil && p != "" {
-			elog().warn(warnPrefixNotFound, fmt.Sprintf("no key starts with %q", p))
+		missing := sum.Output.EmptyPrefixes
+		if sum.Output.RowsFetched+sum.Output.RowsRetained == 0 && sum.Invocation.Narrowing != filter.NarrowPrefixes && pf.KeyPrefix != nil {
+			if p, perr := pf.KeyPrefix(root); perr == nil && p != "" {
+				missing = []string{p}
+			}
+		}
+		if len(missing) > 0 {
+			elog().warn(warnPrefixNotFound, "no key starts with "+quotedSome(missing))
 		}
 	}
 	end := runEnd{source: given, settled: settled, unrecorded: unrecorded, started: cfg.Progress.Snapshot().Liveness() > 0, failing: fw.outstanding(time.Now())}
@@ -1502,6 +1508,8 @@ func explain(err error) error {
 		return fmt.Errorf("%w (use --overwrite to replace a previous dataset)", err)
 	case errors.Is(err, dataset.ErrOutIsRoot), errors.Is(err, dataset.ErrNotDataset):
 		return fmt.Errorf("-o: %w", err)
+	case errors.As(err, &nr) && nr.less:
+		return fmt.Errorf("%w (the rule by which an --include narrows the listing changed since the swath that started the run: start over with swath list --overwrite)", err)
 	case errors.As(err, &nr):
 		return fmt.Errorf("%w (this swath narrows the listing to the --include's literal prefix, which the swath that started the run did not: finish the run with that swath, or start over with swath list --overwrite)", err)
 	case errors.As(err, &mm):
@@ -1523,28 +1531,58 @@ func explain(err error) error {
 	return err
 }
 
+// quotedSome is prefixes quoted, the first three by name.
+func quotedSome(prefixes []string) string {
+	const most = 3
+	var b strings.Builder
+	for i, p := range prefixes[:min(most, len(prefixes))] {
+		if i > 0 {
+			b.WriteString(", ")
+		}
+		fmt.Fprintf(&b, "%q", p)
+	}
+	if n := len(prefixes) - most; n > 0 {
+		fmt.Fprintf(&b, ", nor with %s", plural(n, "1 other", count(int64(n))+" others"))
+	}
+	return b.String()
+}
+
 // narrowedResume is a resume the identity check refused because this
-// build narrows, by the run's includes, the source the run's build listed
-// as given (narrowedSince).
-type narrowedResume struct{ error }
+// build narrows, by the run's includes, the source otherwise than the run's
+// build did (narrowedSince): to more than it, which listed the source as
+// given, or to less.
+type narrowedResume struct {
+	error
+	less bool
+}
 
 func (e *narrowedResume) Unwrap() error { return e.error }
 
-// narrowedSince reports whether err is a resume's source mismatch that
-// narrowing alone explains: the journal recorded the source as given (its
-// prefix is given's), and this build lists that same source (account,
-// container, bucket: the provider's WithPrefix parses and rebuilds it)
-// under the prefix the includes narrowed it to (listed's).
-func narrowedSince(err error, pf registry.Factory, given, listed string) bool {
+// narrowedSince is err as a narrowedResume where it is a resume's source
+// mismatch that narrowing alone explains: the journal recorded the source as
+// given (its prefix is given's), or narrowed past the prefix this build's
+// includes narrow it to (listed's), and this build lists that same source
+// (account, container, bucket: the provider's WithPrefix parses and rebuilds
+// it).
+func narrowedSince(err error, pf registry.Factory, given, listed string) error {
 	var mm *journal.MismatchError
 	if !errors.As(err, &mm) || mm.Field != "source" || pf.KeyPrefix == nil || pf.WithPrefix == nil {
-		return false
+		return err
 	}
 	stored, requested := fmt.Sprint(mm.Stored), fmt.Sprint(mm.Requested)
 	sp, serr := pf.KeyPrefix(stored)
 	gp, gerr := pf.KeyPrefix(given)
 	np, nerr := pf.KeyPrefix(listed)
-	return serr == nil && gerr == nil && nerr == nil && sp == gp && len(np) > len(sp) && pf.WithPrefix(stored, np) == requested
+	if serr != nil || gerr != nil || nerr != nil || len(sp) == len(np) || pf.WithPrefix(stored, np) != requested {
+		return err
+	}
+	switch {
+	case sp == gp && len(np) > len(sp):
+		return &narrowedResume{error: err}
+	case strings.HasPrefix(sp, np) && strings.HasPrefix(np, gp):
+		return &narrowedResume{error: err, less: true}
+	}
+	return err
 }
 
 // deadlineAdvice says what follows a run --max-duration stopped: a resume,
@@ -1748,32 +1786,43 @@ func (s *size) Set(v string) error {
 	return nil
 }
 
-// narrowRoot is an object-store root narrowed to the prefix the includes
-// imply (filter.Spec.NarrowPrefix), and the narrowing's engagement: the
-// same rows, fewer requests. A resume replays the same command, so it
-// narrows the same way. Only a provider that can name another prefix
+// narrowRoot is an object-store root narrowed to the logical prefix the
+// includes share (filter.Spec.NarrowPrefix), any disjoint physical fallback
+// prefixes strictly inside that logical scope (filter.Spec.DisjointPrefixes,
+// used only if the store refuses the shared prefix with access_denied), and
+// the narrowing's engagement. Logical scope and identity stay identical to
+// single-prefix narrowing. Only a provider that can name another prefix
 // (registry.Factory.WithPrefix) narrows, and only where it can name the
 // prefix (filter.NarrowDeclined otherwise).
-func narrowRoot(root string, f *filter.Spec) (string, string) {
+func narrowRoot(root string, f *filter.Spec) (string, []string, string) {
 	pf, err := registry.Lookup(root)
 	if err != nil {
-		return root, ""
+		return root, nil, ""
 	}
 	prefix := "" // a local tree's keys are relative to its root
 	if pf.KeyPrefix != nil {
 		if prefix, err = pf.KeyPrefix(root); err != nil {
-			return root, ""
+			return root, nil, ""
 		}
 	}
-	n, why := f.NarrowPrefix(prefix)
-	switch {
-	case why != filter.Narrowed:
-		return root, why
-	case pf.WithPrefix == nil:
-		return root, filter.NarrowUnsupported
+	narrowed, why := f.NarrowPrefix(prefix)
+	if pf.WithPrefix == nil {
+		if why == filter.Narrowed {
+			return root, nil, filter.NarrowUnsupported
+		}
+		return root, nil, why
 	}
-	if narrowed := pf.WithPrefix(root, n); narrowed != root {
-		return narrowed, why
+	listed := root
+	if why == filter.Narrowed {
+		if r := pf.WithPrefix(root, narrowed); r != root {
+			listed = r
+		} else {
+			return root, nil, filter.NarrowDeclined
+		}
 	}
-	return root, filter.NarrowDeclined
+	effective := prefix
+	if listed != root {
+		effective = narrowed
+	}
+	return listed, f.DisjointPrefixes(effective), why
 }

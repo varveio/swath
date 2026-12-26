@@ -249,6 +249,9 @@ Discarded speculative work is `overfetch_keys` and `child_empty.*` below.
 | `requests` | count | requests |  | logical listing requests (a call the client retried or the engine requeued is one); attempts counts HTTP requests |
 | `overfetch_keys` | count | keys |  | keys listed past a range's hi (or at or below a resume key) and dropped |
 | `truncated_at_max_keys` | flag |  | max_keys | -max-keys stopped the listing; the dataset is incomplete |
+| `violations.raw_prefix` | count | pages |  | pages holding an object, version or common prefix whose raw bytes do not start with the request's prefix (a store that matched the prefix another way: SeaweedFS folds "//" to "/"): the run stops, protocol |
+| `narrowed.probes` | count | requests |  | 1 where the store was asked first whether it lists the shared prefix of the includes' folders: refused where narrowed.prefixes counts them, else answered and listed as one prefix |
+| `narrowed.prefixes` | gauge | prefixes | narrowed_prefixes | the includes' folders listed one by one, since the store refused their shared prefix |
 | `seed.prefixes` | count | prefixes | seed | common prefixes on the top level's seed pages |
 | `seed.cuts` | count | cuts | seed | cut points the seed tiled the scope at (every level, after the subsample) |
 | `seed.unsafe` | count | prefixes | seed | prefixes dropped as unusable start-after values |
@@ -478,7 +481,6 @@ Discarded speculative work is `overfetch_keys` and `child_empty.*` below.
 | `token_check.requests` | count | requests |  | start-after list requests sent to check those tokens |
 | `token_check.unverified` | count | pages |  | of token_check.pages, those not checked: the entry after the page's last was more than 4 pages past the bound, or behind another such entry |
 | `token_check.repaired` | count | pages |  | pages that ended on an entry XML cannot carry whose continuation token was that entry as XML text (each such character U+FFFD, as versitygw and Tigris write it); continued from the entry itself |
-| `violations.raw_prefix` | count | pages |  | pages holding an object, version or common prefix whose raw bytes do not start with the request's prefix (a store that matched the prefix another way: SeaweedFS folds "//" to "/"): the run stops, protocol |
 | `b2.versions_reordered` | count | pages |  | Backblaze B2 ListObjectVersions pages whose delete markers came before their versions, put in S3's order (key, then newest first) |
 | `b2.latest_cleared` | count | entries |  | Backblaze B2 entries marked IsLatest on a version-id-marker continuation, of the marker's key, where none can be the latest; cleared |
 | `versions.markers_repaired` | count | pages |  | ListObjectVersions pages that ended on an entry XML cannot carry whose NextKeyMarker was that key as XML text (each such character U+FFFD, as Tigris writes it), sent or decoded, with the page's last version id; continued from the key itself |

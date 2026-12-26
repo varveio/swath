@@ -123,8 +123,9 @@ var required = map[string][]string{
 // a split is at its range's last cursor; the rows the pages report are
 // the rows listed; and the intervals the ranges listed, completed ranges
 // through their bound and split ranges through their cursor, tile the
-// scope with no gap and no overlap.
-func checkTrace(t *testing.T, what string, evs []event, keys []string) (splits int) {
+// scope with no gap and no overlap; on a run that lists prefixes apart,
+// each of them, and only then do ranges name one.
+func checkTrace(t *testing.T, what string, evs []event, keys []string, prefixes ...string) (splits int) {
 	t.Helper()
 	if len(evs) < 2 || evs[0].name() != "run_start" || evs[len(evs)-1].name() != "run_end" {
 		t.Fatalf("%s: the trace does not run from run_start to run_end (%d events)", what, len(evs))
@@ -133,6 +134,7 @@ func checkTrace(t *testing.T, what string, evs []event, keys []string) (splits i
 		t.Fatalf("%s: trace_version %v", what, evs[0]["trace_version"])
 	}
 	type rng struct {
+		prefix      any
 		lo, hi, cur string
 		open        bool
 		claimed     int
@@ -148,7 +150,7 @@ func checkTrace(t *testing.T, what string, evs []event, keys []string) (splits i
 		}
 		return ranges[id]
 	}
-	var leaves []span
+	leaves := map[any][]span{} // by prefix, nil on a run of one
 	var rows int64
 	seeded := 0
 	for i, e := range evs {
@@ -169,7 +171,7 @@ func checkTrace(t *testing.T, what string, evs []event, keys []string) (splits i
 		switch e.name() {
 		case "seed":
 			if e["stop"] == "one_page" {
-				leaves = append(leaves, span{"", "", true})
+				leaves[nil] = append(leaves[nil], span{"", "", true})
 				rows += e.int(t, "keys")
 			}
 		case "seeded":
@@ -181,7 +183,7 @@ func checkTrace(t *testing.T, what string, evs []event, keys []string) (splits i
 			if r.made {
 				t.Fatalf("%s: range %d made twice", what, e.id(t))
 			}
-			r.made = true
+			r.made, r.prefix = true, e["prefix"]
 			r.lo, _ = e.key(t, "lo")
 			r.hi, _ = e.key(t, "hi")
 			r.open = e["open"] == true
@@ -195,6 +197,9 @@ func checkTrace(t *testing.T, what string, evs []event, keys []string) (splits i
 			}
 			lo, _ := e.key(t, "lo")
 			hi, _ := e.key(t, "hi")
+			if e["prefix"] != r.prefix {
+				t.Fatalf("%s: range %d claimed for prefix %v, made for %v", what, e.id(t), e["prefix"], r.prefix)
+			}
 			if lo != r.lo || hi != r.hi || (e["open"] == true) != r.open {
 				t.Fatalf("%s: range %d claimed as (%q, %q] open=%v, made as (%q, %q] open=%v", what, e.id(t), lo, hi, e["open"], r.lo, r.hi, r.open)
 			}
@@ -218,7 +223,7 @@ func checkTrace(t *testing.T, what string, evs []event, keys []string) (splits i
 			rows += e.int(t, "rows")
 			if e["done"] == true {
 				hi := r.hi
-				leaves = append(leaves, span{r.lo, hi, r.open})
+				leaves[r.prefix] = append(leaves[r.prefix], span{r.lo, hi, r.open})
 			}
 		case "split":
 			splits++
@@ -241,7 +246,7 @@ func checkTrace(t *testing.T, what string, evs []event, keys []string) (splits i
 			if e.int(t, "rows") != r.rows {
 				t.Fatalf("%s: range %d split with %d rows, its pages hold %d", what, e.id(t), e.int(t, "rows"), r.rows)
 			}
-			leaves = append(leaves, span{r.lo, c, false})
+			leaves[r.prefix] = append(leaves[r.prefix], span{r.lo, c, false})
 			for _, child := range []struct {
 				f      string
 				lo, hi string
@@ -251,7 +256,7 @@ func checkTrace(t *testing.T, what string, evs []event, keys []string) (splits i
 				if k.made {
 					t.Fatalf("%s: split child %d made twice", what, e.int(t, child.f))
 				}
-				k.made, k.lo, k.hi, k.open = true, child.lo, child.hi, child.open
+				k.made, k.prefix, k.lo, k.hi, k.open = true, r.prefix, child.lo, child.hi, child.open
 			}
 		case "completed":
 			r := get(e.id(t))
@@ -284,7 +289,19 @@ func checkTrace(t *testing.T, what string, evs []event, keys []string) (splits i
 	if rows != int64(len(keys)) {
 		t.Fatalf("%s: the trace's pages hold %d rows, the run listed %d", what, rows, len(keys))
 	}
-	checkTiling(t, what, leaves)
+	roots := []any{nil}
+	if len(prefixes) > 0 {
+		roots = roots[:0]
+		for _, p := range prefixes {
+			roots = append(roots, p)
+		}
+	}
+	for _, root := range roots {
+		checkTiling(t, fmt.Sprint(what, " ", root), leaves[root])
+	}
+	if len(leaves) != len(roots) {
+		t.Fatalf("%s: ranges of %d prefixes, want %d", what, len(leaves), len(roots))
+	}
 	return splits
 }
 
@@ -388,5 +405,44 @@ func TestTraceDrops(t *testing.T) {
 	_, plain := runTraced(t, newSorted(keys, true, 3), Options{}, 8, nil)
 	if plain.Counters.On("trace") {
 		t.Fatal("the trace feature is on in a run without a trace")
+	}
+}
+
+// TestTraceMultiPrefix: a run whose shared prefix was refused names each
+// range's prefix, and the ranges tile every prefix, one without keys too; an
+// answered one leaves the trace as it is.
+func TestTraceMultiPrefix(t *testing.T) {
+	var keys []string
+	for i := range 80 {
+		keys = append(keys, fmt.Sprintf("raw/2025/obj-%04d", i), fmt.Sprintf("raw/2027/obj-%04d", i))
+	}
+	keys = append(keys, "raw/20255/gap")
+	slices.Sort(keys)
+	prefixes := []string{"raw/2025/", "raw/2026/", "raw/2027/"}
+	for _, tc := range []struct {
+		name            string
+		allowed, listed []string
+		want            []string
+	}{
+		{"answered", []string{""}, nil, keys},
+		{"refused", prefixes, prefixes, under(keys, prefixes...)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			api := newSorted(keys, true, 1)
+			api.PageCap = 7
+			fetch, _ := guardedFetch(fetchFrom(api), tc.allowed)
+			p := resolved(t, Options{Prefix: "raw/202", Seed: true, SeedFirstPage: true, PageSize: 7, Workers: 4, SplitCoin: coin(11)}, Description[Object]{}, fetch, prefixes)
+			var buf bytes.Buffer
+			w := runtrace.New(&buf)
+			p.TraceTo(w)
+			got := keysOf(listAll(t, p, 4))
+			if err := w.Close(time.Second, "ok", ""); err != nil {
+				t.Fatal(err)
+			}
+			if !slices.Equal(got, tc.want) {
+				t.Fatalf("%d keys, want %d", len(got), len(tc.want))
+			}
+			checkTrace(t, tc.name, decode(t, buf.Bytes()), got, tc.listed...)
+		})
 	}
 }

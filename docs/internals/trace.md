@@ -56,8 +56,8 @@ order stage's goroutines; at most `--workers` plus one, the drainer, listing a r
 |---|---|---|
 | `run_start` | the trace opens, before the first request | `trace_version` (1), `tool`, `version`, `revision` (absent when unknown), `time` (RFC 3339, UTC, six fraction digits: the wall clock at `ts_ns` 0), `prefix` (the scope), `workers`, `page_size`, `sequential`, `seed` (the delimiter seed), `prior` (`--seed-from`), `structure` (`auto`, `on` or `off`), `slow_split`, `versions` (`--all-versions`), `resume_after` (on a resume) |
 | `seed` | the delimiter seed has tiled the scope | `dur_ns`, `requests`, `round_trips`, `levels` (descended below the top), `cuts`, `stop` (why it stopped: the `seed.stop.*` counters' names, [counters.md](counters.md)), `keys` (rows its first data page emitted when that page held the whole scope, `stop` `one_page`: then no range follows) |
-| `seeded` | a range made by a tiling: the seed's tiles, `--seed-from`'s, a resume's, or the root | `id`, `lo`, `hi` or `open`, `after`; `expected` (a counted prior's keys in it); `reused: true` for a resume's reused span, which the order stage replays and no worker claims |
-| `claimed` | a worker starts listing a range | `id`, `worker`, `lo`, `hi` or `open`, `after`, `depth` (splits since its tile), `born` (`root`, `seed`, `lower`, `upper` or `within`) |
+| `seeded` | a range made by a tiling: the seed's tiles, `--seed-from`'s, a resume's, multi-prefix roots, or the root | `id`, `lo`, `hi` or `open`, `after`; `prefix` (only on a multi-prefix run: which disjoint prefix the range lists); `expected` (a counted prior's keys in it); `reused: true` for a resume's reused span, which the order stage replays and no worker claims |
+| `claimed` | a worker starts listing a range | `id`, `worker`, `lo`, `hi` or `open`, `after`, `depth` (splits since its tile), `born` (`root`, `seed`, `lower`, `upper` or `within`); `prefix` (only on a multi-prefix run) |
 | `page` | a listing page of a range is handed on | `id`, `worker`, `after` (the range's cursor before the page: its `lo`, then the previous page's `last`), `last` (the cursor after it), `rows` (rows emitted; with versions, rows rather than keys), `dur_ns` (the request, retries, requeues and empty continuing pages included), `done` (the page ended the range) |
 | `split` | a range split at its cursor | `id`, `worker`, `cursor`, `pivot`, `hi` or `open` (the range's), `lower` and `upper` (the children's ids: `(cursor, pivot]` and `(pivot, hi]`), `mechanism` (`reflect`, `midpoint`, `density` or `structure`: [range-engine.md](range-engine.md)), `reason` (`demand`: idle workers; `slow`: a latency outlier, `--slow-split`), `hunger` (idle workers, the demand), `rows` (the range listed), `depth` (the children's), `gen` (the range's gallop generation); `remainder` (the estimate of `(cursor, hi]`), `est_lower`, `est_upper` (the children's estimates; each estimate is left out when it is unknown, unbounded or more than an int64 holds, as a gauge over long shared bytes can be), `held` (they share a prior's count), `persistent: true` (admitted after refused admissions) |
 | `completed` | a range listed through its bound | `id`, `worker`, `rows` |
@@ -75,9 +75,10 @@ seeded + 2 × split = claimed = completed + split
 A range's pages chain: the first starts after its `lo`, each after the previous one's `last`, and a split's
 `cursor` is its last page's `last`. The intervals the ranges listed, `(lo, hi]` for a completed range and
 `(lo, cursor]` for a split one (with a `seed` of `stop` `one_page`: the whole scope), tile the scope with no gap
-and no overlap, and the pages' `rows` sum to the rows listed. `TestTraceInvariants`
-(`internal/source/keyrange`) checks all of this from the trace alone, over the fixture keyspaces, seeded and
-not, under the demand gate and under random splits.
+and no overlap (on a multi-prefix run, split children inherit their parent's `prefix` and each prefix's intervals
+tile `(⊥, ⊤]` independently), and the pages' `rows` sum to the rows listed. `TestTraceInvariants`
+(`internal/source/keyrange`) checks ordinary runs from the trace alone, over the fixture keyspaces, seeded and
+not, under the demand gate and under random splits, and `TestTraceMultiPrefix` checks multi-prefix runs.
 
 A trace with drops, or of a run that failed or was stopped, may hold ranges that were made and never claimed,
 claimed and never ended, and pages whose range's claim was dropped.

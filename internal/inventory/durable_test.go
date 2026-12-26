@@ -12,6 +12,8 @@ import (
 	"fmt"
 	"hash/crc32"
 	"net/http"
+	"net/http/httputil"
+	neturl "net/url"
 	"os"
 	"path/filepath"
 	"slices"
@@ -26,10 +28,12 @@ import (
 	"github.com/johannesboyne/gofakes3/backend/s3mem"
 
 	"github.com/varveio/swath/internal/faults"
+	"github.com/varveio/swath/internal/filter"
 	"github.com/varveio/swath/internal/journal"
 	"github.com/varveio/swath/internal/order"
 	"github.com/varveio/swath/internal/schema"
 	"github.com/varveio/swath/internal/source/gcs/gcstest"
+	"github.com/varveio/swath/internal/source/keyrange/keyrangetest"
 	"github.com/varveio/swath/internal/source/s3/s3test"
 )
 
@@ -262,6 +266,117 @@ func TestDurableSpillResume(t *testing.T) {
 	// the kill leaves only empty gaps (ubuntu-24.04-arm CI).
 	if o := sum.Output; o.RowsFetched+d.Resume.ReplayedRows != o.RowsEmitted {
 		t.Fatalf("listed %d rows and replayed %d, handed on %d", o.RowsFetched, d.Resume.ReplayedRows, o.RowsEmitted)
+	}
+}
+
+// TestDurableResumeAcrossPermissionChange: a run over several include
+// prefixes is killed with certificates on disk, and the store's answer for
+// the shared prefix changes before the resume. The dataset is the
+// uninterrupted, unrestricted run's either way, and the resume reuses
+// exactly the certificates its listing can use: every one above K where it
+// lists the shared prefix, those inside one prefix where it lists each. The
+// kill waits, with the frontier held so that K stays below every
+// certificate, until the ledger holds one to keep and, where the resume
+// drops some, one to drop.
+func TestDurableResumeAcrossPermissionChange(t *testing.T) {
+	backend, _, _ := slowFrontier(t, "d06/")
+	target, err := neturl.Parse(backend)
+	if err != nil {
+		t.Fatal(err)
+	}
+	prefixes := []string{"d00/", "d01/", "d02/", "d03/", "d05/", "d06/", "d07/", "d08/"} // not d04/
+	policy := keyrangetest.NewRestricted("")
+	url := s3test.Serve(t, policy.Handler(httputil.NewSingleHostReverseProxy(target)))
+	config := func(out string, resume bool) Config {
+		cfg := durableConfig(url, out, resume)
+		cfg.Source.URI, cfg.Source.Prefixes = "s3://bkt/d0", prefixes
+		cfg.Filter = &filter.Spec{}
+		for _, d := range prefixes {
+			cfg.Filter.Include = append(cfg.Filter.Include, "/"+d+"**")
+		}
+		return cfg
+	}
+	ref := filepath.Join(t.TempDir(), "ref")
+	if _, err := Run(context.Background(), config(ref, false)); err != nil {
+		t.Fatal(err)
+	}
+	frontier := slices.Sorted(slices.Values(gcstest.Keys(frontierKeys)))[999] // the first page's last key
+	// certs counts out's certificates: all, and those inside one of prefixes.
+	certs := func(out string) (all, inside int64) {
+		b, _ := os.ReadFile(filepath.Join(out, order.DurableDir, "ledger"))
+		for _, c := range ledgerSeals(b) {
+			all++
+			if slices.ContainsFunc(prefixes, func(p string) bool { return !c.open && strings.HasPrefix(c.cs, p) && strings.HasPrefix(c.ce, p) }) {
+				inside++
+			}
+		}
+		return all, inside
+	}
+	for _, tc := range []struct {
+		name          string
+		before, after []string // what the store allows
+	}{{"refused then allowed", prefixes, []string{""}}, {"allowed then refused", []string{""}, prefixes}} {
+		t.Run(tc.name, func(t *testing.T) {
+			split := len(tc.after) > 1
+			out := filepath.Join(t.TempDir(), "ds")
+			policy.SetAllowed(tc.before...)
+			ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+			defer cancel()
+			h := keyedHold(frontier)
+			frontierHold.Store(h)
+			restore := faults.Set(func(p string) error {
+				if p != "spill-ledger-sync" {
+					return nil
+				}
+				if all, inside := certs(out); inside == 0 || split && inside == all {
+					return nil
+				}
+				select {
+				case <-h.engaged:
+					return faults.ErrCrash
+				case <-ctx.Done():
+					return nil
+				}
+			})
+			_, err := Run(ctx, config(out, false))
+			restore()
+			close(h.release)
+			frontierHold.Store(nil)
+			want, inside := certs(out)
+			if !errors.Is(err, faults.ErrCrash) {
+				t.Fatalf("not killed with %d certificates, %d inside a prefix: %v", want, inside, err)
+			}
+			if k, err := recordedK(out); err != nil || k != nil && *k > frontier {
+				t.Fatalf("K passed the held frontier %q (%v)", frontier, err)
+			}
+			if split {
+				want = inside
+			}
+			policy.SetAllowed(tc.after...)
+			sum, err := Run(context.Background(), config(out, true))
+			if err != nil {
+				t.Fatal(err)
+			}
+			var listed []string
+			if split {
+				listed = prefixes
+			}
+			if got := sum.Invocation.NarrowedPrefixes; !slices.Equal(got, listed) {
+				t.Errorf("the resume listed %q apart, want %q", got, listed)
+			}
+			sameDataset(t, tc.name, ref, out)
+			d := sum.Resources.Spill.Durable
+			if d == nil || d.Resume == nil {
+				t.Fatalf("no durable account: %+v", d)
+			}
+			if d.Resume.Accepted != want || d.Resume.ReplayedRows == 0 {
+				t.Errorf("%d certificates accepted, %d rows replayed; want %d certificates", d.Resume.Accepted, d.Resume.ReplayedRows, want)
+			}
+			// Unseeded, the ranges the resume starts with are the gaps.
+			if n := s3Stats(sum).Counters.Value("reuse.gaps"); split && d.Resume.Gaps != n {
+				t.Errorf("%d gaps reported, the engine lists %d", d.Resume.Gaps, n)
+			}
+		})
 	}
 }
 

@@ -29,7 +29,7 @@ func TestMalformedPageEndsItsSiblings(t *testing.T) {
 		{"seed data page", func(q *Query) bool { return q.Delimiter == "" }, seed},
 		{"seed delimiter page", func(q *Query) bool { return q.Delimiter != "" }, seed},
 		{"ladder step", func(q *Query) bool { return q.Prefix == "a/" }, func(ctx context.Context, p *Engine[Object]) error {
-			_, err := p.confirm(ctx, "a/1")
+			_, err := p.confirm(ctx, 0, "a/1")
 			return err
 		}},
 	} {

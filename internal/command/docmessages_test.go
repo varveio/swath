@@ -167,7 +167,7 @@ func TestDocsTroubleshootingQuotes(t *testing.T) {
 		excerpt string
 	}{
 		{&client.Error{Status: 301, Code: "PermanentRedirect", Region: "eu-west-1"}, "give --s3-region eu-west-1"},
-		{explain(&narrowedResume{narrowed}), "this swath narrows the listing to the --include's literal prefix"},
+		{explain(&narrowedResume{error: narrowed}), "this swath narrows the listing to the --include's literal prefix"},
 		{&journal.VersionError{Found: 99, Want: journal.Version}, "journal version 99 is not supported"},
 	} {
 		if !strings.Contains(tc.err.Error(), tc.excerpt) || !strings.Contains(string(page), "`"+tc.excerpt+"`") {

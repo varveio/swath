@@ -51,13 +51,13 @@ configured cap or the largest observed value, depending on the field.
 | `run.id` | Shared across a journaled run and its resumes and used in remote part names `data/RUN/ATTEMPT/`. An unjournaled run uses its attempt ID. Absent before the output opens. |
 | `args_hash` | SHA-256 of the frozen tool, format, schema, key cap, writer, part size, row bound, provider, source identity (including route, region and prefix) and filters, plus bucket destination identity and layout when applicable. Excludes credentials. |
 | `invocation.argv` | Canonical arguments, with each option spelled `--name=value`. Swath substitutes `[redacted]` for secret values and URL user info, query and fragment in source, destination and endpoints. Other values, including filter rules, retain their spelling. |
-| `invocation.source`, `invocation.narrowing` | Effective source root and the result of include-prefix narrowing. See [filter rules](filter-rules.md#what-narrows-the-listing). |
+| `invocation.source`, `invocation.narrowing`, `invocation.narrowed_prefixes` | Effective source root, the result of include-prefix narrowing, and the disjoint prefixes listed separately when the shared-prefix probe returned `access_denied` (`narrowing` is `narrowed_prefixes`). See [filter rules](filter-rules.md#what-narrows-the-listing). |
 | `invocation.out`, `invocation.resume`, `invocation.schema_id`, `invocation.metadata` | Output path, whether continuing a run, schema and metadata tier where applicable. |
 | `invocation.workers`, `invocation.encoders`, `invocation.sort_buffer_bytes`, `invocation.part_size_bytes` | Worker and encoder counts, ordering budget and target part size. |
 
 | Field in `invocation.prior` | Meaning |
 |---|---|
-| `path`, `source`, `counted`, `cuts` | Seed path, kind (`dataset` or `cuts`), whether counts are available and number of cuts offered. Zero cuts can mean a dataset whose page index will be read during listing. |
+| `path`, `source`, `counted`, `cuts` | Absent when the run listed `narrowed_prefixes`, which use no prior. Seed path, kind (`dataset` or `cuts`), whether counts are available and number of cuts offered. Zero cuts can mean a dataset whose page index will be read during listing. |
 | `cuts_file`, `cuts_refused` | For a dataset prior, `read`, `absent` or `refused`, and the reason if refused. See [the cut file](cut-file.md#the-cut-file). |
 
 ## Outcome and clocks
@@ -105,6 +105,7 @@ from the manifest without emitting or retaining any rows in this invocation.
 | Field in `output` | Meaning |
 |---|---|
 | `rows_fetched`, `rows_filtered`, `rows_emitted` | Rows this attempt listed, dropped by filters and handed on in order (counted, in no order, for totals, diagnostic counts and `--no-sort` text). |
+| `empty_prefixes` | Those of `invocation.narrowed_prefixes` under which a completed run found no key. A resume leaves out the ones earlier attempts finished. |
 | `rows_retained`, `rows_durable`, `rows_committed` | Rows kept from earlier attempts, rows in journaled or committed parts, and rows in the committed dataset. |
 | `parts_written`, `parts_retained`, `output_bytes` | Newly written and retained parts, and the dataset's part bytes. |
 | `replaced` | True if `--overwrite` installed a new dataset in place of the old, which remained readable until commit. Absent otherwise. |

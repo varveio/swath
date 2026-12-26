@@ -456,3 +456,39 @@ func TestTextTokenOpaqueCoincidence(t *testing.T) {
 		check(t, f, err)
 	})
 }
+
+// TestResolvePrefixesProbeSkipsTokenCheck verifies that S3's shared-prefix
+// access probe does not issue a second ListObjectsV2 request to verify a
+// continuation token that will never be continued.
+func TestResolvePrefixesProbeSkipsTokenCheck(t *testing.T) {
+	var calls atomic.Int32
+	api := funcAPI(func(ctx context.Context, in *client.ListInput) (*client.Page, error) {
+		if calls.Add(1) > 1 {
+			return nil, &client.Error{Status: 403, Code: "AccessDenied", Message: "token verification request denied"}
+		}
+		return &client.Page{
+			Contents:              []client.Object{{Key: "a/\x01x"}},
+			IsTruncated:           true,
+			NextContinuationToken: "a/\ufffdx",
+		}, nil
+	})
+	p, err := New(context.Background(), Options{Bucket: "b", Prefix: "a/", Client: api, Workers: 2})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := p.ResolvePrefixes(context.Background(), []string{"a/1/", "a/2/"}); err != nil {
+		t.Fatalf("ResolvePrefixes: %v", err)
+	}
+	if calls.Load() != 1 {
+		t.Fatalf("ListObjectsV2 calls = %d, want 1", calls.Load())
+	}
+	if listed := p.ListedPrefixes(); listed != nil {
+		t.Fatalf("ListedPrefixes() = %q, want nil (ordinary run)", listed)
+	}
+}
+
+type funcAPI func(ctx context.Context, in *client.ListInput) (*client.Page, error)
+
+func (f funcAPI) ListObjectsV2(ctx context.Context, in *client.ListInput) (*client.Page, error) {
+	return f(ctx, in)
+}

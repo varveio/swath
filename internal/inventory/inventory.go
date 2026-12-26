@@ -14,6 +14,8 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -134,6 +136,10 @@ type SourceConfig struct {
 	// Narrowing is how the includes narrowed URI (filter.Narrowed, or why
 	// not; "" without includes): the report's invocation.narrowing.
 	Narrowing string
+	// Prefixes are the disjoint, byte-sorted literal prefixes the includes
+	// imply strictly inside URI, listed one by one if the store refuses URI
+	// (source.MultiPrefix).
+	Prefixes []string
 	// Held, if set, is a local directory the caller holds open, listed
 	// instead of URI, which is then "" (registry.Request.Held).
 	Held *source.Held
@@ -951,13 +957,44 @@ func owned(ctx context.Context, cfg Config, sum Report, src registry.Source, s s
 		}
 	}
 	if cfg.Trace != nil {
-		t, ok := src.(source.Traced)
-		if !ok {
+		if _, ok := src.(source.Traced); !ok {
 			return sum.failed(&ConfigError{Reason: "--trace: this source listing mode does not support range traces"})
 		}
-		t.TraceTo(cfg.Trace)
 	}
 	sum.Output.PartsRetained, sum.Output.RowsRetained = jr.resumedParts(), jr.resumedRows()
+	if cfg.Progress == nil {
+		cfg.Progress = &Progress{} // the history reads it
+	}
+	watchSource(cfg.Progress, &sum, src)
+	if len(cfg.Source.Prefixes) > 0 && !jr.complete() {
+		if mp, ok := src.(source.MultiPrefix); ok {
+			if err := mp.ResolvePrefixes(ctx, cfg.Source.Prefixes); err != nil {
+				_ = jr.closeCache(false)
+				if cfg.Trace != nil {
+					src.(source.Traced).TraceTo(cfg.Trace)
+				}
+				if r, ok := src.(source.Reporter); ok {
+					sum.setSource(r.Report())
+				}
+				a := &attempt{jr: jr, sum: sum}
+				a.durable()
+				return a.sum.failed(err)
+			}
+			if listed := mp.ListedPrefixes(); len(listed) > 0 {
+				sum.Invocation.Narrowing = filter.NarrowPrefixes
+				sum.Invocation.NarrowedPrefixes = listed
+				unused := sum.Invocation.Prior != nil
+				sum.Invocation.Prior = nil
+				if unused && cfg.Warn != nil {
+					cfg.Warn(source.WarnSeedFromUnused, fmt.Sprintf("--seed-from %s is not used: the store refuses to list %s, so the --include's folders (%d) are listed one by one, without a prior",
+						cfg.Source.SeedFrom, sum.Invocation.Source, len(listed)))
+				}
+			}
+		}
+	}
+	if cfg.Trace != nil {
+		src.(source.Traced).TraceTo(cfg.Trace)
+	}
 	return pipeline(ctx, cfg, sum, src, s, jr)
 }
 
@@ -1013,9 +1050,6 @@ func pipeline(ctx context.Context, cfg Config, sum Report, src registry.Source, 
 	// disk, the journal) cancels listing at once, and is what Run returns.
 	ctx, cancel := context.WithCancelCause(ctx)
 	defer cancel(nil)
-	if cfg.Progress == nil {
-		cfg.Progress = &Progress{} // the history reads it
-	}
 	// One byte budget for rows in flight, shared by the order stage and the
 	// encoders' queues (--sort-buffer; pages being parsed, codecs and the
 	// garbage collector are outside it).
@@ -1023,7 +1057,7 @@ func pipeline(ctx context.Context, cfg Config, sum Report, src registry.Source, 
 	// The final part is durable: listing again could only add a second
 	// final part on a changed source. Publish what is recorded.
 	env := registry.Env{Empty: jr.complete()}
-	watchSource(cfg.Progress, &sum, src, &env)
+	env.Ordered = &cfg.Progress.ordered
 	if cfg.Output.Dir != "" {
 		ropt, err := routerOptions(ctx, cfg, jr, shared, cancel)
 		if err != nil {
@@ -1114,9 +1148,7 @@ func pipeline(ctx context.Context, cfg Config, sum Report, src registry.Source, 
 	}
 	sizes := &registry.Sizes{}
 	env.Sizes = sizes
-	if cfg.Progress != nil {
-		cfg.Progress.sizes.Store(sizes)
-	}
+	cfg.Progress.sizes.Store(sizes)
 	versions := &registry.VersionCounts{}
 	env.Versions = versions
 	env.Totals = cfg.Totals
@@ -1157,6 +1189,9 @@ func pipeline(ctx context.Context, cfg Config, sum Report, src registry.Source, 
 			err = reconcile(want, ost.Received, ost.Rows, ost.Rows)
 		}
 		err = a.settleText(text, err, ost.Rows)
+	}
+	if mp, ok := src.(source.MultiPrefix); ok && err == nil {
+		a.sum.Output.EmptyPrefixes = mp.EmptyPrefixes()
 	}
 	if router == nil && cfg.Output.Dir != "" && err != nil {
 		a.closeCache(false)
@@ -1263,12 +1298,8 @@ func historyDisk(cfg Config, oopt order.Options) string {
 	return ""
 }
 
-// watchSource hands the progress file the source's live counters and the
-// order stage's counter of rows handed on.
-func watchSource(pr *Progress, sum *Report, src registry.Source, env *registry.Env) {
-	if pr == nil {
-		return
-	}
+// watchSource hands the progress file the source's live counters.
+func watchSource(pr *Progress, sum *Report, src registry.Source) {
 	pr.started.Store(sum.Timings.StartedAt.UnixNano())
 	listed := src.Listed
 	pr.listed.Store(&listed)
@@ -1298,7 +1329,6 @@ func watchSource(pr *Progress, sum *Report, src registry.Source, env *registry.E
 		}
 	}
 	pr.retained.Store(sum.Output.RowsRetained)
-	env.Ordered = &pr.ordered
 }
 
 // routerOptions configures the Parquet router: parts journaled as they
@@ -1510,6 +1540,16 @@ func (a *attempt) startCache(oopt *order.Options, src registry.Source, cancel co
 	if c == nil {
 		return nil
 	}
+	var listed []string // the prefixes listed one by one, if any
+	if mp, ok := src.(source.MultiPrefix); ok {
+		if listed = mp.ListedPrefixes(); len(listed) > 0 {
+			if err := c.Keep(func(s order.Span) bool {
+				return source.SpanWithinPrefixes(source.Span{Lo: s.Lo, Hi: s.Hi, HiOpen: s.HiOpen}, listed)
+			}); err != nil {
+				return err
+			}
+		}
+	}
 	f, fences := src.(source.Fencing)
 	ru, reusing := src.(source.Reusing)
 	lim := durableLimits(oopt.SpillMax, oopt.SpillDir, c.AcceptedBytes())
@@ -1538,8 +1578,29 @@ func (a *attempt) startCache(oopt *order.Options, src registry.Source, cancel co
 		}
 		ru.Reuse(ss)
 	}
-	c.Gaps(gaps(spans, a.jr.after()))
+	if len(listed) > 0 {
+		c.Gaps(prefixGaps(spans, a.jr.after(), listed))
+	} else {
+		c.Gaps(gaps(spans, a.jr.after()))
+	}
 	return nil
+}
+
+// prefixGaps is gaps where the resume lists prefixes one by one, each span
+// inside one: those of every prefix K has not passed.
+func prefixGaps(spans []order.Span, k *string, prefixes []string) int {
+	n := 0
+	for _, p := range prefixes {
+		from := k
+		if k != nil && !strings.HasPrefix(*k, p) {
+			if *k > p {
+				continue
+			}
+			from = nil
+		}
+		n += gaps(slices.DeleteFunc(slices.Clone(spans), func(s order.Span) bool { return !strings.HasPrefix(s.Lo, p) }), from)
+	}
+	return n
 }
 
 // gaps is the number of live gaps a resume lists: the pieces of (K, ⊤]

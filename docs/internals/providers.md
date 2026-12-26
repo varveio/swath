@@ -152,8 +152,9 @@ local source calls. Optional interfaces, each found by a type assertion:
 
 The other optional interfaces are the live run's: `Live` (`Answered`), `Advancing` (`Frontier`), `Requested`
 (`Requests`), `SeedTimed`, `Faulted` (`Faults`), `Contended`, and beside `Resumable` the resume's `Seeded`
-(`SeedFrom`), `Reusing` (`Reuse`) and `Fencing` (`Fences`), and `Traced` (`TraceTo`, the run trace:
-[trace.md](trace.md)). A provider on the range engine has them all, and they
+(`SeedFrom`), `Reusing` (`Reuse`) and `Fencing` (`Fences`), `Traced` (`TraceTo`, the run trace:
+[trace.md](trace.md)) and `MultiPrefix` (`ResolvePrefixes`, `ListedPrefixes`: the includes' prefixes
+[listed apart](range-engine.md#multiple-narrowed-prefixes)). A provider on the range engine has them all, and they
 are listed once, as `keyrange.Registered` (with `Listed`): the opened view embeds that interface set to the
 provider, and the command's source embeds the view beside the `registry.Bound` of the same provider, so the
 methods are promoted and nothing else of the provider is (not its `Root`, `Expand`, `Stats`, `Options` or
@@ -167,7 +168,8 @@ engine is then its openers and the view's own methods (`open.go`): `Locator`, `I
 set per row type (`keyrange.Registered`, `Identified`, `Capable`, `Reporter`, `Priced`); its file in
 `internal/cli` asserts the joined source's again, with `registry.Source`, since a method two embedded halves
 both had would be dropped. `internal/cli` `TestRegisteredSources` opens each provider through `registry.Lookup`
-and checks the interfaces and capabilities.
+and checks the interfaces and capabilities; `TestRegisteredRefusedPrefix` lists each range-engine store with
+its shared prefix refused.
 
 A source that is not resumable (or declines `Resume`) runs without a journal; it still takes the output lock
 like every run with an output. `swath resume` on it is an error. S3's folder walk (`--s3-listing tree`) is

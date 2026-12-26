@@ -227,18 +227,19 @@ type Build = buildinfo.Build
 
 // Invocation is what was asked.
 type Invocation struct {
-	Argv           []string `json:"argv"`
-	Source         string   `json:"source"`              // the root as recorded
-	Narrowing      string   `json:"narrowing,omitempty"` // how the includes narrowed source (filter.Narrowed, or why not)
-	Out            string   `json:"out,omitempty"`       // the dataset directory; empty for a dry run
-	Resume         bool     `json:"resume,omitempty"`    // continued an interrupted run
-	SchemaID       string   `json:"schema_id"`
-	Metadata       string   `json:"metadata,omitempty"` // the metadata tier (--metadata), for providers with tiers
-	Workers        int      `json:"workers"`
-	Encoders       int      `json:"encoders"`
-	RowBudgetBytes int64    `json:"sort_buffer_bytes"` // --sort-buffer; how it was chosen: Diagnostics.SortBuffer
-	PartSizeBytes  int64    `json:"part_size_bytes"`
-	Prior          *Prior   `json:"prior,omitempty"` // the --seed-from prior the range engine started from
+	Argv             []string `json:"argv"`
+	Source           string   `json:"source"`                      // the root as recorded
+	Narrowing        string   `json:"narrowing,omitempty"`         // how the includes narrowed source (filter.Narrowed, or why not)
+	NarrowedPrefixes []string `json:"narrowed_prefixes,omitempty"` // disjoint prefixes listed independently (filter.NarrowPrefixes)
+	Out              string   `json:"out,omitempty"`               // the dataset directory; empty for a dry run
+	Resume           bool     `json:"resume,omitempty"`            // continued an interrupted run
+	SchemaID         string   `json:"schema_id"`
+	Metadata         string   `json:"metadata,omitempty"` // the metadata tier (--metadata), for providers with tiers
+	Workers          int      `json:"workers"`
+	Encoders         int      `json:"encoders"`
+	RowBudgetBytes   int64    `json:"sort_buffer_bytes"` // --sort-buffer; how it was chosen: Diagnostics.SortBuffer
+	PartSizeBytes    int64    `json:"part_size_bytes"`
+	Prior            *Prior   `json:"prior,omitempty"` // the --seed-from prior the range engine started from
 }
 
 // The outcome vocabulary, in one place. Three separate dimensions:
@@ -373,11 +374,14 @@ type Output struct {
 	Noncurrent    *int64 `json:"noncurrent,omitempty"`
 	DistinctKeys  *int64 `json:"distinct_keys,omitempty"`
 	LiveObjects   *int64 `json:"live_objects,omitempty"`
-	RowsFetched   int64  `json:"rows_fetched"`   // listed from the source by this invocation, before the filters
-	RowsFiltered  int64  `json:"rows_filtered"`  // fetched by this invocation and dropped by the filters (--include, ...)
-	RowsEmitted   int64  `json:"rows_emitted"`   // fetched, kept by the filters and handed on in order (swath du, swath diag count: counted)
-	RowsRetained  int64  `json:"rows_retained"`  // kept from the interrupted run (resume)
-	RowsCommitted int64  `json:"rows_committed"` // in the committed dataset (0 unless committed)
+	RowsFetched   int64  `json:"rows_fetched"` // listed from the source by this invocation, before the filters
+	// EmptyPrefixes are those of Invocation.NarrowedPrefixes under which a
+	// completed run found no key (not those an interrupted run finished).
+	EmptyPrefixes []string `json:"empty_prefixes,omitempty"`
+	RowsFiltered  int64    `json:"rows_filtered"`  // fetched by this invocation and dropped by the filters (--include, ...)
+	RowsEmitted   int64    `json:"rows_emitted"`   // fetched, kept by the filters and handed on in order (swath du, swath diag count: counted)
+	RowsRetained  int64    `json:"rows_retained"`  // kept from the interrupted run (resume)
+	RowsCommitted int64    `json:"rows_committed"` // in the committed dataset (0 unless committed)
 	// RowsDurable is the rows in parts that stay in the output: the
 	// committed dataset's, or after a failure the journaled parts' (kept
 	// for swath resume; 0 without a journal).

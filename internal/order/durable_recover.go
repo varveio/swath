@@ -570,6 +570,26 @@ func (c *Cache) retireNow(ds []*Cert) error {
 	return nil
 }
 
+// Keep retains only the recovered certificates for which keep returns true,
+// retiring the rest before Start charges slots and starts the flusher.
+func (c *Cache) Keep(keep func(Span) bool) error {
+	if c == nil || len(c.reused) == 0 {
+		return nil
+	}
+	kept := c.reused[:0]
+	var drop []*Cert
+	for _, d := range c.reused {
+		if keep(Span{Lo: d.cs, Hi: d.ce, HiOpen: d.ceOpen}) {
+			kept = append(kept, d)
+		} else {
+			drop = append(drop, d)
+		}
+	}
+	clear(c.reused[len(kept):])
+	c.reused = kept
+	return c.retireNow(drop)
+}
+
 // Start applies this attempt's limits to the accepted certificates (above
 // lim's slots, or past max retained bytes (0: none): the highest-keyed are
 // retired first, rejected_budget), charges the rest, and starts the

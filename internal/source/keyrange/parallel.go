@@ -34,7 +34,7 @@ const (
 	interval kind = iota
 	whole         // sequential oracle: the scope as one continuation chain
 	seed          // delimiter listings of the folder hierarchy that emit the first tiling (of (after, ⊤] on a resume)
-	resume        // (after, ⊤] after a journaled run's last published key, without the seed
+	resume        // (after, ⊤] after a journaled run's last published key, without the seed; of several prefixes, each one's
 	warm          // the tiling at a prior's cuts (SeedFrom), of (after, ⊤] on a resume
 	reused        // a reused coverage certificate: the order stage replays it (Replay), the engine never lists it
 	planned       // a counted prior's plan (Planner): the order stage admits its tiles, never expands it
@@ -70,6 +70,7 @@ func (s pivotSource) String() string {
 // Range is one unit of listing work.
 type Range struct {
 	kind   kind
+	root   int // index into Engine.roots (0 for single-prefix)
 	lo, hi string
 	open   bool
 	sb     structure // folder boundaries known inside (lo, hi), from the parent's structure probe
@@ -281,6 +282,8 @@ func (p *Engine[P]) Root() Range {
 	switch {
 	case p.opt.Sequential:
 		return Range{kind: whole}
+	case p.multi:
+		return Range{kind: resume}
 	case p.plan != nil:
 		return Range{kind: planned}
 	case p.opt.Prior != nil:
@@ -373,14 +376,16 @@ func (p *Engine[P]) cutReuse(rc *reuseCut, t Range, out []Range) []Range {
 		if !open && hi <= lo {
 			return
 		}
-		g := Range{lo: lo, hi: hi, open: open, id: p.ids.Add(1), born: t.born, gapEnd: gapEnd, tile: t.tile, ranOut: t.ranOut}
+		g := Range{root: t.root, lo: lo, hi: hi, open: open, id: p.ids.Add(1), born: t.born, gapEnd: gapEnd, tile: t.tile, ranOut: t.ranOut}
 		if lo == max(t.lo, t.after) {
 			g.lo, g.after = t.lo, t.after
 		}
 		out = append(out, g)
 	}
 	pos := max(t.lo, t.after)
-	inside := func(x string) bool { return t.open || x < t.hi }
+	inside := func(x string) bool {
+		return (t.open || x < t.hi) && (!p.multi || strings.HasPrefix(x, p.roots[t.root]))
+	}
 	for {
 		if rc.ci < len(p.reuse) && rc.begun {
 			// A span that began in an earlier tile (or at this tile's start).
@@ -396,7 +401,7 @@ func (p *Engine[P]) cutReuse(rc *reuseCut, t Range, out []Range) []Range {
 		}
 		if rc.ci < len(p.reuse) && inside(start(rc.ci)) {
 			piece(t, pos, start(rc.ci), false, true)
-			out = append(out, Range{kind: reused, cert: rc.ci, lo: start(rc.ci), hi: p.reuse[rc.ci].Hi, open: p.reuse[rc.ci].HiOpen, id: p.ids.Add(1), born: fromSeed})
+			out = append(out, Range{kind: reused, root: t.root, cert: rc.ci, lo: start(rc.ci), hi: p.reuse[rc.ci].Hi, open: p.reuse[rc.ci].HiOpen, id: p.ids.Add(1), born: fromSeed})
 			rc.begun = true
 			continue
 		}
@@ -409,21 +414,31 @@ func (p *Engine[P]) cutReuse(rc *reuseCut, t Range, out []Range) []Range {
 // expandResume hands on (after, ⊤], the rest of the scope after a
 // journaled run's last published key, when the seed is off (with it,
 // expandSeed tiles the same scope); splits ramp it up as on a fresh run.
-// It lists nothing itself.
+// A run that lists several prefixes starts here too: each is one range, but
+// those the journaled run finished. It lists nothing itself.
 func (p *Engine[P]) expandResume(e source.Emitter[Range, P]) error {
 	after := p.resumeKey()
 	p.lock()
-	t := Range{lo: after, open: true, id: p.ids.Add(1), born: fromSeed}
-	// K is a real key and may not be a bound the provider accepts: start at
-	// its longest accepted prefix and drop keys up to K there.
-	if s := p.safeStart(after); s != after {
-		t.lo, t.after = s, after
+	var tiles []Range
+	for i, root := range p.roots {
+		t := Range{root: i, open: true, id: p.ids.Add(1), born: fromSeed}
+		if after >= root {
+			if ceil, ok := prefixCeil(root); ok && after >= ceil {
+				continue
+			}
+			if t.lo = p.safeStartFor(i, after); t.lo != after {
+				t.after = after
+			}
+		}
+		tiles = append(tiles, t)
 	}
-	tiles := p.aroundReuse([]Range{t})
+	tiles = p.aroundReuse(tiles)
 	p.account(time.Now())
 	p.queued += p.queue(tiles)
 	p.c.Max(cMaxQueued, int64(p.queued))
-	p.c.Set(cResumedRanges, int64(len(tiles)))
+	if p.opt.Resume != nil {
+		p.c.Set(cResumedRanges, int64(len(tiles)))
+	}
 	p.unlock()
 	if p.tr != nil {
 		p.traceTiles(tiles)
@@ -558,11 +573,15 @@ func (p *Engine[P]) expandRange(ctx context.Context, r Range, e source.Emitter[R
 		if ch != nil {
 			<-ch
 		}
+		if o := p.outside.Load(); o != nil && err == nil {
+			err = o
+		}
 	}()
-	in := p.query()
+	in := p.queryFor(r.root)
 	if r.scoped {
 		in.Prefix, in.scoped = r.scope, true
 	}
+	rootPrefix := p.rootPrefix(r.root)
 	in.After = r.lo
 	in.Through, in.Bounded = r.hi, !r.open
 	c := r.lo
@@ -579,13 +598,34 @@ func (p *Engine[P]) expandRange(ctx context.Context, r Range, e source.Emitter[R
 	wait, _ := e.(source.Awaiter) // the account's only: whether the output waits for r
 	llo := max(r.lo, r.after)
 	k := p.resumeKey()
+	spanHi, spanOpen := r.hi, r.open
+	if fence != nil && p.multi {
+		// In multi-prefix mode every sealed certificate must stay wholly
+		// inside its prefix (so certificates across prefixes never overlap
+		// and never cover gap keys if a resume returns to single-prefix).
+		// An unsplit range starting from the beginning of its prefix (llo == "")
+		// skips durable capture; its split children and resumed ranges start
+		// inside the prefix and fence normally.
+		// An open range declares its prefix's ceiling, inclusive; when that is
+		// the next prefix itself (a/ and a0), its exact key is the next
+		// range's, so such a range declares nothing either.
+		if llo == "" {
+			fence = nil
+		} else if r.open {
+			ceil, ok := prefixCeil(rootPrefix)
+			spanHi, spanOpen = ceil, !ok
+			if next := r.root + 1; ok && next < len(p.roots) && p.roots[next] == ceil {
+				fence = nil
+			}
+		}
+	}
 	fenceAt := func(x string, top bool) {
 		if fence != nil && (top || (x >= llo && x >= k && (p.safe(x) || x == k))) {
 			fence.Fence(x, top)
 		}
 	}
 	if fence != nil {
-		fence.Span(llo, r.hi, r.open)
+		fence.Span(llo, spanHi, spanOpen)
 	}
 	p.maybeProbe(pctx, st, r, c)
 	// The end check (endcheck.go): afterKey, the chain started after a key;
@@ -795,7 +835,16 @@ func (p *Engine[P]) expandRange(ctx context.Context, r Range, e source.Emitter[R
 		}
 		switch {
 		case done:
-			fenceAt(r.hi, r.open)
+			switch {
+			case !r.open:
+				fenceAt(r.hi, false)
+			case !p.multi:
+				fenceAt("", true)
+			case c != "":
+				// In multi-prefix mode an open range closes at its last
+				// emitted key inside its prefix, never at ⊤.
+				fenceAt(c, false)
+			}
 		case p.d.Groups && grp.open:
 			// A hot key's group is still open: rows of key c may follow on
 			// the next page, so c is not yet a fence (every row up to it
@@ -815,6 +864,9 @@ func (p *Engine[P]) expandRange(ctx context.Context, r Range, e source.Emitter[R
 			p.c.Add(cUnsplittableKeys, int64(n))
 		}
 		st.ended = done
+		if done && p.multi && llo == "" && r.open && head == "" {
+			p.empty = append(p.empty, r.root)
+		}
 		st.groupOpen = p.d.Groups && grp.unsplittable()
 		// held: the prior's remainder, which the admission gates read in
 		// place of the gauge's (NaN: none).
@@ -939,7 +991,7 @@ func (p *Engine[P]) ceiling(r Range) (string, bool) {
 		if r.scoped {
 			return prefixCeil(r.scope)
 		}
-		return prefixCeil(p.opt.Prefix)
+		return prefixCeil(p.rootPrefix(r.root))
 	}
 	return r.hi, true
 }
@@ -1309,12 +1361,12 @@ func (p *Engine[P]) commit(st *running, r Range, c string, pv pivot) (lower, upp
 		lowerCapped = false
 		p.c.Inc(cStructureLowerComplete)
 	}
-	lower = Range{lo: c, hi: m, scope: r.scope, scoped: r.scoped, id: p.ids.Add(1), born: fromLower, depth: depth, pivot: pv.src, hiSrc: pv.src, tile: r.tile,
+	lower = Range{root: r.root, lo: c, hi: m, scope: r.scope, scoped: r.scoped, id: p.ids.Add(1), born: fromLower, depth: depth, pivot: pv.src, hiSrc: pv.src, tile: r.tile,
 		handout: r.open || r.handout, sb: structure{bounds: within(st.sb.bounds, c, m), capped: lowerCapped}, zeroes: st.zeroes, ranOut: r.ranOut}
-	upper = Range{lo: m, hi: r.hi, open: r.open, scope: r.scope, scoped: r.scoped, id: p.ids.Add(1), born: fromUpper, depth: depth, pivot: pv.src, hiSrc: r.hiSrc, tile: r.tile,
+	upper = Range{root: r.root, lo: m, hi: r.hi, open: r.open, scope: r.scope, scoped: r.scoped, id: p.ids.Add(1), born: fromUpper, depth: depth, pivot: pv.src, hiSrc: r.hiSrc, tile: r.tile,
 		handout: r.handout, sb: structure{bounds: within(st.sb.bounds, m, r.hi), capped: st.sb.capped},
 		gen: min(r.gen+1, gallopMaxGen), anchor: pv.chain, zeroes: st.zeroes,
-		stall: !r.scoped && stalled(c, m, r, len(p.opt.Prefix)), gapEnd: r.gapEnd, ranOut: r.ranOut}
+		stall: !r.scoped && stalled(c, m, r, len(p.rootPrefix(r.root))), gapEnd: r.gapEnd, ranOut: r.ranOut}
 	lower.lat, upper.lat, lower.slow, upper.slow = st.lat, st.lat, pv.slow, pv.slow
 	lower.est, lower.estOK, lower.prior = pv.lower, pv.estOK, pv.prior
 	lower.grown, upper.grown = st.grown, st.grown

@@ -640,3 +640,67 @@ read to close its last group; resume suppression and split relisting have separa
 to split one directory. Its scope and ceiling travel with child ranges. It does not inherit the flat
 namespace prefix or publish flat coverage fences and end checks. The caller establishes the directory
 listing order before handing pages to the engine.
+
+## Multiple narrowed prefixes
+
+When `--include` / `--include-regex` filters imply disjoint literal sub-prefixes strictly inside the logical
+scope (`filter.Spec.DisjointPrefixes`), the decision between single-prefix and multi-prefix listing is made
+**before** the range engine starts (`Engine.ResolvePrefixes`, called once in `inventory.owned` before
+`TraceTo`, durable-spill cache startup, and `order.Run`). An engine is then either single-prefix or
+multi-prefix for its whole life, with no mid-run transition.
+
+- **Pre-start probe (`ResolvePrefixes`).** For a parallel range run (`!Sequential`) with candidate disjoint
+  prefixes, `ResolvePrefixes` sends one small listing request (`Prefix: opt.Prefix, Max: 1, Access: true`, no
+  delimiter, not following empty pages) through `listFollowing` so it shares the engine's normal retries,
+  requeue backoff, and prefix containment validation (`narrowed.probes`). It consumes exactly one wire listing
+  answer (`Query.Access`): S3 skips continuation-token verification, and Azure's ordering adapter stops after its
+  first wire response without following empty continuing pages:
+  - *Answered:* the engine stays single-prefix (`roots = [opt.Prefix]`, `multi = false`, `narrowed_prefixes`
+    feature off). Seed, prior, plan, trace, and report run unchanged; the one small probe is the only extra
+    request.
+  - *`access_denied`:* `setMulti` configures `roots = prefixes`, allocates per-root `witnesses`, sets
+    `multi = true`, clears `Seed`/`Prior` (`inventory` warns and drops `invocation.prior`; so `Planner()` returns `nil` and `Root()` is `kind: resume`), and
+    sets `narrowed.prefixes`. `expandResume` emits one plain unseeded `interval` range per active prefix and
+    lets existing adaptive owner-side splitting spread the work. The shared prefix is never requested again.
+  - *Any other error:* `ResolvePrefixes` returns the error and the run fails as an ordinary first request.
+  - Runs without disjoint sub-prefixes (or with `--sequential`) send no probe.
+- **Isolation and response validation.** Every range and query carries its root index `root`, and each root
+  owns its own `witnesses` state for end checks. In multi-prefix mode every request (data pages, structure
+  probes, end-check ladders, retries, splits) carries its range's own prefix `roots[root]`, never the shared
+  parent prefix or any gap. The bucket must allow listing at and below each folder, since a run also lists
+  narrower prefixes inside it (for structure probes, end checks, and version-group checks); a policy that
+  allows only the exact folder string can still fail. Any failure of a request the listing needs in multi-prefix
+  mode is wrapped with `(prefix %q)` and cancels the run through `order.Run`'s normal cancellation (including
+  bad credentials across many prefixes). Before using any response for output, witnesses, or seed descent,
+  `listFollowing` verifies that every returned key and common prefix starts with the request's prefix,
+  rejecting violations as `source.ErrProtocol` (`OutsidePrefix`, counted as `violations.raw_prefix`), which fails the run also
+  where nothing needed the page (a structure probe); Azure's
+  ordering adapter also validates every raw blob and roll-up prefix immediately after `List`, before discarding
+  out-of-prefix items.
+- **Prefixes with no key.** A range that starts at its prefix's start, ends open and emitted nothing marks its
+  root empty (`EmptyPrefixes`): the report's `output.empty_prefixes`, and the command's warning.
+- **Global order.** Because `roots` are disjoint and sorted by unsigned bytes
+  (`prefixCeil(P_i) <= P_{i+1}`), emitting one range per prefix in order preserves global byte order across
+  the whole dataset without merging.
+- **Fences and durable spill.** In multi-prefix mode every sealed certificate stays wholly inside its own
+  prefix: an unsplit range starting from the beginning of its prefix (`llo == ""`) skips durable capture,
+  while its split children and any range resumed inside the prefix have `llo` inside `P_i` and fence
+  normally; open ranges close at their last emitted key `c` inside `P_i`, never at `⊤`. Certificates sealed
+  in multi-prefix mode therefore never overlap across prefixes and never cover gap keys even if permissions
+  later open up and a resume runs single-prefix.
+- **Resume and permission changes.** The logical scope stays at `Options.Prefix` (computed by `NarrowPrefix`
+  over all includes), so older datasets and priors keep identical scope and identity. The one exception is an
+  include holding `U+FFFD`: its literal now stops before it, so the scope is shorter and an older dataset or
+  interrupted run of that kind must start afresh (`--overwrite`). A resume decides again with
+  `ResolvePrefixes`:
+  - On a multi-prefix resume after `K`, any prefix whose `prefixCeil(P_i) <= K` is skipped without a request;
+    a prefix containing `K` resumes after `K` (clamping `safeStart(K)` to `""` if it falls below `P_i`);
+    later prefixes start from `""` so an exact key equal to `P_i` is included.
+  - Before `order.Cache.Start`, `inventory.startCache` calls `Cache.Keep` with `source.SpanWithinPrefixes`
+    so any certificate from an earlier single-prefix attempt that crosses a prefix boundary or is open at `⊤`
+    is retired and relisted cleanly, while certificates wholly inside one prefix are spliced by `aroundReuse`
+    and replayed.
+- **Sequential and non-range modes.** `--sequential` skips the probe and keeps one chain over the shared
+  prefix, and providers not built on the range engine (S3 tree walks, Azure HNS, Vercel Blob) do not
+  implement `source.MultiPrefix`; both keep single-prefix listing and existing `invocation.narrowing`
+  reasons.

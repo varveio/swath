@@ -105,6 +105,23 @@ def self_test():
         F2 = build_model(synthetic(ends), 0, "x", False)["findings"]
         check("a failed range at %s is a gap" % at, (F2["tiled"], F2["ledgerOk"]), (False, False))
 
+    # Two prefixes listed apart: each is tiled by its own ranges, not by the other's.
+    def prefixed(second):
+        out = [{"event": "run_start", "ts_ns": 0, "trace_version": 1, "workers": 2, "page_size": 10}]
+        for i, prefix in enumerate(("a/", "b/")):
+            tile = {"id": i + 1, "lo": "", "open": True, "prefix": prefix}
+            out.append(dict(tile, event="seeded", ts_ns=1))
+            out.append(dict(tile, event="claimed", ts_ns=2 + i, worker=i))
+            out.append({"event": "page", "ts_ns": 10 + i, "id": i + 1, "worker": i, "after": "",
+                        "last": prefix + "k", "rows": 5, "dur_ns": 1, "done": True})
+            out.append({"event": second if i else "completed", "ts_ns": 20 + i, "id": i + 1, "worker": i, "rows": 5})
+        out.append({"event": "run_end", "ts_ns": 30, "status": "committed", "events": len(out), "dropped": 0})
+        return out
+
+    for second, want in (("completed", True), ("failed", False)):
+        F2 = build_model(prefixed(second), 0, "x", False)["findings"]
+        check("two prefixes, the second %s" % second, F2["tiled"], want)
+
     try:
         build_model([e for e in events if e["event"] != "run_start"], 0, "x", False)
         check("a trace without run_start is refused", False, True)

@@ -309,21 +309,31 @@ func globClass(b *strings.Builder, s string) (int, error) {
 
 // globLiteral is the literal every key a glob matches starts with,
 // relative to Spec.Base, and whether the glob is anchored (has a '/'):
-// one that is not has none. p is valid (globRegexp).
+// one that is not has none. Stops before U+FFFD (or invalid UTF-8) because
+// Go's regexp decodes invalid UTF-8 bytes in a key as U+FFFD. p is valid
+// (globRegexp).
 func globLiteral(p string) (string, bool) {
 	if !strings.Contains(p, "/") {
 		return "", false
 	}
 	p = strings.TrimPrefix(p, "/")
 	var b strings.Builder
-	for i := 0; i < len(p); i++ {
+	for i := 0; i < len(p); {
 		switch p[i] {
 		case '*', '?', '[', '{':
 			return b.String(), true
 		case '\\':
 			i++
+			if i >= len(p) {
+				return b.String(), true
+			}
 		}
-		b.WriteByte(p[i])
+		r, w := utf8.DecodeRuneInString(p[i:])
+		if r == utf8.RuneError {
+			return b.String(), true
+		}
+		b.WriteString(p[i : i+w])
+		i += w
 	}
 	return b.String(), true
 }
