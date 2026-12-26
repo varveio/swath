@@ -11,7 +11,7 @@ from pathlib import Path
 import tempfile
 import unittest
 
-from dataset_schema import AZURE_CURRENT, AZURE_VERSIONS, COLUMNS, SUPPORTED, VERSION_IDS, compare_rows, schema_id, sql_string
+from dataset_schema import AZURE_CURRENT, AZURE_VERSIONS, COLUMNS, EXTERNAL, HDFS, LOCAL, SUPPORTED, VERSION_IDS, compare_rows, schema_id, sql_string
 from bench.diffds import compare
 
 FIXTURES = Path(__file__).parent / "testdata" / "readers"
@@ -286,8 +286,9 @@ class VerifierSchema(unittest.TestCase):
         for sid, columns in go.items():
             with self.subTest(schema=sid):
                 self.assertTrue(sid in SUPPORTED, f"dataset_schema.py lacks Go's schema {sid}")
-                if sid not in COLUMNS:
-                    continue  # named in SUPPORTED alone: its columns are not declared
+                if sid in (LOCAL, HDFS, EXTERNAL):
+                    continue  # read by another schema's columns: none are declared
+                self.assertTrue(sid in COLUMNS, f"dataset_schema.py declares no columns for {sid}")
                 self.assertFalse(set(columns) - set(COLUMNS[sid]), f"columns of {sid} that dataset_schema.py lacks")
                 self.assertFalse(set(COLUMNS[sid]) - set(columns), f"columns of {sid} that Go does not write")
         self.assertFalse(set(COLUMNS) - set(go), "schemas of dataset_schema.py that Go does not write")
