@@ -861,7 +861,8 @@ func forcedAccount(f *forensicTarget, s snapshot, why string) {
 }
 
 // progressName is the live progress file, inside the private workspace:
-// rewritten (atomic replace) every progressEvery while a run goes.
+// written before the run lists, then rewritten (atomic replace) every
+// progressEvery while it goes.
 var progressName = filepath.Join(dataset.Workspace, "progress.json")
 
 const progressEvery = 2 * time.Second

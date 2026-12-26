@@ -47,6 +47,7 @@ type Progress struct {
 	gauges   atomic.Pointer[order.Gauges]
 	state    atomic.Pointer[string]    // a State*; nil: StateListing
 	ids      atomic.Pointer[[2]string] // the attempt's and the run's ids
+	source   atomic.Pointer[string]    // the report's invocation.source
 
 	mu    sync.Mutex    // held across an owned write and across a change of ownership
 	owner *journal.Lock // the output's lock while the run holds it, else nil
@@ -149,6 +150,7 @@ type ProgressSnapshot struct {
 	ProgressVersion int    `json:"progress_version"`
 	AttemptID       string `json:"attempt_id,omitempty"` // the report's attempt.id
 	RunID           string `json:"run_id,omitempty"`     // the report's run.id (absent until the output is opened)
+	Source          string `json:"source,omitempty"`     // the report's invocation.source (absent before listing)
 	State           string `json:"state"`                // a State*
 	Rows            int64  `json:"rows_fetched"`         // rows listed so far (directories and versions included)
 	Ordered         int64  `json:"rows_emitted"`         // rows handed to the encoders
@@ -225,6 +227,9 @@ func (p *Progress) Snapshot() ProgressSnapshot {
 	}
 	if ids := p.ids.Load(); ids != nil {
 		s.AttemptID, s.RunID = ids[0], ids[1]
+	}
+	if src := p.source.Load(); src != nil {
+		s.Source = *src
 	}
 	if st := p.state.Load(); st != nil {
 		s.State = *st

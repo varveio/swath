@@ -313,6 +313,20 @@ func streamed(path string) bool {
 	return dir == "/dev" || dir == "/dev/fd" || filepath.Base(dir) == "fd" && filepath.Dir(filepath.Dir(dir)) == "/proc"
 }
 
+// replacesFile says a report written to path replaces an existing name, or
+// as a stream truncates a regular file that holds bytes.
+func replacesFile(path string) bool {
+	if path == "" || path == "-" {
+		return false
+	}
+	if streamed(path) {
+		fi, err := os.Stat(path)
+		return err == nil && fi.Mode().IsRegular() && fi.Size() > 0
+	}
+	_, err := os.Lstat(path)
+	return err == nil
+}
+
 // writeStream writes r to path, opened as it is, in ReplaceJSON's
 // encoding.
 func writeStream(path string, r any) error {
@@ -1233,6 +1247,7 @@ func runWith(ctx context.Context, cmd command, args []string, stdout io.Writer, 
 			return term.commit(step)
 		}
 	}
+	cfg.Listing = func() { writeProgress(cfg.Output.Dir, cfg.Progress) }
 	settled, unrecorded := false, ""
 	cfg.Settle = func(sum inventory.Report, err error) {
 		if cfg.Progress.Started() {

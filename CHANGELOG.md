@@ -172,6 +172,10 @@ Notable changes per release. The human summary of the current release is in the
 
 ### Fixed
 
+- `swath resume DIR --report FILE` after an interrupted listing of a local directory no longer replaces a file of that
+  directory: it is refused (exit 2), as for a finished one. `.swath/progress.json` now names what the run lists
+  (`source`), from before the listing starts. For a run an earlier version left, which names no source, a resume that
+  finds nothing to resume leaves an existing FILE as it is, without a report; it still writes a new one (#810).
 - An S3 listing sends its `prefix` parameter also when it is empty, for current objects and versions alike. A bucket
   whose policy allows listing by a condition on `s3:prefix` refuses a request without the parameter, so listing such a
   bucket from its root failed with `AccessDenied` although the caller was allowed to.

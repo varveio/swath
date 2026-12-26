@@ -292,9 +292,10 @@ func startOf(src string, local bool, o options, dir string) startFields {
 }
 
 // progress prints a progress record: the snapshot's fields after msg,
-// the record's text, but for its ids, which the envelope carries.
+// the record's text, but for its ids, which the envelope carries, and its
+// source, which the start event names.
 func (l *eventLog) progress(s inventory.ProgressSnapshot, msg string) {
-	s.AttemptID, s.RunID = "", ""
+	s.AttemptID, s.RunID, s.Source = "", "", ""
 	l.print(lvInfo, evProgress, msg, s)
 }
 
