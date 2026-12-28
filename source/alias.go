@@ -51,26 +51,121 @@ type Alias struct {
 	// Resolution says whether completing the alias needs only static
 	// defaults, the reader's environment/configuration, or a service lookup.
 	Resolution AliasResolution
-	// Public reports whether a provider-owned public destination recipe
-	// exists offline without reader-specific credentials or account IDs.
-	Public bool
+	// SupportsAnonymous reports whether an offline provider-owned destination
+	// recipe exists for anonymous access. Resolution requirements (such as
+	// supplying region for b2://) still apply.
+	SupportsAnonymous bool
 	// Help is one sentence, without its period.
 	Help string
+}
+
+// alias is an Alias paired with its offline expansion behavior.
+type alias struct {
+	Alias
+	// alwaysEndpoint reports that expanding or resolving this alias always
+	// supplies an endpoint_url, so AWS-only endpoint options (dualstack,
+	// fips) are incompatible even before reader-side discovery runs.
+	alwaysEndpoint bool
+	// expand validates alias-specific option rules and returns any extra
+	// implied options (beyond Alias.Defaults) and whether reader-side
+	// discovery is still required.
+	expand func(scheme string, values map[string]string) (extra map[string]string, needsLookup bool, err error)
+}
+
+func tigrisAlias(scheme string) alias {
+	return alias{
+		Alias: Alias{
+			Scheme:            scheme,
+			Label:             "Tigris",
+			Defaults:          map[string]string{"endpoint_url": storesource.TigrisEndpoint, "path_style": "false", "region": "auto"},
+			Resolution:        AliasStatic,
+			SupportsAnonymous: true,
+			Help:              "A Tigris bucket at https://t3.storage.dev with region auto and virtual-host addressing",
+		},
+		alwaysEndpoint: true,
+		expand:         expandTigrisAlias,
+	}
+}
+
+func expandTigrisAlias(scheme string, values map[string]string) (map[string]string, bool, error) {
+	if _, hasEP := values["endpoint_url"]; hasEP {
+		return nil, false, &OptionError{
+			Option: "endpoint_url",
+			Err:    errors.New(scheme + ":// is " + storesource.TigrisEndpoint + ": leave out endpoint_url, or use s3://BUCKET with it"),
+		}
+	}
+	return nil, false, nil
+}
+
+func expandB2Alias(_ string, values map[string]string) (map[string]string, bool, error) {
+	ep, hasEP := values["endpoint_url"]
+	reg, hasReg := values["region"]
+	switch {
+	case hasEP:
+		epRegion := storesource.BackblazeRegion(ep)
+		if epRegion == "" {
+			return nil, false, &OptionError{
+				Option: "endpoint_url",
+				Err:    errors.New("b2:// needs a Backblaze B2 endpoint: use s3://BUCKET with this endpoint_url"),
+			}
+		}
+		if hasReg {
+			if storesource.BackblazeEndpoint(reg) == "" {
+				return nil, false, &OptionError{
+					Option: "region",
+					Err:    errors.New("not a Backblaze B2 region, such as us-east-005"),
+				}
+			}
+			if reg != epRegion {
+				return nil, false, &OptionError{
+					Option: "region",
+					Err:    fmt.Errorf("conflicts with endpoint_url region %s", epRegion),
+				}
+			}
+			return nil, false, nil
+		}
+		return map[string]string{"region": epRegion}, false, nil
+
+	case hasReg:
+		derived := storesource.BackblazeEndpoint(reg)
+		if derived == "" {
+			return nil, false, &OptionError{
+				Option: "region",
+				Err:    errors.New("not a Backblaze B2 region, such as us-east-005"),
+			}
+		}
+		return map[string]string{"endpoint_url": derived}, false, nil
+
+	default:
+		return nil, true, nil
+	}
+}
+
+func expandR2Alias(_ string, values map[string]string) (map[string]string, bool, error) {
+	if ep, hasEP := values["endpoint_url"]; hasEP {
+		if !storesource.CloudflareR2(ep) {
+			return nil, false, &OptionError{
+				Option: "endpoint_url",
+				Err:    errors.New("r2:// needs a Cloudflare R2 endpoint: use s3://BUCKET with this endpoint_url"),
+			}
+		}
+		return nil, false, nil
+	}
+	return nil, true, nil
 }
 
 // ExpandedAlias is the offline expansion of an address and its text options
 // (ExpandAlias).
 type ExpandedAlias struct {
-	// Aliased reports whether address used a registered alias scheme. When
-	// false, Address is address unchanged, Options is a clone of values,
-	// and the remaining fields are zero.
-	Aliased bool
-	// Scheme is the matched alias scheme in lower case.
+	// Scheme is the matched alias scheme in lower case, or empty when
+	// address did not use a registered alias scheme.
 	Scheme string
-	// Protocol is the canonical protocol name (for example, "s3").
+	// Protocol is the canonical protocol name (for example, "s3"), or empty
+	// when address did not use a registered alias scheme.
 	Protocol string
 	// Address is the canonical URI (for example, "s3://bucket/key"),
-	// preserving any key suffix byte-for-byte.
+	// preserving any key suffix byte-for-byte, or address unchanged when
+	// address did not use an alias scheme.
 	Address string
 	// Options are the merged text options, where caller-supplied values
 	// take precedence over implied defaults.
@@ -78,27 +173,18 @@ type ExpandedAlias struct {
 	// Implied are only the option values implied by the alias that were not
 	// explicitly supplied by the caller.
 	Implied map[string]string
-	// PublicSafe reports whether the expansion resolved offline to a
-	// provider-owned public destination without an explicit endpoint_url,
-	// credentials or local options, and with Pending == nil.
-	PublicSafe bool
+	// AnonymousSafe reports whether expansion completed offline to a
+	// provider-owned destination supporting anonymous access, with no
+	// explicit endpoint_url, credential or local options, and Pending == nil.
+	AnonymousSafe bool
 	// Pending describes reader-side discovery still needed to complete the
 	// alias (ResolveAlias), or nil when ExpandAlias completed offline.
 	Pending *AliasLookup
 }
 
 // AliasLookup describes reader-side discovery needed to finish expanding an
-// alias (ResolveAlias). It must be obtained from ExpandAlias and passed to
-// ResolveAlias without modification.
+// alias (ResolveAlias). Obtain one from ExpandAlias; a zero value is invalid.
 type AliasLookup struct {
-	// Scheme is the matched alias scheme in lower case.
-	Scheme string
-	// Protocol is the canonical protocol name (for example, "s3").
-	Protocol string
-	// Resolution is the kind of reader-side discovery required.
-	Resolution AliasResolution
-
-	valid           bool
 	scheme          string
 	protocol        string
 	resolution      AliasResolution
@@ -106,6 +192,38 @@ type AliasLookup struct {
 	address         string
 	given           map[string]string
 	implied         map[string]string
+}
+
+// Scheme returns the matched alias scheme in lower case (for example, "b2" or "r2").
+func (l *AliasLookup) Scheme() string {
+	if l == nil {
+		return ""
+	}
+	return l.scheme
+}
+
+// Address returns the canonical URI expanded from the alias (for example, "s3://bucket/key").
+func (l *AliasLookup) Address() string {
+	if l == nil {
+		return ""
+	}
+	return l.address
+}
+
+// Protocol returns the canonical protocol name (for example, "s3").
+func (l *AliasLookup) Protocol() string {
+	if l == nil {
+		return ""
+	}
+	return l.protocol
+}
+
+// Resolution returns the kind of reader-side discovery required.
+func (l *AliasLookup) Resolution() AliasResolution {
+	if l == nil {
+		return ""
+	}
+	return l.resolution
 }
 
 // ResolveAliasOptions configure reader-side discovery in ResolveAlias.
@@ -159,22 +277,23 @@ type ResolvedAlias struct {
 // environment, configuration files or the network.
 //
 // When address does not use a registered alias scheme, ExpandAlias returns
-// Aliased: false, Address unchanged, and a clone of values. Any key suffix
+// Scheme == "", Address unchanged, and a clone of values. Any key suffix
 // after the bucket is preserved byte-for-byte without URL decoding or path
 // cleaning. Note that Open and RequestURL take only the bucket address;
 // callers pass any key prefix in each request.
 //
 // Invalid addresses (missing bucket, user information, query, fragment or NUL
-// in the authority), unknown or empty option values, and conflicting explicit
-// options are refused with an error matching listing.ErrInvalidRequest (and
-// *OptionError for option refusals), without quoting secrets.
+// in the authority), unknown or invalid option values, and conflicting
+// explicit or merged options (including AWS-only fips/dualstack on aliases
+// that supply an endpoint) are refused offline with listing.ErrInvalidRequest
+// (and *OptionError for option refusals), without quoting secrets.
 func ExpandAlias(address string, values map[string]string) (ExpandedAlias, error) {
 	rawScheme, rest, hasScheme := strings.Cut(address, "://")
 	if !hasScheme {
 		return ExpandedAlias{Address: address, Options: maps.Clone(values)}, nil
 	}
 	scheme := strings.ToLower(rawScheme)
-	p, alias, ok := aliasOf(scheme)
+	p, a, ok := aliasOf(scheme)
 	if !ok {
 		return ExpandedAlias{Address: address, Options: maps.Clone(values)}, nil
 	}
@@ -191,178 +310,70 @@ func ExpandAlias(address string, values map[string]string) (ExpandedAlias, error
 		return ExpandedAlias{}, fmt.Errorf("%w: not an %s://bucket[/prefix] URL: %q", listing.ErrInvalidRequest, p.Scheme, storesource.RedactRoot(address))
 	}
 
-	for _, name := range slices.Sorted(maps.Keys(values)) {
-		i := slices.IndexFunc(p.options, func(o option) bool { return o.Name == name })
-		if i < 0 {
-			return ExpandedAlias{}, &OptionError{Option: name, Err: fmt.Errorf("%s has no such option", p.Label)}
-		}
-		if values[name] == "" {
-			return ExpandedAlias{}, &OptionError{Option: name, Err: errors.New("empty: leave the option out for its default")}
-		}
+	if _, err := p.decodeOptions(values, false); err != nil {
+		return ExpandedAlias{}, err
+	}
+
+	extra, needsLookup, err := a.expand(a.Scheme, values)
+	if err != nil {
+		return ExpandedAlias{}, err
+	}
+
+	merged, implied := mergeAliasOptions(values, a.Defaults, extra)
+	if _, err := p.decodeOptions(merged, a.alwaysEndpoint); err != nil {
+		return ExpandedAlias{}, err
 	}
 
 	canonical := p.Scheme + "://" + rest
-	merged := maps.Clone(values)
-	var implied map[string]string
-	explicit := func(name string) (string, bool) {
-		v, ok := values[name]
-		return v, ok
-	}
-	imply := func(name, value string) {
-		if _, has := explicit(name); has {
-			return
-		}
-		if implied == nil {
-			implied = map[string]string{}
-		}
-		implied[name] = value
-		if merged == nil {
-			merged = map[string]string{}
-		}
-		merged[name] = value
-	}
-
-	for _, name := range slices.Sorted(maps.Keys(alias.Defaults)) {
-		imply(name, alias.Defaults[name])
-	}
-
 	out := ExpandedAlias{
-		Aliased:  true,
-		Scheme:   alias.Scheme,
-		Protocol: p.Name,
-		Address:  canonical,
+		Scheme:        a.Scheme,
+		Protocol:      p.Name,
+		Address:       canonical,
+		Options:       merged,
+		Implied:       implied,
+		AnonymousSafe: a.SupportsAnonymous && !needsLookup && !hasNonPlainOption(p, values),
 	}
-
-	switch alias.Scheme {
-	case "t3", "tigris":
-		if _, hasEP := explicit("endpoint_url"); hasEP {
-			return ExpandedAlias{}, &OptionError{
-				Option: "endpoint_url",
-				Err:    errors.New(alias.Scheme + ":// is " + storesource.TigrisEndpoint + ": leave out endpoint_url, or use s3://BUCKET with it"),
-			}
-		}
-		out.PublicSafe = !hasNonPlainOption(p, values)
-
-	case "b2":
-		ep, hasEP := explicit("endpoint_url")
-		reg, hasReg := explicit("region")
-		switch {
-		case hasEP:
-			if _, ok := storesource.HTTPURL(ep); !ok {
-				return ExpandedAlias{}, &OptionError{
-					Option: "endpoint_url",
-					Err:    errors.New("want http(s)://host[:port][/path] without user information, a query or a fragment"),
-				}
-			}
-			epRegion := storesource.BackblazeRegion(ep)
-			if epRegion == "" {
-				return ExpandedAlias{}, &OptionError{
-					Option: "endpoint_url",
-					Err:    errors.New("b2:// needs a Backblaze B2 endpoint: use s3://BUCKET with this endpoint_url"),
-				}
-			}
-			if hasReg {
-				if storesource.BackblazeEndpoint(reg) == "" {
-					return ExpandedAlias{}, &OptionError{
-						Option: "region",
-						Err:    errors.New("not a Backblaze B2 region, such as us-east-005"),
-					}
-				}
-				if reg != epRegion {
-					return ExpandedAlias{}, &OptionError{
-						Option: "region",
-						Err:    fmt.Errorf("conflicts with endpoint_url region %s", epRegion),
-					}
-				}
-			} else {
-				imply("region", epRegion)
-			}
-		case hasReg:
-			derived := storesource.BackblazeEndpoint(reg)
-			if derived == "" {
-				return ExpandedAlias{}, &OptionError{
-					Option: "region",
-					Err:    errors.New("not a Backblaze B2 region, such as us-east-005"),
-				}
-			}
-			imply("endpoint_url", derived)
-			out.PublicSafe = !hasNonPlainOption(p, values)
-		default:
-			out.Pending = newAliasLookup(alias, p, canonical, values, implied)
-		}
-
-	case "r2":
-		if ep, hasEP := explicit("endpoint_url"); hasEP {
-			if _, ok := storesource.HTTPURL(ep); !ok {
-				return ExpandedAlias{}, &OptionError{
-					Option: "endpoint_url",
-					Err:    errors.New("want http(s)://host[:port][/path] without user information, a query or a fragment"),
-				}
-			}
-			if !storesource.CloudflareR2(ep) {
-				return ExpandedAlias{}, &OptionError{
-					Option: "endpoint_url",
-					Err:    errors.New("r2:// needs a Cloudflare R2 endpoint: use s3://BUCKET with this endpoint_url"),
-				}
-			}
-		} else {
-			out.Pending = newAliasLookup(alias, p, canonical, values, implied)
+	if needsLookup {
+		out.Pending = &AliasLookup{
+			scheme:          a.Scheme,
+			protocol:        p.Name,
+			resolution:      a.Resolution,
+			canonicalScheme: p.Scheme,
+			address:         canonical,
+			given:           maps.Clone(values),
+			implied:         maps.Clone(implied),
 		}
 	}
-
-	out.Options = merged
-	out.Implied = implied
 	return out, nil
-}
-
-func newAliasLookup(alias Alias, p protocol, canonical string, given, implied map[string]string) *AliasLookup {
-	return &AliasLookup{
-		Scheme:          alias.Scheme,
-		Protocol:        p.Name,
-		Resolution:      alias.Resolution,
-		valid:           true,
-		scheme:          alias.Scheme,
-		protocol:        p.Name,
-		resolution:      alias.Resolution,
-		canonicalScheme: p.Scheme,
-		address:         canonical,
-		given:           maps.Clone(given),
-		implied:         maps.Clone(implied),
-	}
 }
 
 // ResolveAlias completes reader-side discovery for a pending AliasLookup
 // returned by ExpandAlias. It may read the environment, shared AWS
 // configuration, or contact the store's endpoint discovery API according to
-// pending.Resolution.
+// pending.Resolution().
 //
-// pending must come unmodified from ExpandAlias; fabricated or mutated lookups
-// are refused with listing.ErrInvalidRequest before any environment, file or
-// network read. Profile, CredentialsFile and CABundle inherit values given to
-// ExpandAlias when omitted in opts; contradictory non-empty values are refused
-// with *OptionError (listing.ErrInvalidRequest).
+// pending must be a non-zero AliasLookup returned by ExpandAlias; a nil or
+// zero value is refused with listing.ErrInvalidRequest before any
+// environment, file or network read. Profile, CredentialsFile and CABundle
+// inherit values given to ExpandAlias when omitted in opts; contradictory
+// non-empty values are refused with *OptionError (listing.ErrInvalidRequest).
 //
 // The alias's provider package must be compiled into the program (such as
 // import _ "github.com/varveio/swath/source/s3"); otherwise ResolveAlias
 // returns listing.ErrUnsupported naming the import to add.
 func ResolveAlias(ctx context.Context, pending *AliasLookup, opts ResolveAliasOptions) (ResolvedAlias, error) {
-	if pending == nil || !pending.valid ||
-		pending.Scheme != pending.scheme ||
-		pending.Protocol != pending.protocol ||
-		pending.Resolution != pending.resolution {
-		return ResolvedAlias{}, fmt.Errorf("%w: invalid alias lookup: must come unmodified from ExpandAlias", listing.ErrInvalidRequest)
+	if pending == nil || pending.scheme == "" || pending.address == "" {
+		return ResolvedAlias{}, fmt.Errorf("%w: invalid alias lookup: must come from ExpandAlias", listing.ErrInvalidRequest)
 	}
 
-	profile, err := mergeResolveOption("profile", pending.given["profile"], opts.Profile)
-	if err != nil {
+	var err error
+	if opts.Profile, err = mergeResolveOption("profile", pending.given["profile"], opts.Profile); err != nil {
 		return ResolvedAlias{}, err
 	}
-	credsFile, err := mergeResolveOption("credentials_file", pending.given["credentials_file"], opts.CredentialsFile)
-	if err != nil {
+	if opts.CredentialsFile, err = mergeResolveOption("credentials_file", pending.given["credentials_file"], opts.CredentialsFile); err != nil {
 		return ResolvedAlias{}, err
 	}
-	caBundle, err := mergeResolveOption("ca_bundle", pending.given["ca_bundle"], opts.CABundle)
-	if err != nil {
+	if opts.CABundle, err = mergeResolveOption("ca_bundle", pending.given["ca_bundle"], opts.CABundle); err != nil {
 		return ResolvedAlias{}, err
 	}
 
@@ -378,15 +389,7 @@ func ResolveAlias(ctx context.Context, pending *AliasLookup, opts ResolveAliasOp
 		return ResolvedAlias{}, fmt.Errorf("%w: scheme %s:// has no alias resolver", listing.ErrUnsupported, pending.scheme)
 	}
 
-	discovered, err := provider.ResolveAlias(ctx, pending.scheme, live.AliasResolveOptions{
-		Profile:         profile,
-		CredentialsFile: credsFile,
-		Anonymous:       opts.Anonymous,
-		CABundle:        caBundle,
-		NoVerifySSL:     opts.NoVerifySSL,
-		RequestRate:     opts.RequestRate,
-		RequestTimeout:  opts.RequestTimeout,
-	})
+	discovered, err := provider.ResolveAlias(ctx, pending.scheme, live.ResolveAliasOptions(opts))
 	if err != nil {
 		if ctx.Err() != nil {
 			return ResolvedAlias{}, err
@@ -394,40 +397,39 @@ func ResolveAlias(ctx context.Context, pending *AliasLookup, opts ResolveAliasOp
 		return ResolvedAlias{}, objfile.RedactError(err)
 	}
 
-	merged := maps.Clone(pending.given)
-	implied := maps.Clone(pending.implied)
-	for k, v := range implied {
-		if merged == nil {
-			merged = map[string]string{}
-		}
-		merged[k] = v
-	}
-	var disc map[string]string
-	for _, k := range slices.Sorted(maps.Keys(discovered)) {
-		v := discovered[k]
-		if v == "" || pending.given[k] != "" {
-			continue
-		}
-		if merged == nil {
-			merged = map[string]string{}
-		}
-		if implied == nil {
-			implied = map[string]string{}
-		}
-		if disc == nil {
-			disc = map[string]string{}
-		}
-		merged[k] = v
-		implied[k] = v
-		disc[k] = v
-	}
-
+	merged, implied := mergeAliasOptions(pending.given, pending.implied, discovered)
+	_, disc := mergeAliasOptions(pending.given, discovered)
 	return ResolvedAlias{
 		Address:    pending.address,
 		Options:    merged,
 		Implied:    implied,
 		Discovered: disc,
 	}, nil
+}
+
+// mergeAliasOptions overlays layers onto given without overwriting explicit
+// entries in given. It returns independent maps for the combined options and
+// the non-explicit entries contributed by layers (nil when empty).
+func mergeAliasOptions(given map[string]string, layers ...map[string]string) (merged, implied map[string]string) {
+	merged = maps.Clone(given)
+	for _, layer := range layers {
+		for k, v := range layer {
+			if v == "" || given[k] != "" {
+				continue
+			}
+			if implied == nil {
+				implied = map[string]string{}
+			}
+			implied[k] = v
+		}
+	}
+	if len(implied) > 0 {
+		if merged == nil {
+			merged = make(map[string]string, len(implied))
+		}
+		maps.Copy(merged, implied)
+	}
+	return merged, implied
 }
 
 func mergeResolveOption(name, fromExpand, fromOpts string) (string, error) {
@@ -440,15 +442,15 @@ func mergeResolveOption(name, fromExpand, fromOpts string) (string, error) {
 	return fromExpand, nil
 }
 
-func aliasOf(scheme string) (protocol, Alias, bool) {
+func aliasOf(scheme string) (protocol, alias, bool) {
 	for _, p := range protocols {
-		for _, a := range p.Aliases {
+		for _, a := range p.aliases {
 			if a.Scheme == scheme {
 				return p, a, true
 			}
 		}
 	}
-	return protocol{}, Alias{}, false
+	return protocol{}, alias{}, false
 }
 
 // hasNonPlainOption reports whether values supplies any option whose class is

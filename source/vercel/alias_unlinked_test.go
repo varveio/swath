@@ -14,12 +14,29 @@ import (
 )
 
 // TestResolveAliasUnlinkedS3: source/vercel links only vercel, never source/s3
-// (source.TestLibraryImports). ExpandAlias still works offline for S3 aliases,
-// while ResolveAlias returns ErrUnsupported naming the import to add.
+// (source.TestLibraryImports). ExpandAlias still works offline (including full
+// option and endpoint-compatibility validation) for S3 aliases, while
+// ResolveAlias returns ErrUnsupported naming the import to add.
 func TestResolveAliasUnlinkedS3(t *testing.T) {
 	expStatic, err := source.ExpandAlias("t3://bkt/logs/", nil)
-	if err != nil || !expStatic.Aliased || expStatic.Address != "s3://bkt/logs/" || !expStatic.PublicSafe || expStatic.Pending != nil {
+	if err != nil || expStatic.Scheme != "t3" || expStatic.Address != "s3://bkt/logs/" || !expStatic.AnonymousSafe || expStatic.Pending != nil {
 		t.Fatalf("offline ExpandAlias without s3 linked: %+v, %v", expStatic, err)
+	}
+
+	for _, tc := range []struct {
+		addr   string
+		values map[string]string
+		option string
+	}{
+		{"t3://bkt", map[string]string{"fips": "true"}, "fips"},
+		{"b2://bkt", map[string]string{"dualstack": "true"}, "dualstack"},
+		{"t3://bkt", map[string]string{"path_style": "garbage"}, "path_style"},
+	} {
+		_, err := source.ExpandAlias(tc.addr, tc.values)
+		var oe *source.OptionError
+		if !errors.Is(err, listing.ErrInvalidRequest) || !errors.As(err, &oe) || oe.Option != tc.option {
+			t.Errorf("%s %v: err = %v, want OptionError(%q)", tc.addr, tc.values, err, tc.option)
+		}
 	}
 
 	for _, addr := range []string{"b2://bkt", "r2://bkt"} {

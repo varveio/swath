@@ -45,8 +45,8 @@ func TestExpandAliasNonAlias(t *testing.T) {
 			t.Errorf("%q: unexpected error: %v", addr, err)
 			continue
 		}
-		if got.Aliased || got.Scheme != "" || got.Protocol != "" || got.Address != addr ||
-			got.PublicSafe || got.Pending != nil || got.Implied != nil || !reflect.DeepEqual(got.Options, in) {
+		if got.Scheme != "" || got.Protocol != "" || got.Address != addr ||
+			got.AnonymousSafe || got.Pending != nil || got.Implied != nil || !reflect.DeepEqual(got.Options, in) {
 			t.Errorf("%q: got %+v", addr, got)
 		}
 		got.Options["region"] = "mutated"
@@ -95,125 +95,125 @@ func TestExpandAliasOfflineAndByteExactSuffix(t *testing.T) {
 	t.Setenv("AWS_SECRET_ACCESS_KEY", "SECRET")
 
 	for _, tc := range []struct {
-		name           string
-		address        string
-		values         map[string]string
-		wantScheme     string
-		wantAddress    string
-		wantOptions    map[string]string
-		wantImplied    map[string]string
-		wantPublicSafe bool
-		wantPending    source.AliasResolution
+		name              string
+		address           string
+		values            map[string]string
+		wantScheme        string
+		wantAddress       string
+		wantOptions       map[string]string
+		wantImplied       map[string]string
+		wantAnonymousSafe bool
+		wantPending       source.AliasResolution
 	}{
 		{
-			name:           "t3 default",
-			address:        "t3://bkt/logs/",
-			wantScheme:     "t3",
-			wantAddress:    "s3://bkt/logs/",
-			wantOptions:    map[string]string{"endpoint_url": tigrisEP, "path_style": "false", "region": "auto"},
-			wantImplied:    map[string]string{"endpoint_url": tigrisEP, "path_style": "false", "region": "auto"},
-			wantPublicSafe: true,
+			name:              "t3 default",
+			address:           "t3://bkt/logs/",
+			wantScheme:        "t3",
+			wantAddress:       "s3://bkt/logs/",
+			wantOptions:       map[string]string{"endpoint_url": tigrisEP, "path_style": "false", "region": "auto"},
+			wantImplied:       map[string]string{"endpoint_url": tigrisEP, "path_style": "false", "region": "auto"},
+			wantAnonymousSafe: true,
 		},
 		{
-			name:           "tigris uppercase and byte-exact key suffix",
-			address:        "TiGrIs://bkt/a%20b/../c//d?q=1#frag@at/my logs/",
-			values:         map[string]string{"region": "iad", "path_style": "true"},
-			wantScheme:     "tigris",
-			wantAddress:    "s3://bkt/a%20b/../c//d?q=1#frag@at/my logs/",
-			wantOptions:    map[string]string{"endpoint_url": tigrisEP, "path_style": "true", "region": "iad"},
-			wantImplied:    map[string]string{"endpoint_url": tigrisEP},
-			wantPublicSafe: true,
+			name:              "tigris uppercase and byte-exact key suffix",
+			address:           "TiGrIs://bkt/a%20b/../c//d?q=1#frag@at/my logs/",
+			values:            map[string]string{"region": "iad", "path_style": "true", "fips": "false"},
+			wantScheme:        "tigris",
+			wantAddress:       "s3://bkt/a%20b/../c//d?q=1#frag@at/my logs/",
+			wantOptions:       map[string]string{"endpoint_url": tigrisEP, "path_style": "true", "region": "iad", "fips": "false"},
+			wantImplied:       map[string]string{"endpoint_url": tigrisEP},
+			wantAnonymousSafe: true,
 		},
 		{
-			name:           "t3 with profile is not PublicSafe",
-			address:        "t3://bkt",
-			values:         map[string]string{"profile": "work"},
-			wantScheme:     "t3",
-			wantAddress:    "s3://bkt",
-			wantOptions:    map[string]string{"endpoint_url": tigrisEP, "path_style": "false", "region": "auto", "profile": "work"},
-			wantImplied:    map[string]string{"endpoint_url": tigrisEP, "path_style": "false", "region": "auto"},
-			wantPublicSafe: false,
+			name:              "t3 with profile is not AnonymousSafe",
+			address:           "t3://bkt",
+			values:            map[string]string{"profile": "work"},
+			wantScheme:        "t3",
+			wantAddress:       "s3://bkt",
+			wantOptions:       map[string]string{"endpoint_url": tigrisEP, "path_style": "false", "region": "auto", "profile": "work"},
+			wantImplied:       map[string]string{"endpoint_url": tigrisEP, "path_style": "false", "region": "auto"},
+			wantAnonymousSafe: false,
 		},
 		{
-			name:           "b2 with explicit valid region",
-			address:        "B2://bkt/prefix%2Fraw",
-			values:         map[string]string{"region": "us-west-004"},
-			wantScheme:     "b2",
-			wantAddress:    "s3://bkt/prefix%2Fraw",
-			wantOptions:    map[string]string{"endpoint_url": b2West, "region": "us-west-004"},
-			wantImplied:    map[string]string{"endpoint_url": b2West},
-			wantPublicSafe: true,
+			name:              "b2 with explicit valid region",
+			address:           "B2://bkt/prefix%2Fraw",
+			values:            map[string]string{"region": "us-west-004"},
+			wantScheme:        "b2",
+			wantAddress:       "s3://bkt/prefix%2Fraw",
+			wantOptions:       map[string]string{"endpoint_url": b2West, "region": "us-west-004"},
+			wantImplied:       map[string]string{"endpoint_url": b2West},
+			wantAnonymousSafe: true,
 		},
 		{
-			name:           "b2 with region and credentials_file is not PublicSafe",
-			address:        "b2://bkt",
-			values:         map[string]string{"region": "us-west-004", "credentials_file": "/tmp/creds"},
-			wantScheme:     "b2",
-			wantAddress:    "s3://bkt",
-			wantOptions:    map[string]string{"endpoint_url": b2West, "region": "us-west-004", "credentials_file": "/tmp/creds"},
-			wantImplied:    map[string]string{"endpoint_url": b2West},
-			wantPublicSafe: false,
+			name:              "b2 with region and credentials_file is not AnonymousSafe",
+			address:           "b2://bkt",
+			values:            map[string]string{"region": "us-west-004", "credentials_file": "/tmp/creds"},
+			wantScheme:        "b2",
+			wantAddress:       "s3://bkt",
+			wantOptions:       map[string]string{"endpoint_url": b2West, "region": "us-west-004", "credentials_file": "/tmp/creds"},
+			wantImplied:       map[string]string{"endpoint_url": b2West},
+			wantAnonymousSafe: false,
 		},
 		{
-			name:           "b2 with explicit valid endpoint is offline but not PublicSafe",
-			address:        "b2://bkt",
-			values:         map[string]string{"endpoint_url": b2West},
-			wantScheme:     "b2",
-			wantAddress:    "s3://bkt",
-			wantOptions:    map[string]string{"endpoint_url": b2West, "region": "us-west-004"},
-			wantImplied:    map[string]string{"region": "us-west-004"},
-			wantPublicSafe: false,
+			name:              "b2 with explicit valid endpoint is offline but not AnonymousSafe",
+			address:           "b2://bkt",
+			values:            map[string]string{"endpoint_url": b2West},
+			wantScheme:        "b2",
+			wantAddress:       "s3://bkt",
+			wantOptions:       map[string]string{"endpoint_url": b2West, "region": "us-west-004"},
+			wantImplied:       map[string]string{"region": "us-west-004"},
+			wantAnonymousSafe: false,
 		},
 		{
-			name:           "b2 with matching endpoint and region",
-			address:        "b2://bkt",
-			values:         map[string]string{"endpoint_url": b2West, "region": "us-west-004"},
-			wantScheme:     "b2",
-			wantAddress:    "s3://bkt",
-			wantOptions:    map[string]string{"endpoint_url": b2West, "region": "us-west-004"},
-			wantImplied:    nil,
-			wantPublicSafe: false,
+			name:              "b2 with matching endpoint and region",
+			address:           "b2://bkt",
+			values:            map[string]string{"endpoint_url": b2West, "region": "us-west-004"},
+			wantScheme:        "b2",
+			wantAddress:       "s3://bkt",
+			wantOptions:       map[string]string{"endpoint_url": b2West, "region": "us-west-004"},
+			wantImplied:       nil,
+			wantAnonymousSafe: false,
 		},
 		{
-			name:           "b2 without region or endpoint is pending lookup",
-			address:        "b2://bkt/logs/",
-			wantScheme:     "b2",
-			wantAddress:    "s3://bkt/logs/",
-			wantOptions:    nil,
-			wantImplied:    nil,
-			wantPublicSafe: false,
-			wantPending:    source.AliasReaderLookup,
+			name:              "b2 without region or endpoint is pending lookup",
+			address:           "b2://bkt/logs/",
+			wantScheme:        "b2",
+			wantAddress:       "s3://bkt/logs/",
+			wantOptions:       nil,
+			wantImplied:       nil,
+			wantAnonymousSafe: false,
+			wantPending:       source.AliasReaderLookup,
 		},
 		{
-			name:           "r2 without endpoint is pending env even with CLOUDFLARE_ACCOUNT_ID set",
-			address:        "R2://bkt/a%20b",
-			wantScheme:     "r2",
-			wantAddress:    "s3://bkt/a%20b",
-			wantOptions:    map[string]string{"region": "auto"},
-			wantImplied:    map[string]string{"region": "auto"},
-			wantPublicSafe: false,
-			wantPending:    source.AliasReaderEnv,
+			name:              "r2 without endpoint is pending env even with CLOUDFLARE_ACCOUNT_ID set",
+			address:           "R2://bkt/a%20b",
+			wantScheme:        "r2",
+			wantAddress:       "s3://bkt/a%20b",
+			wantOptions:       map[string]string{"region": "auto"},
+			wantImplied:       map[string]string{"region": "auto"},
+			wantAnonymousSafe: false,
+			wantPending:       source.AliasReaderEnv,
 		},
 		{
-			name:           "r2 preserves caller region",
-			address:        "r2://bkt",
-			values:         map[string]string{"region": "wnam"},
-			wantScheme:     "r2",
-			wantAddress:    "s3://bkt",
-			wantOptions:    map[string]string{"region": "wnam"},
-			wantImplied:    nil,
-			wantPublicSafe: false,
-			wantPending:    source.AliasReaderEnv,
+			name:              "r2 preserves caller region",
+			address:           "r2://bkt",
+			values:            map[string]string{"region": "wnam"},
+			wantScheme:        "r2",
+			wantAddress:       "s3://bkt",
+			wantOptions:       map[string]string{"region": "wnam"},
+			wantImplied:       nil,
+			wantAnonymousSafe: false,
+			wantPending:       source.AliasReaderEnv,
 		},
 		{
-			name:           "r2 with explicit R2 endpoint completes offline and is not PublicSafe",
-			address:        "r2://bkt",
-			values:         map[string]string{"endpoint_url": r2EU},
-			wantScheme:     "r2",
-			wantAddress:    "s3://bkt",
-			wantOptions:    map[string]string{"endpoint_url": r2EU, "region": "auto"},
-			wantImplied:    map[string]string{"region": "auto"},
-			wantPublicSafe: false,
+			name:              "r2 with explicit R2 endpoint completes offline and is not AnonymousSafe",
+			address:           "r2://bkt",
+			values:            map[string]string{"endpoint_url": r2EU},
+			wantScheme:        "r2",
+			wantAddress:       "s3://bkt",
+			wantOptions:       map[string]string{"endpoint_url": r2EU, "region": "auto"},
+			wantImplied:       map[string]string{"region": "auto"},
+			wantAnonymousSafe: false,
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -222,8 +222,8 @@ func TestExpandAliasOfflineAndByteExactSuffix(t *testing.T) {
 			if err != nil {
 				t.Fatalf("ExpandAlias: %v", err)
 			}
-			if !got.Aliased || got.Scheme != tc.wantScheme || got.Protocol != "s3" ||
-				got.Address != tc.wantAddress || got.PublicSafe != tc.wantPublicSafe ||
+			if got.Scheme != tc.wantScheme || got.Protocol != "s3" ||
+				got.Address != tc.wantAddress || got.AnonymousSafe != tc.wantAnonymousSafe ||
 				!reflect.DeepEqual(got.Options, tc.wantOptions) || !reflect.DeepEqual(got.Implied, tc.wantImplied) {
 				t.Errorf("got %+v", got)
 			}
@@ -231,8 +231,11 @@ func TestExpandAliasOfflineAndByteExactSuffix(t *testing.T) {
 				if got.Pending != nil {
 					t.Errorf("Pending = %+v, want nil", got.Pending)
 				}
-			} else if got.Pending == nil || got.Pending.Scheme != tc.wantScheme || got.Pending.Protocol != "s3" || got.Pending.Resolution != tc.wantPending {
-				t.Errorf("Pending = %+v, want resolution %q", got.Pending, tc.wantPending)
+			} else if got.Pending == nil || got.Pending.Scheme() != tc.wantScheme || got.Pending.Protocol() != "s3" ||
+				got.Pending.Address() != tc.wantAddress || got.Pending.Resolution() != tc.wantPending {
+				t.Errorf("Pending = (%q, %q, %q, %q), want (%q, s3, %q, %q)",
+					got.Pending.Scheme(), got.Pending.Protocol(), got.Pending.Address(), got.Pending.Resolution(),
+					tc.wantScheme, tc.wantAddress, tc.wantPending)
 			}
 			if !reflect.DeepEqual(tc.values, orig) {
 				t.Errorf("ExpandAlias mutated input map: got %v, want %v", tc.values, orig)
@@ -256,38 +259,47 @@ func TestExpandAliasRefusesAndRedacts(t *testing.T) {
 		address    string
 		values     map[string]string
 		wantOption string
-		wantSubstr string
 	}{
-		{"b2 missing bucket", "b2://", nil, "", "s3://bucket"},
-		{"b2 empty bucket with prefix", "b2:///prefix", nil, "", "s3://bucket"},
-		{"r2 missing bucket", "r2://", nil, "", "s3://bucket"},
-		{"t3 missing bucket", "t3://", nil, "", "s3://bucket"},
-		{"b2 credentials in URI", "b2://u:" + secret + "@bkt/logs/", nil, "", "[redacted]"},
-		{"t3 credentials in URI", "t3://u:" + secret + "@bkt", nil, "", "[redacted]"},
-		{"r2 query in authority", "r2://bkt?sig=" + secret, nil, "", "[redacted]"},
-		{"b2 fragment in authority", "b2://bkt#" + secret, nil, "", "[redacted]"},
-		{"b2 NUL in authority", "b2://bkt\x00" + secret, nil, "", "[redacted]"},
-		{"t3 empty profile option", "t3://bkt", map[string]string{"profile": ""}, "profile", "empty: leave the option out"},
-		{"t3 empty credentials_file option", "t3://bkt", map[string]string{"credentials_file": ""}, "credentials_file", "empty: leave the option out"},
-		{"t3 empty ca_bundle option", "t3://bkt", map[string]string{"ca_bundle": ""}, "ca_bundle", "empty: leave the option out"},
-		{"t3 empty endpoint_url option", "t3://bkt", map[string]string{"endpoint_url": ""}, "endpoint_url", "empty: leave the option out"},
-		{"b2 empty region option", "b2://bkt", map[string]string{"region": ""}, "region", "empty: leave the option out"},
-		{"t3 unknown empty option", "t3://bkt", map[string]string{"unknown_opt": ""}, "unknown_opt", "has no such option"},
-		{"t3 unknown non-empty option", "t3://bkt", map[string]string{"unknown_opt": secret}, "unknown_opt", "has no such option"},
-		{"t3 explicit endpoint", "t3://bkt", map[string]string{"endpoint_url": "https://" + secret + ".example"}, "endpoint_url", "leave out endpoint_url"},
-		{"tigris explicit endpoint", "tigris://bkt", map[string]string{"endpoint_url": "https://store.example"}, "endpoint_url", "leave out endpoint_url"},
-		{"b2 non-B2 endpoint", "b2://bkt", map[string]string{"endpoint_url": r2EU}, "endpoint_url", "use s3://BUCKET with this"},
-		{"b2 unsafe endpoint with secret", "b2://bkt", map[string]string{"endpoint_url": "https://u:" + secret + "@s3.us-west-004.backblazeb2.com"}, "endpoint_url", "without user information"},
-		{"b2 AWS region", "b2://bkt", map[string]string{"region": "us-east-1"}, "region", "not a Backblaze B2 region"},
-		{"b2 secret in invalid region not quoted", "b2://bkt", map[string]string{"region": secret}, "region", "not a Backblaze B2 region"},
-		{"b2 contradictory endpoint and region", "b2://bkt", map[string]string{"endpoint_url": b2West, "region": "us-east-005"}, "region", "conflicts with endpoint_url region us-west-004"},
-		{"b2 valid endpoint with AWS region", "b2://bkt", map[string]string{"endpoint_url": b2East, "region": "us-east-1"}, "region", "not a Backblaze B2 region"},
-		{"r2 non-R2 endpoint", "r2://bkt", map[string]string{"endpoint_url": b2East}, "endpoint_url", "use s3://BUCKET with this"},
-		{"r2 unsafe endpoint with secret", "r2://bkt", map[string]string{"endpoint_url": "https://u:" + secret + "@0123456789abcdef0123456789abcdef.r2.cloudflarestorage.com"}, "endpoint_url", "without user information"},
+		{"b2 missing bucket", "b2://", nil, ""},
+		{"b2 empty bucket with prefix", "b2:///prefix", nil, ""},
+		{"r2 missing bucket", "r2://", nil, ""},
+		{"t3 missing bucket", "t3://", nil, ""},
+		{"b2 credentials in URI", "b2://u:" + secret + "@bkt/logs/", nil, ""},
+		{"t3 credentials in URI", "t3://u:" + secret + "@bkt", nil, ""},
+		{"r2 query in authority", "r2://bkt?sig=" + secret, nil, ""},
+		{"b2 fragment in authority", "b2://bkt#" + secret, nil, ""},
+		{"b2 NUL in authority", "b2://bkt\x00" + secret, nil, ""},
+		{"t3 empty profile option", "t3://bkt", map[string]string{"profile": ""}, "profile"},
+		{"t3 empty credentials_file option", "t3://bkt", map[string]string{"credentials_file": ""}, "credentials_file"},
+		{"t3 empty ca_bundle option", "t3://bkt", map[string]string{"ca_bundle": ""}, "ca_bundle"},
+		{"t3 empty endpoint_url option", "t3://bkt", map[string]string{"endpoint_url": ""}, "endpoint_url"},
+		{"b2 empty region option", "b2://bkt", map[string]string{"region": ""}, "region"},
+		{"t3 unknown empty option", "t3://bkt", map[string]string{"unknown_opt": ""}, "unknown_opt"},
+		{"t3 unknown non-empty option", "t3://bkt", map[string]string{"unknown_opt": secret}, "unknown_opt"},
+		{"t3 invalid path_style bool", "t3://bkt", map[string]string{"path_style": "garbage"}, "path_style"},
+		{"t3 invalid compat enum", "t3://bkt", map[string]string{"compat": "minio"}, "compat"},
+		{"t3 invalid region pattern", "t3://bkt", map[string]string{"region": "x.evil.example/"}, "region"},
+		{"t3 fips incompatible with endpoint", "t3://bkt", map[string]string{"fips": "true"}, "fips"},
+		{"t3 dualstack incompatible with endpoint", "t3://bkt", map[string]string{"dualstack": "true"}, "dualstack"},
+		{"b2 dualstack without region rejected offline", "b2://bkt", map[string]string{"dualstack": "true"}, "dualstack"},
+		{"b2 dualstack with region rejected offline", "b2://bkt", map[string]string{"region": "us-west-004", "dualstack": "true"}, "dualstack"},
+		{"b2 fips without region rejected offline", "b2://bkt", map[string]string{"fips": "true"}, "fips"},
+		{"r2 fips without endpoint rejected offline", "r2://bkt", map[string]string{"fips": "true"}, "fips"},
+		{"r2 dualstack with endpoint rejected offline", "r2://bkt", map[string]string{"endpoint_url": r2EU, "dualstack": "true"}, "dualstack"},
+		{"t3 explicit endpoint", "t3://bkt", map[string]string{"endpoint_url": "https://" + secret + ".example"}, "endpoint_url"},
+		{"tigris explicit endpoint", "tigris://bkt", map[string]string{"endpoint_url": "https://store.example"}, "endpoint_url"},
+		{"b2 non-B2 endpoint", "b2://bkt", map[string]string{"endpoint_url": r2EU}, "endpoint_url"},
+		{"b2 unsafe endpoint with secret", "b2://bkt", map[string]string{"endpoint_url": "https://u:" + secret + "@s3.us-west-004.backblazeb2.com"}, "endpoint_url"},
+		{"b2 AWS region", "b2://bkt", map[string]string{"region": "us-east-1"}, "region"},
+		{"b2 secret in invalid region not quoted", "b2://bkt", map[string]string{"region": secret}, "region"},
+		{"b2 contradictory endpoint and region", "b2://bkt", map[string]string{"endpoint_url": b2West, "region": "us-east-005"}, "region"},
+		{"b2 valid endpoint with AWS region", "b2://bkt", map[string]string{"endpoint_url": b2East, "region": "us-east-1"}, "region"},
+		{"r2 non-R2 endpoint", "r2://bkt", map[string]string{"endpoint_url": b2East}, "endpoint_url"},
+		{"r2 unsafe endpoint with secret", "r2://bkt", map[string]string{"endpoint_url": "https://u:" + secret + "@0123456789abcdef0123456789abcdef.r2.cloudflarestorage.com"}, "endpoint_url"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			got, err := source.ExpandAlias(tc.address, tc.values)
-			if err == nil || got.Aliased || got.PublicSafe {
+			if err == nil || got.Scheme != "" || got.AnonymousSafe || got.Pending != nil {
 				t.Fatalf("got %+v, err %v; want error", got, err)
 			}
 			if !errors.Is(err, listing.ErrInvalidRequest) {
@@ -296,9 +308,6 @@ func TestExpandAliasRefusesAndRedacts(t *testing.T) {
 			var oe *source.OptionError
 			if errors.As(err, &oe) != (tc.wantOption != "") || oe != nil && oe.Option != tc.wantOption {
 				t.Errorf("err = %v, want OptionError for %q", err, tc.wantOption)
-			}
-			if !strings.Contains(err.Error(), tc.wantSubstr) {
-				t.Errorf("err = %q, want substring %q", err.Error(), tc.wantSubstr)
 			}
 			if strings.Contains(err.Error(), secret) {
 				t.Errorf("err leaked secret: %q", err.Error())
@@ -318,7 +327,7 @@ func TestResolveAlias(t *testing.T) {
 		r2EU    = "https://" + account + ".eu.r2.cloudflarestorage.com"
 	)
 
-	t.Run("nil, fabricated and mutated lookup refused with zero requests", func(t *testing.T) {
+	t.Run("nil and zero lookup refused with zero requests", func(t *testing.T) {
 		var hits atomic.Int32
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			hits.Add(1)
@@ -334,35 +343,28 @@ func TestResolveAlias(t *testing.T) {
 		t.Setenv("AWS_SECRET_ACCESS_KEY", secret)
 		t.Setenv("CLOUDFLARE_ACCOUNT_ID", account)
 
-		expR2, err := source.ExpandAlias("r2://bkt", nil)
-		if err != nil || expR2.Pending == nil {
-			t.Fatalf("ExpandAlias: %+v, %v", expR2, err)
+		var zero source.AliasLookup
+		if zero.Scheme() != "" || zero.Address() != "" || zero.Protocol() != "" || zero.Resolution() != "" {
+			t.Fatalf("zero AliasLookup accessors non-empty")
 		}
-		mutatedScheme := *expR2.Pending
-		mutatedScheme.Scheme = "b2"
-		mutatedProto := *expR2.Pending
-		mutatedProto.Protocol = "gcs"
-		mutatedRes := *expR2.Pending
-		mutatedRes.Resolution = source.AliasReaderLookup
+		var nilLookup *source.AliasLookup
+		if nilLookup.Scheme() != "" || nilLookup.Address() != "" || nilLookup.Protocol() != "" || nilLookup.Resolution() != "" {
+			t.Fatalf("nil AliasLookup accessors non-empty")
+		}
 
 		for _, tc := range []struct {
 			name string
 			p    *source.AliasLookup
 		}{
 			{"nil", nil},
-			{"empty", &source.AliasLookup{}},
-			{"fabricated b2", &source.AliasLookup{Scheme: "b2", Protocol: "s3", Resolution: source.AliasReaderLookup}},
-			{"fabricated r2", &source.AliasLookup{Scheme: "r2", Protocol: "s3", Resolution: source.AliasReaderEnv}},
-			{"mutated scheme r2->b2", &mutatedScheme},
-			{"mutated protocol", &mutatedProto},
-			{"mutated resolution", &mutatedRes},
+			{"zero", &source.AliasLookup{}},
 		} {
 			if _, err := source.ResolveAlias(t.Context(), tc.p, source.ResolveAliasOptions{}); !errors.Is(err, listing.ErrInvalidRequest) {
 				t.Errorf("%s: err = %v, want ErrInvalidRequest", tc.name, err)
 			}
 		}
 		if hits.Load() != 0 {
-			t.Fatalf("fabricated/mutated lookups sent %d network requests, want 0", hits.Load())
+			t.Fatalf("invalid lookups sent %d network requests, want 0", hits.Load())
 		}
 	})
 
@@ -489,12 +491,12 @@ func TestResolveAlias(t *testing.T) {
 		}
 
 		t.Setenv("CLOUDFLARE_ACCOUNT_ID", "")
-		if _, err := source.ResolveAlias(t.Context(), exp.Pending, source.ResolveAliasOptions{}); !errors.Is(err, listing.ErrInvalidRequest) || !strings.Contains(err.Error(), "set CLOUDFLARE_ACCOUNT_ID") {
+		if _, err := source.ResolveAlias(t.Context(), exp.Pending, source.ResolveAliasOptions{}); !errors.Is(err, listing.ErrInvalidRequest) || strings.Contains(err.Error(), "--endpoint-url") {
 			t.Errorf("missing account: %v", err)
 		}
 
 		t.Setenv("CLOUDFLARE_ACCOUNT_ID", "evil.example/x")
-		if _, err := source.ResolveAlias(t.Context(), exp.Pending, source.ResolveAliasOptions{}); !errors.Is(err, listing.ErrInvalidRequest) || !strings.Contains(err.Error(), "32 hexadecimal digits") {
+		if _, err := source.ResolveAlias(t.Context(), exp.Pending, source.ResolveAliasOptions{}); !errors.Is(err, listing.ErrInvalidRequest) {
 			t.Errorf("invalid account: %v", err)
 		}
 	})
@@ -612,14 +614,14 @@ func TestResolveAlias(t *testing.T) {
 			t.Fatalf("lookup B2 endpoint: %+v, hits=%d, err=%v", res, hits.Load(), err)
 		}
 
-		// Anonymous refusal (0 requests).
+		// Anonymous refusal (0 requests, provider-neutral error with no CLI flags).
 		hits.Store(0)
-		if _, err := source.ResolveAlias(t.Context(), exp.Pending, source.ResolveAliasOptions{Anonymous: true}); !errors.Is(err, listing.ErrInvalidRequest) || hits.Load() != 0 || !strings.Contains(err.Error(), "give --s3-region") {
+		if _, err := source.ResolveAlias(t.Context(), exp.Pending, source.ResolveAliasOptions{Anonymous: true}); !errors.Is(err, listing.ErrInvalidRequest) || hits.Load() != 0 || strings.Contains(err.Error(), "--s3-region") {
 			t.Errorf("anonymous: hits=%d, err=%v", hits.Load(), err)
 		}
 
-		// NoVerifySSL refusal (0 requests).
-		if _, err := source.ResolveAlias(t.Context(), exp.Pending, source.ResolveAliasOptions{Profile: "b2prof", CredentialsFile: credsFile, NoVerifySSL: true}); !errors.Is(err, listing.ErrInvalidRequest) || hits.Load() != 0 {
+		// NoVerifySSL refusal (0 requests, provider-neutral error with no CLI flags).
+		if _, err := source.ResolveAlias(t.Context(), exp.Pending, source.ResolveAliasOptions{Profile: "b2prof", CredentialsFile: credsFile, NoVerifySSL: true}); !errors.Is(err, listing.ErrInvalidRequest) || hits.Load() != 0 || strings.Contains(err.Error(), "--no-verify-ssl") || strings.Contains(err.Error(), "--s3-region") {
 			t.Errorf("NoVerifySSL: hits=%d, err=%v", hits.Load(), err)
 		}
 

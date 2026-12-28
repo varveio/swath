@@ -174,12 +174,9 @@ func Protocols() []Protocol {
 		}
 		d := p.Protocol
 		d.Address = slices.Clone(d.Address)
-		if len(p.Aliases) > 0 {
-			d.Aliases = make([]Alias, len(p.Aliases))
-			for i, a := range p.Aliases {
-				a.Defaults = maps.Clone(a.Defaults)
-				d.Aliases[i] = a
-			}
+		for _, a := range p.aliases {
+			a.Defaults = maps.Clone(a.Defaults)
+			d.Aliases = append(d.Aliases, a.Alias)
 		}
 		for _, o := range p.options {
 			o.Values = slices.Clone(o.Values)
@@ -274,7 +271,29 @@ func DecodeOptionValues(scheme string, values map[string][]string) (Options, err
 	if _, err := p.provider(); err != nil {
 		return Options{}, err
 	}
+	return p.decodeOptionValues(values, false)
+}
 
+// decodeOptions validates single-valued options against p.options without
+// requiring p's provider to be linked. When hasEndpoint is true, S3
+// endpoint-incompatible options (dualstack, fips) are rejected even before
+// endpoint_url is present in values.
+func (p protocol) decodeOptions(values map[string]string, hasEndpoint bool) (Options, error) {
+	if len(values) == 0 {
+		return p.decodeOptionValues(nil, hasEndpoint)
+	}
+	multi := make(map[string][]string, len(values))
+	for k, v := range values {
+		multi[k] = []string{v}
+	}
+	return p.decodeOptionValues(multi, hasEndpoint)
+}
+
+// decodeOptionValues validates values against p.options (in sorted name order)
+// and returns the decoded Options without requiring p's provider to be linked.
+// When hasEndpoint is true, S3 endpoint-incompatible options (dualstack, fips)
+// are rejected even before endpoint_url is present in values.
+func (p protocol) decodeOptionValues(values map[string][]string, hasEndpoint bool) (Options, error) {
 	var opts Options
 	for _, name := range slices.Sorted(maps.Keys(values)) {
 		i := slices.IndexFunc(p.options, func(o option) bool { return o.Name == name })
@@ -286,14 +305,14 @@ func DecodeOptionValues(scheme string, values map[string][]string) (Options, err
 		}
 	}
 
-	if _, given := values["path_style"]; scheme == "s3" && opts.Endpoint != "" {
+	if _, given := values["path_style"]; p.Scheme == "s3" && (opts.Endpoint != "" || hasEndpoint) {
 		switch {
 		case opts.S3.DualStack:
 			return Options{}, &OptionError{"dualstack", errAWSEndpoints}
 		case opts.S3.FIPS:
 			return Options{}, &OptionError{"fips", errAWSEndpoints}
 		}
-		if !given {
+		if !given && opts.Endpoint != "" {
 			opts.S3.PathStyle = true
 		}
 	}
@@ -302,10 +321,12 @@ func DecodeOptionValues(scheme string, values map[string][]string) (Options, err
 
 var errAWSEndpoints = errors.New("not with endpoint_url: it selects among AWS's own endpoints")
 
-// protocol is a Protocol as this package uses it, its Options in options.
+// protocol is a Protocol as this package uses it, its Aliases in aliases and
+// its Options in options.
 type protocol struct {
 	Protocol
 	pkg     string // the package under this one that provides it
+	aliases []alias
 	options []option
 }
 
@@ -540,42 +561,36 @@ var protocols = []protocol{{
 	Protocol: Protocol{
 		Name: "s3", Label: "Amazon S3 or compatible", Scheme: "s3", Anonymous: true,
 		Capabilities: Capabilities{List: true, Live: true, Refresh: true},
-		Aliases: []Alias{
-			{
-				Scheme:     "b2",
-				Label:      "Backblaze B2",
-				Resolution: AliasReaderLookup,
-				Public:     true,
-				Help:       "A Backblaze B2 bucket, using region or looking up the account's S3 endpoint",
-			},
-			{
-				Scheme:     "r2",
-				Label:      "Cloudflare R2",
-				Defaults:   map[string]string{"region": "auto"},
-				Resolution: AliasReaderEnv,
-				Public:     false,
-				Help:       "A Cloudflare R2 bucket, using the configured R2 endpoint or CLOUDFLARE_ACCOUNT_ID",
-			},
-			{
-				Scheme:     "t3",
-				Label:      "Tigris",
-				Defaults:   map[string]string{"endpoint_url": storesource.TigrisEndpoint, "path_style": "false", "region": "auto"},
-				Resolution: AliasStatic,
-				Public:     true,
-				Help:       "A Tigris bucket at https://t3.storage.dev with region auto and virtual-host addressing",
-			},
-			{
-				Scheme:     "tigris",
-				Label:      "Tigris",
-				Defaults:   map[string]string{"endpoint_url": storesource.TigrisEndpoint, "path_style": "false", "region": "auto"},
-				Resolution: AliasStatic,
-				Public:     true,
-				Help:       "A Tigris bucket at https://t3.storage.dev with region auto and virtual-host addressing",
-			},
-		},
-		Address:     []AddressPart{{Name: "bucket", Label: "Bucket"}},
+		Address:      []AddressPart{{Name: "bucket", Label: "Bucket"}},
 		Credentials: "The AWS SDK's chain: the environment, the shared configuration's profile, IAM Identity Center, web identity, or the instance's role",
 		SourceKind:  "s3", Schema: reader.S3ObjectsV1,
+	},
+	aliases: []alias{
+		{
+			Alias: Alias{
+				Scheme:            "b2",
+				Label:             "Backblaze B2",
+				Resolution:        AliasReaderLookup,
+				SupportsAnonymous: true,
+				Help:              "A Backblaze B2 bucket, using region or looking up the account's S3 endpoint",
+			},
+			alwaysEndpoint: true,
+			expand:         expandB2Alias,
+		},
+		{
+			Alias: Alias{
+				Scheme:            "r2",
+				Label:             "Cloudflare R2",
+				Defaults:          map[string]string{"region": "auto"},
+				Resolution:        AliasReaderEnv,
+				SupportsAnonymous: false,
+				Help:              "A Cloudflare R2 bucket, using the configured R2 endpoint or CLOUDFLARE_ACCOUNT_ID",
+			},
+			alwaysEndpoint: true,
+			expand:         expandR2Alias,
+		},
+		tigrisAlias("t3"),
+		tigrisAlias("tigris"),
 	},
 	options: []option{
 		caBundle,

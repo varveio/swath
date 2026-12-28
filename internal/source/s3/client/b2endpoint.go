@@ -21,10 +21,6 @@ import (
 // B2AuthorizeURL is Backblaze's b2_authorize_account; a test replaces it.
 var B2AuthorizeURL = "https://api.backblazeb2.com/b2api/v3/b2_authorize_account"
 
-// B2EndpointLookup is B2Endpoint; a test replaces it to inspect the Config
-// built for a lookup.
-var B2EndpointLookup = B2Endpoint
-
 // b2KeyID is the form of an application key's id. The account's master key
 // has 12 digits, and B2's S3 API does not take it.
 var b2KeyID = regexp.MustCompile(`^[0-9a-f]{25}$`)
@@ -38,7 +34,7 @@ var b2KeyID = regexp.MustCompile(`^[0-9a-f]{25}$`)
 func B2Endpoint(ctx context.Context, cfg Config) (string, error) {
 	cfg.defaults()
 	if cfg.Trust.NoVerify {
-		return "", source.Unsupported(errors.New("looking up the B2 region sends your key's secret, which needs a verified server: remove --no-verify-ssl, or give --s3-region"))
+		return "", source.Unsupported(errors.New("looking up the B2 region sends your key's secret, which needs a verified server: verify TLS certificates, or give option region"))
 	}
 	trust, err := cfg.Trust.Config()
 	if err != nil {
@@ -49,7 +45,7 @@ func B2Endpoint(ctx context.Context, cfg Config) (string, error) {
 		return "", err
 	}
 	if a.credentials == nil {
-		return "", source.Unsupported(errors.New("looking up the B2 region needs an application key: give --s3-region"))
+		return "", source.Unsupported(errors.New("looking up the B2 region needs an application key: give option region"))
 	}
 	_, key, _, err := a.ready(ctx)
 	if err != nil {
@@ -85,7 +81,7 @@ func B2Endpoint(ctx context.Context, cfg Config) (string, error) {
 	case errors.As(err, &refused) && refused.Status == http.StatusUnauthorized:
 		return "", &objhttp.CredentialError{Source: a.source, Err: errors.New("Backblaze does not know this application key")}
 	case err != nil:
-		return "", fmt.Errorf("look up the Backblaze B2 region (--s3-region skips this): %w", err)
+		return "", fmt.Errorf("look up the Backblaze B2 region (setting option region skips this): %w", err)
 	}
 	return endpoint, nil
 }

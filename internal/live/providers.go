@@ -68,9 +68,10 @@ type Opener func(ctx context.Context, location string, opts Options) (*Source, e
 // RequestURL resolves the provider's request destination without sending a request.
 type RequestURL func(ctx context.Context, location string, opts Options) (*url.URL, error)
 
-// AliasResolveOptions are source.ResolveAliasOptions as a provider's
-// AliasResolver receives them.
-type AliasResolveOptions struct {
+// ResolveAliasOptions are source.ResolveAliasOptions as a provider's
+// AliasResolver receives them, with the same fields; package source converts
+// its own to them and documents them.
+type ResolveAliasOptions struct {
 	Profile         string
 	CredentialsFile string
 	Anonymous       bool
@@ -83,7 +84,7 @@ type AliasResolveOptions struct {
 // AliasResolver completes an alias whose expansion needs reader-side
 // discovery (environment, shared configuration, or a service lookup). It
 // returns the discovered text options.
-type AliasResolver func(ctx context.Context, scheme string, opts AliasResolveOptions) (map[string]string, error)
+type AliasResolver func(ctx context.Context, scheme string, opts ResolveAliasOptions) (map[string]string, error)
 
 // Provider opens sources, resolves request destinations, and resolves aliases
 // for one address scheme.

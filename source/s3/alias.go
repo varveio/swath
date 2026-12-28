@@ -21,7 +21,7 @@ import (
 // resolveAlias completes reader-side discovery for S3 alias schemes (b2 and
 // r2), reading configured endpoints, CLOUDFLARE_ACCOUNT_ID, or calling
 // Backblaze's b2_authorize_account under client.B2Endpoint's safeguards.
-func resolveAlias(ctx context.Context, scheme string, opts live.AliasResolveOptions) (map[string]string, error) {
+func resolveAlias(ctx context.Context, scheme string, opts live.ResolveAliasOptions) (map[string]string, error) {
 	switch scheme {
 	case "b2":
 		return resolveB2Alias(ctx, opts)
@@ -32,7 +32,20 @@ func resolveAlias(ctx context.Context, scheme string, opts live.AliasResolveOpti
 	}
 }
 
-func resolveB2Alias(ctx context.Context, opts live.AliasResolveOptions) (map[string]string, error) {
+func b2LookupConfig(opts live.ResolveAliasOptions) client.Config {
+	var retry objhttp.Retry
+	retry.Rate = objhttp.NewRate(opts.RequestRate)
+	return client.Config{
+		Retry:           retry,
+		Profile:         opts.Profile,
+		CredentialsFile: opts.CredentialsFile,
+		Anonymous:       opts.Anonymous,
+		RequestTimeout:  opts.RequestTimeout,
+		Trust:           storesource.Trust{CABundle: opts.CABundle, NoVerify: opts.NoVerifySSL},
+	}
+}
+
+func resolveB2Alias(ctx context.Context, opts live.ResolveAliasOptions) (map[string]string, error) {
 	endpoint, err := configuredServiceEndpoint(ctx, opts.Profile, opts.CredentialsFile, "Backblaze B2", func(e string) bool {
 		return storesource.BackblazeRegion(e) != ""
 	})
@@ -40,16 +53,7 @@ func resolveB2Alias(ctx context.Context, opts live.AliasResolveOptions) (map[str
 		return nil, classifyAliasError(ctx, err)
 	}
 	if endpoint == "" {
-		var retry objhttp.Retry
-		retry.Rate = objhttp.NewRate(opts.RequestRate)
-		endpoint, err = client.B2EndpointLookup(ctx, client.Config{
-			Retry:           retry,
-			Profile:         opts.Profile,
-			CredentialsFile: opts.CredentialsFile,
-			Anonymous:       opts.Anonymous,
-			RequestTimeout:  opts.RequestTimeout,
-			Trust:           storesource.Trust{CABundle: opts.CABundle, NoVerify: opts.NoVerifySSL},
-		})
+		endpoint, err = client.B2Endpoint(ctx, b2LookupConfig(opts))
 		if err != nil {
 			return nil, classifyAliasError(ctx, err)
 		}
@@ -60,7 +64,7 @@ func resolveB2Alias(ctx context.Context, opts live.AliasResolveOptions) (map[str
 	}, nil
 }
 
-func resolveR2Alias(ctx context.Context, opts live.AliasResolveOptions) (map[string]string, error) {
+func resolveR2Alias(ctx context.Context, opts live.ResolveAliasOptions) (map[string]string, error) {
 	endpoint, err := configuredServiceEndpoint(ctx, opts.Profile, opts.CredentialsFile, "Cloudflare R2", storesource.CloudflareR2)
 	if err != nil {
 		return nil, classifyAliasError(ctx, err)
