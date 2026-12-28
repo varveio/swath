@@ -44,7 +44,7 @@ func (s selection) counts(k listing.Kind) bool {
 
 // countsAny reports whether the selection counts any row of the shape.
 func (s selection) countsAny(rows rowShape) bool {
-	if !rows.isTree() {
+	if !rows.hierarchical() {
 		return s.counts(listing.KindObject)
 	}
 	for _, k := range rows.kinds {
@@ -64,7 +64,7 @@ var errUnknownTotal = wrap(listing.ErrUnsupported, "an aggregation left a total 
 // needs and checks the order of every key it counts.
 func (inv *Inventory) fold(ctx context.Context, spans []seekparquet.RowSpan, sel selection, opts listing.SummaryOptions) ([]tallies, error) {
 	var f seekparquet.Fold[tallies]
-	if inv.rows.isTree() {
+	if inv.rows.hierarchical() {
 		f = treeFold(inv.rows, sel, opts)
 	} else {
 		f = objectFold(inv.rows, opts)

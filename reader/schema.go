@@ -71,15 +71,8 @@ type SchemaSpec struct {
 	// EntryModel describes how the schema's rows model its source's entries:
 	// EntryObject, EntryLocal or EntryTree.
 	EntryModel EntryModel
-	// SourceKind is the canonical source.kind of datasets written with this
-	// schema ("s3", "gcs", "azure", "vercel", "local", "hdfs" or "external").
+	// SourceKind is the canonical source.kind of datasets written with this schema.
 	SourceKind string
-	// ManifestRowsAreFiles reports whether the manifest's total row count
-	// equals the number of regular files or current objects in the dataset.
-	// True for current-object schemas; false for versions schemas (whose
-	// rows include noncurrent versions or delete markers) and local or tree
-	// schemas (whose rows include directories, links or other entries).
-	ManifestRowsAreFiles bool
 	// Key is the key column: "key", required, TypeString where the source
 	// guarantees UTF-8, else TypeBinary.
 	Key ColumnSpec
@@ -111,6 +104,13 @@ type VersionSpec struct {
 	// that is a delete marker (no object, no bytes) rather than a version
 	// of the object. A schema without it has no delete markers.
 	DeleteMarker string
+}
+
+// RowsAreCurrentObjects reports whether the manifest's total row count equals
+// the number of current objects in the dataset: true for unique-key object
+// schemas, false for versions, local and tree schemas.
+func (s SchemaSpec) RowsAreCurrentObjects() bool {
+	return s.EntryModel == EntryObject && s.UniqueKeys
 }
 
 // Column returns the named column (the key included).
@@ -222,12 +222,12 @@ var (
 )
 
 var schemas = map[SchemaID]SchemaSpec{
-	VercelObjectsV1: {ID: VercelObjectsV1, EntryModel: EntryObject, SourceKind: "vercel", ManifestRowsAreFiles: true, Key: textKey, UniqueKeys: true, Columns: []ColumnSpec{
+	VercelObjectsV1: {ID: VercelObjectsV1, EntryModel: EntryObject, SourceKind: "vercel", Key: textKey, UniqueKeys: true, Columns: []ColumnSpec{
 		{Name: "size", Type: TypeInt64, Required: true},
 		{Name: "last_modified", Type: TypeTimestampMicros, Required: true},
 		{Name: "etag", Type: TypeString},
 	}},
-	S3ObjectsV1: {ID: S3ObjectsV1, EntryModel: EntryObject, SourceKind: "s3", ManifestRowsAreFiles: true, Key: textKey, UniqueKeys: true, MaxKeyBytes: maxObjectKeyBytes, Columns: s3Columns},
+	S3ObjectsV1: {ID: S3ObjectsV1, EntryModel: EntryObject, SourceKind: "s3", Key: textKey, UniqueKeys: true, MaxKeyBytes: maxObjectKeyBytes, Columns: s3Columns},
 	// The s3-objects/v1 columns, size null on delete markers, then the
 	// version's identity.
 	S3VersionsV1: {ID: S3VersionsV1, EntryModel: EntryObject, SourceKind: "s3", Key: textKey, MaxKeyBytes: maxObjectKeyBytes, Columns: concat(s3Columns,
@@ -235,14 +235,14 @@ var schemas = map[SchemaID]SchemaSpec{
 		ColumnSpec{Name: "is_latest", Type: TypeBool, Required: true},
 		ColumnSpec{Name: "is_delete_marker", Type: TypeBool, Required: true}),
 		Versions: VersionSpec{ID: "version_id", Latest: "is_latest", DeleteMarker: "is_delete_marker"}},
-	GCSObjectsV1: {ID: GCSObjectsV1, EntryModel: EntryObject, SourceKind: "gcs", ManifestRowsAreFiles: true, Key: textKey, UniqueKeys: true, MaxKeyBytes: maxObjectKeyBytes, Columns: gcsColumns},
+	GCSObjectsV1: {ID: GCSObjectsV1, EntryModel: EntryObject, SourceKind: "gcs", Key: textKey, UniqueKeys: true, MaxKeyBytes: maxObjectKeyBytes, Columns: gcsColumns},
 	// The gcs-objects/v1 columns, then is_latest (the live generation)
 	// and deleted_at: null for the live generation.
 	GCSGenerationsV1: {ID: GCSGenerationsV1, EntryModel: EntryObject, SourceKind: "gcs", Key: textKey, MaxKeyBytes: maxObjectKeyBytes, Columns: concat(gcsColumns,
 		ColumnSpec{Name: "is_latest", Type: TypeBool, Required: true},
 		ColumnSpec{Name: "deleted_at", Type: TypeTimestampMicros}),
 		Versions: VersionSpec{ID: "generation", Latest: "is_latest"}},
-	AzureObjectsV1: {ID: AzureObjectsV1, EntryModel: EntryObject, SourceKind: "azure", ManifestRowsAreFiles: true, Key: textKey, UniqueKeys: true, MaxKeyBytes: maxBlobNameBytes, Columns: azureColumns},
+	AzureObjectsV1: {ID: AzureObjectsV1, EntryModel: EntryObject, SourceKind: "azure", Key: textKey, UniqueKeys: true, MaxKeyBytes: maxBlobNameBytes, Columns: azureColumns},
 	// The azure-objects/v1 columns, then the entry's identity: its
 	// version id (null for a snapshot, and on an account without
 	// versioning), is_latest (the name's current blob: what a current

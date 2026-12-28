@@ -90,6 +90,10 @@ func deref[T any](p *T) T {
 	return v
 }
 
+func equalInt64(a, b *int64) bool {
+	return a == nil && b == nil || a != nil && b != nil && *a == *b
+}
+
 func ptr[T any](v T) *T { return &v }
 
 // base is the time of the fixtures' objects.
@@ -401,8 +405,6 @@ func kindOf(r rec, isLocal bool) listing.Kind {
 		return listing.KindDir
 	case "symlink":
 		return listing.KindSymlink
-	case "hardlink":
-		return listing.KindHardlink
 	case "unknown":
 		return listing.KindUnknown
 	}
@@ -450,9 +452,8 @@ func totalsOf(rs []rec, isLocal bool, kinds []listing.Kind, keep func(rec) bool)
 }
 
 func sameTotals(a, b listing.Totals) bool {
-	eq := func(x, y *int64) bool { return x == nil && y == nil || x != nil && y != nil && *x == *y }
 	sameTime := a.Newest == nil && b.Newest == nil || a.Newest != nil && b.Newest != nil && a.Newest.Equal(*b.Newest)
-	return a.Entries == b.Entries && eq(a.Bytes, b.Bytes) && eq(a.AllocatedBytes, b.AllocatedBytes) && sameTime &&
+	return a.Entries == b.Entries && equalInt64(a.Bytes, b.Bytes) && equalInt64(a.AllocatedBytes, b.AllocatedBytes) && sameTime &&
 		a.FolderMarkers == b.FolderMarkers
 }
 
@@ -472,16 +473,15 @@ func showTotals(t listing.Totals) string {
 
 // sameEntry reports whether e is r's entry.
 func sameEntry(e listing.Entry, r rec, isLocal bool) bool {
-	eq64 := func(x, y *int64) bool { return x == nil && y == nil || x != nil && y != nil && *x == *y }
 	sameTime := e.LastModified == nil && r.modified == nil || e.LastModified != nil && r.modified != nil && e.LastModified.Equal(*r.modified)
-	ok := bytes.Equal(e.Key, []byte(r.key)) && e.Kind == kindOf(r, isLocal) && eq64(e.Size, r.size) && sameTime
+	ok := bytes.Equal(e.Key, []byte(r.key)) && e.Kind == kindOf(r, isLocal) && equalInt64(e.Size, r.size) && sameTime
 	if !isLocal {
 		return ok && (e.StorageClass == nil) == (r.class == nil) && (r.class == nil || *e.StorageClass == *r.class) &&
 			e.AllocatedBytes == nil && e.Inode == nil && e.Device == nil && e.Links == nil && e.LinkTarget == nil
 	}
 	target, linked := r.extra["link_target"].(string)
 	ok = ok && (e.LinkTarget != nil) == linked && string(e.LinkTarget) == target
-	return ok && eq64(e.AllocatedBytes, r.alloc) && e.StorageClass == nil &&
+	return ok && equalInt64(e.AllocatedBytes, r.alloc) && e.StorageClass == nil &&
 		deref(e.Inode) == deref(r.inode) && deref(e.Device) == deref(r.dev) && deref(e.Links) == deref(r.links) &&
 		(e.Inode == nil) == (r.inode == nil)
 }

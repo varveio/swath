@@ -84,18 +84,18 @@
 //
 // # Keys
 //
-// An object store's prefix and subtree key may be any key prefix. A local
-// or tree inventory's (swath/local-entries/v1, swath/hdfs-entries/v1 and
-// swath/external-entries/v1) is empty, the inventory's own prefix scope
+// An object store's prefix and subtree key may be any key prefix. A
+// hierarchical inventory's (swath/local-entries/v1, swath/hdfs-entries/v1
+// and swath/external-entries/v1) is empty, the inventory's own prefix scope
 // (for a non-directory scope such as an external import with --prefix), or
 // a directory's key ending in "/". Such an inventory holds no row for its
 // root, and the view invents none. A key without a trailing "/" names an
 // exact entry first, or a directory when no exact entry has that key:
 // Lookup answers "a" with file "a" when both "a" and "a/" exist, and with
-// directory "a/" when only "a/" exists. In an external listing a parent
-// directory may have no row of its own: Page returns it as a KindDir child
-// from its descendants' keys, while Lookup reports only rows present at the
-// key.
+// directory "a/" when only "a/" exists. Explicit directories have rows of
+// their own (present when empty); in an external listing an implicit parent
+// directory without a row appears as a KindDir child in Page from its
+// descendants' keys, while Lookup reports only rows present at the key.
 //
 // # What the view checks
 //
@@ -104,7 +104,7 @@
 // It does not check every part's columns: an application that admits an
 // inventory runs reader.Dataset.CheckSchema first. Every value the view
 // reads is checked as it is read: a column a part lacks or holds with
-// another physical type, a negative size, a local kind swath does not
+// another physical type, a negative size, a kind the schema does not
 // write, or a directory whose key does not end in "/" (and the reverse)
 // is a *reader.SemanticError, and it, a key holding a NUL byte, which no
 // listing key may hold, and any data SeekParquet refuses are

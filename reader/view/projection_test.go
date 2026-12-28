@@ -137,14 +137,33 @@ func TestSummaryRefusesNegativeSizeFirst(t *testing.T) {
 
 // Pin the common view's projection for each public schema: schema changes
 // must not silently remove metadata from existing inventories.
-func TestRegisteredObjectProjections(t *testing.T) {
-	base := rowShape{
-		modified: -1, class: -1, kind: -1, links: -1, inode: -1, device: -1, allocated: -1, linkTarget: -1,
+func TestRegisteredProjections(t *testing.T) {
+	object := rowShape{
+		model:      reader.EntryObject,
+		columns:    []string{"size", "last_modified", "storage_class"},
+		modified:   1,
+		class:      2,
+		kind:       -1,
+		links:      -1,
+		inode:      -1,
+		device:     -1,
+		allocated:  -1,
+		linkTarget: -1,
 	}
-	object := base
-	object.model, object.columns, object.modified, object.class = reader.EntryObject, []string{"size", "last_modified", "storage_class"}, 1, 2
-	vercel := base
-	vercel.model, vercel.columns, vercel.modified, vercel.sizeRequired, vercel.modifiedRequired = reader.EntryObject, []string{"size", "last_modified"}, 1, true, true
+	vercel := rowShape{
+		model:            reader.EntryObject,
+		columns:          []string{"size", "last_modified"},
+		modified:         1,
+		class:            -1,
+		kind:             -1,
+		links:            -1,
+		inode:            -1,
+		device:           -1,
+		allocated:        -1,
+		linkTarget:       -1,
+		sizeRequired:     true,
+		modifiedRequired: true,
+	}
 	local := rowShape{
 		model:      reader.EntryLocal,
 		columns:    []string{"size", "last_modified", "kind", "nlink", "inode", "dev", "allocated_bytes", "link_target"},
@@ -156,23 +175,66 @@ func TestRegisteredObjectProjections(t *testing.T) {
 		device:     5,
 		allocated:  6,
 		linkTarget: 7,
-		kinds:      localKinds,
+		kinds: map[string]listing.Kind{
+			"file":         listing.KindFile,
+			"dir":          listing.KindDir,
+			"symlink":      listing.KindSymlink,
+			"fifo":         listing.KindOther,
+			"socket":       listing.KindOther,
+			"char_device":  listing.KindOther,
+			"block_device": listing.KindOther,
+			"unknown":      listing.KindUnknown,
+		},
 	}
-	hdfs := base
-	hdfs.model, hdfs.columns, hdfs.modified, hdfs.kind, hdfs.linkTarget, hdfs.modifiedRequired, hdfs.kinds =
-		reader.EntryTree, []string{"size", "last_modified", "kind", "link_target"}, 1, 2, 3, true, hdfsKinds
-	external := base
-	external.model, external.columns, external.modified, external.kind, external.linkTarget, external.kinds =
-		reader.EntryTree, []string{"size", "last_modified", "kind", "link_target"}, 1, 2, 3, externalKinds
+	hdfs := rowShape{
+		model:            reader.EntryTree,
+		columns:          []string{"size", "last_modified", "kind", "link_target"},
+		modified:         1,
+		class:            -1,
+		kind:             2,
+		links:            -1,
+		inode:            -1,
+		device:           -1,
+		allocated:        -1,
+		linkTarget:       3,
+		modifiedRequired: true,
+		kinds: map[string]listing.Kind{
+			"file":    listing.KindFile,
+			"dir":     listing.KindDir,
+			"symlink": listing.KindSymlink,
+		},
+	}
+	external := rowShape{
+		model:      reader.EntryTree,
+		columns:    []string{"size", "last_modified", "kind", "link_target"},
+		modified:   1,
+		class:      -1,
+		kind:       2,
+		links:      -1,
+		inode:      -1,
+		device:     -1,
+		allocated:  -1,
+		linkTarget: 3,
+		kinds: map[string]listing.Kind{
+			"file":     listing.KindFile,
+			"dir":      listing.KindDir,
+			"symlink":  listing.KindSymlink,
+			"hardlink": listing.KindHardlink,
+			"other":    listing.KindOther,
+		},
+	}
 
 	want := map[reader.SchemaID]rowShape{
-		reader.S3ObjectsV1: object, reader.S3VersionsV1: object,
-		reader.GCSObjectsV1: object, reader.GCSGenerationsV1: object,
-		reader.AzureObjectsV1: object, reader.AzureVersionsV1: object,
-		reader.VercelObjectsV1: vercel,
-		reader.LocalV1:         local,
-		reader.HDFSEntriesV1:   hdfs,
-		reader.ExternalV1:      external,
+		reader.S3ObjectsV1:      object,
+		reader.S3VersionsV1:     object,
+		reader.GCSObjectsV1:     object,
+		reader.GCSGenerationsV1: object,
+		reader.AzureObjectsV1:   object,
+		reader.AzureVersionsV1:  object,
+		reader.VercelObjectsV1:  vercel,
+		reader.LocalV1:          local,
+		reader.HDFSEntriesV1:    hdfs,
+		reader.ExternalV1:       external,
 	}
 	for _, id := range reader.SchemaIDs() {
 		spec, _ := reader.Schema(id)

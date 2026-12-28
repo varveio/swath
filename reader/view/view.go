@@ -265,28 +265,34 @@ func classed(err error) bool {
 	return false
 }
 
+// directoryPrefix reports whether prefix names a directory in a
+// hierarchical inventory: non-empty and ending in "/".
+func (inv *Inventory) directoryPrefix(prefix []byte) bool {
+	return inv.rows.hierarchical() && len(prefix) > 0 && prefix[len(prefix)-1] == '/'
+}
+
 // checkPrefix refuses a prefix of the wrong form: one holding a NUL, or
-// a local or tree one that is neither empty, the inventory's own prefix
+// a hierarchical one that is neither empty, the inventory's own prefix
 // scope, nor a directory key.
 func (inv *Inventory) checkPrefix(prefix []byte) error {
 	if bytes.IndexByte(prefix, 0) >= 0 {
 		return invalid("the prefix holds a NUL byte")
 	}
-	if inv.rows.isTree() && len(prefix) > 0 && (prefix[0] == '/' || (prefix[len(prefix)-1] != '/' && !bytes.Equal(prefix, inv.base.Scope))) {
+	if inv.rows.hierarchical() && len(prefix) > 0 && (prefix[0] == '/' || (prefix[len(prefix)-1] != '/' && !bytes.Equal(prefix, inv.base.Scope))) {
 		return invalid("a tree prefix is empty, the scope prefix, or a directory's key, relative to the root and ending in /")
 	}
 	return nil
 }
 
 // checkKey refuses a key of the wrong form: empty, holding a NUL, or a
-// local or tree one that is not relative to the root.
+// hierarchical one that is not relative to the root.
 func (inv *Inventory) checkKey(key []byte) error {
 	switch {
 	case len(key) == 0:
 		return invalid("the key is empty")
 	case bytes.IndexByte(key, 0) >= 0:
 		return invalid("the key holds a NUL byte")
-	case inv.rows.isTree() && key[0] == '/':
+	case inv.rows.hierarchical() && key[0] == '/':
 		return invalid("a tree key is relative to the root")
 	}
 	return nil

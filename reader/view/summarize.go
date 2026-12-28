@@ -9,7 +9,6 @@ import (
 
 	seekparquet "github.com/varveio/seekparquet/go"
 
-	"github.com/varveio/swath/reader"
 	"github.com/varveio/swath/reader/listing"
 )
 
@@ -316,14 +315,11 @@ func folderMarker(key []byte, size optional) bool {
 
 // set sets target i's totals and groups from its tallies.
 func (s *summary) set(i int, ts tallies) {
-	t, g := summarized(ts, s.split)
-	if s.inv.rows.model == reader.EntryTree {
-		t.AllocatedBytes, t.KnownAllocatedBytes = nil, nil
-		for j := range g {
-			g[j].AllocatedBytes, g[j].KnownAllocatedBytes = nil, nil
-		}
+	if len(ts.list) == 0 {
+		s.out[i].Totals, s.out[i].Groups = *s.inv.zeroTotals(), nil
+	} else {
+		s.out[i].Totals, s.out[i].Groups = summarized(ts, s.split)
 	}
-	s.out[i].Totals, s.out[i].Groups = t, g
 	s.done[i] = true
 }
 
