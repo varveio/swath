@@ -204,23 +204,7 @@ func (o Options) CanRefresh(scheme string) bool {
 		return false
 	}
 	if scheme == "s3" {
-		if o.Endpoint != "" {
-			if _, ok := storesource.HTTPURL(o.Endpoint); !ok {
-				return false
-			}
-		}
-		switch o.S3.Compat {
-		case "", "auto":
-			return true
-		case "s3":
-			return !storesource.CloudflareR2(o.Endpoint) && !storesource.Backblaze(o.Endpoint)
-		case "r2":
-			return !storesource.Backblaze(o.Endpoint)
-		case "b2":
-			return !storesource.CloudflareR2(o.Endpoint) && !storesource.Tigris(o.Endpoint)
-		default:
-			return false
-		}
+		return storesource.S3SupportsRefresh(o.S3.Compat, o.Endpoint)
 	}
 	return true
 }
@@ -242,15 +226,15 @@ func DecodeOptions(scheme string, values map[string]string) (Options, error) {
 	return DecodeOptionValues(scheme, multi)
 }
 
-// DecodeOptionValues returns the Options that values give: the list of text
-// values of each option by its name, for the protocol whose address scheme
-// is scheme. An S3 endpoint_url without path_style sets S3.PathStyle, as
-// the swath command does. Anonymous, MaxRequests and RequestRate are left
-// for the caller.
+// DecodeOptionValues decodes repeated and single-valued text options into
+// Options for the protocol whose address scheme is scheme. Repeated options
+// (Option.Repeated) require at least one non-empty value and preserve order
+// in a newly allocated slice; non-repeated options require exactly one
+// non-empty value.
 //
-// Non-repeated options require exactly one non-empty value. Repeated
-// options (Option.Repeated) require at least one value, reject any empty
-// element, and preserve order in a newly allocated slice.
+// An S3 endpoint_url without path_style sets S3.PathStyle, as the swath
+// command does. Anonymous, MaxRequests and RequestRate are left for the
+// caller.
 //
 // It reads no file, no environment variable and no network, so Open or
 // command.List can still refuse what it returns. It checks each option in
@@ -325,9 +309,10 @@ var errAWSEndpoints = errors.New("not with endpoint_url: it selects among AWS's 
 // its Options in options.
 type protocol struct {
 	Protocol
-	pkg     string // the package under this one that provides it
-	aliases []alias
-	options []option
+	pkg             string // the package under this one that provides it
+	aliases         []alias
+	options         []option
+	addressPatterns []*regexp.Regexp // compiled AddressPart.Pattern per part; nil when empty
 }
 
 // option is an Option and the field of Options it gives.
@@ -405,20 +390,15 @@ func protocolOf(scheme string) (protocol, bool) {
 	return protocols[i], true
 }
 
-// addressPatterns holds the compiled AddressPart.Pattern regexps per protocol
-// scheme (nil entries where a part has no pattern).
-var addressPatterns map[string][]*regexp.Regexp
-
 func init() {
-	addressPatterns = make(map[string][]*regexp.Regexp, len(protocols))
-	for _, p := range protocols {
-		pats := make([]*regexp.Regexp, len(p.Address))
-		for i, a := range p.Address {
+	for i := range protocols {
+		pats := make([]*regexp.Regexp, len(protocols[i].Address))
+		for j, a := range protocols[i].Address {
 			if a.Pattern != "" {
-				pats[i] = regexp.MustCompile(a.Pattern)
+				pats[j] = regexp.MustCompile(a.Pattern)
 			}
 		}
-		addressPatterns[p.Scheme] = pats
+		protocols[i].addressPatterns = pats
 	}
 }
 
@@ -529,7 +509,7 @@ var protocols = []protocol{{
 		Name: "hdfs", Label: "HDFS", Scheme: "hdfs", Anonymous: false,
 		Capabilities: Capabilities{List: true, Live: false, Refresh: false},
 		Address: []AddressPart{
-			{Name: "nameservice", Label: "Nameservice", Pattern: `^[0-9A-Za-z._:-]+$`},
+			{Name: "nameservice", Label: "Nameservice", Pattern: storesource.HDFSNameservicePattern},
 		},
 		Credentials: "The HDFS_DELEGATION_TOKEN environment variable (over https only), else HADOOP_USER_NAME or the current OS user",
 		SourceKind:  "hdfs", Schema: reader.HDFSEntriesV1,
@@ -541,18 +521,12 @@ var protocols = []protocol{{
 				Name: "namenode", Type: OptionString, Class: ClassLocal,
 				Destination: true, Identity: true, Repeated: true,
 				Label: "NameNode URL",
-				Help:  "A NameNode or HttpFS web address, http(s)://host:port, without a path",
+				Help:  "A NameNode or HttpFS web address, http(s)://host[:port], without a path",
 			},
 			list: func(o *Options) *[]string { return &o.HDFS.NameNodes },
 			check: func(value string) error {
-				u, ok := storesource.HTTPURL(value)
-				if !ok {
-					return errors.New("want http(s)://host[:port] without user information, a query or a fragment")
-				}
-				if strings.Trim(u.Path, "/") != "" {
-					return errors.New("want http(s)://host[:port] without a path")
-				}
-				return nil
+				_, err := storesource.ParseHDFSNameNode(value)
+				return err
 			},
 		},
 	},
@@ -562,8 +536,8 @@ var protocols = []protocol{{
 		Name: "s3", Label: "Amazon S3 or compatible", Scheme: "s3", Anonymous: true,
 		Capabilities: Capabilities{List: true, Live: true, Refresh: true},
 		Address:      []AddressPart{{Name: "bucket", Label: "Bucket"}},
-		Credentials: "The AWS SDK's chain: the environment, the shared configuration's profile, IAM Identity Center, web identity, or the instance's role",
-		SourceKind:  "s3", Schema: reader.S3ObjectsV1,
+		Credentials:  "The AWS SDK's chain: the environment, the shared configuration's profile, IAM Identity Center, web identity, or the instance's role",
+		SourceKind:   "s3", Schema: reader.S3ObjectsV1,
 	},
 	aliases: []alias{
 		{

@@ -28,15 +28,19 @@ import (
 	"github.com/varveio/swath/source/local"
 )
 
-// cliOnly are the providers the command lists (a scheme internal/cli
-// registers) that are not registered in source/ at all yet, each with the
-// reason. Listing-only providers that register a source/<provider> package
-// with Capabilities{List: true, Live: false} are verified directly by
-// capability parity below, not listed here.
-var cliOnly = map[string]string{}
+// parityAddresses gives one valid address for each registered protocol
+// scheme. Adding a new protocol fails TestLiveParity until its address is
+// listed here.
+var parityAddresses = map[string]string{
+	"az":     "az://parity/parity",
+	"gs":     "gs://parity",
+	"hdfs":   "hdfs://parity",
+	"s3":     "s3://parity",
+	"vercel": "vercel://store_parity",
+}
 
 // TestLiveParity: every provider the command lists is described by
-// source.Protocols (once source/all is linked) or is in cliOnly.
+// source.Protocols once source/all is linked.
 //
 // Per-capability parity:
 //   - Capabilities.Live: opens by address through source.Open, and its store
@@ -48,8 +52,9 @@ var cliOnly = map[string]string{}
 //
 // The local provider (the registry's empty scheme, local paths) has no
 // address: source/local opens a directory the caller holds. Conversely every
-// scheme the library registers is one the command lists, and every provider
-// package under source/ is linked by source/all.
+// scheme the library registers is one the command lists and describes in
+// source.Protocols, and every provider package under source/ is linked by
+// source/all.
 func TestLiveParity(t *testing.T) {
 	s3test.NoCredentials(t)
 	// Vercel takes its token from the environment and checks it against
@@ -78,29 +83,19 @@ func TestLiveParity(t *testing.T) {
 			lister(t, "the local provider", openLocal(t))
 			continue
 		}
-		if reason, ok := cliOnly[scheme]; ok {
-			src, err := openAddress(t, scheme, opts)
-			if src != nil {
-				src.Close()
-			}
-			_, linked := live.Lookup(scheme)
-			if linked || !errors.Is(err, listing.ErrInvalidRequest) {
-				t.Errorf("%s:// is in cliOnly (%s), but the library knows it (linked %t, source.Open error %v): wire it in full and remove its entry", scheme, reason, linked, err)
-			}
-			continue
-		}
 		p, ok := protocols[scheme]
 		if !ok {
-			t.Errorf("the command lists %s://, but source.Protocols does not include it with source/all linked; wire source/protocol.go, source/%s and source/all, or add it to cliOnly with the reason", scheme, scheme)
+			t.Errorf("the command lists %s://, but source.Protocols does not include it with source/all linked; wire source/protocol.go, source/%s and source/all", scheme, scheme)
 			continue
 		}
 		if !p.Capabilities.List {
 			t.Errorf("%s:// is listed by the command, but Capabilities.List is false", scheme)
 		}
+		addr := parityAddress(t, p)
 		if p.Capabilities.Live {
-			src, err := openAddress(t, scheme, opts)
+			src, err := source.Open(t.Context(), addr, opts)
 			if err != nil {
-				t.Errorf("%s:// has Capabilities.Live, but source.Open does not open it with source/all linked: %v", scheme, err)
+				t.Errorf("%s:// has Capabilities.Live, but source.Open(%q) failed with source/all linked: %v", scheme, addr, err)
 				continue
 			}
 			lister(t, scheme+"://", src)
@@ -115,47 +110,30 @@ func TestLiveParity(t *testing.T) {
 		if !linked || prov.Open != nil || prov.RequestURL != nil {
 			t.Errorf("%s:// is listing-only, want registered without live openers (linked=%t, Open=%t, RequestURL=%t)", scheme, linked, prov.Open != nil, prov.RequestURL != nil)
 		}
-		src, err := openAddress(t, scheme, opts)
+		src, err := source.Open(t.Context(), addr, opts)
 		if src != nil {
 			src.Close()
 		}
 		if src != nil || !errors.Is(err, listing.ErrUnsupported) {
-			t.Errorf("%s:// is listing-only: source.Open returned (%v, %v), want (nil, ErrUnsupported)", scheme, src, err)
+			t.Errorf("%s:// is listing-only: source.Open(%q) returned (%v, %v), want (nil, ErrUnsupported)", scheme, addr, src, err)
 		}
-		if _, err := source.RequestURL(t.Context(), scheme+"://parity", opts); !errors.Is(err, listing.ErrUnsupported) {
-			t.Errorf("%s:// is listing-only: source.RequestURL returned %v, want ErrUnsupported", scheme, err)
+		if _, err := source.RequestURL(t.Context(), addr, opts); !errors.Is(err, listing.ErrUnsupported) {
+			t.Errorf("%s:// is listing-only: source.RequestURL(%q) returned %v, want ErrUnsupported", scheme, addr, err)
 		}
 		verifyListingOnlyRoundTrip(t, scheme)
-	}
-	for scheme := range cliOnly {
-		if !slices.Contains(commandSchemes, scheme) {
-			t.Errorf("cliOnly names %s://, which the command does not list: remove its entry", scheme)
-		}
 	}
 
 	for _, scheme := range live.Schemes() {
 		if !slices.Contains(commandSchemes, scheme) {
 			t.Errorf("the library registers %s://, which the command does not list", scheme)
 		}
-		p, ok := protocols[scheme]
-		if !ok {
+		if _, ok := protocols[scheme]; !ok {
 			t.Errorf("the library registers %s://, but source.Protocols does not include it; add it to source/protocol.go's protocols", scheme)
-			continue
 		}
-		src, err := openAddress(t, scheme, opts)
-		if p.Capabilities.Live {
-			if err != nil {
-				t.Errorf("the library registers %s:// with Capabilities.Live, but source.Open does not open it: %v", scheme, err)
-				continue
-			}
-			src.Close()
-		} else {
-			if src != nil {
-				src.Close()
-			}
-			if !errors.Is(err, listing.ErrUnsupported) {
-				t.Errorf("the library registers listing-only %s://, but source.Open returned %v, want ErrUnsupported", scheme, err)
-			}
+	}
+	for scheme := range parityAddresses {
+		if _, ok := protocols[scheme]; !ok {
+			t.Errorf("parityAddresses names %s://, which is not a registered protocol", scheme)
 		}
 	}
 
@@ -192,27 +170,19 @@ func TestLiveParity(t *testing.T) {
 	}
 }
 
-// openAddress opens a location of scheme through source.Open: one, two
-// or three path segments, as many as the scheme's address takes. An
-// address source.Open does not know, or with another number of segments,
-// is listing.ErrInvalidRequest; the last one tried is returned.
-func openAddress(t *testing.T, scheme string, opts source.Options) (*source.Source, error) {
+// parityAddress returns the explicit test address for p, verifying it matches
+// p's published scheme and address part count.
+func parityAddress(t *testing.T, p source.Protocol) string {
 	t.Helper()
-	// A Vercel address names a store ID, store_ followed by the ID.
-	segment := "parity/"
-	if scheme == "vercel" {
-		segment = "store_parity/"
+	addr, ok := parityAddresses[p.Scheme]
+	if !ok {
+		t.Fatalf("protocol %s (%s://) has no entry in parityAddresses", p.Name, p.Scheme)
 	}
-	var err error
-	for segments := 1; segments <= 3; segments++ {
-		address := scheme + "://" + strings.TrimSuffix(strings.Repeat(segment, segments), "/")
-		var src *source.Source
-		src, err = source.Open(t.Context(), address, opts)
-		if !errors.Is(err, listing.ErrInvalidRequest) {
-			return src, err
-		}
+	rest, hasPrefix := strings.CutPrefix(addr, p.Scheme+"://")
+	if !hasPrefix || len(strings.Split(rest, "/")) != len(p.Address) {
+		t.Fatalf("parityAddresses[%q] = %q does not match %d address parts", p.Scheme, addr, len(p.Address))
 	}
-	return nil, err
+	return addr
 }
 
 // openLocal opens a temporary directory holding an empty file at each of

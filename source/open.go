@@ -101,18 +101,18 @@ type VercelOptions struct {
 // HDFSOptions are the Options of an HDFS namespace. HDFS supports listing
 // through package command; source.Open does not open hdfs:// addresses.
 type HDFSOptions struct {
-	// NameNodes are the web addresses of the nameservice's NameNodes or
-	// HttpFS gateway, http(s)://HOST:PORT, tried in order.
+	// NameNodes are the web origins of the nameservice's NameNodes or
+	// HttpFS gateway, http(s)://host[:port], tried in order.
 	NameNodes []string
 }
 
-// live is o as a provider's Opener receives it.
+// live is o as a provider's Opener receives it. HDFS is listing-only and
+// has no live opener.
 func (o Options) live() live.Options {
 	return live.Options{
 		Endpoint: o.Endpoint, Anonymous: o.Anonymous, CABundle: o.CABundle,
 		MaxRequests: o.MaxRequests, RequestRate: o.RequestRate,
 		S3: live.S3Options(o.S3), GCS: live.GCSOptions(o.GCS), Azure: live.AzureOptions(o.Azure), Vercel: live.VercelOptions(o.Vercel),
-		HDFS: live.HDFSOptions{NameNodes: slices.Clone(o.HDFS.NameNodes)},
 	}
 }
 
@@ -175,7 +175,7 @@ func resolve(address string) (string, protocol, live.Provider, error) {
 	if !ok || !known || len(parts) != len(p.Address) || slices.Contains(parts, "") || strings.ContainsAny(location, "?#\x00") {
 		return "", protocol{}, live.Provider{}, fmt.Errorf("%w: invalid address: not s3://BUCKET, gs://BUCKET, az://ACCOUNT/CONTAINER or vercel://store_ID (a key prefix goes in each request)", listing.ErrInvalidRequest)
 	}
-	for i, re := range addressPatterns[p.Scheme] {
+	for i, re := range p.addressPatterns {
 		if re != nil && !re.MatchString(parts[i]) {
 			return "", protocol{}, live.Provider{}, fmt.Errorf("%w: %s %s: want text that matches %s", listing.ErrInvalidRequest, p.Label, p.Address[i].Name, p.Address[i].Pattern)
 		}

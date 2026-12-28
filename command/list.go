@@ -138,7 +138,7 @@ type ListOptions struct {
 	NoLinkTarget  bool   `flag:"no-link-target"`
 	OneFileSystem bool   `flag:"one-file-system"`
 
-	// HDFS. Each is a NameNode's web address, http(s)://HOST:PORT. Cannot be
+	// HDFS. Each is a NameNode's web address, http(s)://host[:port]. Cannot be
 	// combined with Connection.HDFS.NameNodes.
 	HDFSNameNodes []string `flag:"hdfs-namenode"`
 

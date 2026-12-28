@@ -25,7 +25,6 @@ type Options struct {
 	GCS    GCSOptions
 	Azure  AzureOptions
 	Vercel VercelOptions
-	HDFS   HDFSOptions
 }
 
 // S3Options are source.S3Options.
@@ -54,11 +53,6 @@ type AzureOptions struct {
 // VercelOptions are source.VercelOptions.
 type VercelOptions struct {
 	TokenEnv string
-}
-
-// HDFSOptions are source.HDFSOptions.
-type HDFSOptions struct {
-	NameNodes []string
 }
 
 // Opener opens the location an address names after its scheme's "://":

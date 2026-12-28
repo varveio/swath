@@ -9,9 +9,9 @@ package hdfs
 
 import (
 	"encoding/binary"
-	"regexp"
 
 	"github.com/varveio/swath/internal/schema"
+	"github.com/varveio/swath/internal/source"
 	"github.com/varveio/swath/reader"
 )
 
@@ -20,11 +20,9 @@ const SourceKind = "hdfs"
 
 const rootScheme = SourceKind + "://"
 
-var nameservice = regexp.MustCompile(`^[0-9A-Za-z._:-]+$`)
-
 // ValidNameservice reports whether ns can name a namespace in a dataset's
 // source: a label, which Swath never resolves.
-func ValidNameservice(ns string) bool { return nameservice.MatchString(ns) }
+func ValidNameservice(ns string) bool { return source.ValidHDFSNameservice(ns) }
 
 // Root is the source of the directory keyed prefix ("" or "a/b/").
 func Root(ns, prefix string) string {
