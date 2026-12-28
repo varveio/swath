@@ -54,6 +54,12 @@ func s3AliasFlags(ctx context.Context, address string, options any) ([]registry.
 	if o.pathStyleSet {
 		values["path_style"] = strconv.FormatBool(o.PathStyle)
 	}
+	if o.fipsSet {
+		values["fips"] = strconv.FormatBool(o.FIPS)
+	}
+	if o.dualStackSet {
+		values["dualstack"] = strconv.FormatBool(o.DualStack)
+	}
 
 	exp, err := pubsource.ExpandAlias(address, values)
 	if err != nil {
@@ -76,14 +82,15 @@ func s3AliasFlags(ctx context.Context, address string, options any) ([]registry.
 		}
 		implied = res.Implied
 	}
-	return s3ImpliedFlags(implied), nil
+	return s3ImpliedFlags(implied)
 }
 
 // s3ImpliedFlags maps implied S3 option names to CLI flags in the command's
-// canonical recording order.
-func s3ImpliedFlags(implied map[string]string) []registry.FlagValue {
+// canonical recording order. Any unmapped option is rejected rather than
+// synthesized into a guessed flag name.
+func s3ImpliedFlags(implied map[string]string) ([]registry.FlagValue, error) {
 	if len(implied) == 0 {
-		return nil
+		return nil, nil
 	}
 	var out []registry.FlagValue
 	if v, ok := implied["endpoint_url"]; ok {
@@ -104,10 +111,32 @@ func s3ImpliedFlags(implied map[string]string) []registry.FlagValue {
 		case "endpoint_url", "region", "path_style":
 			continue
 		default:
-			out = append(out, registry.FlagValue{Name: "s3-" + strings.ReplaceAll(k, "_", "-"), Value: implied[k]})
+			return nil, fmt.Errorf("S3 alias implied unmapped option %q", k)
 		}
 	}
-	return out
+	return out, nil
+}
+
+// s3OptionFlags maps S3 option names to their CLI flag spellings for
+// user-facing CLI diagnostics.
+var s3OptionFlags = map[string]string{
+	"endpoint_url":     "--endpoint-url",
+	"region":           "--s3-region",
+	"path_style":       "--s3-path-style",
+	"fips":             "--s3-fips",
+	"dualstack":        "--s3-dualstack",
+	"profile":          "--s3-profile",
+	"credentials_file": "--s3-credentials-file",
+	"ca_bundle":        "--ca-bundle",
+	"compat":           "--s3-compat",
+	"requester_pays":   "--s3-requester-pays",
+}
+
+func cliAliasMessage(msg string) string {
+	msg = strings.ReplaceAll(msg, "endpoint_url", "--endpoint-url")
+	msg = strings.ReplaceAll(msg, "option region", "--s3-region")
+	msg = strings.ReplaceAll(msg, "verify TLS certificates", "remove --no-verify-ssl")
+	return msg
 }
 
 // cliAliasError turns an alias validation or usage refusal from package source
@@ -116,15 +145,14 @@ func s3ImpliedFlags(implied map[string]string) []registry.FlagValue {
 func cliAliasError(err error) error {
 	var oe *pubsource.OptionError
 	if errors.As(err, &oe) {
-		msg := strings.ReplaceAll(oe.Err.Error(), "endpoint_url", "--endpoint-url")
-		if oe.Option == "region" {
-			msg = "--s3-region: " + msg
+		msg := cliAliasMessage(oe.Err.Error())
+		if flag, ok := s3OptionFlags[oe.Option]; ok && !strings.Contains(msg, flag) {
+			msg = flag + ": " + msg
 		}
 		return source.Unsupported(errors.New(msg))
 	}
 	if errors.Is(err, listing.ErrInvalidRequest) {
-		msg := strings.ReplaceAll(err.Error(), "endpoint_url", "--endpoint-url")
-		return source.Unsupported(errors.New(msg))
+		return source.Unsupported(errors.New(cliAliasMessage(err.Error())))
 	}
 	return err
 }

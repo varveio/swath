@@ -6,6 +6,9 @@ package source
 import (
 	"fmt"
 	"testing"
+	"time"
+
+	"github.com/varveio/swath/internal/live"
 )
 
 // TestOptionsReachProviders: every option of Options reaches a provider's
@@ -17,5 +20,10 @@ func TestOptionsReachProviders(t *testing.T) {
 		S3Options{"r", true, "p", "f", "r2", true, true, true}, GCSOptions{"g", "u"}, AzureOptions{true, true}, VercelOptions{"t"}}
 	if got, want := fmt.Sprintf("%+v", opts.live()), fmt.Sprintf("%+v", opts); got != want {
 		t.Errorf("a provider receives %s, want %s", got, want)
+	}
+
+	ropts := ResolveAliasOptions{"p", "f", true, "ca", true, 1.5, 3 * time.Second}
+	if got, want := fmt.Sprintf("%+v", live.ResolveAliasOptions(ropts)), fmt.Sprintf("%+v", ropts); got != want {
+		t.Errorf("an alias resolver receives %s, want %s", got, want)
 	}
 }
