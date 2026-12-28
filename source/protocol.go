@@ -29,6 +29,9 @@ type Protocol struct {
 	// Scheme is the address's scheme, which DecodeOptions takes: az, gs, s3
 	// or vercel.
 	Scheme string
+	// Aliases are other address schemes that expand to this protocol at one
+	// service, sorted by scheme.
+	Aliases []Alias
 	// Address lists the parts of an address after "://", joined by "/".
 	Address []AddressPart
 	// Options are the options DecodeOptions takes, sorted by name. They are
@@ -148,6 +151,13 @@ func Protocols() []Protocol {
 		}
 		d := p.Protocol
 		d.Address = slices.Clone(d.Address)
+		if len(p.Aliases) > 0 {
+			d.Aliases = make([]Alias, len(p.Aliases))
+			for i, a := range p.Aliases {
+				a.Defaults = maps.Clone(a.Defaults)
+				d.Aliases[i] = a
+			}
+		}
 		for _, o := range p.options {
 			o.Values = slices.Clone(o.Values)
 			d.Options = append(d.Options, o.Option)
@@ -360,6 +370,39 @@ var protocols = []protocol{{
 	pkg: "s3",
 	Protocol: Protocol{
 		Name: "s3", Label: "Amazon S3 or compatible", Scheme: "s3", Anonymous: true,
+		Aliases: []Alias{
+			{
+				Scheme:     "b2",
+				Label:      "Backblaze B2",
+				Resolution: AliasReaderLookup,
+				Public:     true,
+				Help:       "A Backblaze B2 bucket, using region or looking up the account's S3 endpoint",
+			},
+			{
+				Scheme:     "r2",
+				Label:      "Cloudflare R2",
+				Defaults:   map[string]string{"region": "auto"},
+				Resolution: AliasReaderEnv,
+				Public:     false,
+				Help:       "A Cloudflare R2 bucket, using the configured R2 endpoint or CLOUDFLARE_ACCOUNT_ID",
+			},
+			{
+				Scheme:     "t3",
+				Label:      "Tigris",
+				Defaults:   map[string]string{"endpoint_url": storesource.TigrisEndpoint, "path_style": "false", "region": "auto"},
+				Resolution: AliasStatic,
+				Public:     true,
+				Help:       "A Tigris bucket at https://t3.storage.dev with region auto and virtual-host addressing",
+			},
+			{
+				Scheme:     "tigris",
+				Label:      "Tigris",
+				Defaults:   map[string]string{"endpoint_url": storesource.TigrisEndpoint, "path_style": "false", "region": "auto"},
+				Resolution: AliasStatic,
+				Public:     true,
+				Help:       "A Tigris bucket at https://t3.storage.dev with region auto and virtual-host addressing",
+			},
+		},
 		Address:     []AddressPart{{Name: "bucket", Label: "Bucket"}},
 		Credentials: "The AWS SDK's chain: the environment, the shared configuration's profile, IAM Identity Center, web identity, or the instance's role",
 		SourceKind:  "s3", Schema: reader.S3ObjectsV1,

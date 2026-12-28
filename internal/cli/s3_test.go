@@ -347,15 +347,15 @@ func TestS3CompatFlag(t *testing.T) {
 // without it.
 func TestB2FlagsRequestRate(t *testing.T) {
 	s3test.NoCredentials(t)
-	old := b2Endpoint
-	defer func() { b2Endpoint = old }()
+	old := client.B2EndpointLookup
+	defer func() { client.B2EndpointLookup = old }()
 	for _, c := range []struct {
 		args   []string
 		capped bool
 	}{{nil, false}, {[]string{"--request-rate", "0.01"}, true}} {
 		var rate *objhttp.Rate
 		asked := 0
-		b2Endpoint = func(_ context.Context, cfg client.Config) (string, error) {
+		client.B2EndpointLookup = func(_ context.Context, cfg client.Config) (string, error) {
 			asked++
 			rate = cfg.Retry.Rate
 			return "https://s3.us-east-005.backblazeb2.com", nil

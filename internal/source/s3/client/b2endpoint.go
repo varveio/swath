@@ -21,6 +21,10 @@ import (
 // B2AuthorizeURL is Backblaze's b2_authorize_account; a test replaces it.
 var B2AuthorizeURL = "https://api.backblazeb2.com/b2api/v3/b2_authorize_account"
 
+// B2EndpointLookup is B2Endpoint; a test replaces it to inspect the Config
+// built for a lookup.
+var B2EndpointLookup = B2Endpoint
+
 // b2KeyID is the form of an application key's id. The account's master key
 // has 12 digits, and B2's S3 API does not take it.
 var b2KeyID = regexp.MustCompile(`^[0-9a-f]{25}$`)

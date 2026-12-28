@@ -63,6 +63,7 @@ import (
 	"github.com/varveio/swath/internal/textout"
 	"github.com/varveio/swath/internal/totals"
 	"github.com/varveio/swath/objfile"
+	readerlisting "github.com/varveio/swath/reader/listing"
 )
 
 // shutdownGrace bounds the time a stopped run (a signal, the deadline, a
@@ -737,7 +738,7 @@ func (o *options) resolveAlias(ctx context.Context, root string) error {
 	}
 	flags, err := pf.AliasFlags(ctx, scheme, o.sources[pf.Scheme])
 	switch {
-	case errors.Is(err, source.ErrUnsupported):
+	case errors.Is(err, source.ErrUnsupported), errors.Is(err, readerlisting.ErrInvalidRequest):
 		return usageError{err}
 	case err != nil:
 		return &classified{err, pf.Classify(err)}

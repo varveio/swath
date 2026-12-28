@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"slices"
 	"sync"
+	"time"
 )
 
 // Options are source.Options as an Opener receives them, with the same
@@ -61,10 +62,29 @@ type Opener func(ctx context.Context, location string, opts Options) (*Source, e
 // RequestURL resolves the provider's request destination without sending a request.
 type RequestURL func(ctx context.Context, location string, opts Options) (*url.URL, error)
 
-// Provider opens sources and resolves request destinations for one address scheme.
+// AliasResolveOptions are source.ResolveAliasOptions as a provider's
+// AliasResolver receives them.
+type AliasResolveOptions struct {
+	Profile         string
+	CredentialsFile string
+	Anonymous       bool
+	CABundle        string
+	NoVerifySSL     bool
+	RequestRate     float64
+	RequestTimeout  time.Duration
+}
+
+// AliasResolver completes an alias whose expansion needs reader-side
+// discovery (environment, shared configuration, or a service lookup). It
+// returns the discovered text options.
+type AliasResolver func(ctx context.Context, scheme string, opts AliasResolveOptions) (map[string]string, error)
+
+// Provider opens sources, resolves request destinations, and resolves aliases
+// for one address scheme.
 type Provider struct {
-	Open       Opener
-	RequestURL RequestURL
+	Open         Opener
+	RequestURL   RequestURL
+	ResolveAlias AliasResolver
 }
 
 // providers are the providers linked into the program, by address scheme.
