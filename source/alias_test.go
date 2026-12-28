@@ -5,6 +5,7 @@ package source_test
 
 import (
 	"context"
+	"encoding/pem"
 	"errors"
 	"io"
 	"maps"
@@ -64,8 +65,8 @@ func TestExpandAliasOfflineAndByteExactSuffix(t *testing.T) {
 		r2Acct   = "0123456789abcdef0123456789abcdef"
 	)
 
-	// Prove ExpandAlias performs zero env, profile or network reads by setting
-	// all of them and wiring a failing/counting B2 endpoint server.
+	// Set env vars, shared config files and a failing B2 endpoint server to
+	// check that ExpandAlias ignores them and makes no network request.
 	var b2Hits atomic.Int32
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		b2Hits.Add(1)
@@ -76,6 +77,17 @@ func TestExpandAliasOfflineAndByteExactSuffix(t *testing.T) {
 	client.B2AuthorizeURL = srv.URL
 	defer func() { client.B2AuthorizeURL = oldURL }()
 
+	dir := t.TempDir()
+	cfgFile := filepath.Join(dir, "config")
+	credsFile := filepath.Join(dir, "credentials")
+	if err := os.WriteFile(cfgFile, []byte("[default]\nendpoint_url = "+b2East+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(credsFile, []byte("[default]\nendpoint_url = "+r2EU+"\naws_access_key_id = 0050123456789abcdef012345\naws_secret_access_key = SECRET\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("AWS_CONFIG_FILE", cfgFile)
+	t.Setenv("AWS_SHARED_CREDENTIALS_FILE", credsFile)
 	t.Setenv("CLOUDFLARE_ACCOUNT_ID", r2Acct)
 	t.Setenv("AWS_ENDPOINT_URL_S3", b2East)
 	t.Setenv("AWS_ENDPOINT_URL", r2EU)
@@ -254,6 +266,14 @@ func TestExpandAliasRefusesAndRedacts(t *testing.T) {
 		{"t3 credentials in URI", "t3://u:" + secret + "@bkt", nil, "", "[redacted]"},
 		{"r2 query in authority", "r2://bkt?sig=" + secret, nil, "", "[redacted]"},
 		{"b2 fragment in authority", "b2://bkt#" + secret, nil, "", "[redacted]"},
+		{"b2 NUL in authority", "b2://bkt\x00" + secret, nil, "", "[redacted]"},
+		{"t3 empty profile option", "t3://bkt", map[string]string{"profile": ""}, "profile", "empty: leave the option out"},
+		{"t3 empty credentials_file option", "t3://bkt", map[string]string{"credentials_file": ""}, "credentials_file", "empty: leave the option out"},
+		{"t3 empty ca_bundle option", "t3://bkt", map[string]string{"ca_bundle": ""}, "ca_bundle", "empty: leave the option out"},
+		{"t3 empty endpoint_url option", "t3://bkt", map[string]string{"endpoint_url": ""}, "endpoint_url", "empty: leave the option out"},
+		{"b2 empty region option", "b2://bkt", map[string]string{"region": ""}, "region", "empty: leave the option out"},
+		{"t3 unknown empty option", "t3://bkt", map[string]string{"unknown_opt": ""}, "unknown_opt", "has no such option"},
+		{"t3 unknown non-empty option", "t3://bkt", map[string]string{"unknown_opt": secret}, "unknown_opt", "has no such option"},
 		{"t3 explicit endpoint", "t3://bkt", map[string]string{"endpoint_url": "https://" + secret + ".example"}, "endpoint_url", "leave out endpoint_url"},
 		{"tigris explicit endpoint", "tigris://bkt", map[string]string{"endpoint_url": "https://store.example"}, "endpoint_url", "leave out endpoint_url"},
 		{"b2 non-B2 endpoint", "b2://bkt", map[string]string{"endpoint_url": r2EU}, "endpoint_url", "use s3://BUCKET with this"},
@@ -267,7 +287,7 @@ func TestExpandAliasRefusesAndRedacts(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			got, err := source.ExpandAlias(tc.address, tc.values)
-			if err == nil || got.Aliased {
+			if err == nil || got.Aliased || got.PublicSafe {
 				t.Fatalf("got %+v, err %v; want error", got, err)
 			}
 			if !errors.Is(err, listing.ErrInvalidRequest) {
@@ -298,11 +318,126 @@ func TestResolveAlias(t *testing.T) {
 		r2EU    = "https://" + account + ".eu.r2.cloudflarestorage.com"
 	)
 
-	t.Run("nil and empty lookup", func(t *testing.T) {
-		for _, p := range []*source.AliasLookup{nil, {}, {Scheme: "unknown"}} {
-			if _, err := source.ResolveAlias(t.Context(), p, source.ResolveAliasOptions{}); !errors.Is(err, listing.ErrInvalidRequest) {
-				t.Errorf("%+v: err = %v, want ErrInvalidRequest", p, err)
+	t.Run("nil, fabricated and mutated lookup refused with zero requests", func(t *testing.T) {
+		var hits atomic.Int32
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			hits.Add(1)
+			io.WriteString(w, `{"apiInfo":{"storageApi":{"s3ApiUrl":"`+east+`"}}}`)
+		}))
+		defer srv.Close()
+		oldURL := client.B2AuthorizeURL
+		client.B2AuthorizeURL = srv.URL
+		defer func() { client.B2AuthorizeURL = oldURL }()
+
+		s3test.NoCredentials(t)
+		t.Setenv("AWS_ACCESS_KEY_ID", b2Key)
+		t.Setenv("AWS_SECRET_ACCESS_KEY", secret)
+		t.Setenv("CLOUDFLARE_ACCOUNT_ID", account)
+
+		expR2, err := source.ExpandAlias("r2://bkt", nil)
+		if err != nil || expR2.Pending == nil {
+			t.Fatalf("ExpandAlias: %+v, %v", expR2, err)
+		}
+		mutatedScheme := *expR2.Pending
+		mutatedScheme.Scheme = "b2"
+		mutatedProto := *expR2.Pending
+		mutatedProto.Protocol = "gcs"
+		mutatedRes := *expR2.Pending
+		mutatedRes.Resolution = source.AliasReaderLookup
+
+		for _, tc := range []struct {
+			name string
+			p    *source.AliasLookup
+		}{
+			{"nil", nil},
+			{"empty", &source.AliasLookup{}},
+			{"fabricated b2", &source.AliasLookup{Scheme: "b2", Protocol: "s3", Resolution: source.AliasReaderLookup}},
+			{"fabricated r2", &source.AliasLookup{Scheme: "r2", Protocol: "s3", Resolution: source.AliasReaderEnv}},
+			{"mutated scheme r2->b2", &mutatedScheme},
+			{"mutated protocol", &mutatedProto},
+			{"mutated resolution", &mutatedRes},
+		} {
+			if _, err := source.ResolveAlias(t.Context(), tc.p, source.ResolveAliasOptions{}); !errors.Is(err, listing.ErrInvalidRequest) {
+				t.Errorf("%s: err = %v, want ErrInvalidRequest", tc.name, err)
 			}
+		}
+		if hits.Load() != 0 {
+			t.Fatalf("fabricated/mutated lookups sent %d network requests, want 0", hits.Load())
+		}
+	})
+
+	t.Run("inherits profile, credentials_file and ca_bundle from ExpandAlias and rejects conflicts", func(t *testing.T) {
+		var asked []string
+		tlsSrv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			id, _, _ := r.BasicAuth()
+			asked = append(asked, id)
+			io.WriteString(w, `{"apiInfo":{"storageApi":{"s3ApiUrl":"`+east+`"}}}`)
+		}))
+		defer tlsSrv.Close()
+		oldURL := client.B2AuthorizeURL
+		client.B2AuthorizeURL = tlsSrv.URL
+		defer func() { client.B2AuthorizeURL = oldURL }()
+
+		dir := t.TempDir()
+		caFile := filepath.Join(dir, "ca.pem")
+		if err := os.WriteFile(caFile, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: tlsSrv.Certificate().Raw}), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		credsFile := filepath.Join(dir, "creds")
+		if err := os.WriteFile(credsFile, []byte("[archive]\naws_access_key_id = "+b2Key+"\naws_secret_access_key = "+secret+"\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+
+		s3test.NoCredentials(t)
+		// Default environment holds an AWS key, which would fail if ResolveAlias
+		// ignored the profile/credentials_file supplied to ExpandAlias.
+		t.Setenv("AWS_ACCESS_KEY_ID", "AKIAIOSFODNN7EXAMPLE")
+		t.Setenv("AWS_SECRET_ACCESS_KEY", "WRONGSECRET")
+
+		exp, err := source.ExpandAlias("b2://bkt/data/", map[string]string{
+			"profile":          "archive",
+			"credentials_file": credsFile,
+			"ca_bundle":        caFile,
+		})
+		if err != nil || exp.Pending == nil {
+			t.Fatalf("ExpandAlias: %+v, %v", exp, err)
+		}
+
+		// Empty ResolveAliasOptions inherits profile, credentials_file and ca_bundle.
+		res, err := source.ResolveAlias(t.Context(), exp.Pending, source.ResolveAliasOptions{})
+		if err != nil {
+			t.Fatalf("ResolveAlias inheriting ExpandAlias options: %v", err)
+		}
+		if len(asked) != 1 || asked[0] != b2Key || res.Options["endpoint_url"] != east || res.Options["region"] != "us-east-005" {
+			t.Fatalf("got %+v, asked=%q", res, asked)
+		}
+
+		// Matching ResolveAliasOptions also succeeds.
+		asked = nil
+		if _, err := source.ResolveAlias(t.Context(), exp.Pending, source.ResolveAliasOptions{
+			Profile: "archive", CredentialsFile: credsFile, CABundle: caFile,
+		}); err != nil || len(asked) != 1 {
+			t.Fatalf("matching ResolveAliasOptions: asked=%q, err=%v", asked, err)
+		}
+
+		// Contradictory ResolveAliasOptions are refused before any request.
+		asked = nil
+		for _, tc := range []struct {
+			option string
+			opts   source.ResolveAliasOptions
+		}{
+			{"profile", source.ResolveAliasOptions{Profile: "other"}},
+			{"credentials_file", source.ResolveAliasOptions{CredentialsFile: filepath.Join(dir, "other")}},
+			{"ca_bundle", source.ResolveAliasOptions{CABundle: filepath.Join(dir, "other.pem")}},
+		} {
+			_, err := source.ResolveAlias(t.Context(), exp.Pending, tc.opts)
+			var oe *source.OptionError
+			if !errors.Is(err, listing.ErrInvalidRequest) || !errors.As(err, &oe) || oe.Option != tc.option {
+				t.Errorf("contradictory %s: err = %v, want OptionError(%q)", tc.option, err, tc.option)
+			}
+		}
+		if len(asked) != 0 {
+			t.Fatalf("contradictory ResolveAliasOptions made %d requests, want 0", len(asked))
 		}
 	})
 
@@ -364,13 +499,78 @@ func TestResolveAlias(t *testing.T) {
 		}
 	})
 
+	t.Run("malformed matching configured endpoint is refused without fallback", func(t *testing.T) {
+		var b2Hits atomic.Int32
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			b2Hits.Add(1)
+			io.WriteString(w, `{"apiInfo":{"storageApi":{"s3ApiUrl":"`+east+`"}}}`)
+		}))
+		defer srv.Close()
+		oldURL := client.B2AuthorizeURL
+		client.B2AuthorizeURL = srv.URL
+		defer func() { client.B2AuthorizeURL = oldURL }()
+
+		s3test.NoCredentials(t)
+		t.Setenv("AWS_ACCESS_KEY_ID", b2Key)
+		t.Setenv("AWS_SECRET_ACCESS_KEY", secret)
+		t.Setenv("CLOUDFLARE_ACCOUNT_ID", account)
+
+		expB2, err := source.ExpandAlias("b2://bkt", nil)
+		if err != nil || expB2.Pending == nil {
+			t.Fatal(err)
+		}
+		for _, bad := range []string{
+			"https://user:" + secret + "@s3.us-west-004.backblazeb2.com",
+			"https://s3.us-west-004.backblazeb2.com/?token=" + secret,
+			"ftp://s3.us-west-004.backblazeb2.com",
+			"https://s3.us-west-004.backblazeb2.com/%ZZ",
+			"https://user:" + secret + "@s3.us-west-004.backblazeb2.com:443/%ZZ",
+		} {
+			t.Setenv("AWS_ENDPOINT_URL_S3", bad)
+			if _, err := source.ResolveAlias(t.Context(), expB2.Pending, source.ResolveAliasOptions{}); !errors.Is(err, listing.ErrInvalidRequest) || strings.Contains(err.Error(), secret) {
+				t.Errorf("b2 bad configured endpoint %q: err = %v", bad, err)
+			}
+		}
+		if b2Hits.Load() != 0 {
+			t.Fatalf("malformed matching B2 endpoint triggered %d authorization requests, want 0", b2Hits.Load())
+		}
+
+		expR2, err := source.ExpandAlias("r2://bkt", nil)
+		if err != nil || expR2.Pending == nil {
+			t.Fatal(err)
+		}
+		for _, bad := range []string{
+			"https://user:" + secret + "@" + account + ".r2.cloudflarestorage.com",
+			"https://" + account + ".r2.cloudflarestorage.com/?sig=" + secret,
+			"https://" + account + ".r2.cloudflarestorage.com/%ZZ",
+		} {
+			t.Setenv("AWS_ENDPOINT_URL_S3", bad)
+			if _, err := source.ResolveAlias(t.Context(), expR2.Pending, source.ResolveAliasOptions{}); !errors.Is(err, listing.ErrInvalidRequest) || strings.Contains(err.Error(), secret) {
+				t.Errorf("r2 bad configured endpoint %q: err = %v", bad, err)
+			}
+		}
+	})
+
 	t.Run("b2 lookup, configured endpoint, credentials file and safeguards", func(t *testing.T) {
+		var redirectHits atomic.Int32
+		redirectTarget := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			redirectHits.Add(1)
+			io.WriteString(w, `{"apiInfo":{"storageApi":{"s3ApiUrl":"`+east+`"}}}`)
+		}))
+		defer redirectTarget.Close()
+
 		var hits atomic.Int32
 		var status atomic.Int32
 		status.Store(http.StatusOK)
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			hits.Add(1)
-			if st := int(status.Load()); st != http.StatusOK {
+			st := int(status.Load())
+			if st == http.StatusFound {
+				w.Header().Set("Location", redirectTarget.URL)
+				w.WriteHeader(st)
+				return
+			}
+			if st != http.StatusOK {
 				w.WriteHeader(st)
 				return
 			}
@@ -428,6 +628,21 @@ func TestResolveAlias(t *testing.T) {
 		t.Setenv("AWS_SECRET_ACCESS_KEY", secret)
 		if _, err := source.ResolveAlias(t.Context(), exp.Pending, source.ResolveAliasOptions{}); !errors.Is(err, listing.ErrAuth) || hits.Load() != 0 || strings.Contains(err.Error(), secret) {
 			t.Errorf("AWS key: hits=%d, err=%v", hits.Load(), err)
+		}
+
+		// Session token with a B2-shaped key is refused without sending a request.
+		t.Setenv("AWS_ACCESS_KEY_ID", b2Key)
+		t.Setenv("AWS_SECRET_ACCESS_KEY", secret)
+		t.Setenv("AWS_SESSION_TOKEN", "SESSIONSECRET")
+		if _, err := source.ResolveAlias(t.Context(), exp.Pending, source.ResolveAliasOptions{}); !errors.Is(err, listing.ErrAuth) || hits.Load() != 0 || strings.Contains(err.Error(), secret) || strings.Contains(err.Error(), "SESSIONSECRET") {
+			t.Errorf("session token: hits=%d, err=%v", hits.Load(), err)
+		}
+		t.Setenv("AWS_SESSION_TOKEN", "")
+
+		// Redirect from b2_authorize_account is never followed.
+		status.Store(http.StatusFound)
+		if _, err := source.ResolveAlias(t.Context(), exp.Pending, source.ResolveAliasOptions{Profile: "b2prof", CredentialsFile: credsFile}); err == nil || redirectHits.Load() != 0 || strings.Contains(err.Error(), secret) {
+			t.Errorf("redirect: redirectHits=%d, err=%v", redirectHits.Load(), err)
 		}
 
 		// 401 unauthorized classifies as ErrAuth and CredentialError without leaking secret.

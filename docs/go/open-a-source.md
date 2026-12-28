@@ -58,6 +58,12 @@ A refused option is a `*source.OptionError` that names it. Decoding reads no fil
 
 Check each option’s `Class` before you take its value from someone else. `ClassPlain` is a fact about the store. `ClassEndpoint` chooses a host that your machine sends signed requests to, and `ClassCredentialRef` names credentials it holds. Take a `ClassLocal` option, or one whose class you do not know, only from whoever runs the machine. An option with `Destination` can change the host that requests go to, also when it is plain: an S3 `region` selects another of AWS’s. An option with `Costs` can move the charges for requests to your account, or to the project it names.
 
+### Expand shorthand addresses
+
+`Protocol.Aliases` lists each provider’s shorthand schemes (for S3: `b2://`, `r2://`, `t3://` and `tigris://`), their static `Defaults` and their `Resolution` mode. `source.ExpandAlias(address, values)` expands a shorthand address and text options offline without reading the environment, configuration files or the network. `ExpandedAlias.Address` preserves any literal key suffix after the bucket byte-for-byte; `source.Open` and `source.RequestURL` still take only the bucket address, with any key prefix passed in each request. `ExpandedAlias.PublicSafe` is true only when expansion completed offline to a provider-owned public destination with no explicit `endpoint_url`, credential or local options.
+
+When `ExpandedAlias.Pending` is non-nil (`b2://` without a region or endpoint, or `r2://` without an endpoint), pass it unmodified to `source.ResolveAlias(ctx, exp.Pending, opts)` to perform reader-side discovery (configured endpoints, `CLOUDFLARE_ACCOUNT_ID`, or Backblaze’s `b2_authorize_account`). `ResolveAlias` inherits `profile`, `credentials_file` and `ca_bundle` supplied to `ExpandAlias` and refuses contradictory values in `ResolveAliasOptions`.
+
 ## 3. Check the destination
 
 Before opening, `source.RequestURL` resolves the scheme, host and port with the same provider registrations and endpoint settings, without retrieving credentials or sending a request. For Azure it resolves the Blob service endpoint.

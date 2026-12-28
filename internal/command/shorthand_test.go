@@ -23,6 +23,8 @@ import (
 	"github.com/varveio/swath/internal/source/objhttp"
 	"github.com/varveio/swath/internal/source/s3/client"
 	"github.com/varveio/swath/internal/source/s3/s3test"
+	readerlisting "github.com/varveio/swath/reader/listing"
+	pubsource "github.com/varveio/swath/source"
 )
 
 // parseAlias parses args and completes an alias, as runWith does.
@@ -295,5 +297,45 @@ func TestAliasLookupDeadline(t *testing.T) {
 	var ee *exitError
 	if !errors.As(err, &ee) || ee.code != exitDeadline || ee.out.StopSource != "timebox" {
 		t.Fatalf("%+v", err)
+	}
+}
+
+// TestAliasAddressValidationParity: CLI alias parsing and source.ExpandAlias
+// refuse the same malformed alias addresses without leaking credentials.
+func TestAliasAddressValidationParity(t *testing.T) {
+	const secret = "TOPSECRET"
+	for _, tc := range []struct {
+		name    string
+		address string
+	}{
+		{"b2 missing bucket", "b2://"},
+		{"r2 missing bucket", "r2://"},
+		{"t3 missing bucket", "t3://"},
+		{"b2 empty bucket with prefix", "b2:///prefix"},
+		{"b2 userinfo in authority", "b2://u:" + secret + "@bkt/logs/"},
+		{"t3 userinfo in authority", "t3://u:" + secret + "@bkt"},
+		{"r2 query in authority", "r2://bkt?sig=" + secret},
+		{"b2 fragment in authority", "b2://bkt#" + secret},
+		{"b2 NUL in authority", "b2://bkt\x00" + secret},
+		{"t3 NUL in authority", "t3://bkt\x00" + secret},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, libErr := pubsource.ExpandAlias(tc.address, nil)
+			if !errors.Is(libErr, readerlisting.ErrInvalidRequest) {
+				t.Fatalf("ExpandAlias(%q) err = %v, want ErrInvalidRequest", tc.address, libErr)
+			}
+			if strings.Contains(libErr.Error(), secret) {
+				t.Errorf("ExpandAlias leaked secret: %v", libErr)
+			}
+
+			_, _, cliErr := parseAlias(command{}, tc.address)
+			var u usageError
+			if !errors.As(cliErr, &u) {
+				t.Fatalf("parseAlias(%q) err = %v, want usageError", tc.address, cliErr)
+			}
+			if strings.Contains(cliErr.Error(), secret) {
+				t.Errorf("parseAlias leaked secret: %v", cliErr)
+			}
+		})
 	}
 }

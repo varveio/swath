@@ -88,7 +88,8 @@ type ExpandedAlias struct {
 }
 
 // AliasLookup describes reader-side discovery needed to finish expanding an
-// alias (ResolveAlias).
+// alias (ResolveAlias). It must be obtained from ExpandAlias and passed to
+// ResolveAlias without modification.
 type AliasLookup struct {
 	// Scheme is the matched alias scheme in lower case.
 	Scheme string
@@ -97,6 +98,10 @@ type AliasLookup struct {
 	// Resolution is the kind of reader-side discovery required.
 	Resolution AliasResolution
 
+	valid           bool
+	scheme          string
+	protocol        string
+	resolution      AliasResolution
 	canonicalScheme string
 	address         string
 	given           map[string]string
@@ -106,14 +111,20 @@ type AliasLookup struct {
 // ResolveAliasOptions configure reader-side discovery in ResolveAlias.
 type ResolveAliasOptions struct {
 	// Profile is the AWS shared configuration profile to read for
-	// configured endpoints and credentials.
+	// configured endpoints and credentials. When empty, ResolveAlias uses
+	// any profile supplied to ExpandAlias; a different non-empty value is
+	// refused with listing.ErrInvalidRequest.
 	Profile string
-	// CredentialsFile replaces the shared credentials file.
+	// CredentialsFile replaces the shared credentials file. When empty,
+	// ResolveAlias uses any credentials_file supplied to ExpandAlias; a
+	// different non-empty value is refused with listing.ErrInvalidRequest.
 	CredentialsFile string
 	// Anonymous prevents loading credentials or sending credentialed
 	// discovery requests.
 	Anonymous bool
 	// CABundle is a PEM file of certificates trusted besides the system's.
+	// When empty, ResolveAlias uses any ca_bundle supplied to ExpandAlias;
+	// a different non-empty value is refused with listing.ErrInvalidRequest.
 	CABundle string
 	// NoVerifySSL disables TLS certificate verification. Discovery calls
 	// that send a secret (such as b2://) refuse it.
@@ -150,12 +161,13 @@ type ResolvedAlias struct {
 // When address does not use a registered alias scheme, ExpandAlias returns
 // Aliased: false, Address unchanged, and a clone of values. Any key suffix
 // after the bucket is preserved byte-for-byte without URL decoding or path
-// cleaning.
+// cleaning. Note that Open and RequestURL take only the bucket address;
+// callers pass any key prefix in each request.
 //
-// Invalid addresses (missing bucket, user information, query or fragment in
-// the authority) and conflicting explicit options are refused with an error
-// matching listing.ErrInvalidRequest (and *OptionError for option conflicts),
-// without quoting secrets.
+// Invalid addresses (missing bucket, user information, query, fragment or NUL
+// in the authority), unknown or empty option values, and conflicting explicit
+// options are refused with an error matching listing.ErrInvalidRequest (and
+// *OptionError for option refusals), without quoting secrets.
 func ExpandAlias(address string, values map[string]string) (ExpandedAlias, error) {
 	rawScheme, rest, hasScheme := strings.Cut(address, "://")
 	if !hasScheme {
@@ -179,12 +191,22 @@ func ExpandAlias(address string, values map[string]string) (ExpandedAlias, error
 		return ExpandedAlias{}, fmt.Errorf("%w: not an %s://bucket[/prefix] URL: %q", listing.ErrInvalidRequest, p.Scheme, storesource.RedactRoot(address))
 	}
 
+	for _, name := range slices.Sorted(maps.Keys(values)) {
+		i := slices.IndexFunc(p.options, func(o option) bool { return o.Name == name })
+		if i < 0 {
+			return ExpandedAlias{}, &OptionError{Option: name, Err: fmt.Errorf("%s has no such option", p.Label)}
+		}
+		if values[name] == "" {
+			return ExpandedAlias{}, &OptionError{Option: name, Err: errors.New("empty: leave the option out for its default")}
+		}
+	}
+
 	canonical := p.Scheme + "://" + rest
 	merged := maps.Clone(values)
 	var implied map[string]string
 	explicit := func(name string) (string, bool) {
 		v, ok := values[name]
-		return v, ok && v != ""
+		return v, ok
 	}
 	imply := func(name, value string) {
 		if _, has := explicit(name); has {
@@ -266,15 +288,7 @@ func ExpandAlias(address string, values map[string]string) (ExpandedAlias, error
 			imply("endpoint_url", derived)
 			out.PublicSafe = !hasNonPlainOption(p, values)
 		default:
-			out.Pending = &AliasLookup{
-				Scheme:          alias.Scheme,
-				Protocol:        p.Name,
-				Resolution:      alias.Resolution,
-				canonicalScheme: p.Scheme,
-				address:         canonical,
-				given:           cloneExplicit(values),
-				implied:         maps.Clone(implied),
-			}
+			out.Pending = newAliasLookup(alias, p, canonical, values, implied)
 		}
 
 	case "r2":
@@ -292,15 +306,7 @@ func ExpandAlias(address string, values map[string]string) (ExpandedAlias, error
 				}
 			}
 		} else {
-			out.Pending = &AliasLookup{
-				Scheme:          alias.Scheme,
-				Protocol:        p.Name,
-				Resolution:      alias.Resolution,
-				canonicalScheme: p.Scheme,
-				address:         canonical,
-				given:           cloneExplicit(values),
-				implied:         maps.Clone(implied),
-			}
+			out.Pending = newAliasLookup(alias, p, canonical, values, implied)
 		}
 	}
 
@@ -309,43 +315,74 @@ func ExpandAlias(address string, values map[string]string) (ExpandedAlias, error
 	return out, nil
 }
 
+func newAliasLookup(alias Alias, p protocol, canonical string, given, implied map[string]string) *AliasLookup {
+	return &AliasLookup{
+		Scheme:          alias.Scheme,
+		Protocol:        p.Name,
+		Resolution:      alias.Resolution,
+		valid:           true,
+		scheme:          alias.Scheme,
+		protocol:        p.Name,
+		resolution:      alias.Resolution,
+		canonicalScheme: p.Scheme,
+		address:         canonical,
+		given:           maps.Clone(given),
+		implied:         maps.Clone(implied),
+	}
+}
+
 // ResolveAlias completes reader-side discovery for a pending AliasLookup
 // returned by ExpandAlias. It may read the environment, shared AWS
 // configuration, or contact the store's endpoint discovery API according to
 // pending.Resolution.
 //
+// pending must come unmodified from ExpandAlias; fabricated or mutated lookups
+// are refused with listing.ErrInvalidRequest before any environment, file or
+// network read. Profile, CredentialsFile and CABundle inherit values given to
+// ExpandAlias when omitted in opts; contradictory non-empty values are refused
+// with *OptionError (listing.ErrInvalidRequest).
+//
 // The alias's provider package must be compiled into the program (such as
 // import _ "github.com/varveio/swath/source/s3"); otherwise ResolveAlias
 // returns listing.ErrUnsupported naming the import to add.
 func ResolveAlias(ctx context.Context, pending *AliasLookup, opts ResolveAliasOptions) (ResolvedAlias, error) {
-	if pending == nil || pending.Scheme == "" {
-		return ResolvedAlias{}, fmt.Errorf("%w: empty alias lookup", listing.ErrInvalidRequest)
+	if pending == nil || !pending.valid ||
+		pending.Scheme != pending.scheme ||
+		pending.Protocol != pending.protocol ||
+		pending.Resolution != pending.resolution {
+		return ResolvedAlias{}, fmt.Errorf("%w: invalid alias lookup: must come unmodified from ExpandAlias", listing.ErrInvalidRequest)
 	}
-	scheme := strings.ToLower(pending.Scheme)
-	canonicalScheme := pending.canonicalScheme
-	var p protocol
-	var ok bool
-	if canonicalScheme != "" {
-		p, ok = protocolOf(canonicalScheme)
-	} else {
-		p, _, ok = aliasOf(scheme)
+
+	profile, err := mergeResolveOption("profile", pending.given["profile"], opts.Profile)
+	if err != nil {
+		return ResolvedAlias{}, err
 	}
+	credsFile, err := mergeResolveOption("credentials_file", pending.given["credentials_file"], opts.CredentialsFile)
+	if err != nil {
+		return ResolvedAlias{}, err
+	}
+	caBundle, err := mergeResolveOption("ca_bundle", pending.given["ca_bundle"], opts.CABundle)
+	if err != nil {
+		return ResolvedAlias{}, err
+	}
+
+	p, ok := protocolOf(pending.canonicalScheme)
 	if !ok {
-		return ResolvedAlias{}, fmt.Errorf("%w: unknown alias scheme %q", listing.ErrInvalidRequest, pending.Scheme)
+		return ResolvedAlias{}, fmt.Errorf("%w: unknown alias protocol %q", listing.ErrInvalidRequest, pending.protocol)
 	}
 	provider, err := p.provider()
 	if err != nil {
 		return ResolvedAlias{}, err
 	}
 	if provider.ResolveAlias == nil {
-		return ResolvedAlias{}, fmt.Errorf("%w: scheme %s:// has no alias resolver", listing.ErrUnsupported, scheme)
+		return ResolvedAlias{}, fmt.Errorf("%w: scheme %s:// has no alias resolver", listing.ErrUnsupported, pending.scheme)
 	}
 
-	discovered, err := provider.ResolveAlias(ctx, scheme, live.AliasResolveOptions{
-		Profile:         opts.Profile,
-		CredentialsFile: opts.CredentialsFile,
+	discovered, err := provider.ResolveAlias(ctx, pending.scheme, live.AliasResolveOptions{
+		Profile:         profile,
+		CredentialsFile: credsFile,
 		Anonymous:       opts.Anonymous,
-		CABundle:        opts.CABundle,
+		CABundle:        caBundle,
 		NoVerifySSL:     opts.NoVerifySSL,
 		RequestRate:     opts.RequestRate,
 		RequestTimeout:  opts.RequestTimeout,
@@ -393,6 +430,16 @@ func ResolveAlias(ctx context.Context, pending *AliasLookup, opts ResolveAliasOp
 	}, nil
 }
 
+func mergeResolveOption(name, fromExpand, fromOpts string) (string, error) {
+	if fromExpand != "" && fromOpts != "" && fromExpand != fromOpts {
+		return "", &OptionError{Option: name, Err: errors.New("conflicts with ResolveAliasOptions")}
+	}
+	if fromOpts != "" {
+		return fromOpts, nil
+	}
+	return fromExpand, nil
+}
+
 func aliasOf(scheme string) (protocol, Alias, bool) {
 	for _, p := range protocols {
 		for _, a := range p.Aliases {
@@ -404,31 +451,14 @@ func aliasOf(scheme string) (protocol, Alias, bool) {
 	return protocol{}, Alias{}, false
 }
 
-// hasNonPlainOption reports whether values explicitly supplies any option
-// whose class is not ClassPlain (or any option p does not know).
+// hasNonPlainOption reports whether values supplies any option whose class is
+// not ClassPlain (or any option p does not know).
 func hasNonPlainOption(p protocol, values map[string]string) bool {
-	for name, v := range values {
-		if v == "" {
-			continue
-		}
+	for name := range values {
 		i := slices.IndexFunc(p.options, func(o option) bool { return o.Name == name })
 		if i < 0 || p.options[i].Class != ClassPlain {
 			return true
 		}
 	}
 	return false
-}
-
-func cloneExplicit(values map[string]string) map[string]string {
-	var out map[string]string
-	for k, v := range values {
-		if v == "" {
-			continue
-		}
-		if out == nil {
-			out = map[string]string{}
-		}
-		out[k] = v
-	}
-	return out
 }

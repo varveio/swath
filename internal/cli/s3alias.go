@@ -37,8 +37,8 @@ func s3AliasSchemes() []string {
 
 // s3AliasFlags is the S3 provider's registry.Factory.AliasFlags. It delegates
 // alias expansion and reader-side discovery to source.ExpandAlias and
-// source.ResolveAlias.
-func s3AliasFlags(ctx context.Context, scheme string, options any) ([]registry.FlagValue, error) {
+// source.ResolveAlias using the real alias address.
+func s3AliasFlags(ctx context.Context, address string, options any) ([]registry.FlagValue, error) {
 	o, ok := options.(*s3Flagged)
 	if !ok {
 		return nil, fmt.Errorf("S3: options are %T, not the command line's", options)
@@ -55,7 +55,7 @@ func s3AliasFlags(ctx context.Context, scheme string, options any) ([]registry.F
 		values["path_style"] = strconv.FormatBool(o.PathStyle)
 	}
 
-	exp, err := pubsource.ExpandAlias(scheme+"://bucket", values)
+	exp, err := pubsource.ExpandAlias(address, values)
 	if err != nil {
 		return nil, cliAliasError(err)
 	}

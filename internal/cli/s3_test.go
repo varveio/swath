@@ -366,7 +366,7 @@ func TestB2FlagsRequestRate(t *testing.T) {
 		if err := fs.Parse(c.args); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := f.AliasFlags(t.Context(), "b2", o); err != nil || asked != 1 {
+		if _, err := f.AliasFlags(t.Context(), "b2://bkt", o); err != nil || asked != 1 {
 			t.Fatalf("%q: asked %d times, %v", c.args, asked, err)
 		}
 		if (rate != nil) != c.capped {

@@ -79,7 +79,7 @@ type Factory struct {
 	// run records names the service. AliasFlags may ask the service; a command
 	// line it cannot complete is source.ErrUnsupported.
 	Aliases    []string
-	AliasFlags func(ctx context.Context, scheme string, options any) ([]FlagValue, error)
+	AliasFlags func(ctx context.Context, address string, options any) ([]FlagValue, error)
 	// Suggest, if set, returns the provider's root for a source it does not
 	// take but recognizes (another tool's scheme, a service URL a console
 	// shows), for the refusal's "did you mean"; false for any other.
