@@ -8,16 +8,17 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/spf13/pflag"
 
 	"github.com/varveio/swath/internal/order"
 	"github.com/varveio/swath/internal/registry"
 	"github.com/varveio/swath/internal/source"
-	"github.com/varveio/swath/internal/source/objhttp"
 	"github.com/varveio/swath/internal/source/s3"
 	"github.com/varveio/swath/internal/source/s3/client"
 	"github.com/varveio/swath/internal/source/s3/s3test"
@@ -347,38 +348,49 @@ func TestS3CompatFlag(t *testing.T) {
 // without it.
 func TestB2FlagsRequestRate(t *testing.T) {
 	s3test.NoCredentials(t)
-	old := b2Endpoint
-	defer func() { b2Endpoint = old }()
-	for _, c := range []struct {
-		args   []string
-		capped bool
-	}{{nil, false}, {[]string{"--request-rate", "0.01"}, true}} {
-		var rate *objhttp.Rate
-		asked := 0
-		b2Endpoint = func(_ context.Context, cfg client.Config) (string, error) {
-			asked++
-			rate = cfg.Retry.Rate
-			return "https://s3.us-east-005.backblazeb2.com", nil
+	t.Setenv("AWS_ACCESS_KEY_ID", "0050123456789abcdef012345")
+	t.Setenv("AWS_SECRET_ACCESS_KEY", "SECRET")
+
+	var asked atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if asked.Add(1) == 1 {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
 		}
+		io.WriteString(w, `{"apiInfo":{"storageApi":{"s3ApiUrl":"https://s3.us-east-005.backblazeb2.com"}}}`)
+	}))
+	defer srv.Close()
+	old := client.B2AuthorizeURL
+	client.B2AuthorizeURL = srv.URL
+	defer func() { client.B2AuthorizeURL = old }()
+
+	for _, c := range []struct {
+		args    []string
+		timeout time.Duration
+		wantErr bool
+		wantHit int32
+	}{
+		{nil, 5 * time.Second, false, 2},
+		{[]string{"--request-rate", "0.01"}, 300 * time.Millisecond, true, 1},
+	} {
+		asked.Store(0)
 		f := factory(t, "s3://bkt")
 		fs := pflag.NewFlagSet("t", pflag.ContinueOnError)
 		o := f.RegisterFlags(fs, false)
 		if err := fs.Parse(c.args); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := f.AliasFlags(t.Context(), "b2", o); err != nil || asked != 1 {
-			t.Fatalf("%q: asked %d times, %v", c.args, asked, err)
-		}
-		if (rate != nil) != c.capped {
-			t.Fatalf("%q: a cap is %v, want %v", c.args, rate != nil, c.capped)
-		}
-		if rate == nil {
-			continue
-		}
-		ctx, cancel := context.WithCancel(t.Context())
+		ctx, cancel := context.WithTimeout(t.Context(), c.timeout)
+		_, err := f.AliasFlags(ctx, "b2://bkt", o)
 		cancel()
-		if rate.Wait(ctx) != nil || rate.Wait(ctx) == nil {
-			t.Errorf("%q: not one token now and the next later", c.args)
+		if (err != nil) != c.wantErr || asked.Load() != c.wantHit {
+			t.Fatalf("%q: asked %d times, err = %v; want %d hits, err=%t", c.args, asked.Load(), err, c.wantHit, c.wantErr)
 		}
+	}
+}
+
+func TestS3ImpliedFlagsRefusesUnmapped(t *testing.T) {
+	if _, err := s3ImpliedFlags(map[string]string{"unknown_opt": "val"}); err == nil {
+		t.Fatal("s3ImpliedFlags accepted an unmapped option")
 	}
 }

@@ -23,6 +23,8 @@ import (
 	"github.com/varveio/swath/internal/source/objhttp"
 	"github.com/varveio/swath/internal/source/s3/client"
 	"github.com/varveio/swath/internal/source/s3/s3test"
+	readerlisting "github.com/varveio/swath/reader/listing"
+	pubsource "github.com/varveio/swath/source"
 )
 
 // parseAlias parses args and completes an alias, as runWith does.
@@ -143,6 +145,7 @@ func TestStoreSchemes(t *testing.T) {
 		{"b2 environment", map[string]string{"AWS_ENDPOINT_URL_S3": west}, []string{"b2://bkt"}, []string{"list", "--endpoint-url=" + west, "--s3-region=us-west-004", "s3://bkt"}, "", 0},
 		{"b2 another store's environment", map[string]string{"AWS_ENDPOINT_URL_S3": r2}, []string{"b2://bkt"}, []string{"list", "--endpoint-url=" + east, "--s3-region=us-east-005", "s3://bkt"}, "", 1},
 		{"b2 endpoint", nil, []string{"b2://bkt", "--endpoint-url", west}, []string{"list", "--endpoint-url=" + west, "--s3-region=us-west-004", "s3://bkt"}, "", 0},
+		{"b2 contradictory endpoint and region", nil, []string{"b2://bkt", "--endpoint-url", west, "--s3-region", "us-east-005"}, nil, "conflicts with --endpoint-url region us-west-004", 0},
 		{"b2 Amazon's region", nil, []string{"b2://bkt", "--s3-region", "us-east-1"}, nil, "not a Backblaze B2 region", 0},
 		{"b2 another endpoint", nil, []string{"b2://bkt", "--endpoint-url", r2}, nil, "use s3://BUCKET with this", 0},
 		{"b2 no bucket", nil, []string{"b2://"}, nil, "s3://bucket", 0},
@@ -150,6 +153,9 @@ func TestStoreSchemes(t *testing.T) {
 		{"b2 a flag of another provider", nil, []string{"b2://bkt", "--azure-fetch-tags"}, nil, "--azure-fetch-tags", 0},
 		{"b2 a credential in the root", nil, []string{"b2://u:SECRET@bkt"}, nil, "[redacted]", 0},
 		{"b2 anonymous", nil, []string{"b2://bkt", "--anonymous"}, nil, "give --s3-region", 0},
+		{"b2 unverified TLS", nil, []string{"b2://bkt", "--no-verify-ssl"}, nil, "remove --no-verify-ssl", 0},
+		{"b2 dualstack refused offline", nil, []string{"b2://bkt", "--s3-dualstack"}, nil, "--s3-dualstack", 0},
+		{"t3 fips refused offline", nil, []string{"t3://bkt", "--s3-fips"}, nil, "--s3-fips", 0},
 		{"r2 account", map[string]string{"CLOUDFLARE_ACCOUNT_ID": account}, []string{"r2://bkt/a"}, []string{"list", "--endpoint-url=" + r2, "--s3-region=auto", "s3://bkt/a"}, "", 0},
 		{"r2 configured before the account", map[string]string{"CLOUDFLARE_ACCOUNT_ID": account, "AWS_ENDPOINT_URL": eu}, []string{"r2://bkt"}, []string{"list", "--endpoint-url=" + eu, "--s3-region=auto", "s3://bkt"}, "", 0},
 		{"r2 endpoint", nil, []string{"r2://bkt", "--endpoint-url", eu}, []string{"list", "--endpoint-url=" + eu, "--s3-region=auto", "s3://bkt"}, "", 0},
@@ -294,5 +300,45 @@ func TestAliasLookupDeadline(t *testing.T) {
 	var ee *exitError
 	if !errors.As(err, &ee) || ee.code != exitDeadline || ee.out.StopSource != "timebox" {
 		t.Fatalf("%+v", err)
+	}
+}
+
+// TestAliasAddressValidationParity: CLI alias parsing and source.ExpandAlias
+// refuse the same malformed alias addresses without leaking credentials.
+func TestAliasAddressValidationParity(t *testing.T) {
+	const secret = "TOPSECRET"
+	for _, tc := range []struct {
+		name    string
+		address string
+	}{
+		{"b2 missing bucket", "b2://"},
+		{"r2 missing bucket", "r2://"},
+		{"t3 missing bucket", "t3://"},
+		{"b2 empty bucket with prefix", "b2:///prefix"},
+		{"b2 userinfo in authority", "b2://u:" + secret + "@bkt/logs/"},
+		{"t3 userinfo in authority", "t3://u:" + secret + "@bkt"},
+		{"r2 query in authority", "r2://bkt?sig=" + secret},
+		{"b2 fragment in authority", "b2://bkt#" + secret},
+		{"b2 NUL in authority", "b2://bkt\x00" + secret},
+		{"t3 NUL in authority", "t3://bkt\x00" + secret},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, libErr := pubsource.ExpandAlias(tc.address, nil)
+			if !errors.Is(libErr, readerlisting.ErrInvalidRequest) {
+				t.Fatalf("ExpandAlias(%q) err = %v, want ErrInvalidRequest", tc.address, libErr)
+			}
+			if strings.Contains(libErr.Error(), secret) {
+				t.Errorf("ExpandAlias leaked secret: %v", libErr)
+			}
+
+			_, _, cliErr := parseAlias(command{}, tc.address)
+			var u usageError
+			if !errors.As(cliErr, &u) {
+				t.Fatalf("parseAlias(%q) err = %v, want usageError", tc.address, cliErr)
+			}
+			if strings.Contains(cliErr.Error(), secret) {
+				t.Errorf("parseAlias leaked secret: %v", cliErr)
+			}
+		})
 	}
 }

@@ -58,6 +58,22 @@ func TestProtocols(t *testing.T) {
 			}
 			anchored(t, a.Pattern)
 		}
+		if !slices.IsSortedFunc(p.Aliases, func(a, b source.Alias) int { return cmp.Compare(a.Scheme, b.Scheme) }) {
+			t.Errorf("%s: aliases are not sorted by scheme", p.Name)
+		}
+		for _, a := range p.Aliases {
+			if a.Scheme == "" || a.Label == "" || a.Help == "" || strings.HasSuffix(a.Help, ".") {
+				t.Errorf("%s alias %+v: empty field or trailing period in help", p.Name, a)
+			}
+			if !slices.Contains([]source.AliasResolution{source.AliasStatic, source.AliasReaderEnv, source.AliasReaderLookup}, a.Resolution) {
+				t.Errorf("%s alias %s: unknown resolution %q", p.Name, a.Scheme, a.Resolution)
+			}
+			if len(a.Defaults) > 0 {
+				if _, err := source.DecodeOptions(p.Scheme, a.Defaults); err != nil {
+					t.Errorf("%s alias %s: Defaults %v failed DecodeOptions: %v", p.Name, a.Scheme, a.Defaults, err)
+				}
+			}
+		}
 		if !slices.IsSortedFunc(p.Options, func(a, b source.Option) int { return cmp.Compare(a.Name, b.Name) }) {
 			t.Errorf("%s: options are not sorted by name", p.Name)
 		}
@@ -81,6 +97,15 @@ func TestProtocols(t *testing.T) {
 	before, _ := json.Marshal(protocols)
 	for _, p := range protocols {
 		p.Address[0].Name = "changed"
+		for i := range p.Aliases {
+			p.Aliases[i].Scheme = "changed"
+			if p.Aliases[i].Defaults != nil {
+				for k := range p.Aliases[i].Defaults {
+					p.Aliases[i].Defaults[k] = "changed"
+				}
+				p.Aliases[i].Defaults["injected"] = "changed"
+			}
+		}
 		for i := range p.Options {
 			if o := &p.Options[i]; len(o.Values) > 0 {
 				o.Values[0] = "changed"
@@ -242,6 +267,13 @@ func TestProtocolsMatchCommand(t *testing.T) {
 		}
 		if got := f.Schemas[0].ID; got != string(p.Schema) {
 			t.Errorf("%s: schema %s, the command writes %s", p.Name, p.Schema, got)
+		}
+		var protoAliases []string
+		for _, a := range p.Aliases {
+			protoAliases = append(protoAliases, a.Scheme)
+		}
+		if !slices.Equal(protoAliases, f.Aliases) {
+			t.Errorf("%s: published aliases %q, the command registers %q", p.Name, protoAliases, f.Aliases)
 		}
 
 		flags := pflag.NewFlagSet("test", pflag.ContinueOnError)

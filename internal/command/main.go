@@ -63,6 +63,7 @@ import (
 	"github.com/varveio/swath/internal/textout"
 	"github.com/varveio/swath/internal/totals"
 	"github.com/varveio/swath/objfile"
+	readerlisting "github.com/varveio/swath/reader/listing"
 )
 
 // shutdownGrace bounds the time a stopped run (a signal, the deadline, a
@@ -731,13 +732,13 @@ func providerOperational() []string {
 // that a report shows and a resume replays the service in full. It may send
 // the service a credential, so it runs once the command line has parsed.
 func (o *options) resolveAlias(ctx context.Context, root string) error {
-	pf, scheme, ok := registry.Alias(o.alias)
+	pf, _, ok := registry.Alias(o.alias)
 	if !ok {
 		return nil
 	}
-	flags, err := pf.AliasFlags(ctx, scheme, o.sources[pf.Scheme])
+	flags, err := pf.AliasFlags(ctx, o.alias, o.sources[pf.Scheme])
 	switch {
-	case errors.Is(err, source.ErrUnsupported):
+	case errors.Is(err, source.ErrUnsupported), errors.Is(err, readerlisting.ErrInvalidRequest):
 		return usageError{err}
 	case err != nil:
 		return &classified{err, pf.Classify(err)}
