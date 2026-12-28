@@ -81,8 +81,14 @@ func connectionArgs(ctx context.Context, opts *ListOptions) ([]string, error) {
 		on("azure-assume-flat", c.Azure.AssumeFlat)
 		on("anonymous", c.Anonymous)
 	case "vercel":
+		if c.Anonymous {
+			return nil, errors.New("an Anonymous Connection is not supported for vercel://")
+		}
 		text("vercel-token-env", c.Vercel.TokenEnv)
 	case "hdfs":
+		if c.Anonymous {
+			return nil, errors.New("an Anonymous Connection is not supported for hdfs://")
+		}
 		if len(c.HDFS.NameNodes) > 0 && len(opts.HDFSNameNodes) > 0 {
 			return nil, errors.New("Connection.HDFS.NameNodes with HDFSNameNodes: give NameNode addresses in one place")
 		}

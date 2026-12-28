@@ -59,15 +59,34 @@ func TestHDFSProtocolRegistration(t *testing.T) {
 		}
 	}
 
-	// Invalid addresses still return listing.ErrInvalidRequest without leaking secrets.
+	// Invalid addresses (including malformed nameservices) return
+	// listing.ErrInvalidRequest — never ErrUnsupported — for both Open and
+	// RequestURL, without leaking secrets.
 	const secret = "SAMPLESECRET"
-	for _, addr := range []string{"hdfs://", "hdfs://analytics/data", "hdfs://user:" + secret + "@analytics"} {
+	for _, addr := range []string{
+		"hdfs://",
+		"hdfs://analytics/data",
+		"hdfs://bad name",
+		"hdfs://analytics%20prod",
+		"hdfs://ns!",
+		"hdfs://ns!" + secret,
+		"hdfs://user:" + secret + "@analytics",
+		"hdfs://bad name?delegation=" + secret,
+		"hdfs://analytics/data?delegation=" + secret,
+	} {
 		_, err := source.Open(context.Background(), addr, opts)
 		if !errors.Is(err, listing.ErrInvalidRequest) || errors.Is(err, listing.ErrUnsupported) {
 			t.Errorf("Open(%q) = %v, want ErrInvalidRequest alone", addr, err)
 		}
 		if err != nil && strings.Contains(err.Error(), secret) {
 			t.Errorf("Open(%q) leaked secret: %v", addr, err)
+		}
+		_, err = source.RequestURL(context.Background(), addr, opts)
+		if !errors.Is(err, listing.ErrInvalidRequest) || errors.Is(err, listing.ErrUnsupported) {
+			t.Errorf("RequestURL(%q) = %v, want ErrInvalidRequest alone", addr, err)
+		}
+		if err != nil && strings.Contains(err.Error(), secret) {
+			t.Errorf("RequestURL(%q) leaked secret: %v", addr, err)
 		}
 	}
 }

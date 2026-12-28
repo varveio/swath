@@ -656,6 +656,8 @@ func TestProtocolCapabilities(t *testing.T) {
 func TestCanRefresh(t *testing.T) {
 	const r2Endpoint = "https://0123456789abcdef0123456789abcdef.r2.cloudflarestorage.com"
 	const r2EU = "https://0123456789abcdef0123456789abcdef.eu.r2.cloudflarestorage.com"
+	const b2Endpoint = "https://s3.us-east-005.backblazeb2.com"
+	const tigrisEndpoint = "https://t3.storage.dev"
 	for _, tc := range []struct {
 		name   string
 		scheme string
@@ -665,14 +667,27 @@ func TestCanRefresh(t *testing.T) {
 		{"s3 default", "s3", source.Options{}, true},
 		{"s3 aws endpoint", "s3", source.Options{Endpoint: "https://s3.us-east-1.amazonaws.com"}, true},
 		{"s3 minio endpoint", "s3", source.Options{Endpoint: "http://127.0.0.1:9000"}, true},
-		{"s3 compat b2", "s3", source.Options{S3: source.S3Options{Compat: "b2"}}, true},
-		{"s3 r2 host default compat", "s3", source.Options{Endpoint: r2Endpoint}, false},
-		{"s3 r2 eu host auto compat", "s3", source.Options{Endpoint: r2EU, S3: source.S3Options{Compat: "auto"}}, false},
-		{"s3 compat r2 custom host", "s3", source.Options{Endpoint: "https://r2-proxy.example.com", S3: source.S3Options{Compat: "r2"}}, false},
-		{"s3 compat r2 no endpoint", "s3", source.Options{S3: source.S3Options{Compat: "r2"}}, false},
-		{"s3 compat s3 overrides r2 host", "s3", source.Options{Endpoint: r2Endpoint, S3: source.S3Options{Compat: "s3"}}, true},
+		{"s3 compat b2 default endpoint", "s3", source.Options{S3: source.S3Options{Compat: "b2"}}, true},
+		{"s3 b2 host default compat", "s3", source.Options{Endpoint: b2Endpoint}, true},
+		{"s3 b2 host compat b2", "s3", source.Options{Endpoint: b2Endpoint, S3: source.S3Options{Compat: "b2"}}, true},
+		{"s3 b2 host compat s3 refused", "s3", source.Options{Endpoint: b2Endpoint, S3: source.S3Options{Compat: "s3"}}, false},
+		{"s3 b2 host compat r2 refused", "s3", source.Options{Endpoint: b2Endpoint, S3: source.S3Options{Compat: "r2"}}, false},
+		{"s3 tigris host default compat", "s3", source.Options{Endpoint: tigrisEndpoint}, true},
+		{"s3 tigris host compat b2 refused", "s3", source.Options{Endpoint: tigrisEndpoint, S3: source.S3Options{Compat: "b2"}}, false},
+		{"s3 r2 host default compat refreshes via folder walk", "s3", source.Options{Endpoint: r2Endpoint}, true},
+		{"s3 r2 eu host auto compat refreshes via folder walk", "s3", source.Options{Endpoint: r2EU, S3: source.S3Options{Compat: "auto"}}, true},
+		{"s3 r2 host compat r2 refreshes via folder walk", "s3", source.Options{Endpoint: r2Endpoint, S3: source.S3Options{Compat: "r2"}}, true},
+		{"s3 compat r2 custom host refreshes via folder walk", "s3", source.Options{Endpoint: "https://r2-proxy.example.com", S3: source.S3Options{Compat: "r2"}}, true},
+		{"s3 compat r2 no endpoint", "s3", source.Options{S3: source.S3Options{Compat: "r2"}}, true},
+		{"s3 compat s3 on r2 host refused", "s3", source.Options{Endpoint: r2Endpoint, S3: source.S3Options{Compat: "s3"}}, false},
+		{"s3 compat b2 on r2 host refused", "s3", source.Options{Endpoint: r2Endpoint, S3: source.S3Options{Compat: "b2"}}, false},
+		{"s3 unknown compat refused", "s3", source.Options{S3: source.S3Options{Compat: "unknown"}}, false},
+		{"s3 malformed r2 bare host refused", "s3", source.Options{Endpoint: "0123456789abcdef0123456789abcdef.r2.cloudflarestorage.com"}, false},
+		{"s3 malformed r2 userinfo refused", "s3", source.Options{Endpoint: "https://user:pass@0123456789abcdef0123456789abcdef.r2.cloudflarestorage.com"}, false},
+		{"s3 malformed r2 query refused", "s3", source.Options{Endpoint: r2Endpoint + "?foo=bar"}, false},
+		{"s3 malformed r2 scheme refused", "s3", source.Options{Endpoint: "ftp://0123456789abcdef0123456789abcdef.r2.cloudflarestorage.com"}, false},
 		{"gcs default", "gs", source.Options{}, true},
-		{"gcs ignores s3 compat r2", "gs", source.Options{Endpoint: r2Endpoint, S3: source.S3Options{Compat: "r2"}}, true},
+		{"gcs ignores s3 compat conflict", "gs", source.Options{Endpoint: r2Endpoint, S3: source.S3Options{Compat: "s3"}}, true},
 		{"azure default", "az", source.Options{}, true},
 		{"vercel default", "vercel", source.Options{}, true},
 		{"hdfs default", "hdfs", source.Options{}, false},

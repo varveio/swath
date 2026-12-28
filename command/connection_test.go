@@ -71,6 +71,13 @@ func connectionSchemes() []string {
 	return schemes
 }
 
+// refusedOptions are options of source.Options that connectionArgs refuses
+// for a scheme rather than silently ignoring (for example Anonymous on
+// providers that cannot send unauthenticated requests).
+var refusedOptions = map[string][]string{
+	"Anonymous": {"hdfs", "vercel"},
+}
+
 // connectionFlags are the swath list flags Connection gives.
 func connectionFlags(t *testing.T) []string {
 	noEndpoint(t)
@@ -78,6 +85,12 @@ func connectionFlags(t *testing.T) []string {
 	eachOption(func(name string, opts live.Options) {
 		for _, scheme := range connectionSchemes() {
 			args, err := connectionArgs(t.Context(), &ListOptions{Source: scheme + "://b/p", Connection: &opts})
+			if slices.Contains(refusedOptions[name], scheme) {
+				if err == nil {
+					t.Errorf("%s, %s: expected refusal, got %q", scheme, name, args)
+				}
+				continue
+			}
 			if err != nil {
 				t.Errorf("%s, %s: %v", scheme, name, err)
 			}
@@ -145,6 +158,12 @@ func TestConnectionArgs(t *testing.T) {
 		}
 		for _, scheme := range schemes {
 			got, err := connectionArgs(t.Context(), &ListOptions{Source: scheme + "://b/p", Connection: &opts})
+			if slices.Contains(refusedOptions[name], scheme) {
+				if err == nil {
+					t.Errorf("%s, %s: expected refusal, got %q", scheme, name, got)
+				}
+				continue
+			}
 			var added []string
 			for _, a := range got {
 				if !slices.Contains(none[scheme], a) {
@@ -201,6 +220,8 @@ func TestConnectionRefused(t *testing.T) {
 		{"two bounds on requests", nil, ListOptions{Source: "s3://b", Workers: 2, Connection: &live.Options{MaxRequests: 4}}, "Connection.MaxRequests with Workers"},
 		{"no limiter under a bound", nil, ListOptions{Source: "s3://b", NoAdaptiveLimit: true, Connection: &live.Options{MaxRequests: 4}}, "Connection.MaxRequests with Workers or NoAdaptiveLimit"},
 		{"hdfs namenodes in both places", nil, ListOptions{Source: "hdfs://analytics", HDFSNameNodes: []string{"http://nn1:9870"}, Connection: &live.Options{HDFS: live.HDFSOptions{NameNodes: []string{"http://nn2:9870"}}}}, "Connection.HDFS.NameNodes with HDFSNameNodes"},
+		{"anonymous hdfs", nil, ListOptions{Source: "hdfs://analytics", Connection: &live.Options{Anonymous: true, HDFS: live.HDFSOptions{NameNodes: []string{"https://nn1.example:9871"}}}}, "Anonymous Connection is not supported for hdfs://"},
+		{"anonymous vercel", nil, ListOptions{Source: "vercel://store_parity", Connection: &live.Options{Anonymous: true}}, "Anonymous Connection is not supported for vercel://"},
 		{"a local source", nil, ListOptions{Source: "/data", Connection: &live.Options{}}, "is not an s3://"},
 		{"a service URL", nil, ListOptions{Source: "https://a.blob.core.windows.net/c", Connection: &live.Options{}}, "is not an s3://"},
 		{"a held root", nil, ListOptions{Root: &HeldRoot{}, Connection: &live.Options{}}, "Connection with Root"},
@@ -444,5 +465,34 @@ func TestConnectionHDFS(t *testing.T) {
 	}
 	if got := strings.Fields(stdout.String()); !slices.Equal(got, want) {
 		t.Errorf("listed %q, want %q", got, want)
+	}
+}
+
+// TestConnectionHDFSAnonymousRefused: requesting Anonymous on HDFS fails with
+// ErrUsage before opening HDFS or sending any request with ambient credentials
+// (HDFS_DELEGATION_TOKEN / HADOOP_USER_NAME).
+func TestConnectionHDFSAnonymousRefused(t *testing.T) {
+	const token = "SAMPLESECRET_DELEGATION_TOKEN"
+	t.Setenv("HDFS_DELEGATION_TOKEN", token)
+	t.Setenv("HADOOP_USER_NAME", "tester")
+
+	ns := hdfstest.New()
+	ns.Add("/warehouse/", "/warehouse/a.parquet")
+	nn := ns.TLSNameNode(t, 0)
+
+	r, err := List(t.Context(), ListOptions{
+		Source:     "hdfs://analytics/warehouse/",
+		Connection: &live.Options{Anonymous: true, HDFS: live.HDFSOptions{NameNodes: []string{nn.URL}}},
+		Output:     filepath.Join(t.TempDir(), "ds"),
+	})
+	want := ListResult{Status: ListFailed, Class: "usage", ExitCode: 2}
+	if r != want || !errors.Is(err, ErrUsage) || !strings.Contains(err.Error(), "Anonymous Connection is not supported for hdfs://") {
+		t.Fatalf("got (%+v, %v), want (%+v, ErrUsage)", r, err, want)
+	}
+	if strings.Contains(err.Error(), token) {
+		t.Errorf("error leaked delegation token: %v", err)
+	}
+	if reqs := ns.Requests(); len(reqs) != 0 {
+		t.Errorf("sent %d HTTP requests to NameNode despite Anonymous refusal: %+v", len(reqs), reqs)
 	}
 }

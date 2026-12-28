@@ -26,7 +26,7 @@ type Options struct {
 	// Azurite's. Not read by vercel.
 	Endpoint string
 	// Anonymous sends every request without credentials: a public
-	// bucket's or container's. Not read by vercel.
+	// bucket's or container's. Not read by vercel or hdfs.
 	Anonymous bool
 	// CABundle is a PEM file of certificates trusted besides the system's. A file
 	// that cannot be read, or holds no certificate, fails Open.
@@ -173,7 +173,12 @@ func resolve(address string) (string, protocol, live.Provider, error) {
 		return "", protocol{}, live.Provider{}, fmt.Errorf("%w: user information in the address authority is forbidden", listing.ErrInvalidRequest)
 	}
 	if !ok || !known || len(parts) != len(p.Address) || slices.Contains(parts, "") || strings.ContainsAny(location, "?#\x00") {
-		return "", protocol{}, live.Provider{}, objfile.RedactError(fmt.Errorf("%w: address %q: not s3://BUCKET, gs://BUCKET, az://ACCOUNT/CONTAINER or vercel://store_ID (a key prefix goes in each request)", listing.ErrInvalidRequest, address))
+		return "", protocol{}, live.Provider{}, fmt.Errorf("%w: invalid address: not s3://BUCKET, gs://BUCKET, az://ACCOUNT/CONTAINER or vercel://store_ID (a key prefix goes in each request)", listing.ErrInvalidRequest)
+	}
+	for i, re := range addressPatterns[p.Scheme] {
+		if re != nil && !re.MatchString(parts[i]) {
+			return "", protocol{}, live.Provider{}, fmt.Errorf("%w: %s %s: want text that matches %s", listing.ErrInvalidRequest, p.Label, p.Address[i].Name, p.Address[i].Pattern)
+		}
 	}
 
 	provider, err := p.provider()

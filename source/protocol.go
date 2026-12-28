@@ -194,25 +194,35 @@ func Protocols() []Protocol {
 // targeted live refresh for the protocol whose address scheme is scheme
 // (s3, gs, az, vercel or hdfs).
 //
-// It returns false for any unknown scheme, for any protocol whose
-// Capabilities.Refresh is false (such as hdfs), and for S3 connections
-// targeting Cloudflare R2 — either explicitly via S3.Compat == "r2" or by
-// host detection (Endpoint matching *.r2.cloudflarestorage.com when
-// S3.Compat is "" or "auto"). Setting S3.Compat to "s3" overrides host
-// detection.
+// It returns false for any unknown scheme and for any protocol whose
+// Capabilities.Refresh is false (such as hdfs). For S3, both standard
+// buckets and Cloudflare R2 (auto-detected or via S3.Compat == "r2")
+// support targeted refresh; CanRefresh returns false when S3.Compat is
+// unknown, when S3.Compat conflicts with the endpoint's recognized store
+// (s3 or b2 on Cloudflare R2, s3 or r2 on Backblaze B2, or b2 on Tigris),
+// or when Endpoint is non-empty and not a valid HTTP(S) URL.
 func (o Options) CanRefresh(scheme string) bool {
 	p, ok := protocolOf(scheme)
 	if !ok || !p.Capabilities.Refresh {
 		return false
 	}
 	if scheme == "s3" {
-		switch o.S3.Compat {
-		case "r2":
-			return false
-		case "", "auto":
-			if storesource.CloudflareR2(o.Endpoint) {
+		if o.Endpoint != "" {
+			if _, ok := storesource.HTTPURL(o.Endpoint); !ok {
 				return false
 			}
+		}
+		switch o.S3.Compat {
+		case "", "auto":
+			return true
+		case "s3":
+			return !storesource.CloudflareR2(o.Endpoint) && !storesource.Backblaze(o.Endpoint)
+		case "r2":
+			return !storesource.Backblaze(o.Endpoint)
+		case "b2":
+			return !storesource.CloudflareR2(o.Endpoint) && !storesource.Tigris(o.Endpoint)
+		default:
+			return false
 		}
 	}
 	return true
@@ -372,6 +382,23 @@ func protocolOf(scheme string) (protocol, bool) {
 		return protocol{}, false
 	}
 	return protocols[i], true
+}
+
+// addressPatterns holds the compiled AddressPart.Pattern regexps per protocol
+// scheme (nil entries where a part has no pattern).
+var addressPatterns map[string][]*regexp.Regexp
+
+func init() {
+	addressPatterns = make(map[string][]*regexp.Regexp, len(protocols))
+	for _, p := range protocols {
+		pats := make([]*regexp.Regexp, len(p.Address))
+		for i, a := range p.Address {
+			if a.Pattern != "" {
+				pats[i] = regexp.MustCompile(a.Pattern)
+			}
+		}
+		addressPatterns[p.Scheme] = pats
+	}
 }
 
 // provider returns the provider that opens p's addresses, or
