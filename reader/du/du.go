@@ -219,7 +219,7 @@ type part struct {
 // take stages one entry.
 func (t *Tally) take(e *listing.Entry) error {
 	switch e.Kind {
-	case listing.KindPrefix, listing.KindUnknown:
+	case listing.KindPrefix, listing.KindUnknown, listing.KindHardlink:
 		return nil
 	case listing.KindObject, listing.KindFile, listing.KindDir, listing.KindSymlink, listing.KindOther:
 	default:

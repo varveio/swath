@@ -154,6 +154,7 @@ func TestKinds(t *testing.T) {
 		{"directory without allocation", listing.Entry{Key: []byte("a/d/"), Kind: listing.KindDir},
 			Totals{AllocatedMissing: 1}},
 		{"prefix", listing.Entry{Key: []byte("a/p/"), Kind: listing.KindPrefix, Size: i64(5)}, Totals{}},
+		{"hardlink", listing.Entry{Key: []byte("a/h"), Kind: listing.KindHardlink, Size: i64(0), LinkTarget: []byte("a/x")}, Totals{}},
 		{"unknown", without(f, func(e *listing.Entry) { e.Kind = listing.KindUnknown }), Totals{}},
 	} {
 		t.Run(c.name, func(t *testing.T) {

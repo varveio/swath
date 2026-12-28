@@ -81,9 +81,12 @@ that takes the `duckdb` command line, `--mode` and what the `--report` file says
 
 ## What the dataset does not do
 
-[`refresh`](../resume-and-refresh.md) and the Go inventory view (`reader/view`) refuse it: the first reads the source
-again, which Swath cannot, and the second does not yet know this schema. `swath du --from-dataset` totals the whole of
-it, by directory with `-d`, and takes no SOURCE below `--source-uri`'s address.
+[`refresh`](../resume-and-refresh.md) refuses it because refreshing reads the source again, which Swath cannot.
+The Go inventory view (`reader/view`) reads it as a tree inventory (`Lookup`, `Page`, `Walk`, `Scan` and `Summarize`),
+preserving hard links (`listing.KindHardlink`, zero logical bytes) and implicit parent folders; because the manifest
+records eventual consistency, the view never proves a missing key absent or marks a walk or summary complete.
+`swath du --from-dataset` totals the whole of it, by directory with `-d`, and takes no SOURCE below `--source-uri`'s
+address.
 
 A key that repeats, or a row that breaks a rule above, fails the import, which then leaves no dataset. Rows outside
 `--prefix` are not checked, but for an empty key.

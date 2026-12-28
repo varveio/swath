@@ -53,15 +53,32 @@ func (r rec) columns(id reader.SchemaID) map[string]any {
 	}
 	put("size", r.size != nil, deref(r.size))
 	put("last_modified", r.modified != nil, deref(r.modified))
-	if id != reader.LocalV1 {
+	spec, _ := reader.Schema(id)
+	switch spec.EntryModel {
+	case reader.EntryObject:
 		put("storage_class", r.class != nil, deref(r.class))
-		return m
+	case reader.EntryLocal:
+		m["kind"] = r.kind
+		put("nlink", r.links != nil, deref(r.links))
+		put("inode", r.inode != nil, deref(r.inode))
+		put("dev", r.dev != nil, deref(r.dev))
+		put("allocated_bytes", r.alloc != nil, deref(r.alloc))
+	case reader.EntryTree:
+		if r.kind != "" {
+			m["kind"] = r.kind
+		}
+		if id == reader.HDFSEntriesV1 {
+			if _, ok := m["mode"]; !ok {
+				m["mode"] = uint32(0o644)
+				if r.kind == "dir" {
+					m["mode"] = uint32(0o755)
+				}
+			}
+			if _, ok := m["inode"]; !ok {
+				m["inode"] = uint64(16386)
+			}
+		}
 	}
-	m["kind"] = r.kind
-	put("nlink", r.links != nil, deref(r.links))
-	put("inode", r.inode != nil, deref(r.inode))
-	put("dev", r.dev != nil, deref(r.dev))
-	put("allocated_bytes", r.alloc != nil, deref(r.alloc))
 	return m
 }
 
@@ -71,6 +88,10 @@ func deref[T any](p *T) T {
 		v = *p
 	}
 	return v
+}
+
+func equalInt64(a, b *int64) bool {
+	return a == nil && b == nil || a != nil && b != nil && *a == *b
 }
 
 func ptr[T any](v T) *T { return &v }
@@ -154,6 +175,10 @@ func extension(id reader.SchemaID) map[string]any {
 		source = map[string]any{"kind": "azure", "uri": "az://acct/b", "container": "b"}
 	case reader.LocalV1:
 		source = map[string]any{"kind": "local", "uri": "/data"}
+	case reader.HDFSEntriesV1:
+		source = map[string]any{"kind": "hdfs", "uri": "hdfs://ns", "container": "ns"}
+	case reader.ExternalV1:
+		source = map[string]any{"kind": "external", "uri": "ext://root"}
 	}
 	return map[string]any{
 		"version":      reader.MetadataVersion,
@@ -427,9 +452,8 @@ func totalsOf(rs []rec, isLocal bool, kinds []listing.Kind, keep func(rec) bool)
 }
 
 func sameTotals(a, b listing.Totals) bool {
-	eq := func(x, y *int64) bool { return x == nil && y == nil || x != nil && y != nil && *x == *y }
 	sameTime := a.Newest == nil && b.Newest == nil || a.Newest != nil && b.Newest != nil && a.Newest.Equal(*b.Newest)
-	return a.Entries == b.Entries && eq(a.Bytes, b.Bytes) && eq(a.AllocatedBytes, b.AllocatedBytes) && sameTime &&
+	return a.Entries == b.Entries && equalInt64(a.Bytes, b.Bytes) && equalInt64(a.AllocatedBytes, b.AllocatedBytes) && sameTime &&
 		a.FolderMarkers == b.FolderMarkers
 }
 
@@ -449,16 +473,15 @@ func showTotals(t listing.Totals) string {
 
 // sameEntry reports whether e is r's entry.
 func sameEntry(e listing.Entry, r rec, isLocal bool) bool {
-	eq64 := func(x, y *int64) bool { return x == nil && y == nil || x != nil && y != nil && *x == *y }
 	sameTime := e.LastModified == nil && r.modified == nil || e.LastModified != nil && r.modified != nil && e.LastModified.Equal(*r.modified)
-	ok := bytes.Equal(e.Key, []byte(r.key)) && e.Kind == kindOf(r, isLocal) && eq64(e.Size, r.size) && sameTime
+	ok := bytes.Equal(e.Key, []byte(r.key)) && e.Kind == kindOf(r, isLocal) && equalInt64(e.Size, r.size) && sameTime
 	if !isLocal {
 		return ok && (e.StorageClass == nil) == (r.class == nil) && (r.class == nil || *e.StorageClass == *r.class) &&
 			e.AllocatedBytes == nil && e.Inode == nil && e.Device == nil && e.Links == nil && e.LinkTarget == nil
 	}
 	target, linked := r.extra["link_target"].(string)
 	ok = ok && (e.LinkTarget != nil) == linked && string(e.LinkTarget) == target
-	return ok && eq64(e.AllocatedBytes, r.alloc) && e.StorageClass == nil &&
+	return ok && equalInt64(e.AllocatedBytes, r.alloc) && e.StorageClass == nil &&
 		deref(e.Inode) == deref(r.inode) && deref(e.Device) == deref(r.dev) && deref(e.Links) == deref(r.links) &&
 		(e.Inode == nil) == (r.inode == nil)
 }

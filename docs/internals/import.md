@@ -130,8 +130,8 @@ Outside the package, for a kind whose rows have a schema there is:
 
 A new schema also touches:
 
-- `reader/schema.go` and `reader/rows.go` (its spec and its row's Go type), their tests and `reader/README.md`;
-- `reader/view/view.go` and `refresh/spans.go`, where they must refuse it;
+- `reader/schema.go` and `reader/rows.go` (its spec, `EntryModel`, `SourceKind`, `RowsAreCurrentObjects()` and its row's Go type), their tests and `reader/README.md`;
+- `reader/view/` (teach `shapeOf` and the view to read it, as for `swath/hdfs-entries/v1` and `swath/external-entries/v1`, or refuse it in `reader/view/view.go`) and `refresh/spans.go`, where `refresh` refuses schemas it cannot re-list;
 - `internal/registry/registry.go`, when no provider lists it, and what `swath show` calls its rows
   (`internal/command/commands.go`);
 - [Row schemas](../format/schemas.md), and the Python readers: `dataset_schema.py`, `verify.py`,

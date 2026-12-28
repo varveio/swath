@@ -153,7 +153,7 @@ func (s *summary) outside() {
 	for i, t := range s.targets {
 		switch {
 		case !s.inv.inScope(t.Key):
-			s.out[i].Reason, s.out[i].Totals = errOutOfScope, *zeroTotals()
+			s.out[i].Reason, s.out[i].Totals = errOutOfScope, *s.inv.zeroTotals()
 			s.known[i], s.done[i] = true, true
 		case len(t.Key) == 0:
 			s.out[i].Reason, s.known[i] = errRoot, true
@@ -271,7 +271,7 @@ func (s *summary) count(ctx context.Context) error {
 		switch {
 		case s.done[i]:
 		case !s.counted(i):
-			s.out[i].Totals, s.done[i] = *zeroTotals(), true
+			s.out[i].Totals, s.done[i] = *s.inv.zeroTotals(), true
 		default:
 			subtrees, spans = append(subtrees, i), append(spans, s.under[i])
 		}
@@ -315,7 +315,11 @@ func folderMarker(key []byte, size optional) bool {
 
 // set sets target i's totals and groups from its tallies.
 func (s *summary) set(i int, ts tallies) {
-	s.out[i].Totals, s.out[i].Groups = summarized(ts, s.split)
+	if len(ts.list) == 0 {
+		s.out[i].Totals, s.out[i].Groups = *s.inv.zeroTotals(), nil
+	} else {
+		s.out[i].Totals, s.out[i].Groups = summarized(ts, s.split)
+	}
 	s.done[i] = true
 }
 

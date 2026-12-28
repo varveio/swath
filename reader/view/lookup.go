@@ -62,10 +62,10 @@ func (inv *Inventory) keys(key []byte) [][]byte {
 	return append(inv.names(key), inv.ancestors(key)...)
 }
 
-// names are the keys an entry at key may have: key, and on a local
-// inventory the directory key "key/" of a key without a trailing "/".
+// names are the keys an entry at key may have: key, and on a local or
+// tree inventory the directory key "key/" of a key without a trailing "/".
 func (inv *Inventory) names(key []byte) [][]byte {
-	if !inv.rows.local || key[len(key)-1] == '/' {
+	if !inv.rows.hierarchical() || key[len(key)-1] == '/' {
 		return [][]byte{key}
 	}
 	return [][]byte{key, append(bytes.Clone(key), '/')}
@@ -81,13 +81,13 @@ func (inv *Inventory) nameRanges(key []byte) []keyRange {
 	return out
 }
 
-// ancestors are the names on the way to a local key, each component but
-// the last without its trailing "/": "a" and "a/b" for "a/b/c" and for
-// "a/b/". An entry of unknown kind at one of them may be a directory the
-// listing did not read, so it proves nothing absent at or under it. An
-// object store has none.
+// ancestors are the names on the way to a local or tree key, each
+// component but the last without its trailing "/": "a" and "a/b" for
+// "a/b/c" and for "a/b/". An entry of unknown kind at one of them may be
+// a directory the listing did not read, so it proves nothing absent at or
+// under it. An object store has none.
 func (inv *Inventory) ancestors(key []byte) [][]byte {
-	if !inv.rows.local {
+	if !inv.rows.hierarchical() {
 		return nil
 	}
 	var out [][]byte

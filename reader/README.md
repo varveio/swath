@@ -71,7 +71,9 @@ non-repeated, with the declared physical/logical type and requiredness, and ever
 has every registered column. Unknown extra columns are ignored. This checks
 neither every row's values nor part digests.
 
-`Schema(id)` returns a copy of a schema spec; `SchemaIDs()` lists the registered ids.
+`Schema(id)` returns a copy of a schema spec, including its `EntryModel` (`EntryObject`, `EntryLocal` or
+`EntryTree`), canonical `SourceKind` and `RowsAreCurrentObjects()` (true only for current-object schemas, where
+the manifest row count equals the object count); `SchemaIDs()` lists the registered ids.
 `SchemaSpec.Column(name)` looks up a column, and `ColumnNames()` gives the projection
 for its concrete decoder:
 
@@ -212,9 +214,9 @@ missing value. `SummaryOptions.OmitNewest` leaves every `Newest` nil, and the fo
 `SummaryOptions.CountFolderMarkers` also counts, in `FolderMarkers`, the counted objects whose key ends in `/` and
 whose size is 0, which the fold then reads the keys' values to find; a local inventory has none.
 `SummaryOptions.Workers` bounds the fold's workers, each of which decodes its own pages; zero is one for each processor.
-A local inventory has no storage class. A walk or summary sets no limit: a caller stops it by cancelling
-its context. An object store's prefix may be any key prefix; a local one is empty or a
-directory key, and a local inventory has no row for its root.
+A local or tree inventory (`swath/local-entries/v1`, `swath/hdfs-entries/v1` and `swath/external-entries/v1`) has no storage class; a tree inventory also has no space on disk (`AllocatedBytes` and `KnownAllocatedBytes` are always nil, even when zero entries are counted) and no local mount boundaries. A walk or summary sets no limit: a caller stops it by cancelling
+its context. An object store's prefix may be any key prefix; a local or tree one is empty, the inventory's own prefix scope, or a
+directory key, and a local or tree inventory has no row for its root. On `swath/external-entries/v1`, hard links decode as `listing.KindHardlink` with zero logical bytes and their `LinkTarget` preserved without dereferencing, and implicit parent directories without rows of their own appear as `listing.KindDir` children in `Page`.
 
 Every answer's `Evidence` comes from the manifest and never widens it: the listing's interval, or on a refreshed
 snapshot (a manifest whose `extensions.swath.refreshed_ranges` records key ranges a program listed again) the oldest
@@ -261,7 +263,7 @@ every prefix its key begins with, its own entry included. A local file, symbolic
 with its `AllocatedBytes` and its identity (`Links` 1, or above 1 with `Device` and `Inode`); without them it adds
 1 to `AllocatedMissing` (checked first) or `Unidentified` and to no other figure except `Symlinks`, which counts
 every symbolic link's name. A directory adds its own blocks, an object its size and time and no space on disk;
-common prefixes and entries of unknown kind are ignored. The missing counters and `Unidentified` count names: each
+common prefixes, hard links (`KindHardlink`) and entries of unknown kind are ignored. The missing counters and `Unidentified` count names: each
 name of a hard-linked file without a size or a time adds to `SizeMissing` or `NewestMissing`, though only one adds
 the file's figures. `Add`
 takes a whole slice or none of it: an entry of no kind or with a negative figure, a sum past int64

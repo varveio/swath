@@ -100,9 +100,8 @@ func (inv *Inventory) Close() error {
 }
 
 // Open returns the inventory of d. It reads nothing. A dataset of versions
-// is refused with listing.ErrUnsupported, as are one of an HDFS namespace,
-// whose directories and symlinks no Entry would tell from its files, and one
-// whose manifest records no scope; a manifest whose key is not the schema's unique key column is
+// is refused with listing.ErrUnsupported, as is one whose manifest records
+// no scope; a manifest whose key is not the schema's unique key column is
 // listing.ErrInvalidPage, with the *reader.SemanticError wrapped.
 func Open(d *reader.Dataset) (*Inventory, error) {
 	m := d.Metadata()
@@ -112,12 +111,6 @@ func Open(d *reader.Dataset) (*Inventory, error) {
 	}
 	if !spec.UniqueKeys {
 		return nil, fmt.Errorf("%w: %s lists versions, whose keys repeat", listing.ErrUnsupported, spec.ID)
-	}
-	if spec.ID == reader.HDFSEntriesV1 {
-		return nil, fmt.Errorf("%w: %s, an HDFS namespace", listing.ErrUnsupported, spec.ID)
-	}
-	if spec.ID == reader.ExternalV1 { // its directories would read as objects
-		return nil, fmt.Errorf("%w: %s, a listing another tool made", listing.ErrUnsupported, spec.ID)
 	}
 	if key := m.Manifest.Key; key.Column != spec.Key.Name || !key.Unique {
 		return nil, fmt.Errorf("%w: %w", listing.ErrInvalidPage, &reader.SemanticError{Kind: reader.KindSchema, Column: key.Column,
@@ -151,8 +144,8 @@ func Open(d *reader.Dataset) (*Inventory, error) {
 	inv.listingUnread = !read && !c.Located()
 	if c != nil {
 		inv.initial = c.Unread
-		inv.initialMounts = c.UnreadTruncated && c.Unreadable != nil && *c.Unreadable == 0 ||
-			!c.UnreadRecorded && slices.ContainsFunc(c.Filters, func(f reader.Filter) bool { return f.Filter == "one_file_system" })
+		inv.initialMounts = inv.rows.model == reader.EntryLocal && (c.UnreadTruncated && c.Unreadable != nil && *c.Unreadable == 0 ||
+			!c.UnreadRecorded && slices.ContainsFunc(c.Filters, func(f reader.Filter) bool { return f.Filter == "one_file_system" }))
 		inv.excluded = excludedOf(c)
 	}
 	return inv, nil
@@ -272,28 +265,35 @@ func classed(err error) bool {
 	return false
 }
 
-// checkPrefix refuses a prefix of the wrong form: one holding a NUL, a
-// local one that is not empty or a directory key.
+// directoryPrefix reports whether prefix names a directory in a
+// hierarchical inventory: non-empty and ending in "/".
+func (inv *Inventory) directoryPrefix(prefix []byte) bool {
+	return inv.rows.hierarchical() && len(prefix) > 0 && prefix[len(prefix)-1] == '/'
+}
+
+// checkPrefix refuses a prefix of the wrong form: one holding a NUL, or
+// a hierarchical one that is neither empty, the inventory's own prefix
+// scope, nor a directory key.
 func (inv *Inventory) checkPrefix(prefix []byte) error {
 	if bytes.IndexByte(prefix, 0) >= 0 {
 		return invalid("the prefix holds a NUL byte")
 	}
-	if inv.rows.local && len(prefix) > 0 && (prefix[len(prefix)-1] != '/' || prefix[0] == '/') {
-		return invalid("a local prefix is empty or a directory's key, relative to the root and ending in /")
+	if inv.rows.hierarchical() && len(prefix) > 0 && (prefix[0] == '/' || (prefix[len(prefix)-1] != '/' && !bytes.Equal(prefix, inv.base.Scope))) {
+		return invalid("a tree prefix is empty, the scope prefix, or a directory's key, relative to the root and ending in /")
 	}
 	return nil
 }
 
 // checkKey refuses a key of the wrong form: empty, holding a NUL, or a
-// local one that is not relative to the root.
+// hierarchical one that is not relative to the root.
 func (inv *Inventory) checkKey(key []byte) error {
 	switch {
 	case len(key) == 0:
 		return invalid("the key is empty")
 	case bytes.IndexByte(key, 0) >= 0:
 		return invalid("the key holds a NUL byte")
-	case inv.rows.local && key[0] == '/':
-		return invalid("a local key is relative to the root")
+	case inv.rows.hierarchical() && key[0] == '/':
+		return invalid("a tree key is relative to the root")
 	}
 	return nil
 }

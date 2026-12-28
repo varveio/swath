@@ -18,16 +18,17 @@ import (
 // start, the first key after req.After (after every key that begins with
 // it, with req.AfterSubtree), and reads from there req.Limit rows and one
 // more, never a row before its start, so a page late in a large prefix
-// costs what the first one does. A page that finds no entry in a local
-// directory also looks the directory up, to tell an empty one from one
-// that is gone. The page and its entries belong to the caller.
+// costs what the first one does. A page that finds no entry in a
+// hierarchical directory also looks the directory up, to tell an empty
+// explicit directory from one that is gone. The page and its entries
+// belong to the caller.
 //
-// A prefix outside the inventory's scope is ErrOutOfScope. A local
+// A prefix outside the inventory's scope is ErrOutOfScope. A hierarchical
 // directory the inventory has as another kind, or below a symbolic link,
-// is ErrNotDirectory; one it lacks, ErrNotFound when it proves the
-// absence, and an empty page otherwise, as a Page answers. A continuation
-// that finds nothing left answers so too when the directory is no longer
-// there.
+// is ErrNotDirectory; one with no row and nothing under it is ErrNotFound
+// when it proves the absence, and an empty page otherwise, as a Page
+// answers. A continuation that finds nothing left answers so too when the
+// directory is no longer there.
 func (inv *Inventory) Scan(ctx context.Context, req listing.ScanRequest) (listing.ScanPage, error) {
 	if err := inv.checkScan(req); err != nil {
 		return listing.ScanPage{}, err
@@ -71,7 +72,7 @@ func (inv *Inventory) Scan(ctx context.Context, req listing.ScanRequest) (listin
 		}
 	}
 
-	if len(rows) == 0 && inv.rows.local && len(req.Prefix) > 0 {
+	if len(rows) == 0 && inv.directoryPrefix(req.Prefix) {
 		if err := inv.emptyLevel(ctx, req.Prefix, len(req.After) == 0); err != nil {
 			return listing.ScanPage{}, failed(ctx, err)
 		}

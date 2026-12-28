@@ -176,7 +176,7 @@ func (inv *Inventory) gapsIn(qs []keyRange) (located []reader.Unread, t truncati
 				break
 			}
 			if r.UnreadTruncated {
-				zero := r.Unreadable != nil && *r.Unreadable == 0
+				zero := inv.rows.model == reader.EntryLocal && r.Unreadable != nil && *r.Unreadable == 0
 				t.otherDevice = t.otherDevice || zero
 				t.unread = t.unread || !zero
 			}
@@ -211,7 +211,7 @@ func (inv *Inventory) gapsIn(qs []keyRange) (located []reader.Unread, t truncati
 // (reader.Unread.Covers).
 func (inv *Inventory) leavesOut(u reader.Unread, q keyRange) bool {
 	covered := []keyRange{prefixRange(u.Key)}
-	if inv.rows.local {
+	if inv.rows.hierarchical() {
 		dir := bytes.TrimSuffix(u.Key, []byte("/"))
 		covered = []keyRange{exactRange(dir), prefixRange(append(bytes.Clone(dir), '/'))}
 	}
