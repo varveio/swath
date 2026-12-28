@@ -105,7 +105,7 @@ func TestOpenS3Compat(t *testing.T) {
 // TestOpenUnlinked: a known scheme whose package the program does not
 // import is ErrUnsupported, naming what is linked and the import to add.
 func TestOpenUnlinked(t *testing.T) {
-	for _, tc := range []struct{ address, pkg string }{{"gs://bkt", "gcs"}, {"vercel://store_AbC123", "vercel"}} {
+	for _, tc := range []struct{ address, pkg string }{{"gs://bkt", "gcs"}, {"vercel://store_AbC123", "vercel"}, {"hdfs://analytics", "hdfs"}} {
 		_, err := source.Open(context.Background(), tc.address, source.Options{})
 		if !errors.Is(err, listing.ErrUnsupported) {
 			t.Fatalf("%s: err %v, want ErrUnsupported", tc.address, err)
@@ -113,6 +113,9 @@ func TestOpenUnlinked(t *testing.T) {
 		scheme, _, _ := strings.Cut(tc.address, "//")
 		if _, err := source.DecodeOptions(strings.TrimSuffix(scheme, ":"), nil); !errors.Is(err, listing.ErrUnsupported) {
 			t.Errorf("%s: DecodeOptions %v, want ErrUnsupported", tc.address, err)
+		}
+		if _, err := source.DecodeOptionValues(strings.TrimSuffix(scheme, ":"), nil); !errors.Is(err, listing.ErrUnsupported) {
+			t.Errorf("%s: DecodeOptionValues %v, want ErrUnsupported", tc.address, err)
 		}
 		for _, want := range []string{scheme + "//", "compiled in: s3", `import _ "github.com/varveio/swath/source/` + tc.pkg + `"`} {
 			if !strings.Contains(err.Error(), want) {

@@ -35,19 +35,21 @@ type ListOptions struct {
 	Source string
 	Root   *HeldRoot
 
-	// Connection is how to reach the object store Source names, with the
-	// meaning source.Open gives each option, so that one value serves a
-	// live read and a listing. Nil reaches it as swath list with none of
-	// its connection flags does. Set, Source is an s3://, gs://, az:// or
-	// vercel:// address, which may name a key prefix, and what
-	// source.Open does not take from the environment is not taken from it:
-	// S3's path style, FIPS and dual-stack are off unless set.
+	// Connection is how to reach the store Source names, with the meaning
+	// source.Open (or source.DecodeOptionValues for listing-only protocols)
+	// gives each option, so that one value serves a live read and a listing.
+	// Nil reaches it as swath list with none of its connection flags does.
+	// Set, Source is an s3://, gs://, az://, vercel:// or hdfs:// address,
+	// which may name a key prefix, and what source.Open does not take from
+	// the environment is not taken from it: S3's path style, FIPS and
+	// dual-stack are off unless set.
 	// MaxRequests, when set, is the listing's Workers; at zero a listing
 	// keeps its own workers and adaptive limit.
 	//
 	// AzureSASToken, S3BearerTokenCommand and NoVerifySSL below add to it
 	// what source.Open has no option for. The run is refused (ErrUsage)
-	// with MaxRequests beside Workers or NoAdaptiveLimit; for an Anonymous
+	// with MaxRequests beside Workers or NoAdaptiveLimit; with
+	// Connection.HDFS.NameNodes beside HDFSNameNodes; for an Anonymous
 	// S3 connection with a Profile or CredentialsFile and no Region, which
 	// source.Open could take from them; and for S3 without an Endpoint while AWS_ENDPOINT_URL_S3,
 	// AWS_ENDPOINT_URL or the endpoint_url of the profile the listing reads
@@ -135,7 +137,8 @@ type ListOptions struct {
 	NoLinkTarget  bool   `flag:"no-link-target"`
 	OneFileSystem bool   `flag:"one-file-system"`
 
-	// HDFS. Each is a NameNode's web address, http(s)://HOST:PORT.
+	// HDFS. Each is a NameNode's web address, http(s)://HOST:PORT. Cannot be
+	// combined with Connection.HDFS.NameNodes.
 	HDFSNameNodes []string `flag:"hdfs-namenode"`
 
 	// Azure Blob Storage.

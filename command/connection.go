@@ -82,8 +82,15 @@ func connectionArgs(ctx context.Context, opts *ListOptions) ([]string, error) {
 		on("anonymous", c.Anonymous)
 	case "vercel":
 		text("vercel-token-env", c.Vercel.TokenEnv)
+	case "hdfs":
+		if len(c.HDFS.NameNodes) > 0 && len(opts.HDFSNameNodes) > 0 {
+			return nil, errors.New("Connection.HDFS.NameNodes with HDFSNameNodes: give NameNode addresses in one place")
+		}
+		for _, nn := range c.HDFS.NameNodes {
+			args = append(args, "--hdfs-namenode="+nn)
+		}
 	default:
-		return nil, errors.New("Connection: the source is not an s3://, gs://, az:// or vercel:// address")
+		return nil, errors.New("Connection: the source is not an s3://, gs://, az://, vercel:// or hdfs:// address")
 	}
 
 	text("ca-bundle", c.CABundle)

@@ -123,7 +123,13 @@ func TestTokenBinding(t *testing.T) {
 			s.open(t, "vercel://"+store, source.Options{})
 		},
 	}
-	for _, scheme := range append(live.Schemes(), "") {
+	var liveSchemes []string
+	for _, scheme := range live.Schemes() {
+		if p, ok := live.Lookup(scheme); ok && p.Open != nil {
+			liveSchemes = append(liveSchemes, scheme)
+		}
+	}
+	for _, scheme := range append(liveSchemes, "") {
 		t.Run(cmp.Or(scheme, "local"), func(t *testing.T) {
 			if open[scheme] == nil {
 				t.Fatal("no store to test: add it to open")

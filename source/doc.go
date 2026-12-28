@@ -17,11 +17,15 @@
 //
 //	import _ "github.com/varveio/swath/source/s3"
 //
-// Protocols describes those providers' addresses, aliases and options,
-// ExpandAlias and ResolveAlias expand provider shorthand schemes such as
-// t3://, b2:// and r2:// into canonical addresses and options, and
-// DecodeOptions reads options given as text, for a program that lets a
-// person choose the store.
+// Protocols describes those providers' addresses, aliases, capabilities and
+// options; Options.CanRefresh reports connection-effective targeted refresh
+// support; ExpandAlias and ResolveAlias expand provider shorthand schemes
+// such as t3://, b2:// and r2:// into canonical addresses and options; and
+// DecodeOptionValues and DecodeOptions read options given as text, for a
+// program that lets a person choose the store. A listing-only provider such
+// as source/hdfs registers its protocol for discovery, option decoding and
+// command.ListOptions.Connection while Open and RequestURL return
+// listing.ErrUnsupported.
 //
 // Each provider package also has its own typed Open and Options, for a
 // caller that names the provider in code: s3.Open

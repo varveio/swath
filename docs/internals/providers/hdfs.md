@@ -64,7 +64,7 @@ signed bytes, HttpFS as UTF-16.
   ([durability](../durability.md#places-that-could-not-be-read)). The run's identity has the NameNodes' addresses, as a
   gateway's rows differ from a NameNode's, and not the user (`TestHDFSDatasetResumes`, `TestHDFSResume`).
 
-There is no live-library package: `cliOnly` in `source/all` gives the reason.
+`source/hdfs` registers HDFS in `source.Protocols` as listing-only (`Capabilities{List: true, Live: false, Refresh: false}`) for option decoding (`source.DecodeOptionValues`) and `command.ListOptions.Connection`. Live `source.Open`, `source.RequestURL` and targeted refresh remain unsupported (`listing.ErrUnsupported`): refreshing one directory of a namespace needs its block pool, which WebHDFS does not state.
 
 ## Counters
 

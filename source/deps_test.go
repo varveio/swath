@@ -87,9 +87,10 @@ func TestLibraryImports(t *testing.T) {
 			[]string{"github.com/aws/", "cloud.google.com/", "google.golang.org/api/"}},
 		{src + "/vercel", []string{provider + "vercel/client"},
 			append([]string{provider + "s3", provider + "gcs", provider + "azblob", provider + "localfs"}, sdks...)},
+		{src + "/hdfs", []string{mod + "/internal/live"}, append([]string{provider}, sdks...)},
 		{src + "/local", []string{provider + "localfs"}, sdks},
 		{src + "/all", []string{"github.com/aws/aws-sdk-go-v2/service/s3", provider + "gcs/client",
-			"github.com/Azure/azure-sdk-for-go/sdk/storage/azblob/container", provider + "vercel/client"}, nil},
+			"github.com/Azure/azure-sdk-for-go/sdk/storage/azblob/container", provider + "vercel/client", src + "/hdfs"}, nil},
 	} {
 		d := deps(t, c.pkg)
 		for _, want := range c.links {

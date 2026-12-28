@@ -21,6 +21,7 @@ import (
 	"github.com/varveio/swath/internal/cli"
 	"github.com/varveio/swath/internal/registry"
 	"github.com/varveio/swath/internal/source/azblob/azblobtest"
+	"github.com/varveio/swath/internal/source/hdfs"
 	"github.com/varveio/swath/internal/source/s3/s3test"
 	"github.com/varveio/swath/internal/source/vercel"
 	"github.com/varveio/swath/reader/listing"
@@ -36,6 +37,8 @@ func sample(o source.Option) string {
 		return o.Values[len(o.Values)-1]
 	case o.Name == "endpoint_url":
 		return "https://store.example"
+	case o.Name == "namenode":
+		return "https://nn1.example:9871"
 	case o.Name == "token_env":
 		return "MEDIA_READ_WRITE_TOKEN"
 	}
@@ -74,6 +77,12 @@ func TestProtocols(t *testing.T) {
 				}
 			}
 		}
+		if !p.Capabilities.List {
+			t.Errorf("%s: Capabilities.List is false", p.Name)
+		}
+		if !p.Capabilities.Live && p.Capabilities.Refresh {
+			t.Errorf("%s: Capabilities.Refresh is true without Capabilities.Live", p.Name)
+		}
 		if !slices.IsSortedFunc(p.Options, func(a, b source.Option) int { return cmp.Compare(a.Name, b.Name) }) {
 			t.Errorf("%s: options are not sorted by name", p.Name)
 		}
@@ -84,13 +93,16 @@ func TestProtocols(t *testing.T) {
 			if !slices.Contains([]source.OptionType{source.OptionString, source.OptionBool, source.OptionEnum}, o.Type) || (o.Type == source.OptionEnum) != (len(o.Values) > 0) {
 				t.Errorf("%s %s: type %q with values %q", p.Name, o.Name, o.Type, o.Values)
 			}
+			if o.Repeated && o.Type == source.OptionBool {
+				t.Errorf("%s %s: bool option cannot be Repeated", p.Name, o.Name)
+			}
 			if !slices.Contains([]source.OptionClass{source.ClassPlain, source.ClassEndpoint, source.ClassCredentialRef, source.ClassLocal}, o.Class) {
 				t.Errorf("%s %s: class %q", p.Name, o.Name, o.Class)
 			}
 			anchored(t, o.Pattern)
 		}
 	}
-	if want := []string{"az", "gs", "s3", "vercel"}; !slices.Equal(schemes, want) {
+	if want := []string{"az", "gs", "hdfs", "s3", "vercel"}; !slices.Equal(schemes, want) {
 		t.Errorf("protocols of schemes %q, want %q", schemes, want)
 	}
 
@@ -131,6 +143,7 @@ func TestProtocolSensitiveOptions(t *testing.T) {
 	want := map[string]string{
 		"azure_blob ca_bundle": "local", "azure_blob endpoint_url": "local destination identity",
 		"gcs billing_project": "plain costs", "gcs ca_bundle": "local", "gcs credentials_file": "local", "gcs endpoint_url": "local destination identity",
+		"hdfs ca_bundle": "local", "hdfs namenode": "local destination identity",
 		"s3 ca_bundle": "local", "s3 credentials_file": "local destination", "s3 endpoint_url": "endpoint destination identity", "s3 profile": "credential_ref destination", "s3 requester_pays": "plain costs",
 		"s3 dualstack": "plain destination", "s3 fips": "plain destination", "s3 path_style": "plain destination", "s3 region": "plain destination",
 		"vercel_blob ca_bundle": "local", "vercel_blob token_env": "credential_ref",
@@ -194,6 +207,12 @@ func TestProtocolDestinations(t *testing.T) {
 		return u.Host
 	}
 	for _, p := range source.Protocols() {
+		if !p.Capabilities.Live {
+			if _, err := source.RequestURL(t.Context(), p.Scheme+"://ns", source.Options{}); !errors.Is(err, listing.ErrUnsupported) {
+				t.Errorf("%s: RequestURL on non-live protocol returned %v, want ErrUnsupported", p.Name, err)
+			}
+			continue
+		}
 		own := host(p, nil)
 		for _, o := range p.Options {
 			if o.Name == "ca_bundle" {
@@ -251,14 +270,16 @@ var notOptions = map[string]map[string]string{
 // option a flag of the same name, type and choices. Every other flag is one
 // of notOptions.
 func TestProtocolsMatchCommand(t *testing.T) {
-	prefix := map[string]string{"az": "azure-", "gs": "gcs-", "s3": "s3-", "vercel": "vercel-"}
+	prefix := map[string]string{"az": "azure-", "gs": "gcs-", "hdfs": "hdfs-", "s3": "s3-", "vercel": "vercel-"}
 	s3test.NoCredentials(t)
 	t.Setenv("AWS_REGION", "us-east-1")
 	t.Setenv("BLOB_READ_WRITE_TOKEN", "vercel_blob_rw_parity_secret")
+	t.Setenv("HDFS_DELEGATION_TOKEN", "")
+	t.Setenv("HADOOP_USER_NAME", "tester")
 	// Opening an Azure listing asks the account for its namespace; the
 	// others send nothing.
 	az := azblobtest.Serve(t, []string{"a"})
-	roots := map[string]string{"az": "az://" + az.Account + "/" + az.Container, "gs": "gs://b", "s3": "s3://b", "vercel": "vercel://store_parity"}
+	roots := map[string]string{"az": "az://" + az.Account + "/" + az.Container, "gs": "gs://b", "hdfs": "hdfs://analytics", "s3": "s3://b", "vercel": "vercel://store_parity"}
 	for _, p := range source.Protocols() {
 		root := roots[p.Scheme]
 		f, err := registry.Lookup(root)
@@ -278,8 +299,13 @@ func TestProtocolsMatchCommand(t *testing.T) {
 
 		flags := pflag.NewFlagSet("test", pflag.ContinueOnError)
 		options := f.RegisterFlags(flags, false)
-		if p.Anonymous {
+		switch {
+		case p.Anonymous:
 			if err := flags.Parse([]string{"--anonymous", "--endpoint-url=" + strings.TrimSuffix(az.Endpoint, "/"+az.Account)}); err != nil {
+				t.Fatal(err)
+			}
+		case p.Scheme == "hdfs":
+			if err := flags.Parse([]string{"--hdfs-namenode=http://127.0.0.1:9870"}); err != nil {
 				t.Fatal(err)
 			}
 		}
@@ -331,6 +357,9 @@ func TestProtocolsMatchCommand(t *testing.T) {
 			if o.Type == source.OptionBool && fl.DefValue == "true" {
 				t.Errorf("%s %s: --%s is on by default, and the option is off", p.Name, o.Name, fl.Name)
 			}
+			if flag.Repeatable != o.Repeated {
+				t.Errorf("%s %s: Repeated %t, --%s Repeatable %t", p.Name, o.Name, o.Repeated, fl.Name, flag.Repeatable)
+			}
 		}
 		for name := range unplaced {
 			t.Errorf("%s: --%s is neither an option nor one of notOptions", p.Name, name)
@@ -363,6 +392,16 @@ func TestAddressPatterns(t *testing.T) {
 			}
 		}
 	}
+
+	// Listing-only HDFS: published nameservice pattern matches hdfs.ValidNameservice.
+	protocols := source.Protocols()
+	hdfsProto := protocols[slices.IndexFunc(protocols, func(p source.Protocol) bool { return p.Scheme == "hdfs" })]
+	hdfsRe := regexp.MustCompile(hdfsProto.Address[0].Pattern)
+	for _, ns := range []string{"analytics", "ns-1.prod_0:8020", "", "ns/sub", "ns space", "ns@host", "ns?q"} {
+		if got, want := hdfsRe.MatchString(ns), hdfs.ValidNameservice(ns); got != want {
+			t.Errorf("hdfs pattern matches %q: %t, hdfs.ValidNameservice: %t", ns, got, want)
+		}
+	}
 }
 
 // TestDecodeOptionsReachesOptions: each option gives one field of
@@ -376,9 +415,13 @@ func TestDecodeOptionsReachesOptions(t *testing.T) {
 			if err != nil {
 				t.Errorf("%s %s: %v", p.Name, o.Name, err)
 			}
+			wantVal := sample(o)
+			if o.Repeated {
+				wantVal = fmt.Sprint([]string{sample(o)})
+			}
 			for _, field := range set("", reflect.ValueOf(opts)) {
-				if got := fmt.Sprint(at(opts, field)); got != sample(o) && field+" "+o.Name != "S3.PathStyle endpoint_url" {
-					t.Errorf("%s %s: %q gives %s %q", p.Name, o.Name, sample(o), field, got)
+				if got := fmt.Sprint(at(opts, field)); got != wantVal && field+" "+o.Name != "S3.PathStyle endpoint_url" {
+					t.Errorf("%s %s: %q gives %s %q, want %q", p.Name, o.Name, sample(o), field, got, wantVal)
 				}
 				given[field] = append(given[field], p.Name+" "+o.Name)
 			}
@@ -386,7 +429,7 @@ func TestDecodeOptionsReachesOptions(t *testing.T) {
 	}
 	want := map[string][]string{
 		"Endpoint":            {"azure_blob endpoint_url", "gcs endpoint_url", "s3 endpoint_url"},
-		"CABundle":            {"azure_blob ca_bundle", "gcs ca_bundle", "s3 ca_bundle", "vercel_blob ca_bundle"},
+		"CABundle":            {"azure_blob ca_bundle", "gcs ca_bundle", "hdfs ca_bundle", "s3 ca_bundle", "vercel_blob ca_bundle"},
 		"S3.Region":           {"s3 region"},
 		"S3.PathStyle":        {"s3 endpoint_url", "s3 path_style"},
 		"S3.Profile":          {"s3 profile"},
@@ -400,6 +443,7 @@ func TestDecodeOptionsReachesOptions(t *testing.T) {
 		"Azure.RefuseHNS":     {"azure_blob refuse_hns"},
 		"Azure.AssumeFlat":    {"azure_blob assume_flat"},
 		"Vercel.TokenEnv":     {"vercel_blob token_env"},
+		"HDFS.NameNodes":      {"hdfs namenode"},
 	}
 	if !reflect.DeepEqual(given, want) {
 		t.Errorf("fields and the options that give them:\n%v\nwant\n%v", given, want)
@@ -439,7 +483,7 @@ func set(name string, v reflect.Value) []string {
 }
 
 func fill(v reflect.Value) {
-	value := map[reflect.Kind]any{reflect.String: "v", reflect.Bool: true, reflect.Int: 1, reflect.Float64: 1.0}
+	value := map[reflect.Kind]any{reflect.String: "v", reflect.Bool: true, reflect.Int: 1, reflect.Float64: 1.0, reflect.Slice: []string{"v"}}
 	for i := range v.NumField() {
 		if f := v.Field(i); f.Kind() == reflect.Struct {
 			fill(f)
@@ -461,8 +505,9 @@ func TestDecodeOptions(t *testing.T) {
 		{"s3", map[string]string{"endpoint_url": endpoint}, source.Options{Endpoint: endpoint, S3: source.S3Options{PathStyle: true}}},
 		{"s3", map[string]string{"endpoint_url": endpoint, "path_style": "false", "fips": "false"}, source.Options{Endpoint: endpoint}},
 		{"gs", map[string]string{"endpoint_url": endpoint}, source.Options{Endpoint: endpoint}},
+		{"hdfs", map[string]string{"namenode": "https://nn1.example:9871", "ca_bundle": "/etc/ca.pem"}, source.Options{CABundle: "/etc/ca.pem", HDFS: source.HDFSOptions{NameNodes: []string{"https://nn1.example:9871"}}}},
 	} {
-		if got, err := source.DecodeOptions(tc.scheme, tc.values); err != nil || got != tc.want {
+		if got, err := source.DecodeOptions(tc.scheme, tc.values); err != nil || !reflect.DeepEqual(got, tc.want) {
 			t.Errorf("%s %v: %+v, %v; want %+v", tc.scheme, tc.values, got, err, tc.want)
 		}
 	}
@@ -496,9 +541,14 @@ func TestDecodeOptionsRefuses(t *testing.T) {
 		{"s3", map[string]string{"endpoint_url": "https://store.example", "fips": "true"}, "fips"},
 		{"s3", map[string]string{"endpoint_url": "https://store.example", "dualstack": "true"}, "dualstack"},
 		{"s3", map[string]string{"region": "", "fips": "", "path_style": ""}, "fips"}, // the first by name
+		{"hdfs", map[string]string{"namenode": ""}, "namenode"},
+		{"hdfs", map[string]string{"namenode": "https://nn1.example:9871/webhdfs/v1"}, "namenode"},
+		{"hdfs", map[string]string{"namenode": "https://user:" + secret + "@nn1.example:9871"}, "namenode"},
+		{"hdfs", map[string]string{"namenode": "https://nn1.example:9871/?delegation=" + secret}, "namenode"},
+		{"hdfs", map[string]string{"endpoint_url": "https://nn1.example:9871"}, "endpoint_url"},
 	} {
 		got, err := source.DecodeOptions(tc.scheme, tc.values)
-		if got != (source.Options{}) || !errors.Is(err, listing.ErrInvalidRequest) || errors.Is(err, listing.ErrUnsupported) {
+		if !reflect.ValueOf(got).IsZero() || !errors.Is(err, listing.ErrInvalidRequest) || errors.Is(err, listing.ErrUnsupported) {
 			t.Errorf("%s %v: %+v, %v; want ErrInvalidRequest alone", tc.scheme, tc.values, got, err)
 			continue
 		}
@@ -509,5 +559,133 @@ func TestDecodeOptionsRefuses(t *testing.T) {
 		if strings.Contains(err.Error(), secret) {
 			t.Errorf("%s: the error quotes the value: %v", tc.scheme, err)
 		}
+	}
+}
+
+func TestDecodeOptionValues(t *testing.T) {
+	in := []string{"https://nn2.example:9871", "http://nn1.example:9870/"}
+	got, err := source.DecodeOptionValues("hdfs", map[string][]string{
+		"namenode":  in,
+		"ca_bundle": {"/etc/hdfs-ca.pem"},
+	})
+	if err != nil {
+		t.Fatalf("DecodeOptionValues: %v", err)
+	}
+	want := source.Options{
+		CABundle: "/etc/hdfs-ca.pem",
+		HDFS:     source.HDFSOptions{NameNodes: []string{"https://nn2.example:9871", "http://nn1.example:9870/"}},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("DecodeOptionValues = %+v, want %+v", got, want)
+	}
+	// Mutating the caller's slice must not affect decoded options.
+	in[0] = "https://mutated.example:9871"
+	if got.HDFS.NameNodes[0] != "https://nn2.example:9871" {
+		t.Errorf("caller slice mutation reached decoded NameNodes: %q", got.HDFS.NameNodes)
+	}
+
+	// Single-valued S3 options with endpoint_url still imply path_style.
+	s3Opts, err := source.DecodeOptionValues("s3", map[string][]string{
+		"endpoint_url": {"http://127.0.0.1:9000"},
+		"region":       {"us-east-1"},
+	})
+	if err != nil {
+		t.Fatalf("s3 DecodeOptionValues: %v", err)
+	}
+	if !reflect.DeepEqual(s3Opts, source.Options{Endpoint: "http://127.0.0.1:9000", S3: source.S3Options{Region: "us-east-1", PathStyle: true}}) {
+		t.Errorf("s3 DecodeOptionValues = %+v", s3Opts)
+	}
+}
+
+func TestDecodeOptionValuesRefuses(t *testing.T) {
+	const secret = "SAMPLESECRET"
+	for _, tc := range []struct {
+		name   string
+		scheme string
+		values map[string][]string
+		option string
+	}{
+		{"unknown scheme", "ftp", nil, ""},
+		{"non-repeated zero values", "s3", map[string][]string{"region": {}}, "region"},
+		{"non-repeated nil values", "s3", map[string][]string{"region": nil}, "region"},
+		{"non-repeated multiple values", "s3", map[string][]string{"region": {"us-east-1", "us-west-2"}}, "region"},
+		{"non-repeated bool multiple values", "s3", map[string][]string{"fips": {"true", "false"}}, "fips"},
+		{"non-repeated ca_bundle multiple values", "hdfs", map[string][]string{"ca_bundle": {"/a.pem", "/b.pem"}}, "ca_bundle"},
+		{"repeated zero values", "hdfs", map[string][]string{"namenode": {}}, "namenode"},
+		{"repeated nil values", "hdfs", map[string][]string{"namenode": nil}, "namenode"},
+		{"repeated empty element first", "hdfs", map[string][]string{"namenode": {"", "https://nn1.example:9871"}}, "namenode"},
+		{"repeated empty element second", "hdfs", map[string][]string{"namenode": {"https://nn1.example:9871", ""}}, "namenode"},
+		{"repeated invalid element with secret", "hdfs", map[string][]string{"namenode": {"https://nn1.example:9871", "https://u:" + secret + "@nn2.example:9871"}}, "namenode"},
+		{"repeated path rejected", "hdfs", map[string][]string{"namenode": {"https://nn1.example:9871/path"}}, "namenode"},
+		{"sorted option order", "hdfs", map[string][]string{"namenode": {}, "ca_bundle": {}}, "ca_bundle"},
+		{"unknown option with empty slice", "hdfs", map[string][]string{"unknown": nil}, "unknown"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := source.DecodeOptionValues(tc.scheme, tc.values)
+			if !reflect.ValueOf(got).IsZero() || !errors.Is(err, listing.ErrInvalidRequest) || errors.Is(err, listing.ErrUnsupported) {
+				t.Fatalf("got (%+v, %v), want zero Options and ErrInvalidRequest alone", got, err)
+			}
+			var refused *source.OptionError
+			if errors.As(err, &refused) != (tc.option != "") || refused != nil && refused.Option != tc.option {
+				t.Errorf("err %v, want option %q refused", err, tc.option)
+			}
+			if strings.Contains(err.Error(), secret) {
+				t.Errorf("error quotes secret: %v", err)
+			}
+		})
+	}
+}
+
+func TestProtocolCapabilities(t *testing.T) {
+	want := map[string]source.Capabilities{
+		"az":     {List: true, Live: true, Refresh: true},
+		"gs":     {List: true, Live: true, Refresh: true},
+		"hdfs":   {List: true, Live: false, Refresh: false},
+		"s3":     {List: true, Live: true, Refresh: true},
+		"vercel": {List: true, Live: true, Refresh: true},
+	}
+	got := map[string]source.Capabilities{}
+	for _, p := range source.Protocols() {
+		got[p.Scheme] = p.Capabilities
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("Capabilities = %+v, want %+v", got, want)
+	}
+}
+
+func TestCanRefresh(t *testing.T) {
+	const r2Endpoint = "https://0123456789abcdef0123456789abcdef.r2.cloudflarestorage.com"
+	const r2EU = "https://0123456789abcdef0123456789abcdef.eu.r2.cloudflarestorage.com"
+	for _, tc := range []struct {
+		name   string
+		scheme string
+		opts   source.Options
+		want   bool
+	}{
+		{"s3 default", "s3", source.Options{}, true},
+		{"s3 aws endpoint", "s3", source.Options{Endpoint: "https://s3.us-east-1.amazonaws.com"}, true},
+		{"s3 minio endpoint", "s3", source.Options{Endpoint: "http://127.0.0.1:9000"}, true},
+		{"s3 compat b2", "s3", source.Options{S3: source.S3Options{Compat: "b2"}}, true},
+		{"s3 r2 host default compat", "s3", source.Options{Endpoint: r2Endpoint}, false},
+		{"s3 r2 eu host auto compat", "s3", source.Options{Endpoint: r2EU, S3: source.S3Options{Compat: "auto"}}, false},
+		{"s3 compat r2 custom host", "s3", source.Options{Endpoint: "https://r2-proxy.example.com", S3: source.S3Options{Compat: "r2"}}, false},
+		{"s3 compat r2 no endpoint", "s3", source.Options{S3: source.S3Options{Compat: "r2"}}, false},
+		{"s3 compat s3 overrides r2 host", "s3", source.Options{Endpoint: r2Endpoint, S3: source.S3Options{Compat: "s3"}}, true},
+		{"gcs default", "gs", source.Options{}, true},
+		{"gcs ignores s3 compat r2", "gs", source.Options{Endpoint: r2Endpoint, S3: source.S3Options{Compat: "r2"}}, true},
+		{"azure default", "az", source.Options{}, true},
+		{"vercel default", "vercel", source.Options{}, true},
+		{"hdfs default", "hdfs", source.Options{}, false},
+		{"hdfs with namenodes", "hdfs", source.Options{HDFS: source.HDFSOptions{NameNodes: []string{"https://nn1.example:9871"}}}, false},
+		{"unknown scheme", "ftp", source.Options{}, false},
+		{"empty scheme", "", source.Options{}, false},
+		{"protocol name not scheme", "gcs", source.Options{}, false},
+		{"alias scheme not protocol scheme", "r2", source.Options{}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := tc.opts.CanRefresh(tc.scheme); got != tc.want {
+				t.Errorf("Options(%+v).CanRefresh(%q) = %t, want %t", tc.opts, tc.scheme, got, tc.want)
+			}
+		})
 	}
 }

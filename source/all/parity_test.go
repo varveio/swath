@@ -4,6 +4,7 @@
 package all_test
 
 import (
+	"bytes"
 	"errors"
 	"go/build"
 	"net/http"
@@ -15,9 +16,11 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/varveio/swath/command"
 	_ "github.com/varveio/swath/internal/cli"
 	"github.com/varveio/swath/internal/live"
 	"github.com/varveio/swath/internal/registry"
+	"github.com/varveio/swath/internal/source/hdfs/hdfstest"
 	"github.com/varveio/swath/internal/source/s3/s3test"
 	"github.com/varveio/swath/reader/listing"
 
@@ -26,24 +29,27 @@ import (
 )
 
 // cliOnly are the providers the command lists (a scheme internal/cli
-// registers) that the live library does not open yet, each with the
-// reason. A provider leaves this list in the change that gives it its
-// source/<provider> package, its address in source.Open, its import in
-// source/all and its live.Lister; TestLiveParity fails while an entry
-// outlives that change.
-var cliOnly = map[string]string{
-	"hdfs": "a listing alone so far: refreshing one directory of a namespace needs its block pool, which WebHDFS does not state",
-}
+// registers) that are not registered in source/ at all yet, each with the
+// reason. Listing-only providers that register a source/<provider> package
+// with Capabilities{List: true, Live: false} are verified directly by
+// capability parity below, not listed here.
+var cliOnly = map[string]string{}
 
-// TestLiveParity: every provider the command lists is one the live
-// library opens, or is in cliOnly. A scheme's provider opens by address
-// through source.Open once source/all is linked (source/protocol.go knows the
-// address, source/all imports the package that registers it), and its
-// store is a live.Lister, which refresh needs. The local provider (the
-// registry's empty scheme, local paths) has no address: source/local
-// opens a directory the caller holds. Conversely every scheme the library
-// registers is one the command lists, and opens by address, and every
-// provider package under source/ is linked by source/all.
+// TestLiveParity: every provider the command lists is described by
+// source.Protocols (once source/all is linked) or is in cliOnly.
+//
+// Per-capability parity:
+//   - Capabilities.Live: opens by address through source.Open, and its store
+//     is a live.Lister (which refresh needs).
+//   - Capabilities.List && !Capabilities.Live: registered in source.Protocols
+//     without a fake live.Lister stub (provider.Open == nil), returns
+//     listing.ErrUnsupported from source.Open and source.RequestURL, and
+//     round-trips through DecodeOptionValues and command.ListOptions.Connection.
+//
+// The local provider (the registry's empty scheme, local paths) has no
+// address: source/local opens a directory the caller holds. Conversely every
+// scheme the library registers is one the command lists, and every provider
+// package under source/ is linked by source/all.
 func TestLiveParity(t *testing.T) {
 	s3test.NoCredentials(t)
 	// Vercel takes its token from the environment and checks it against
@@ -53,6 +59,11 @@ func TestLiveParity(t *testing.T) {
 	store := httptest.NewServer(http.NotFoundHandler())
 	defer store.Close()
 	opts := source.Options{Endpoint: store.URL, Anonymous: true, S3: source.S3Options{Region: "us-east-1", PathStyle: true}}
+
+	protocols := map[string]source.Protocol{}
+	for _, p := range source.Protocols() {
+		protocols[p.Scheme] = p
+	}
 
 	var commandSchemes []string
 	for _, f := range registry.Factories() {
@@ -67,8 +78,8 @@ func TestLiveParity(t *testing.T) {
 			lister(t, "the local provider", openLocal(t))
 			continue
 		}
-		src, err := openAddress(t, scheme, opts)
 		if reason, ok := cliOnly[scheme]; ok {
+			src, err := openAddress(t, scheme, opts)
 			if src != nil {
 				src.Close()
 			}
@@ -78,11 +89,43 @@ func TestLiveParity(t *testing.T) {
 			}
 			continue
 		}
-		if err != nil {
-			t.Errorf("the command lists %s://, but source.Open does not open it with source/all linked: %v; wire source/protocol.go, source/all and internal/live, or add it to cliOnly with the reason", scheme, err)
+		p, ok := protocols[scheme]
+		if !ok {
+			t.Errorf("the command lists %s://, but source.Protocols does not include it with source/all linked; wire source/protocol.go, source/%s and source/all, or add it to cliOnly with the reason", scheme, scheme)
 			continue
 		}
-		lister(t, scheme+"://", src)
+		if !p.Capabilities.List {
+			t.Errorf("%s:// is listed by the command, but Capabilities.List is false", scheme)
+		}
+		if p.Capabilities.Live {
+			src, err := openAddress(t, scheme, opts)
+			if err != nil {
+				t.Errorf("%s:// has Capabilities.Live, but source.Open does not open it with source/all linked: %v", scheme, err)
+				continue
+			}
+			lister(t, scheme+"://", src)
+			continue
+		}
+		// Listing-only protocol: no live.Lister stub, clean ErrUnsupported, and
+		// DecodeOptionValues + command.ListOptions.Connection round-trip.
+		if p.Capabilities.Refresh {
+			t.Errorf("%s:// has Capabilities.Live=false but Capabilities.Refresh=true", scheme)
+		}
+		prov, linked := live.Lookup(scheme)
+		if !linked || prov.Open != nil || prov.RequestURL != nil {
+			t.Errorf("%s:// is listing-only, want registered without live openers (linked=%t, Open=%t, RequestURL=%t)", scheme, linked, prov.Open != nil, prov.RequestURL != nil)
+		}
+		src, err := openAddress(t, scheme, opts)
+		if src != nil {
+			src.Close()
+		}
+		if src != nil || !errors.Is(err, listing.ErrUnsupported) {
+			t.Errorf("%s:// is listing-only: source.Open returned (%v, %v), want (nil, ErrUnsupported)", scheme, src, err)
+		}
+		if _, err := source.RequestURL(t.Context(), scheme+"://parity", opts); !errors.Is(err, listing.ErrUnsupported) {
+			t.Errorf("%s:// is listing-only: source.RequestURL returned %v, want ErrUnsupported", scheme, err)
+		}
+		verifyListingOnlyRoundTrip(t, scheme)
 	}
 	for scheme := range cliOnly {
 		if !slices.Contains(commandSchemes, scheme) {
@@ -94,12 +137,26 @@ func TestLiveParity(t *testing.T) {
 		if !slices.Contains(commandSchemes, scheme) {
 			t.Errorf("the library registers %s://, which the command does not list", scheme)
 		}
-		src, err := openAddress(t, scheme, opts)
-		if err != nil {
-			t.Errorf("the library registers %s://, but source.Open does not open it: %v; add it to source/protocol.go's protocols", scheme, err)
+		p, ok := protocols[scheme]
+		if !ok {
+			t.Errorf("the library registers %s://, but source.Protocols does not include it; add it to source/protocol.go's protocols", scheme)
 			continue
 		}
-		src.Close()
+		src, err := openAddress(t, scheme, opts)
+		if p.Capabilities.Live {
+			if err != nil {
+				t.Errorf("the library registers %s:// with Capabilities.Live, but source.Open does not open it: %v", scheme, err)
+				continue
+			}
+			src.Close()
+		} else {
+			if src != nil {
+				src.Close()
+			}
+			if !errors.Is(err, listing.ErrUnsupported) {
+				t.Errorf("the library registers listing-only %s://, but source.Open returned %v, want ErrUnsupported", scheme, err)
+			}
+		}
 	}
 
 	_, file, _, ok := runtime.Caller(0)
@@ -196,5 +253,41 @@ func lister(t *testing.T, name string, src *source.Source) {
 	defer src.Close()
 	if _, ok := (*live.Source)(src).Store().(live.Lister); !ok {
 		t.Errorf("%s's live store is not a live.Lister: refresh cannot list it", name)
+	}
+}
+
+// verifyListingOnlyRoundTrip verifies that a listing-only protocol's options
+// decode via DecodeOptionValues and list through command.ListOptions.Connection.
+func verifyListingOnlyRoundTrip(t *testing.T, scheme string) {
+	t.Helper()
+	switch scheme {
+	case "hdfs":
+		t.Setenv("HDFS_DELEGATION_TOKEN", "")
+		t.Setenv("HADOOP_USER_NAME", "parity")
+		ns := hdfstest.New()
+		ns.Add("/data/", "/data/a.txt")
+		nn := ns.NameNode(t, 0)
+		decoded, err := source.DecodeOptionValues("hdfs", map[string][]string{"namenode": {nn.URL}})
+		if err != nil {
+			t.Fatalf("hdfs DecodeOptionValues: %v", err)
+		}
+		var stdout, stderr bytes.Buffer
+		r, err := command.List(t.Context(), command.ListOptions{
+			Source:     "hdfs://parity/data/",
+			Connection: &decoded,
+			Format:     "tsv",
+			Columns:    []string{"key"},
+			NoHeader:   true,
+			Stdout:     &stdout,
+			Stderr:     &stderr,
+		})
+		if err != nil || !r.Complete {
+			t.Fatalf("hdfs command.List with Connection: %+v, %v: %s", r, err, stderr.String())
+		}
+		if got, want := strings.Fields(stdout.String()), []string{"data/a.txt"}; !slices.Equal(got, want) {
+			t.Errorf("hdfs listed %q, want %q", got, want)
+		}
+	default:
+		t.Errorf("listing-only scheme %s:// has no round-trip check in verifyListingOnlyRoundTrip", scheme)
 	}
 }
