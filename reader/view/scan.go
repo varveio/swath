@@ -71,7 +71,7 @@ func (inv *Inventory) Scan(ctx context.Context, req listing.ScanRequest) (listin
 		}
 	}
 
-	if len(rows) == 0 && inv.rows.local && len(req.Prefix) > 0 {
+	if len(rows) == 0 && inv.rows.isTree() && len(req.Prefix) > 0 && req.Prefix[len(req.Prefix)-1] == '/' {
 		if err := inv.emptyLevel(ctx, req.Prefix, len(req.After) == 0); err != nil {
 			return listing.ScanPage{}, failed(ctx, err)
 		}

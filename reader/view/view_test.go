@@ -80,17 +80,15 @@ func TestEvidenceFromTheManifest(t *testing.T) {
 }
 
 // TestOpenRefuses: a dataset of versions, whose keys repeat, and one whose
-// manifest records no scope, and one of an HDFS namespace or of a listing another tool made, are refused as
-// unsupported, by Open and by OpenDir; OpenDir of a directory with no dataset is ErrInvalidPage.
+// manifest records no scope are refused as unsupported, by Open and by
+// OpenDir; OpenDir of a directory with no dataset is ErrInvalidPage.
 func TestOpenRefuses(t *testing.T) {
 	version := map[string]any{"is_latest": true, "is_delete_marker": false}
 	versions := write(t, fixture{id: reader.S3VersionsV1, rows: []rec{{key: "a", extra: version}, {key: "b", extra: version}}})
 	ext := extension(reader.S3ObjectsV1)
 	delete(ext, "scope")
 	noScope := write(t, fixture{id: reader.S3ObjectsV1, ext: ext, rows: objects()[:2]})
-	hdfs := write(t, fixture{id: reader.HDFSEntriesV1, rows: []rec{{key: "d/", extra: map[string]any{"last_modified": int64(0), "kind": "dir", "mode": uint32(0o755), "inode": uint64(16386)}}}})
-	external := write(t, fixture{id: reader.ExternalV1, rows: []rec{{key: "d/", extra: map[string]any{"kind": "dir"}}}})
-	for name, dir := range map[string]string{"versions": versions, "no scope": noScope, "hdfs": hdfs, "external": external} {
+	for name, dir := range map[string]string{"versions": versions, "no scope": noScope} {
 		d, err := reader.OpenDir(context.Background(), dir, seekparquet.OpenOptions{})
 		if err != nil {
 			t.Fatal(err)
@@ -149,6 +147,12 @@ func TestRowFaults(t *testing.T) {
 		{"a kind swath does not write", fixture{id: reader.LocalV1, rows: []rec{{key: "a", kind: "door"}}}, reader.ErrRow},
 		{"a directory without its slash", fixture{id: reader.LocalV1, rows: []rec{{key: "a", kind: "dir"}}}, reader.ErrRow},
 		{"a file with a slash", fixture{id: reader.LocalV1, rows: []rec{{key: "a/", kind: "file"}}}, reader.ErrRow},
+		{"hdfs negative size", fixture{id: reader.HDFSEntriesV1, rows: []rec{{key: "a", kind: "file", size: ptr[int64](-1), modified: ptr(base)}}}, reader.ErrRow},
+		{"hdfs unknown kind", fixture{id: reader.HDFSEntriesV1, rows: []rec{{key: "a", kind: "hardlink", modified: ptr(base)}}}, reader.ErrRow},
+		{"hdfs dir without slash", fixture{id: reader.HDFSEntriesV1, rows: []rec{{key: "a", kind: "dir", modified: ptr(base)}}}, reader.ErrRow},
+		{"external negative size", fixture{id: reader.ExternalV1, rows: []rec{{key: "a", kind: "file", size: ptr[int64](-1)}}}, reader.ErrRow},
+		{"external invalid kind", fixture{id: reader.ExternalV1, rows: []rec{{key: "a", kind: "unknown"}}}, reader.ErrRow},
+		{"external file with slash", fixture{id: reader.ExternalV1, rows: []rec{{key: "a/", kind: "file"}}}, reader.ErrRow},
 		{"a NUL in a key", fixture{id: reader.S3ObjectsV1, rows: []rec{{key: "a\x00b", size: ptr[int64](1)}}}, listing.ErrInvalidPage},
 		{"a NUL in a common prefix", fixture{id: reader.S3ObjectsV1, rows: []rec{{key: "a\x00/b", size: ptr[int64](1)}}}, listing.ErrInvalidPage},
 	} {

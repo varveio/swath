@@ -31,8 +31,9 @@
 // symbolic link or other entry adds its size and space on disk the same
 // way, and no count or time. An object adds to Files, Size and Newest, and
 // no space on disk. A directory adds its own blocks to Allocated, or 1 to
-// AllocatedMissing without them. KindPrefix and KindUnknown entries are
-// ignored: one is synthetic, the other a gap the listing reports itself.
+// AllocatedMissing without them. KindPrefix, KindUnknown and KindHardlink
+// entries are ignored: a prefix is synthetic, an unknown kind is a gap the
+// listing reports itself, and a hardlink's bytes belong to its target's row.
 //
 // The missing counters and Unidentified count names, not files: each name
 // of a hard-linked file without a size or a time adds to SizeMissing or

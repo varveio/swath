@@ -183,8 +183,8 @@ Swath does with `size_missing`. A maximum skips missing dates too.
 
 The rows do not say how much space the files take on DataNodes.
 
-`swath du --from-dataset` totals either's dataset. Swath's Go inventory view (`reader/view`) does not read this schema yet.
-Read the parts with the [reader package](../../reader/README.md) or with SQL.
+`swath du --from-dataset` totals either's dataset, and Swath's Go inventory view (`reader/view`) reads it as a tree inventory.
+Read the parts directly with the [reader package](../../reader/README.md) or with SQL.
 
 ## External entries
 

@@ -90,6 +90,52 @@ func TestColumnNames(t *testing.T) {
 	}
 }
 
+// TestSchemaModels verifies every registered schema's EntryModel,
+// SourceKind and ManifestRowsAreFiles so consumers can rely on Schema(id)
+// without maintaining a separate schema-id table.
+func TestSchemaModels(t *testing.T) {
+	type wantSpec struct {
+		model        EntryModel
+		sourceKind   string
+		rowsAreFiles bool
+	}
+	want := map[SchemaID]wantSpec{
+		S3ObjectsV1:      {EntryObject, "s3", true},
+		S3VersionsV1:     {EntryObject, "s3", false},
+		GCSObjectsV1:     {EntryObject, "gcs", true},
+		GCSGenerationsV1: {EntryObject, "gcs", false},
+		AzureObjectsV1:   {EntryObject, "azure", true},
+		AzureVersionsV1:  {EntryObject, "azure", false},
+		VercelObjectsV1:  {EntryObject, "vercel", true},
+		LocalV1:          {EntryLocal, "local", false},
+		HDFSEntriesV1:    {EntryTree, "hdfs", false},
+		ExternalV1:       {EntryTree, "external", false},
+	}
+	ids := SchemaIDs()
+	if len(ids) != len(want) {
+		t.Fatalf("SchemaIDs() has %d schemas, want %d", len(ids), len(want))
+	}
+	for _, id := range ids {
+		s, ok := Schema(id)
+		if !ok {
+			t.Fatalf("%s: not found", id)
+		}
+		w, ok := want[id]
+		if !ok {
+			t.Fatalf("%s: missing expected model entry", id)
+		}
+		if s.EntryModel != w.model || s.SourceKind != w.sourceKind || s.ManifestRowsAreFiles != w.rowsAreFiles {
+			t.Errorf("%s: got {EntryModel:%q SourceKind:%q ManifestRowsAreFiles:%t}, want %+v",
+				id, s.EntryModel, s.SourceKind, s.ManifestRowsAreFiles, w)
+		}
+		// Only unique-key object schemas have manifest row counts equal to file counts.
+		if s.ManifestRowsAreFiles != (s.EntryModel == EntryObject && s.UniqueKeys) {
+			t.Errorf("%s: ManifestRowsAreFiles=%t disagrees with EntryModel=%q UniqueKeys=%t",
+				id, s.ManifestRowsAreFiles, s.EntryModel, s.UniqueKeys)
+		}
+	}
+}
+
 // TestVersionSpecs: the versions schemas name their role columns, each a
 // column of the schema with the type and nullability its role takes; the
 // current-object schemas name none.

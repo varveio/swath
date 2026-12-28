@@ -99,12 +99,13 @@ type Totals struct {
 	// which leaves Bytes and KnownBytes nil. It is not a missing value.
 	BytesOverflow bool
 	// AllocatedBytes is the sum of their AllocatedBytes; nil when one has
-	// none.
+	// none, or on a tree inventory (EntryTree), which has no space on disk.
 	AllocatedBytes *int64
 	// KnownAllocatedBytes is the sum of the AllocatedBytes of those that
-	// have it, as KnownBytes is of sizes: nil when every counted entry
-	// lacks it and there is at least one, as an object store's do, or
-	// when AllocatedOverflow; zero when none is counted.
+	// have it, as KnownBytes is of sizes: nil on a tree inventory
+	// (EntryTree), when every counted entry lacks it and there is at least
+	// one (as an object store's do), or when AllocatedOverflow; zero when
+	// none is counted on a local or object inventory.
 	KnownAllocatedBytes *int64
 	// AllocatedMissing is the number of counted entries without
 	// AllocatedBytes.

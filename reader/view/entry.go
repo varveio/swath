@@ -15,58 +15,110 @@ import (
 	"github.com/varveio/swath/reader/listing"
 )
 
-// rowShape is how the rows of one schema become Entries: the columns the
-// view projects, and whether they are a local tree's.
+// rowShape is how the rows of one schema become Entries: the entry model,
+// the columns the view projects, each optional column's slot (-1 when
+// absent) and the kind mapping for local and tree schemas.
 type rowShape struct {
-	local   bool
+	model   reader.EntryModel
 	columns []string
-	// Optional metadata slots are -1 when the schema has no such column.
-	modified, class                int
-	sizeRequired, modifiedRequired bool
+	// Slot indices into columns; -1 when the schema has no such column.
+	modified, class            int
+	kind, links, inode, device int
+	allocated, linkTarget      int
+	sizeRequired               bool
+	modifiedRequired           bool
+	kinds                      map[string]listing.Kind
 }
 
-var localColumns = []string{"size", "last_modified", "kind", "nlink", "inode", "dev", "allocated_bytes", "link_target"}
+// isTree reports whether the schema models a hierarchical tree of typed
+// entries (EntryLocal or EntryTree) rather than flat objects.
+func (s rowShape) isTree() bool {
+	return s.model == reader.EntryLocal || s.model == reader.EntryTree
+}
 
 const slotSize = 0
 
-const (
-	slotKind = iota + 2
-	slotLinks
-	slotInode
-	slotDevice
-	slotAllocated
-	slotLinkTarget
-)
-
 func shapeOf(spec reader.SchemaSpec) rowShape {
-	if spec.ID == reader.LocalV1 {
-		return rowShape{local: true, columns: localColumns, modified: 1, class: -1}
-	}
 	size, _ := spec.Column("size")
-	shape := rowShape{columns: []string{"size"}, modified: -1, class: -1, sizeRequired: size.Required}
+	shape := rowShape{
+		model:        spec.EntryModel,
+		columns:      []string{"size"},
+		modified:     -1,
+		class:        -1,
+		kind:         -1,
+		links:        -1,
+		inode:        -1,
+		device:       -1,
+		allocated:    -1,
+		linkTarget:   -1,
+		sizeRequired: size.Required,
+	}
 	if modified, ok := spec.Column("last_modified"); ok {
 		shape.modifiedRequired = modified.Required
 		shape.modified = len(shape.columns)
 		shape.columns = append(shape.columns, "last_modified")
 	}
-	if _, ok := spec.Column("storage_class"); ok {
-		shape.class = len(shape.columns)
-		shape.columns = append(shape.columns, "storage_class")
+	switch spec.EntryModel {
+	case reader.EntryObject:
+		if _, ok := spec.Column("storage_class"); ok {
+			shape.class = len(shape.columns)
+			shape.columns = append(shape.columns, "storage_class")
+		}
+	case reader.EntryLocal:
+		shape.kind = len(shape.columns)
+		shape.columns = append(shape.columns, "kind")
+		shape.links = len(shape.columns)
+		shape.columns = append(shape.columns, "nlink")
+		shape.inode = len(shape.columns)
+		shape.columns = append(shape.columns, "inode")
+		shape.device = len(shape.columns)
+		shape.columns = append(shape.columns, "dev")
+		shape.allocated = len(shape.columns)
+		shape.columns = append(shape.columns, "allocated_bytes")
+		shape.linkTarget = len(shape.columns)
+		shape.columns = append(shape.columns, "link_target")
+		shape.kinds = localKinds
+	case reader.EntryTree:
+		shape.kind = len(shape.columns)
+		shape.columns = append(shape.columns, "kind")
+		shape.linkTarget = len(shape.columns)
+		shape.columns = append(shape.columns, "link_target")
+		if spec.ID == reader.HDFSEntriesV1 {
+			shape.kinds = hdfsKinds
+		} else {
+			shape.kinds = externalKinds
+		}
 	}
 	return shape
 }
 
-// localKinds maps the kinds swath writes for a local entry to an Entry's.
-var localKinds = map[string]listing.Kind{
-	"file":         listing.KindFile,
-	"dir":          listing.KindDir,
-	"symlink":      listing.KindSymlink,
-	"fifo":         listing.KindOther,
-	"socket":       listing.KindOther,
-	"char_device":  listing.KindOther,
-	"block_device": listing.KindOther,
-	"unknown":      listing.KindUnknown,
-}
+var (
+	// localKinds maps the kinds swath writes for a local entry to an Entry's.
+	localKinds = map[string]listing.Kind{
+		"file":         listing.KindFile,
+		"dir":          listing.KindDir,
+		"symlink":      listing.KindSymlink,
+		"fifo":         listing.KindOther,
+		"socket":       listing.KindOther,
+		"char_device":  listing.KindOther,
+		"block_device": listing.KindOther,
+		"unknown":      listing.KindUnknown,
+	}
+	// hdfsKinds maps the kinds swath writes for an HDFS entry to an Entry's.
+	hdfsKinds = map[string]listing.Kind{
+		"file":    listing.KindFile,
+		"dir":     listing.KindDir,
+		"symlink": listing.KindSymlink,
+	}
+	// externalKinds maps the kinds swath writes for an external listing to an Entry's.
+	externalKinds = map[string]listing.Kind{
+		"file":     listing.KindFile,
+		"dir":      listing.KindDir,
+		"symlink":  listing.KindSymlink,
+		"hardlink": listing.KindHardlink,
+		"other":    listing.KindOther,
+	}
+)
 
 // errNULKey refuses a row whose key holds a NUL, which no listing key
 // holds: an object store permits one, so swath may have listed it.
@@ -118,7 +170,7 @@ func (d *decoder) entry(r row) (listing.Entry, error) {
 			return listing.Entry{}, err
 		}
 	}
-	if !d.rows.local {
+	if !d.rows.isTree() {
 		if d.rows.class >= 0 {
 			if e.StorageClass, err = d.class(r); err != nil {
 				return listing.Entry{}, err
@@ -130,20 +182,37 @@ func (d *decoder) entry(r row) (listing.Entry, error) {
 	if e.Kind, err = d.kind(r); err != nil {
 		return listing.Entry{}, err
 	}
-	if e.Links, err = d.links(r); err != nil {
-		return listing.Entry{}, err
+	if e.Kind == listing.KindHardlink {
+		if e.Size != nil {
+			*e.Size = 0
+		} else {
+			e.Size = d.slab.int64(0)
+		}
 	}
-	if e.Inode, err = d.word(r, slotInode); err != nil {
-		return listing.Entry{}, err
+	if d.rows.links >= 0 {
+		if e.Links, err = d.links(r); err != nil {
+			return listing.Entry{}, err
+		}
 	}
-	if e.Device, err = d.word(r, slotDevice); err != nil {
-		return listing.Entry{}, err
+	if d.rows.inode >= 0 {
+		if e.Inode, err = d.word(r, d.rows.inode); err != nil {
+			return listing.Entry{}, err
+		}
 	}
-	if e.AllocatedBytes, err = d.size(r, slotAllocated); err != nil {
-		return listing.Entry{}, err
+	if d.rows.device >= 0 {
+		if e.Device, err = d.word(r, d.rows.device); err != nil {
+			return listing.Entry{}, err
+		}
 	}
-	if e.LinkTarget, err = d.linkTarget(r); err != nil {
-		return listing.Entry{}, err
+	if d.rows.allocated >= 0 {
+		if e.AllocatedBytes, err = d.size(r, d.rows.allocated); err != nil {
+			return listing.Entry{}, err
+		}
+	}
+	if d.rows.linkTarget >= 0 {
+		if e.LinkTarget, err = d.linkTarget(r); err != nil {
+			return listing.Entry{}, err
+		}
 	}
 	return e, nil
 }
@@ -200,36 +269,36 @@ func (d *decoder) class(r row) (*string, error) {
 	return d.slab.string(v.Bytes()), nil
 }
 
-// kind reads a local entry's kind: one swath writes, and a directory's
-// exactly when its key ends in "/".
+// kind reads a local or tree entry's kind: one the schema writes, and a
+// directory's exactly when its key ends in "/".
 func (d *decoder) kind(r row) (listing.Kind, error) {
-	v, _, err := d.value(r, slotKind, seekparquet.KindByteArray, true)
+	v, _, err := d.value(r, d.rows.kind, seekparquet.KindByteArray, true)
 	if err != nil {
 		return 0, err
 	}
-	kind, ok := localKinds[string(v.Bytes())]
+	kind, ok := d.rows.kinds[string(v.Bytes())]
 	if !ok {
-		return 0, d.fault(r, reader.KindRow, slotKind, "not a kind swath writes")
+		return 0, d.fault(r, reader.KindRow, d.rows.kind, "not a kind swath writes")
 	}
 	if dir := len(r.key) > 0 && r.key[len(r.key)-1] == '/'; dir != (kind == listing.KindDir) {
-		return 0, d.fault(r, reader.KindRow, slotKind, "a directory's key ends in /, and only a directory's")
+		return 0, d.fault(r, reader.KindRow, d.rows.kind, "a directory's key ends in /, and only a directory's")
 	}
 	return kind, nil
 }
 
 func (d *decoder) links(r row) (*uint32, error) {
-	v, ok, err := d.value(r, slotLinks, seekparquet.KindInt32, false)
+	v, ok, err := d.value(r, d.rows.links, seekparquet.KindInt32, false)
 	if !ok {
 		return nil, err
 	}
 	return d.slab.uint32(v.Uint32()), nil
 }
 
-// linkTarget reads a symbolic link's target as recorded: nil when the
-// listing did not record one. With a slab it is the row's own bytes,
-// valid as long as its key; without one, a copy.
+// linkTarget reads a link's target as recorded: nil when the listing did
+// not record one. With a slab it is the row's own bytes, valid as long as
+// its key; without one, a copy.
 func (d *decoder) linkTarget(r row) ([]byte, error) {
-	v, ok, err := d.value(r, slotLinkTarget, seekparquet.KindByteArray, false)
+	v, ok, err := d.value(r, d.rows.linkTarget, seekparquet.KindByteArray, false)
 	if !ok {
 		return nil, err
 	}

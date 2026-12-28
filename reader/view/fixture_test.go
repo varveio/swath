@@ -53,15 +53,32 @@ func (r rec) columns(id reader.SchemaID) map[string]any {
 	}
 	put("size", r.size != nil, deref(r.size))
 	put("last_modified", r.modified != nil, deref(r.modified))
-	if id != reader.LocalV1 {
+	spec, _ := reader.Schema(id)
+	switch spec.EntryModel {
+	case reader.EntryObject:
 		put("storage_class", r.class != nil, deref(r.class))
-		return m
+	case reader.EntryLocal:
+		m["kind"] = r.kind
+		put("nlink", r.links != nil, deref(r.links))
+		put("inode", r.inode != nil, deref(r.inode))
+		put("dev", r.dev != nil, deref(r.dev))
+		put("allocated_bytes", r.alloc != nil, deref(r.alloc))
+	case reader.EntryTree:
+		if r.kind != "" {
+			m["kind"] = r.kind
+		}
+		if id == reader.HDFSEntriesV1 {
+			if _, ok := m["mode"]; !ok {
+				m["mode"] = uint32(0o644)
+				if r.kind == "dir" {
+					m["mode"] = uint32(0o755)
+				}
+			}
+			if _, ok := m["inode"]; !ok {
+				m["inode"] = uint64(16386)
+			}
+		}
 	}
-	m["kind"] = r.kind
-	put("nlink", r.links != nil, deref(r.links))
-	put("inode", r.inode != nil, deref(r.inode))
-	put("dev", r.dev != nil, deref(r.dev))
-	put("allocated_bytes", r.alloc != nil, deref(r.alloc))
 	return m
 }
 
@@ -154,6 +171,10 @@ func extension(id reader.SchemaID) map[string]any {
 		source = map[string]any{"kind": "azure", "uri": "az://acct/b", "container": "b"}
 	case reader.LocalV1:
 		source = map[string]any{"kind": "local", "uri": "/data"}
+	case reader.HDFSEntriesV1:
+		source = map[string]any{"kind": "hdfs", "uri": "hdfs://ns", "container": "ns"}
+	case reader.ExternalV1:
+		source = map[string]any{"kind": "external", "uri": "ext://root"}
 	}
 	return map[string]any{
 		"version":      reader.MetadataVersion,
@@ -380,6 +401,8 @@ func kindOf(r rec, isLocal bool) listing.Kind {
 		return listing.KindDir
 	case "symlink":
 		return listing.KindSymlink
+	case "hardlink":
+		return listing.KindHardlink
 	case "unknown":
 		return listing.KindUnknown
 	}
