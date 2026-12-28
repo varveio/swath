@@ -17,7 +17,9 @@
 //
 //	import _ "github.com/varveio/swath/source/s3"
 //
-// Protocols describes those providers' addresses and options, and
+// Protocols describes those providers' addresses, aliases and options,
+// ExpandAlias and ResolveAlias expand provider shorthand schemes such as
+// t3://, b2:// and r2:// into canonical addresses and options, and
 // DecodeOptions reads options given as text, for a program that lets a
 // person choose the store.
 //

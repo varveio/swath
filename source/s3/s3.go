@@ -181,5 +181,5 @@ func init() {
 			Profile: o.S3.Profile, CredentialsFile: o.S3.CredentialsFile,
 			FIPS: o.S3.FIPS, DualStack: o.S3.DualStack, Trust: sourcetrust.Trust{CABundle: o.CABundle},
 		})
-	}})
+	}, ResolveAlias: resolveAlias})
 }
