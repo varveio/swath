@@ -138,18 +138,43 @@ func TestSummaryRefusesNegativeSizeFirst(t *testing.T) {
 // Pin the common view's projection for each public schema: schema changes
 // must not silently remove metadata from existing inventories.
 func TestRegisteredObjectProjections(t *testing.T) {
-	object := rowShape{columns: []string{"size", "last_modified", "storage_class"}, modified: 1, class: 2}
+	base := rowShape{
+		modified: -1, class: -1, kind: -1, links: -1, inode: -1, device: -1, allocated: -1, linkTarget: -1,
+	}
+	object := base
+	object.model, object.columns, object.modified, object.class = reader.EntryObject, []string{"size", "last_modified", "storage_class"}, 1, 2
+	vercel := base
+	vercel.model, vercel.columns, vercel.modified, vercel.sizeRequired, vercel.modifiedRequired = reader.EntryObject, []string{"size", "last_modified"}, 1, true, true
+	local := rowShape{
+		model:      reader.EntryLocal,
+		columns:    []string{"size", "last_modified", "kind", "nlink", "inode", "dev", "allocated_bytes", "link_target"},
+		modified:   1,
+		class:      -1,
+		kind:       2,
+		links:      3,
+		inode:      4,
+		device:     5,
+		allocated:  6,
+		linkTarget: 7,
+		kinds:      localKinds,
+	}
+	hdfs := base
+	hdfs.model, hdfs.columns, hdfs.modified, hdfs.kind, hdfs.linkTarget, hdfs.modifiedRequired, hdfs.kinds =
+		reader.EntryTree, []string{"size", "last_modified", "kind", "link_target"}, 1, 2, 3, true, hdfsKinds
+	external := base
+	external.model, external.columns, external.modified, external.kind, external.linkTarget, external.kinds =
+		reader.EntryTree, []string{"size", "last_modified", "kind", "link_target"}, 1, 2, 3, externalKinds
+
 	want := map[reader.SchemaID]rowShape{
 		reader.S3ObjectsV1: object, reader.S3VersionsV1: object,
 		reader.GCSObjectsV1: object, reader.GCSGenerationsV1: object,
 		reader.AzureObjectsV1: object, reader.AzureVersionsV1: object,
-		reader.VercelObjectsV1: {columns: []string{"size", "last_modified"}, modified: 1, class: -1, sizeRequired: true, modifiedRequired: true},
-		reader.LocalV1:         {local: true, columns: []string{"size", "last_modified", "kind", "nlink", "inode", "dev", "allocated_bytes", "link_target"}, modified: 1, class: -1},
+		reader.VercelObjectsV1: vercel,
+		reader.LocalV1:         local,
+		reader.HDFSEntriesV1:   hdfs,
+		reader.ExternalV1:      external,
 	}
 	for _, id := range reader.SchemaIDs() {
-		if id == reader.HDFSEntriesV1 || id == reader.ExternalV1 {
-			continue // Open refuses it: TestOpenRefuses
-		}
 		spec, _ := reader.Schema(id)
 		expected, ok := want[id]
 		if got := shapeOf(spec); !ok || !reflect.DeepEqual(got, expected) {
@@ -162,7 +187,14 @@ func TestRegisteredObjectProjections(t *testing.T) {
 // after it keep their slots. One that counts folder markers projects the
 // key last, in an object inventory alone.
 func TestFoldProjectionOmitsNewest(t *testing.T) {
-	object := rowShape{columns: []string{"size", "last_modified", "storage_class"}, modified: 1, class: 2}
+	s3Spec, _ := reader.Schema(reader.S3ObjectsV1)
+	localSpec, _ := reader.Schema(reader.LocalV1)
+	hdfsSpec, _ := reader.Schema(reader.HDFSEntriesV1)
+	externalSpec, _ := reader.Schema(reader.ExternalV1)
+	object := shapeOf(s3Spec)
+	local := shapeOf(localSpec)
+	hdfs := shapeOf(hdfsSpec)
+	external := shapeOf(externalSpec)
 	for _, test := range []struct {
 		name string
 		fold seekparquet.Fold[tallies]
@@ -174,9 +206,14 @@ func TestFoldProjectionOmitsNewest(t *testing.T) {
 		{"object by class omitting Newest", objectFold(object, listing.SummaryOptions{OmitNewest: true, Split: listing.Split{StorageClass: true}}), []string{"size", "storage_class"}},
 		{"object counting folder markers", objectFold(object, listing.SummaryOptions{CountFolderMarkers: true}), []string{"size", "last_modified", "key"}},
 		{"object by class counting folder markers", objectFold(object, listing.SummaryOptions{CountFolderMarkers: true, Split: listing.Split{StorageClass: true}}), []string{"size", "last_modified", "storage_class", "key"}},
-		{"local", localFold(selection{}, listing.SummaryOptions{}), []string{"size", "allocated_bytes", "kind", "last_modified"}},
-		{"local omitting Newest", localFold(selection{}, listing.SummaryOptions{OmitNewest: true}), []string{"size", "allocated_bytes", "kind"}},
-		{"local counting folder markers", localFold(selection{}, listing.SummaryOptions{CountFolderMarkers: true}), []string{"size", "allocated_bytes", "kind", "last_modified"}},
+		{"local", treeFold(local, selection{}, listing.SummaryOptions{}), []string{"size", "allocated_bytes", "kind", "last_modified"}},
+		{"local omitting Newest", treeFold(local, selection{}, listing.SummaryOptions{OmitNewest: true}), []string{"size", "allocated_bytes", "kind"}},
+		{"local counting folder markers", treeFold(local, selection{}, listing.SummaryOptions{CountFolderMarkers: true}), []string{"size", "allocated_bytes", "kind", "last_modified"}},
+		{"hdfs", treeFold(hdfs, selection{}, listing.SummaryOptions{}), []string{"size", "kind", "last_modified"}},
+		{"hdfs omitting Newest", treeFold(hdfs, selection{}, listing.SummaryOptions{OmitNewest: true}), []string{"size", "kind"}},
+		{"external", treeFold(external, selection{}, listing.SummaryOptions{}), []string{"size", "kind", "last_modified"}},
+		{"external omitting Newest", treeFold(external, selection{}, listing.SummaryOptions{OmitNewest: true}), []string{"size", "kind"}},
+		{"external counting folder markers", treeFold(external, selection{}, listing.SummaryOptions{CountFolderMarkers: true}), []string{"size", "kind", "last_modified"}},
 	} {
 		if !reflect.DeepEqual(test.fold.Columns, test.want) {
 			t.Errorf("%s: columns %q, want %q", test.name, test.fold.Columns, test.want)

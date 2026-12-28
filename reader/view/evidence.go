@@ -141,7 +141,7 @@ func (inv *Inventory) refreshedHolds(key []byte, subtree bool) bool {
 	if len(inv.refreshed) == 0 || !inv.inScope(key) {
 		return false
 	}
-	if inv.rows.local {
+	if inv.rows.isTree() {
 		for i, c := range key {
 			if c == '/' && i > 0 && !inv.inRefreshed(key[:i]) {
 				return false

@@ -44,11 +44,15 @@ func (s selection) counts(k listing.Kind) bool {
 
 // countsAny reports whether the selection counts any row of the shape.
 func (s selection) countsAny(rows rowShape) bool {
-	if !rows.local {
+	if !rows.isTree() {
 		return s.counts(listing.KindObject)
 	}
-	return s.counts(listing.KindFile) || s.counts(listing.KindDir) || s.counts(listing.KindSymlink) || s.counts(listing.KindOther) ||
-		s.counts(listing.KindUnknown)
+	for _, k := range rows.kinds {
+		if s.counts(k) {
+			return true
+		}
+	}
+	return false
 }
 
 // errUnknownTotal reports a span whose fold SeekParquet left inexact,
@@ -60,8 +64,8 @@ var errUnknownTotal = wrap(listing.ErrUnsupported, "an aggregation left a total 
 // needs and checks the order of every key it counts.
 func (inv *Inventory) fold(ctx context.Context, spans []seekparquet.RowSpan, sel selection, opts listing.SummaryOptions) ([]tallies, error) {
 	var f seekparquet.Fold[tallies]
-	if inv.rows.local {
-		f = localFold(sel, opts)
+	if inv.rows.isTree() {
+		f = treeFold(inv.rows, sel, opts)
 	} else {
 		f = objectFold(inv.rows, opts)
 	}
@@ -151,41 +155,52 @@ func objectFold(rows rowShape, opts listing.SummaryOptions) seekparquet.Fold[tal
 		}, Merge: merge}
 }
 
-// localFold counts a local inventory's rows of the selection's kinds,
-// checking every row as the view checks an entry. Its rows have no
-// storage class. It projects last_modified unless the options omit Newest.
-func localFold(sel selection, opts listing.SummaryOptions) seekparquet.Fold[tallies] {
-	const (
-		foldLocalSize = iota
-		foldLocalAllocated
-		foldLocalKind
-		foldLocalModified
-	)
-	columns := []string{"size", "allocated_bytes", "kind"}
-	if !opts.OmitNewest {
-		columns = append(columns, "last_modified")
+// treeFold counts a local or tree inventory's rows of the selection's
+// kinds, checking every row as the view checks an entry. Its rows have no
+// storage class. It projects allocated_bytes when the schema has it
+// (EntryLocal) and last_modified unless the options omit Newest.
+func treeFold(rows rowShape, sel selection, opts listing.SummaryOptions) seekparquet.Fold[tallies] {
+	columns := []string{"size"}
+	allocatedSlot := -1
+	if rows.allocated >= 0 {
+		allocatedSlot, columns = len(columns), append(columns, "allocated_bytes")
+	}
+	kindSlot := len(columns)
+	columns = append(columns, "kind")
+	modifiedSlot := -1
+	if rows.modified >= 0 && !opts.OmitNewest {
+		modifiedSlot, columns = len(columns), append(columns, "last_modified")
 	}
 	return seekparquet.Fold[tallies]{
 		Columns: columns,
 		Add: func(acc *tallies, b *seekparquet.ValueBatch) error {
-			kind := b.Column(foldLocalKind)
-			size := b.Column(foldLocalSize)
-			allocated := b.Column(foldLocalAllocated)
-			var modified seekparquet.ColumnView
-			if !opts.OmitNewest {
-				modified = b.Column(foldLocalModified)
+			size := b.Column(slotSize)
+			kind := b.Column(kindSlot)
+			var allocated, modified seekparquet.ColumnView
+			if allocatedSlot >= 0 {
+				allocated = b.Column(allocatedSlot)
 			}
-			if err := checkLocal(kind, size, allocated, modified, !opts.OmitNewest); err != nil {
+			if modifiedSlot >= 0 {
+				modified = b.Column(modifiedSlot)
+			}
+			if err := checkTree(rows, kind, size, allocated, modified, allocatedSlot >= 0, modifiedSlot >= 0); err != nil {
 				return err
 			}
 
 			var at cursor
 			for i := range b.Len() {
-				if !sel.counts(localKinds[string(kind.Bytes(i))]) {
+				k := rows.kinds[string(kind.Bytes(i))]
+				if !sel.counts(k) {
 					continue
 				}
-				it := item{size: int64Of(size, i), allocated: int64Of(allocated, i)}
-				if !opts.OmitNewest {
+				it := item{size: int64Of(size, i)}
+				if k == listing.KindHardlink {
+					it.size = optional{v: 0, ok: true}
+				}
+				if allocatedSlot >= 0 {
+					it.allocated = int64Of(allocated, i)
+				}
+				if modifiedSlot >= 0 {
 					it.modified = int64Of(modified, i)
 				}
 				at.add(acc, &it, opts.Split.SizeBounds)
@@ -196,10 +211,11 @@ func localFold(sel selection, opts listing.SummaryOptions) seekparquet.Fold[tall
 	}
 }
 
-// checkLocal refuses a batch of local rows the view would refuse as
-// entries: a column absent or of another type, a kind swath does not
-// write, a negative size. It checks modified only when the fold reads it.
-func checkLocal(kind, size, allocated, modified seekparquet.ColumnView, dated bool) error {
+// checkTree refuses a batch of local or tree rows the view would refuse as
+// entries: a column absent or of another type, a kind the schema does not
+// write, a negative size or a null required modification time. It checks
+// allocated_bytes and last_modified only when the fold reads them.
+func checkTree(rows rowShape, kind, size, allocated, modified seekparquet.ColumnView, hasAlloc, dated bool) error {
 	if err := present(kind, "kind", seekparquet.KindByteArray); err != nil {
 		return err
 	}
@@ -209,14 +225,26 @@ func checkLocal(kind, size, allocated, modified seekparquet.ColumnView, dated bo
 		}
 	}
 	for i := range kind.Len() {
-		if _, ok := localKinds[string(kind.Bytes(i))]; kind.IsNull(i) || !ok {
+		if _, ok := rows.kinds[string(kind.Bytes(i))]; kind.IsNull(i) || !ok {
 			return &reader.SemanticError{Kind: reader.KindRow, Column: "kind", Err: errors.New("null, or not a kind swath writes")}
 		}
 	}
 	if err := sizes(size, "size"); err != nil {
 		return err
 	}
-	return sizes(allocated, "allocated_bytes")
+	if hasAlloc {
+		if err := sizes(allocated, "allocated_bytes"); err != nil {
+			return err
+		}
+	}
+	if dated && rows.modifiedRequired {
+		for i := range modified.Len() {
+			if modified.IsNull(i) {
+				return &reader.SemanticError{Kind: reader.KindRow, Column: "last_modified", Err: errors.New("null in a required column")}
+			}
+		}
+	}
+	return nil
 }
 
 // int64Of is row i's value of a checked int64 column, absent for a null.
@@ -227,9 +255,15 @@ func int64Of(c seekparquet.ColumnView, i int) optional {
 	return optional{v: c.Int64(i), ok: true}
 }
 
-// zeroTotals are the totals of no counted entry.
-func zeroTotals() *listing.Totals {
-	return &listing.Totals{Bytes: new(int64), KnownBytes: new(int64), AllocatedBytes: new(int64), KnownAllocatedBytes: new(int64)}
+// zeroTotals are the totals of no counted entry. Tree inventories have no
+// space on disk, so their allocated totals remain nil even when zero entries
+// are counted.
+func (inv *Inventory) zeroTotals() *listing.Totals {
+	t := &listing.Totals{Bytes: new(int64), KnownBytes: new(int64)}
+	if inv.rows.model != reader.EntryTree {
+		t.AllocatedBytes, t.KnownAllocatedBytes = new(int64), new(int64)
+	}
+	return t
 }
 
 // present refuses a column a part lacks or holds with another physical

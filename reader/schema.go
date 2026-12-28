@@ -48,9 +48,38 @@ type ColumnSpec struct {
 	Required bool
 }
 
-// SchemaSpec is a schema id's key and columns.
+// EntryModel describes how a schema's rows model its source's entries.
+type EntryModel string
+
+const (
+	// EntryObject is a flat key-value object store (current objects or
+	// versions). Keys have no directory rows; "/" is only a delimiter.
+	EntryObject EntryModel = "object"
+	// EntryLocal is a local filesystem tree with POSIX stat metadata
+	// (device, inode, link count, allocated blocks) and directory rows
+	// ending in "/".
+	EntryLocal EntryModel = "local"
+	// EntryTree is a hierarchical tree of files, directories, links and
+	// other entries without local filesystem allocation or mount-boundary
+	// semantics (such as an HDFS namespace or an external listing).
+	EntryTree EntryModel = "tree"
+)
+
+// SchemaSpec is a schema id's key, entry model and columns.
 type SchemaSpec struct {
 	ID SchemaID
+	// EntryModel describes how the schema's rows model its source's entries:
+	// EntryObject, EntryLocal or EntryTree.
+	EntryModel EntryModel
+	// SourceKind is the canonical source.kind of datasets written with this
+	// schema ("s3", "gcs", "azure", "vercel", "local", "hdfs" or "external").
+	SourceKind string
+	// ManifestRowsAreFiles reports whether the manifest's total row count
+	// equals the number of regular files or current objects in the dataset.
+	// True for current-object schemas; false for versions schemas (whose
+	// rows include noncurrent versions or delete markers) and local or tree
+	// schemas (whose rows include directories, links or other entries).
+	ManifestRowsAreFiles bool
 	// Key is the key column: "key", required, TypeString where the source
 	// guarantees UTF-8, else TypeBinary.
 	Key ColumnSpec
@@ -193,33 +222,33 @@ var (
 )
 
 var schemas = map[SchemaID]SchemaSpec{
-	VercelObjectsV1: {ID: VercelObjectsV1, Key: textKey, UniqueKeys: true, Columns: []ColumnSpec{
+	VercelObjectsV1: {ID: VercelObjectsV1, EntryModel: EntryObject, SourceKind: "vercel", ManifestRowsAreFiles: true, Key: textKey, UniqueKeys: true, Columns: []ColumnSpec{
 		{Name: "size", Type: TypeInt64, Required: true},
 		{Name: "last_modified", Type: TypeTimestampMicros, Required: true},
 		{Name: "etag", Type: TypeString},
 	}},
-	S3ObjectsV1: {ID: S3ObjectsV1, Key: textKey, UniqueKeys: true, MaxKeyBytes: maxObjectKeyBytes, Columns: s3Columns},
+	S3ObjectsV1: {ID: S3ObjectsV1, EntryModel: EntryObject, SourceKind: "s3", ManifestRowsAreFiles: true, Key: textKey, UniqueKeys: true, MaxKeyBytes: maxObjectKeyBytes, Columns: s3Columns},
 	// The s3-objects/v1 columns, size null on delete markers, then the
 	// version's identity.
-	S3VersionsV1: {ID: S3VersionsV1, Key: textKey, MaxKeyBytes: maxObjectKeyBytes, Columns: concat(s3Columns,
+	S3VersionsV1: {ID: S3VersionsV1, EntryModel: EntryObject, SourceKind: "s3", Key: textKey, MaxKeyBytes: maxObjectKeyBytes, Columns: concat(s3Columns,
 		ColumnSpec{Name: "version_id", Type: TypeString},
 		ColumnSpec{Name: "is_latest", Type: TypeBool, Required: true},
 		ColumnSpec{Name: "is_delete_marker", Type: TypeBool, Required: true}),
 		Versions: VersionSpec{ID: "version_id", Latest: "is_latest", DeleteMarker: "is_delete_marker"}},
-	GCSObjectsV1: {ID: GCSObjectsV1, Key: textKey, UniqueKeys: true, MaxKeyBytes: maxObjectKeyBytes, Columns: gcsColumns},
+	GCSObjectsV1: {ID: GCSObjectsV1, EntryModel: EntryObject, SourceKind: "gcs", ManifestRowsAreFiles: true, Key: textKey, UniqueKeys: true, MaxKeyBytes: maxObjectKeyBytes, Columns: gcsColumns},
 	// The gcs-objects/v1 columns, then is_latest (the live generation)
 	// and deleted_at: null for the live generation.
-	GCSGenerationsV1: {ID: GCSGenerationsV1, Key: textKey, MaxKeyBytes: maxObjectKeyBytes, Columns: concat(gcsColumns,
+	GCSGenerationsV1: {ID: GCSGenerationsV1, EntryModel: EntryObject, SourceKind: "gcs", Key: textKey, MaxKeyBytes: maxObjectKeyBytes, Columns: concat(gcsColumns,
 		ColumnSpec{Name: "is_latest", Type: TypeBool, Required: true},
 		ColumnSpec{Name: "deleted_at", Type: TypeTimestampMicros}),
 		Versions: VersionSpec{ID: "generation", Latest: "is_latest"}},
-	AzureObjectsV1: {ID: AzureObjectsV1, Key: textKey, UniqueKeys: true, MaxKeyBytes: maxBlobNameBytes, Columns: azureColumns},
+	AzureObjectsV1: {ID: AzureObjectsV1, EntryModel: EntryObject, SourceKind: "azure", ManifestRowsAreFiles: true, Key: textKey, UniqueKeys: true, MaxKeyBytes: maxBlobNameBytes, Columns: azureColumns},
 	// The azure-objects/v1 columns, then the entry's identity: its
 	// version id (null for a snapshot, and on an account without
 	// versioning), is_latest (the name's current blob: what a current
 	// listing lists), its snapshot time (null unless a snapshot), whether
 	// it is soft-deleted, when, and the days its retention has left.
-	AzureVersionsV1: {ID: AzureVersionsV1, Key: textKey, MaxKeyBytes: maxBlobNameBytes, Columns: concat(azureColumns,
+	AzureVersionsV1: {ID: AzureVersionsV1, EntryModel: EntryObject, SourceKind: "azure", Key: textKey, MaxKeyBytes: maxBlobNameBytes, Columns: concat(azureColumns,
 		ColumnSpec{Name: "version_id", Type: TypeString},
 		ColumnSpec{Name: "is_latest", Type: TypeBool, Required: true},
 		ColumnSpec{Name: "snapshot", Type: TypeString},
@@ -230,7 +259,7 @@ var schemas = map[SchemaID]SchemaSpec{
 	// Names are bytes; identifiers are unsigned; allocated_bytes is
 	// st_blocks × 512, metadata_changed_at is ctime, accessed_at atime and
 	// created_at the birth time.
-	LocalV1: {ID: LocalV1, Key: binaryKey, UniqueKeys: true, Columns: []ColumnSpec{
+	LocalV1: {ID: LocalV1, EntryModel: EntryLocal, SourceKind: "local", Key: binaryKey, UniqueKeys: true, Columns: []ColumnSpec{
 		{Name: "size", Type: TypeInt64},
 		{Name: "last_modified", Type: TypeTimestampMicros},
 		{Name: "kind", Type: TypeString, Required: true},
@@ -249,7 +278,7 @@ var schemas = map[SchemaID]SchemaSpec{
 	// Names are bytes; size is a file's logical length, null for a
 	// directory; replication is null where HDFS has none (directories,
 	// symlinks, erasure-coded files); inode is the HDFS file ID.
-	HDFSEntriesV1: {ID: HDFSEntriesV1, Key: binaryKey, UniqueKeys: true, MaxKeyBytes: maxHDFSKeyBytes, Columns: []ColumnSpec{
+	HDFSEntriesV1: {ID: HDFSEntriesV1, EntryModel: EntryTree, SourceKind: "hdfs", Key: binaryKey, UniqueKeys: true, MaxKeyBytes: maxHDFSKeyBytes, Columns: []ColumnSpec{
 		{Name: "size", Type: TypeInt64},
 		{Name: "last_modified", Type: TypeTimestampMicros, Required: true},
 		{Name: "kind", Type: TypeString, Required: true},
@@ -265,7 +294,7 @@ var schemas = map[SchemaID]SchemaSpec{
 	// Names are bytes. Every value but the kind is the listing's word, null
 	// where it has none. A hardlink's size is 0: its bytes are those of the
 	// entry link_target names. What else a listing gives is in extra columns.
-	ExternalV1: {ID: ExternalV1, Key: binaryKey, UniqueKeys: true, MaxKeyBytes: maxHDFSKeyBytes, Columns: []ColumnSpec{
+	ExternalV1: {ID: ExternalV1, EntryModel: EntryTree, SourceKind: "external", Key: binaryKey, UniqueKeys: true, MaxKeyBytes: maxHDFSKeyBytes, Columns: []ColumnSpec{
 		{Name: "size", Type: TypeInt64},
 		{Name: "last_modified", Type: TypeTimestampMicros},
 		{Name: "kind", Type: TypeString, Required: true},

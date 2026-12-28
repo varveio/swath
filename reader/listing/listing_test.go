@@ -16,10 +16,11 @@ func TestKindString(t *testing.T) {
 		KindFile:        "file",
 		KindDir:         "dir",
 		KindSymlink:     "symlink",
+		KindHardlink:    "hardlink",
 		KindOther:       "other",
 		KindUnknown:     "unknown",
 		0:               "Kind(0)",
-		KindUnknown + 1: "Kind(8)",
+		KindUnknown + 1: "Kind(9)",
 	}
 	for k, name := range want {
 		if got := k.String(); got != name {

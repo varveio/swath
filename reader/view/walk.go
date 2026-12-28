@@ -38,7 +38,7 @@ func (inv *Inventory) Walk(ctx context.Context, req listing.WalkRequest, emit fu
 	err := w.run(ctx, req)
 	// A scan can end without error after emit failed: SeekParquet takes
 	// emit's seekparquet.Stop for the end of its scan.
-	if err == nil && w.emitErr == nil && w.entries == 0 && inv.rows.local && len(req.Prefix) > 0 {
+	if err == nil && w.emitErr == nil && w.entries == 0 && inv.rows.isTree() && len(req.Prefix) > 0 && req.Prefix[len(req.Prefix)-1] == '/' {
 		err = inv.missingDirectory(ctx, req.Prefix)
 	}
 	if err == nil && w.emitErr == nil {

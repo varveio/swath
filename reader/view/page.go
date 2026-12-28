@@ -75,7 +75,7 @@ func (inv *Inventory) Page(ctx context.Context, req listing.PageRequest) (listin
 		page.Entries[i] = *e
 	}
 
-	if len(page.Entries) == 0 && page.Self == nil && inv.rows.local && len(req.Prefix) > 0 {
+	if len(page.Entries) == 0 && page.Self == nil && inv.rows.isTree() && len(req.Prefix) > 0 && req.Prefix[len(req.Prefix)-1] == '/' {
 		if err := inv.emptyLevel(ctx, req.Prefix, first); err != nil {
 			return listing.Page{}, failed(ctx, err)
 		}
@@ -116,16 +116,16 @@ func (inv *Inventory) checkPage(req listing.PageRequest) error {
 }
 
 // listedEntry is one entry of a delimited listing, the caller's to keep.
-// An object store's common prefix is a KindPrefix entry; a local one is
-// its directory, from the directory's own row when the listing paired it
-// (ListEntry.Exact), else its key alone.
+// An object store's common prefix is a KindPrefix entry; a local or tree
+// inventory's is its directory, from the directory's own row when the
+// listing paired it (ListEntry.Exact), else its key alone.
 func (inv *Inventory) listedEntry(le seekparquet.ListEntry) (*listing.Entry, error) {
 	d := decoder{rows: inv.rows}
 	switch {
 	case le.Row != nil:
 		e, err := d.entry(ownedRow(le.Row))
 		return &e, err
-	case !inv.rows.local:
+	case !inv.rows.isTree():
 		return prefixEntry(le.CommonPrefix, listing.KindPrefix)
 	case le.Exact != nil:
 		e, err := d.entry(ownedRow(le.Exact))

@@ -9,9 +9,9 @@ import (
 )
 
 // Kind is what an entry is. Object stores have objects and common
-// prefixes; local sources have files, directories, symbolic links, other
-// entries and entries of unknown kind. The zero Kind is no kind. The numeric values are not stable:
-// record a kind by its String form.
+// prefixes; local and tree sources have files, directories, symbolic links,
+// hard links, other entries and entries of unknown kind. The zero Kind is no
+// kind. The numeric values are not stable: record a kind by its String form.
 type Kind uint8
 
 const (
@@ -29,7 +29,13 @@ const (
 	// KindSymlink is a symbolic link. It is listed, never followed, and its
 	// key has no trailing "/" whatever it points to.
 	KindSymlink
-	// KindOther is any other local entry: a FIFO, a socket or a device.
+	// KindHardlink is another name of a file that has its own row, as an
+	// external listing records it. Its bytes belong to the entry
+	// LinkTarget names, so its Size is 0; it is never dereferenced and is
+	// not counted as a regular file.
+	KindHardlink
+	// KindOther is any other entry: a FIFO, a socket, a device or another
+	// non-regular entry.
 	KindOther
 	// KindUnknown is a local entry whose kind the listing did not
 	// resolve. Nothing is inferred from it: Summarize counts it only when
@@ -40,17 +46,18 @@ const (
 )
 
 var kindNames = [...]string{
-	KindObject:  "object",
-	KindPrefix:  "prefix",
-	KindFile:    "file",
-	KindDir:     "dir",
-	KindSymlink: "symlink",
-	KindOther:   "other",
-	KindUnknown: "unknown",
+	KindObject:   "object",
+	KindPrefix:   "prefix",
+	KindFile:     "file",
+	KindDir:      "dir",
+	KindSymlink:  "symlink",
+	KindHardlink: "hardlink",
+	KindOther:    "other",
+	KindUnknown:  "unknown",
 }
 
 // String returns the kind's name: object, prefix, file, dir, symlink,
-// other or unknown; Kind(N) for a value that is no kind.
+// hardlink, other or unknown; Kind(N) for a value that is no kind.
 func (k Kind) String() string {
 	if int(k) < len(kindNames) && kindNames[k] != "" {
 		return kindNames[k]
@@ -87,7 +94,8 @@ type Entry struct {
 	Inode  *uint64
 	Links  *uint32
 	// LinkTarget is a symbolic link's target as an inventory recorded it,
-	// its bytes unchanged: nil when the inventory has none, and always on
-	// a live source, which reads no link.
+	// or the key a KindHardlink shares bytes with, its bytes unchanged:
+	// nil when the inventory has none, and always on a live source, which
+	// reads no link.
 	LinkTarget []byte
 }
