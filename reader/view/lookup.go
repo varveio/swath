@@ -65,7 +65,7 @@ func (inv *Inventory) keys(key []byte) [][]byte {
 // names are the keys an entry at key may have: key, and on a local or
 // tree inventory the directory key "key/" of a key without a trailing "/".
 func (inv *Inventory) names(key []byte) [][]byte {
-	if !inv.rows.isTree() || key[len(key)-1] == '/' {
+	if !inv.rows.hierarchical() || key[len(key)-1] == '/' {
 		return [][]byte{key}
 	}
 	return [][]byte{key, append(bytes.Clone(key), '/')}
@@ -87,7 +87,7 @@ func (inv *Inventory) nameRanges(key []byte) []keyRange {
 // a directory the listing did not read, so it proves nothing absent at or
 // under it. An object store has none.
 func (inv *Inventory) ancestors(key []byte) [][]byte {
-	if !inv.rows.isTree() {
+	if !inv.rows.hierarchical() {
 		return nil
 	}
 	var out [][]byte

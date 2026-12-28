@@ -14,16 +14,17 @@ import (
 )
 
 // Page returns the next children of req.Prefix, one level by "/", in byte
-// order, as package listing states. A local child directory is its own
-// row, a KindDir. The entry at exactly the prefix comes back as Self on
-// the level's first page.
+// order, as package listing states. A hierarchical child directory is a
+// KindDir, from its own row when present or from its descendants' keys when
+// implicit. The entry at exactly the prefix comes back as Self on the
+// level's first page.
 //
-// A prefix outside the inventory's scope is ErrOutOfScope. A local
+// A prefix outside the inventory's scope is ErrOutOfScope. A hierarchical
 // directory the inventory has as another kind, or below a symbolic link,
-// is ErrNotDirectory; one it lacks, ErrNotFound when it proves the
-// absence, and an empty page otherwise. A continuation that finds nothing
-// left answers so too when the directory is no longer there, as at a later
-// snapshot of the dataset than its token's.
+// is ErrNotDirectory; one with no row and nothing under it is ErrNotFound
+// when it proves the absence, and an empty page otherwise. A continuation
+// that finds nothing left answers so too when the directory is no longer
+// there, as at a later snapshot of the dataset than its token's.
 func (inv *Inventory) Page(ctx context.Context, req listing.PageRequest) (listing.Page, error) {
 	if err := inv.checkPage(req); err != nil {
 		return listing.Page{}, err
@@ -75,7 +76,7 @@ func (inv *Inventory) Page(ctx context.Context, req listing.PageRequest) (listin
 		page.Entries[i] = *e
 	}
 
-	if len(page.Entries) == 0 && page.Self == nil && inv.rows.isTree() && len(req.Prefix) > 0 && req.Prefix[len(req.Prefix)-1] == '/' {
+	if len(page.Entries) == 0 && page.Self == nil && inv.directoryPrefix(req.Prefix) {
 		if err := inv.emptyLevel(ctx, req.Prefix, first); err != nil {
 			return listing.Page{}, failed(ctx, err)
 		}
@@ -125,7 +126,7 @@ func (inv *Inventory) listedEntry(le seekparquet.ListEntry) (*listing.Entry, err
 	case le.Row != nil:
 		e, err := d.entry(ownedRow(le.Row))
 		return &e, err
-	case !inv.rows.isTree():
+	case !inv.rows.hierarchical():
 		return prefixEntry(le.CommonPrefix, listing.KindPrefix)
 	case le.Exact != nil:
 		e, err := d.entry(ownedRow(le.Exact))
@@ -143,11 +144,11 @@ func prefixEntry(key []byte, kind listing.Kind) (*listing.Entry, error) {
 	return &listing.Entry{Key: key, Kind: kind}, nil
 }
 
-// emptyLevel explains a local level that returned nothing: on its first
-// page, a directory with no row and nothing under it (missingDirectory);
-// on a continuation, which a token may carry from an earlier snapshot of
-// the dataset, the same when the level holds no entry at all in this
-// snapshot, its own row included, and nothing when it does.
+// emptyLevel explains a hierarchical directory level that returned nothing:
+// on its first page, a directory with no row and nothing under it
+// (missingDirectory); on a continuation, which a token may carry from an
+// earlier snapshot of the dataset, the same when the level holds no entry
+// at all in this snapshot, its own row included, and nothing when it does.
 func (inv *Inventory) emptyLevel(ctx context.Context, prefix []byte, first bool) error {
 	if !first {
 		entries, err := inv.sp.List(ctx, seekparquet.ListQuery{Prefix: prefix, Delimiter: '/', Limit: 1}, nil)
@@ -158,9 +159,9 @@ func (inv *Inventory) emptyLevel(ctx context.Context, prefix []byte, first bool)
 	return inv.missingDirectory(ctx, prefix)
 }
 
-// missingDirectory explains a local directory key with no row and nothing
-// under it: nothing when its name or an ancestor is an entry of unknown
-// kind, ErrNotDirectory when an ancestor is a symbolic link or the
+// missingDirectory explains a hierarchical directory key with no row and
+// nothing under it: nothing when its name or an ancestor is an entry of
+// unknown kind, ErrNotDirectory when an ancestor is a symbolic link or the
 // inventory has its name as another kind, ErrNotFound when the inventory
 // proves it absent, else nothing.
 func (inv *Inventory) missingDirectory(ctx context.Context, prefix []byte) error {

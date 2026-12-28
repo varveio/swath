@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"maps"
 	"time"
 
 	seekparquet "github.com/varveio/seekparquet/go"
@@ -16,8 +17,8 @@ import (
 )
 
 // rowShape is how the rows of one schema become Entries: the entry model,
-// the columns the view projects, each optional column's slot (-1 when
-// absent) and the kind mapping for local and tree schemas.
+// the columns the view projects, each optional column's slot and the kind
+// mapping for hierarchical schemas.
 type rowShape struct {
 	model   reader.EntryModel
 	columns []string
@@ -30,9 +31,9 @@ type rowShape struct {
 	kinds                      map[string]listing.Kind
 }
 
-// isTree reports whether the schema models a hierarchical tree of typed
+// hierarchical reports whether the schema models a hierarchy of typed
 // entries (EntryLocal or EntryTree) rather than flat objects.
-func (s rowShape) isTree() bool {
+func (s rowShape) hierarchical() bool {
 	return s.model == reader.EntryLocal || s.model == reader.EntryTree
 }
 
@@ -53,71 +54,65 @@ func shapeOf(spec reader.SchemaSpec) rowShape {
 		linkTarget:   -1,
 		sizeRequired: size.Required,
 	}
+	add := func(name string) int {
+		slot := len(shape.columns)
+		shape.columns = append(shape.columns, name)
+		return slot
+	}
 	if modified, ok := spec.Column("last_modified"); ok {
 		shape.modifiedRequired = modified.Required
-		shape.modified = len(shape.columns)
-		shape.columns = append(shape.columns, "last_modified")
+		shape.modified = add("last_modified")
 	}
-	switch spec.EntryModel {
-	case reader.EntryObject:
+	if !shape.hierarchical() {
 		if _, ok := spec.Column("storage_class"); ok {
-			shape.class = len(shape.columns)
-			shape.columns = append(shape.columns, "storage_class")
+			shape.class = add("storage_class")
 		}
-	case reader.EntryLocal:
-		shape.kind = len(shape.columns)
-		shape.columns = append(shape.columns, "kind")
-		shape.links = len(shape.columns)
-		shape.columns = append(shape.columns, "nlink")
-		shape.inode = len(shape.columns)
-		shape.columns = append(shape.columns, "inode")
-		shape.device = len(shape.columns)
-		shape.columns = append(shape.columns, "dev")
-		shape.allocated = len(shape.columns)
-		shape.columns = append(shape.columns, "allocated_bytes")
-		shape.linkTarget = len(shape.columns)
-		shape.columns = append(shape.columns, "link_target")
+		return shape
+	}
+
+	shape.kind = add("kind")
+	if spec.EntryModel == reader.EntryLocal {
+		shape.links = add("nlink")
+		shape.inode = add("inode")
+		shape.device = add("dev")
+		shape.allocated = add("allocated_bytes")
+	}
+	shape.linkTarget = add("link_target")
+	switch spec.ID {
+	case reader.LocalV1:
 		shape.kinds = localKinds
-	case reader.EntryTree:
-		shape.kind = len(shape.columns)
-		shape.columns = append(shape.columns, "kind")
-		shape.linkTarget = len(shape.columns)
-		shape.columns = append(shape.columns, "link_target")
-		if spec.ID == reader.HDFSEntriesV1 {
-			shape.kinds = hdfsKinds
-		} else {
-			shape.kinds = externalKinds
-		}
+	case reader.HDFSEntriesV1:
+		shape.kinds = hdfsKinds
+	case reader.ExternalV1:
+		shape.kinds = externalKinds
 	}
 	return shape
 }
 
+func extendKinds(base, extra map[string]listing.Kind) map[string]listing.Kind {
+	out := maps.Clone(base)
+	maps.Copy(out, extra)
+	return out
+}
+
 var (
-	// localKinds maps the kinds swath writes for a local entry to an Entry's.
-	localKinds = map[string]listing.Kind{
-		"file":         listing.KindFile,
-		"dir":          listing.KindDir,
-		"symlink":      listing.KindSymlink,
+	commonTreeKinds = map[string]listing.Kind{
+		"file":    listing.KindFile,
+		"dir":     listing.KindDir,
+		"symlink": listing.KindSymlink,
+	}
+	localKinds = extendKinds(commonTreeKinds, map[string]listing.Kind{
 		"fifo":         listing.KindOther,
 		"socket":       listing.KindOther,
 		"char_device":  listing.KindOther,
 		"block_device": listing.KindOther,
 		"unknown":      listing.KindUnknown,
-	}
-	// hdfsKinds maps the kinds swath writes for an HDFS entry to an Entry's.
-	hdfsKinds = map[string]listing.Kind{
-		"file":    listing.KindFile,
-		"dir":     listing.KindDir,
-		"symlink": listing.KindSymlink,
-	}
-	// externalKinds maps the kinds swath writes for an external listing to an Entry's.
-	externalKinds = map[string]listing.Kind{
-		"file":     listing.KindFile,
-		"dir":      listing.KindDir,
-		"symlink":  listing.KindSymlink,
+	})
+	hdfsKinds     = commonTreeKinds
+	externalKinds = extendKinds(commonTreeKinds, map[string]listing.Kind{
 		"hardlink": listing.KindHardlink,
 		"other":    listing.KindOther,
-	}
+	})
 )
 
 // errNULKey refuses a row whose key holds a NUL, which no listing key
@@ -170,7 +165,7 @@ func (d *decoder) entry(r row) (listing.Entry, error) {
 			return listing.Entry{}, err
 		}
 	}
-	if !d.rows.isTree() {
+	if !d.rows.hierarchical() {
 		if d.rows.class >= 0 {
 			if e.StorageClass, err = d.class(r); err != nil {
 				return listing.Entry{}, err

@@ -23,9 +23,10 @@ import (
 // as well, each shard's worker hands its own batches to emit, several at
 // once.
 //
-// A local prefix the inventory has as another kind, or below a symbolic
-// link, is ErrNotDirectory; one it lacks, ErrNotFound when it proves the
-// absence, and an empty walk otherwise.
+// A hierarchical directory prefix the inventory has as another kind, or
+// below a symbolic link, is ErrNotDirectory; one with no row and nothing
+// under it is ErrNotFound when it proves the absence, and an empty walk
+// otherwise.
 func (inv *Inventory) Walk(ctx context.Context, req listing.WalkRequest, emit func(listing.WalkBatch) error) (listing.WalkSummary, error) {
 	if err := inv.checkWalk(req, emit); err != nil {
 		return listing.WalkSummary{}, err
@@ -38,7 +39,7 @@ func (inv *Inventory) Walk(ctx context.Context, req listing.WalkRequest, emit fu
 	err := w.run(ctx, req)
 	// A scan can end without error after emit failed: SeekParquet takes
 	// emit's seekparquet.Stop for the end of its scan.
-	if err == nil && w.emitErr == nil && w.entries == 0 && inv.rows.isTree() && len(req.Prefix) > 0 && req.Prefix[len(req.Prefix)-1] == '/' {
+	if err == nil && w.emitErr == nil && w.entries == 0 && inv.directoryPrefix(req.Prefix) {
 		err = inv.missingDirectory(ctx, req.Prefix)
 	}
 	if err == nil && w.emitErr == nil {

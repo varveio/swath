@@ -72,8 +72,8 @@ has every registered column. Unknown extra columns are ignored. This checks
 neither every row's values nor part digests.
 
 `Schema(id)` returns a copy of a schema spec, including its `EntryModel` (`EntryObject`, `EntryLocal` or
-`EntryTree`), canonical `SourceKind` and `ManifestRowsAreFiles` (true only for current-object schemas, where
-the manifest row count equals the file count); `SchemaIDs()` lists the registered ids.
+`EntryTree`), canonical `SourceKind` and `RowsAreCurrentObjects()` (true only for current-object schemas, where
+the manifest row count equals the object count); `SchemaIDs()` lists the registered ids.
 `SchemaSpec.Column(name)` looks up a column, and `ColumnNames()` gives the projection
 for its concrete decoder:
 

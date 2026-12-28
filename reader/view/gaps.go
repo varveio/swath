@@ -211,7 +211,7 @@ func (inv *Inventory) gapsIn(qs []keyRange) (located []reader.Unread, t truncati
 // (reader.Unread.Covers).
 func (inv *Inventory) leavesOut(u reader.Unread, q keyRange) bool {
 	covered := []keyRange{prefixRange(u.Key)}
-	if inv.rows.isTree() {
+	if inv.rows.hierarchical() {
 		dir := bytes.TrimSuffix(u.Key, []byte("/"))
 		covered = []keyRange{exactRange(dir), prefixRange(append(bytes.Clone(dir), '/'))}
 	}

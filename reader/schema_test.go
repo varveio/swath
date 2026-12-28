@@ -91,13 +91,13 @@ func TestColumnNames(t *testing.T) {
 }
 
 // TestSchemaModels verifies every registered schema's EntryModel,
-// SourceKind and ManifestRowsAreFiles so consumers can rely on Schema(id)
+// SourceKind and RowsAreCurrentObjects so consumers can rely on Schema(id)
 // without maintaining a separate schema-id table.
 func TestSchemaModels(t *testing.T) {
 	type wantSpec struct {
-		model        EntryModel
-		sourceKind   string
-		rowsAreFiles bool
+		model          EntryModel
+		sourceKind     string
+		currentObjects bool
 	}
 	want := map[SchemaID]wantSpec{
 		S3ObjectsV1:      {EntryObject, "s3", true},
@@ -124,14 +124,9 @@ func TestSchemaModels(t *testing.T) {
 		if !ok {
 			t.Fatalf("%s: missing expected model entry", id)
 		}
-		if s.EntryModel != w.model || s.SourceKind != w.sourceKind || s.ManifestRowsAreFiles != w.rowsAreFiles {
-			t.Errorf("%s: got {EntryModel:%q SourceKind:%q ManifestRowsAreFiles:%t}, want %+v",
-				id, s.EntryModel, s.SourceKind, s.ManifestRowsAreFiles, w)
-		}
-		// Only unique-key object schemas have manifest row counts equal to file counts.
-		if s.ManifestRowsAreFiles != (s.EntryModel == EntryObject && s.UniqueKeys) {
-			t.Errorf("%s: ManifestRowsAreFiles=%t disagrees with EntryModel=%q UniqueKeys=%t",
-				id, s.ManifestRowsAreFiles, s.EntryModel, s.UniqueKeys)
+		if s.EntryModel != w.model || s.SourceKind != w.sourceKind || s.RowsAreCurrentObjects() != w.currentObjects {
+			t.Errorf("%s: got {EntryModel:%q SourceKind:%q RowsAreCurrentObjects:%t}, want %+v",
+				id, s.EntryModel, s.SourceKind, s.RowsAreCurrentObjects(), w)
 		}
 	}
 }
