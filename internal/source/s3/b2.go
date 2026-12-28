@@ -81,23 +81,8 @@ func ParseCompat(s string) (Compat, error) {
 // or Tigris for B2, is refused: a listing would give B2's versions out of
 // order, or miss keys on Tigris (textToken).
 func (o *Options) store() (Compat, error) {
-	switch o.Compat {
-	case CompatAuto, "":
-		switch e := o.endpoint(); {
-		case source.CloudflareR2(e):
-			return CompatR2, nil
-		case source.Backblaze(e):
-			return CompatB2, nil
-		}
-		return CompatS3, nil
-	case CompatS3, CompatR2, CompatB2:
-		b2, e := o.Compat == CompatB2, o.endpoint()
-		if !b2 && source.Backblaze(e) || b2 && source.Tigris(e) {
-			return "", source.Unsupported(fmt.Errorf("--s3-compat %s is wrong for this endpoint, whose listing it would misread: leave it out", o.Compat))
-		}
-		return o.Compat, nil
-	}
-	return "", fmt.Errorf("s3: unknown store %q (auto, s3, r2 or b2)", o.Compat)
+	s, err := source.ResolveS3Compat(string(o.Compat), o.endpoint())
+	return Compat(s), err
 }
 
 // b2 reports whether the listing allows for B2's differences.

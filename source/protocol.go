@@ -17,32 +17,51 @@ import (
 	"github.com/varveio/swath/reader/listing"
 )
 
-// A Protocol describes one kind of object store Open reads, so that a
+// Capabilities reports what operations Swath supports for a protocol.
+type Capabilities struct {
+	// List reports whether swath list and command.List can list addresses
+	// of this protocol.
+	List bool
+	// Live reports whether source.Open and source.RequestURL open addresses
+	// of this protocol for live Page, Lookup, Walk and Describe calls.
+	Live bool
+	// Refresh reports whether Swath supports targeted live refresh of
+	// prefixes on this protocol in general. Specific connections may still
+	// not support refresh (see Options.CanRefresh).
+	Refresh bool
+}
+
+// A Protocol describes one kind of store Swath supports, so that a
 // program can ask a person for a store and its options, and check them with
-// DecodeOptions, without code for each kind.
+// DecodeOptionValues or DecodeOptions, without code for each kind.
 type Protocol struct {
-	// Name identifies the protocol: azure_blob, gcs, s3 or vercel_blob. A
-	// released name does not change.
+	// Name identifies the protocol: azure_blob, gcs, hdfs, s3 or
+	// vercel_blob. A released name does not change.
 	Name string
 	// Label is the name for people: "Azure Blob Storage".
 	Label string
-	// Scheme is the address's scheme, which DecodeOptions takes: az, gs, s3
-	// or vercel.
+	// Scheme is the address's scheme, which DecodeOptions and
+	// DecodeOptionValues take: az, gs, hdfs, s3 or vercel.
 	Scheme string
 	// Aliases are other address schemes that expand to this protocol at one
 	// service, sorted by scheme.
 	Aliases []Alias
 	// Address lists the parts of an address after "://", joined by "/".
 	Address []AddressPart
-	// Options are the options DecodeOptions takes, sorted by name. They are
-	// the swath command's connection flags but for those that hold a secret
-	// or run a command (--azure-sas-token, --s3-bearer-token-command), turn
-	// off certificate checks (--no-verify-ssl) or have no field in Options
-	// (--request-timeout). --anonymous is Anonymous below.
+	// Options are the options DecodeOptionValues and DecodeOptions take,
+	// sorted by name. They are the swath command's connection flags but for
+	// those that hold a secret or run a command (--azure-sas-token,
+	// --s3-bearer-token-command), turn off certificate checks
+	// (--no-verify-ssl) or have no field in Options (--request-timeout).
+	// --anonymous is Anonymous below.
 	Options []Option
 	// Anonymous reports whether Open reads Options.Anonymous for it.
 	Anonymous bool
-	// Credentials says where Open finds credentials that no option names.
+	// Capabilities reports which operations (listing, live reads, targeted
+	// refresh) Swath supports for this protocol.
+	Capabilities Capabilities
+	// Credentials says where Open or swath list finds credentials that no
+	// option names.
 	Credentials string
 	// SourceKind is what a dataset of such a store has in
 	// reader.SourceInfo.Kind, and Schema its schema when it holds the
@@ -96,6 +115,10 @@ type Option struct {
 	// requests from the bucket's owner to the reader (requester_pays) or to
 	// the project it names (billing_project).
 	Costs bool
+	// Repeated reports that the option may be given more than once, in
+	// order (DecodeOptionValues). DecodeOptions still accepts a single
+	// value for it.
+	Repeated bool
 }
 
 // OptionType says which text an option takes. Refuse a type you do not
@@ -164,23 +187,67 @@ func Protocols() []Protocol {
 	return out
 }
 
-// DecodeOptions returns the Options that values give: the text of each
-// option by its name, for the protocol whose address scheme is scheme. An
-// S3 endpoint_url without path_style sets S3.PathStyle, as the swath command
-// does. Anonymous, MaxRequests and RequestRate are left for the caller.
+// CanRefresh reports whether a connection with these options supports
+// targeted live refresh for the protocol whose address scheme is scheme
+// (s3, gs, az, vercel or hdfs).
 //
-// It reads no file, no environment variable and no network, so Open can
-// still refuse what it returns. It checks each value, in the order of the
-// names, then what they say together, and returns the first refusal as an
-// *OptionError. An unknown scheme is listing.ErrInvalidRequest, and one
-// whose provider is not compiled in listing.ErrUnsupported. It bounds
-// neither the number of values nor their length: bound a request before you
-// decode it.
+// It returns false for any unknown scheme and for any protocol whose
+// Capabilities.Refresh is false (such as hdfs). For S3, both standard
+// buckets and Cloudflare R2 (auto-detected or via S3.Compat == "r2")
+// support targeted refresh; CanRefresh returns false when S3.Compat is
+// unknown, when S3.Compat conflicts with the endpoint's recognized store
+// (s3 or b2 on Cloudflare R2, s3 or r2 on Backblaze B2, or b2 on Tigris),
+// or when Endpoint is non-empty and not a valid HTTP(S) URL.
+func (o Options) CanRefresh(scheme string) bool {
+	p, ok := protocolOf(scheme)
+	if !ok || !p.Capabilities.Refresh {
+		return false
+	}
+	if scheme == "s3" {
+		return storesource.S3SupportsRefresh(o.S3.Compat, o.Endpoint)
+	}
+	return true
+}
+
+// DecodeOptions returns the Options that values give: the text of each
+// option by its name, for the protocol whose address scheme is scheme. For
+// a repeated option (Option.Repeated), the single string becomes a
+// one-element slice; use DecodeOptionValues to pass multiple values.
+//
+// Otherwise DecodeOptions behaves identically to DecodeOptionValues.
+func DecodeOptions(scheme string, values map[string]string) (Options, error) {
+	if len(values) == 0 {
+		return DecodeOptionValues(scheme, nil)
+	}
+	multi := make(map[string][]string, len(values))
+	for k, v := range values {
+		multi[k] = []string{v}
+	}
+	return DecodeOptionValues(scheme, multi)
+}
+
+// DecodeOptionValues decodes repeated and single-valued text options into
+// Options for the protocol whose address scheme is scheme. Repeated options
+// (Option.Repeated) require at least one non-empty value and preserve order
+// in a newly allocated slice; non-repeated options require exactly one
+// non-empty value.
+//
+// An S3 endpoint_url without path_style sets S3.PathStyle, as the swath
+// command does. Anonymous, MaxRequests and RequestRate are left for the
+// caller.
+//
+// It reads no file, no environment variable and no network, so Open or
+// command.List can still refuse what it returns. It checks each option in
+// the order of the names, then what they say together, and returns the
+// first refusal as an *OptionError. An unknown scheme is
+// listing.ErrInvalidRequest, and one whose provider is not compiled in
+// listing.ErrUnsupported. It bounds neither the number of values nor their
+// length: bound a request before you decode it.
 //
 // An option left out has Open's default, not always the command's, which
 // also takes AWS_USE_FIPS_ENDPOINT, AWS_USE_DUALSTACK_ENDPOINT and the
 // endpoint that the AWS environment or profile configures.
-func DecodeOptions(scheme string, values map[string]string) (Options, error) {
+func DecodeOptionValues(scheme string, values map[string][]string) (Options, error) {
 	p, ok := protocolOf(scheme)
 	if !ok {
 		return Options{}, fmt.Errorf("%w: unknown address scheme %q", listing.ErrInvalidRequest, scheme)
@@ -188,21 +255,36 @@ func DecodeOptions(scheme string, values map[string]string) (Options, error) {
 	if _, err := p.provider(); err != nil {
 		return Options{}, err
 	}
-	return p.decodeOptions(values, false)
+	return p.decodeOptionValues(values, false)
 }
 
-// decodeOptions validates values against p.options (in sorted name order) and
-// returns the decoded Options without requiring p's provider to be linked.
+// decodeOptions validates single-valued options against p.options without
+// requiring p's provider to be linked. When hasEndpoint is true, S3
+// endpoint-incompatible options (dualstack, fips) are rejected even before
+// endpoint_url is present in values.
+func (p protocol) decodeOptions(values map[string]string, hasEndpoint bool) (Options, error) {
+	if len(values) == 0 {
+		return p.decodeOptionValues(nil, hasEndpoint)
+	}
+	multi := make(map[string][]string, len(values))
+	for k, v := range values {
+		multi[k] = []string{v}
+	}
+	return p.decodeOptionValues(multi, hasEndpoint)
+}
+
+// decodeOptionValues validates values against p.options (in sorted name order)
+// and returns the decoded Options without requiring p's provider to be linked.
 // When hasEndpoint is true, S3 endpoint-incompatible options (dualstack, fips)
 // are rejected even before endpoint_url is present in values.
-func (p protocol) decodeOptions(values map[string]string, hasEndpoint bool) (Options, error) {
+func (p protocol) decodeOptionValues(values map[string][]string, hasEndpoint bool) (Options, error) {
 	var opts Options
 	for _, name := range slices.Sorted(maps.Keys(values)) {
 		i := slices.IndexFunc(p.options, func(o option) bool { return o.Name == name })
 		if i < 0 {
 			return Options{}, &OptionError{name, fmt.Errorf("%s has no such option", p.Label)}
 		}
-		if err := p.options[i].decode(&opts, values[name]); err != nil {
+		if err := p.options[i].decodeValues(&opts, values[name]); err != nil {
 			return Options{}, &OptionError{name, err}
 		}
 	}
@@ -227,20 +309,44 @@ var errAWSEndpoints = errors.New("not with endpoint_url: it selects among AWS's 
 // its Options in options.
 type protocol struct {
 	Protocol
-	pkg     string // the package under this one that provides it
-	aliases []alias
-	options []option
+	pkg             string // the package under this one that provides it
+	aliases         []alias
+	options         []option
+	addressPatterns []*regexp.Regexp // compiled AddressPart.Pattern per part; nil when empty
 }
 
 // option is an Option and the field of Options it gives.
 type option struct {
 	Option
-	text  func(*Options) *string // for a string or an enum
-	on    func(*Options) *bool   // for a bool
-	check func(string) error     // what Pattern cannot say, or nil
+	text  func(*Options) *string   // for a single string or an enum
+	list  func(*Options) *[]string // for a repeated string
+	on    func(*Options) *bool     // for a bool
+	check func(string) error       // what Pattern cannot say, or nil
 }
 
-// decode checks value and gives it to o's field of opts.
+// decodeValues checks vals and gives them to o's field of opts.
+func (o option) decodeValues(opts *Options, vals []string) error {
+	if len(vals) == 0 {
+		return errors.New("empty: leave the option out for its default")
+	}
+	if !o.Repeated {
+		if len(vals) > 1 {
+			return errors.New("takes a single value")
+		}
+		return o.decode(opts, vals[0])
+	}
+	out := make([]string, 0, len(vals))
+	for _, v := range vals {
+		if err := o.checkText(v); err != nil {
+			return err
+		}
+		out = append(out, v)
+	}
+	*o.list(opts) = out
+	return nil
+}
+
+// decode checks a single value and gives it to o's field of opts.
 func (o option) decode(opts *Options, value string) error {
 	switch {
 	case value == "":
@@ -251,17 +357,28 @@ func (o option) decode(opts *Options, value string) error {
 		}
 		*o.on(opts) = value == "true"
 		return nil
+	}
+	if err := o.checkText(value); err != nil {
+		return err
+	}
+	*o.text(opts) = value
+	return nil
+}
+
+// checkText validates one non-bool text value against o's enum, pattern and
+// custom check.
+func (o option) checkText(value string) error {
+	switch {
+	case value == "":
+		return errors.New("empty: leave the option out for its default")
 	case o.Type == OptionEnum && !slices.Contains(o.Values, value):
 		return errors.New("want " + strings.Join(o.Values, ", "))
 	case o.Pattern != "" && !regexp.MustCompile(o.Pattern).MatchString(value):
 		return errors.New("want text that matches " + o.Pattern)
 	}
 	if o.check != nil {
-		if err := o.check(value); err != nil {
-			return err
-		}
+		return o.check(value)
 	}
-	*o.text(opts) = value
 	return nil
 }
 
@@ -271,6 +388,18 @@ func protocolOf(scheme string) (protocol, bool) {
 		return protocol{}, false
 	}
 	return protocols[i], true
+}
+
+func init() {
+	for i := range protocols {
+		pats := make([]*regexp.Regexp, len(protocols[i].Address))
+		for j, a := range protocols[i].Address {
+			if a.Pattern != "" {
+				pats[j] = regexp.MustCompile(a.Pattern)
+			}
+		}
+		protocols[i].addressPatterns = pats
+	}
 }
 
 // provider returns the provider that opens p's addresses, or
@@ -317,6 +446,7 @@ var protocols = []protocol{{
 	pkg: "azblob",
 	Protocol: Protocol{
 		Name: "azure_blob", Label: "Azure Blob Storage", Scheme: "az", Anonymous: true,
+		Capabilities: Capabilities{List: true, Live: true, Refresh: true},
 		Address: []AddressPart{
 			{Name: "account", Label: "Storage account", Pattern: `^[a-z0-9]{3,24}$`},
 			{Name: "container", Label: "Container"},
@@ -348,9 +478,10 @@ var protocols = []protocol{{
 	pkg: "gcs",
 	Protocol: Protocol{
 		Name: "gcs", Label: "Google Cloud Storage", Scheme: "gs", Anonymous: true,
-		Address:     []AddressPart{{Name: "bucket", Label: "Bucket"}},
-		Credentials: "Application Default Credentials: GOOGLE_APPLICATION_CREDENTIALS, gcloud's file, or the metadata server on Google Cloud",
-		SourceKind:  "gcs", Schema: reader.GCSObjectsV1,
+		Capabilities: Capabilities{List: true, Live: true, Refresh: true},
+		Address:      []AddressPart{{Name: "bucket", Label: "Bucket"}},
+		Credentials:  "Application Default Credentials: GOOGLE_APPLICATION_CREDENTIALS, gcloud's file, or the metadata server on Google Cloud",
+		SourceKind:   "gcs", Schema: reader.GCSObjectsV1,
 	},
 	options: []option{
 		{
@@ -373,12 +504,40 @@ var protocols = []protocol{{
 		endpointURL(ClassLocal, "http(s)://host[:port]/storage/v1/", "The JSON API's base URL in place of Google's own, such as an emulator's"),
 	},
 }, {
+	pkg: "hdfs",
+	Protocol: Protocol{
+		Name: "hdfs", Label: "HDFS", Scheme: "hdfs", Anonymous: false,
+		Capabilities: Capabilities{List: true, Live: false, Refresh: false},
+		Address: []AddressPart{
+			{Name: "nameservice", Label: "Nameservice", Pattern: storesource.HDFSNameservicePattern},
+		},
+		Credentials: "The HDFS_DELEGATION_TOKEN environment variable (over https only), else HADOOP_USER_NAME or the current OS user",
+		SourceKind:  "hdfs", Schema: reader.HDFSEntriesV1,
+	},
+	options: []option{
+		caBundle,
+		{
+			Option: Option{
+				Name: "namenode", Type: OptionString, Class: ClassLocal,
+				Destination: true, Identity: true, Repeated: true,
+				Label: "NameNode URL",
+				Help:  "A NameNode or HttpFS web address, http(s)://host[:port], without a path",
+			},
+			list: func(o *Options) *[]string { return &o.HDFS.NameNodes },
+			check: func(value string) error {
+				_, err := storesource.ParseHDFSNameNode(value)
+				return err
+			},
+		},
+	},
+}, {
 	pkg: "s3",
 	Protocol: Protocol{
 		Name: "s3", Label: "Amazon S3 or compatible", Scheme: "s3", Anonymous: true,
-		Address:     []AddressPart{{Name: "bucket", Label: "Bucket"}},
-		Credentials: "The AWS SDK's chain: the environment, the shared configuration's profile, IAM Identity Center, web identity, or the instance's role",
-		SourceKind:  "s3", Schema: reader.S3ObjectsV1,
+		Capabilities: Capabilities{List: true, Live: true, Refresh: true},
+		Address:      []AddressPart{{Name: "bucket", Label: "Bucket"}},
+		Credentials:  "The AWS SDK's chain: the environment, the shared configuration's profile, IAM Identity Center, web identity, or the instance's role",
+		SourceKind:   "s3", Schema: reader.S3ObjectsV1,
 	},
 	aliases: []alias{
 		{
@@ -481,9 +640,10 @@ var protocols = []protocol{{
 	pkg: "vercel",
 	Protocol: Protocol{
 		Name: "vercel_blob", Label: "Vercel Blob", Scheme: "vercel",
-		Address:     []AddressPart{{Name: "store", Label: "Store ID", Pattern: `^store_[0-9A-Za-z]+$`}},
-		Credentials: "The BLOB_READ_WRITE_TOKEN environment variable",
-		SourceKind:  "vercel", Schema: reader.VercelObjectsV1,
+		Capabilities: Capabilities{List: true, Live: true, Refresh: true},
+		Address:      []AddressPart{{Name: "store", Label: "Store ID", Pattern: `^store_[0-9A-Za-z]+$`}},
+		Credentials:  "The BLOB_READ_WRITE_TOKEN environment variable",
+		SourceKind:   "vercel", Schema: reader.VercelObjectsV1,
 	},
 	options: []option{
 		caBundle,

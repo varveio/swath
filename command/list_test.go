@@ -63,7 +63,7 @@ func TestListOptionsCoverFlags(t *testing.T) {
 	}
 	connected := connectionFlags(t)
 	for _, n := range taken {
-		if slices.Contains(tagged, n) && slices.Contains(connected, n) && n != "workers" {
+		if slices.Contains(tagged, n) && slices.Contains(connected, n) && n != "workers" && n != "hdfs-namenode" {
 			t.Errorf("--%s: both a ListOptions field and in Connection", n)
 		}
 		if !slices.Contains(tagged, n) && !slices.Contains(connected, n) {

@@ -4,6 +4,8 @@
 package source
 
 import (
+	"errors"
+	"fmt"
 	"net/url"
 	"regexp"
 	"strings"
@@ -94,4 +96,76 @@ func endpointHost(endpoint string) string {
 		host = u.Hostname()
 	}
 	return strings.TrimSuffix(strings.ToLower(host), ".")
+}
+
+// ResolveS3Compat resolves an S3 compatibility mode ("", "auto", "s3", "r2"
+// or "b2") against endpoint into the effective store ("s3", "r2" or "b2").
+// It refuses unknown modes and modes that contradict a recognized Backblaze
+// B2 or Tigris endpoint.
+func ResolveS3Compat(compat, endpoint string) (string, error) {
+	switch compat {
+	case "", "auto":
+		switch {
+		case CloudflareR2(endpoint):
+			return "r2", nil
+		case Backblaze(endpoint):
+			return "b2", nil
+		default:
+			return "s3", nil
+		}
+	case "s3", "r2", "b2":
+		if (compat != "b2" && Backblaze(endpoint)) || (compat == "b2" && Tigris(endpoint)) {
+			return "", Unsupported(fmt.Errorf("--s3-compat %s is wrong for this endpoint, whose listing it would misread: leave it out", compat))
+		}
+		return compat, nil
+	default:
+		return "", fmt.Errorf("s3: unknown store %q (auto, s3, r2 or b2)", compat)
+	}
+}
+
+// S3CompatConflictOnR2 reports whether store (as resolved by ResolveS3Compat)
+// forces a non-R2 compatibility mode onto a recognized Cloudflare R2 endpoint.
+// Automatic listing and live refresh refuse that combination because range
+// listing can silently miss keys on R2.
+func S3CompatConflictOnR2(store, endpoint string) bool {
+	return store != "r2" && CloudflareR2(endpoint)
+}
+
+// S3SupportsRefresh reports whether an S3 connection with compat and endpoint
+// can run automatic live refresh: endpoint (when set) must be a valid HTTP(S)
+// URL, compat must resolve cleanly without contradicting the endpoint, and
+// compat must not force a non-R2 mode onto a recognized Cloudflare R2 host.
+func S3SupportsRefresh(compat, endpoint string) bool {
+	if endpoint != "" {
+		if _, ok := HTTPURL(endpoint); !ok {
+			return false
+		}
+	}
+	store, err := ResolveS3Compat(compat, endpoint)
+	return err == nil && !S3CompatConflictOnR2(store, endpoint)
+}
+
+// HDFSNameservicePattern is the anchored regular expression a nameservice
+// label in an hdfs://NAMESERVICE address must match.
+const HDFSNameservicePattern = `^[0-9A-Za-z._:-]+$`
+
+var hdfsNameservice = regexp.MustCompile(HDFSNameservicePattern)
+
+// ValidHDFSNameservice reports whether ns can name a namespace in an
+// hdfs://NAMESERVICE address: a label, which Swath never resolves.
+func ValidHDFSNameservice(ns string) bool { return hdfsNameservice.MatchString(ns) }
+
+// ParseHDFSNameNode checks raw as a NameNode or HttpFS web origin:
+// http(s)://host[:port] without a path, user information, a query or a
+// fragment. Default HTTP/HTTPS ports are allowed. Errors never quote raw.
+func ParseHDFSNameNode(raw string) (*url.URL, error) {
+	const form = "a NameNode's web address, http(s)://host[:port],"
+	u, ok := HTTPURL(raw)
+	if !ok {
+		return nil, Unsupported(errors.New("want " + form + " without user information, a query or a fragment"))
+	}
+	if strings.Trim(u.Path, "/") != "" {
+		return nil, Unsupported(errors.New("want " + form + " without a path"))
+	}
+	return &url.URL{Scheme: u.Scheme, Host: u.Host}, nil
 }

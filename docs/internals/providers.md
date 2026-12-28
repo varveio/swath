@@ -227,12 +227,14 @@ These integrations still require work outside the provider directory:
 | `go.mod`, `go.sum` | Additional SDK dependencies, if needed. |
 
 The [live library](../library.md) (`source/`, and `refresh/` through it) is a second wiring of the same
-provider, which a Go program links one provider at a time, so each package links only its own SDK. A provider
-the command lists is opened by the library too, or is named with its reason in `cliOnly`, the allowlist of
-`source/all`'s `TestLiveParity`. That test opens every scheme the command registers through `source.Open`
-with `source/all` linked and checks that its store is a `live.Lister`, opens the local provider through
-`source/local`, and fails when `source/all` does not import a provider package under `source/`, when
-the library registers a scheme `source.Open` does not take, or when an allowlist entry outlives its reason.
+provider, which a Go program links one provider at a time, so each package links only its own SDK. Every
+provider the command lists is described in `source.Protocols` once `source/all` is linked and checked by
+`source/all`'s `TestLiveParity`: providers with `Capabilities.Live` open through `source.Open` with a
+`live.Lister` store, listing-only providers (`Capabilities.List && !Capabilities.Live`, such as HDFS)
+return `listing.ErrUnsupported` from `source.Open` and round-trip through `DecodeOptionValues` and
+`command.ListOptions.Connection`, the local provider opens through `source/local`, and the test fails when
+`source/all` does not import a provider package under `source/` or when the library registers a scheme
+that is missing from the command or `source.Protocols`.
 
 | Touch point | What it holds |
 |---|---|

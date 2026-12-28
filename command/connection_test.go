@@ -19,9 +19,11 @@ import (
 
 	"github.com/varveio/swath/internal/command"
 	"github.com/varveio/swath/internal/registry"
+	"github.com/varveio/swath/internal/source/hdfs/hdfstest"
 	"github.com/varveio/swath/internal/source/s3/s3test"
 	"github.com/varveio/swath/reader/listing"
 	live "github.com/varveio/swath/source"
+	_ "github.com/varveio/swath/source/hdfs"
 	_ "github.com/varveio/swath/source/s3"
 )
 
@@ -35,7 +37,7 @@ func noEndpoint(t *testing.T) {
 // eachOption calls do with every option of source.Options set alone, by
 // name ("Endpoint", "S3.Region").
 func eachOption(do func(name string, opts live.Options)) {
-	value := map[reflect.Kind]any{reflect.String: "v", reflect.Bool: true, reflect.Int: 7, reflect.Float64: 2.5}
+	value := map[reflect.Kind]any{reflect.String: "v", reflect.Bool: true, reflect.Int: 7, reflect.Float64: 2.5, reflect.Slice: []string{"v"}}
 	var walk func(path []int, name string, ty reflect.Type)
 	walk = func(path []int, name string, ty reflect.Type) {
 		for i := range ty.NumField() {
@@ -55,8 +57,7 @@ func eachOption(do func(name string, opts live.Options)) {
 // noConnection are the schemes of the command's sources that a Connection
 // is refused for, each with the reason.
 var noConnection = map[string]string{
-	"":     "a local path has no connection",
-	"hdfs": "source.Open opens no hdfs:// address",
+	"": "a local path has no connection",
 }
 
 // connectionSchemes are the schemes of the command's other sources.
@@ -70,6 +71,13 @@ func connectionSchemes() []string {
 	return schemes
 }
 
+// refusedOptions are options of source.Options that connectionArgs refuses
+// for a scheme rather than silently ignoring (for example Anonymous on
+// providers that cannot send unauthenticated requests).
+var refusedOptions = map[string][]string{
+	"Anonymous": {"hdfs", "vercel"},
+}
+
 // connectionFlags are the swath list flags Connection gives.
 func connectionFlags(t *testing.T) []string {
 	noEndpoint(t)
@@ -77,6 +85,12 @@ func connectionFlags(t *testing.T) []string {
 	eachOption(func(name string, opts live.Options) {
 		for _, scheme := range connectionSchemes() {
 			args, err := connectionArgs(t.Context(), &ListOptions{Source: scheme + "://b/p", Connection: &opts})
+			if slices.Contains(refusedOptions[name], scheme) {
+				if err == nil {
+					t.Errorf("%s, %s: expected refusal, got %q", scheme, name, args)
+				}
+				continue
+			}
 			if err != nil {
 				t.Errorf("%s, %s: %v", scheme, name, err)
 			}
@@ -100,9 +114,9 @@ func TestConnectionArgs(t *testing.T) {
 	reads := map[string]map[string]string{
 		"Endpoint":            {"s3": "--endpoint-url=v", "gs": "--endpoint-url=v", "az": "--endpoint-url=v"},
 		"Anonymous":           {"s3": "--anonymous", "gs": "--anonymous", "az": "--anonymous"},
-		"CABundle":            {"s3": "--ca-bundle=v", "gs": "--ca-bundle=v", "az": "--ca-bundle=v", "vercel": "--ca-bundle=v"},
-		"MaxRequests":         {"s3": "--workers=7", "gs": "--workers=7", "az": "--workers=7", "vercel": "--workers=7"},
-		"RequestRate":         {"s3": "--request-rate=2.5", "gs": "--request-rate=2.5", "az": "--request-rate=2.5", "vercel": "--request-rate=2.5"},
+		"CABundle":            {"s3": "--ca-bundle=v", "gs": "--ca-bundle=v", "az": "--ca-bundle=v", "vercel": "--ca-bundle=v", "hdfs": "--ca-bundle=v"},
+		"MaxRequests":         {"s3": "--workers=7", "gs": "--workers=7", "az": "--workers=7", "vercel": "--workers=7", "hdfs": "--workers=7"},
+		"RequestRate":         {"s3": "--request-rate=2.5", "gs": "--request-rate=2.5", "az": "--request-rate=2.5", "vercel": "--request-rate=2.5", "hdfs": "--request-rate=2.5"},
 		"S3.Region":           {"s3": "--s3-region=v"},
 		"S3.PathStyle":        {"s3": "--s3-path-style"},
 		"S3.Profile":          {"s3": "--s3-profile=v"},
@@ -116,6 +130,7 @@ func TestConnectionArgs(t *testing.T) {
 		"Azure.RefuseHNS":     {"az": "--azure-refuse-hns"},
 		"Azure.AssumeFlat":    {"az": "--azure-assume-flat"},
 		"Vercel.TokenEnv":     {"vercel": "--vercel-token-env=v"},
+		"HDFS.NameNodes":      {"hdfs": "--hdfs-namenode=v"},
 	}
 	// The flags a listing is given for no options at all.
 	none := map[string][]string{"s3": {"--no-s3-path-style", "--s3-fips=false", "--s3-dualstack=false"}}
@@ -143,6 +158,12 @@ func TestConnectionArgs(t *testing.T) {
 		}
 		for _, scheme := range schemes {
 			got, err := connectionArgs(t.Context(), &ListOptions{Source: scheme + "://b/p", Connection: &opts})
+			if slices.Contains(refusedOptions[name], scheme) {
+				if err == nil {
+					t.Errorf("%s, %s: expected refusal, got %q", scheme, name, got)
+				}
+				continue
+			}
 			var added []string
 			for _, a := range got {
 				if !slices.Contains(none[scheme], a) {
@@ -166,6 +187,8 @@ func TestConnectionArgs(t *testing.T) {
 		{"anonymous with credentials", "s3", live.Options{Anonymous: true, S3: live.S3Options{Region: "r", Profile: "p", CredentialsFile: "f"}},
 			[]string{"--s3-region=r", "--no-s3-path-style", "--s3-fips=false", "--s3-dualstack=false", "--anonymous"}},
 		{"anonymous with credentials", "gs", live.Options{Anonymous: true, GCS: live.GCSOptions{CredentialsFile: "f"}}, []string{"--anonymous"}},
+		{"repeated namenodes preserve order", "hdfs", live.Options{CABundle: "/ca.pem", HDFS: live.HDFSOptions{NameNodes: []string{"https://nn2.example:9871", "https://nn1.example:9871"}}},
+			[]string{"--hdfs-namenode=https://nn2.example:9871", "--hdfs-namenode=https://nn1.example:9871", "--ca-bundle=/ca.pem"}},
 	} {
 		if got, err := connectionArgs(t.Context(), &ListOptions{Source: c.scheme + "://b", Connection: &c.opts}); err != nil || !slices.Equal(got, c.want) {
 			t.Errorf("%s, %s: %q, %v; want %q", c.scheme, c.name, got, err, c.want)
@@ -196,6 +219,9 @@ func TestConnectionRefused(t *testing.T) {
 	}{
 		{"two bounds on requests", nil, ListOptions{Source: "s3://b", Workers: 2, Connection: &live.Options{MaxRequests: 4}}, "Connection.MaxRequests with Workers"},
 		{"no limiter under a bound", nil, ListOptions{Source: "s3://b", NoAdaptiveLimit: true, Connection: &live.Options{MaxRequests: 4}}, "Connection.MaxRequests with Workers or NoAdaptiveLimit"},
+		{"hdfs namenodes in both places", nil, ListOptions{Source: "hdfs://analytics", HDFSNameNodes: []string{"http://nn1:9870"}, Connection: &live.Options{HDFS: live.HDFSOptions{NameNodes: []string{"http://nn2:9870"}}}}, "Connection.HDFS.NameNodes with HDFSNameNodes"},
+		{"anonymous hdfs", nil, ListOptions{Source: "hdfs://analytics", Connection: &live.Options{Anonymous: true, HDFS: live.HDFSOptions{NameNodes: []string{"https://nn1.example:9871"}}}}, "Anonymous Connection is not supported for hdfs://"},
+		{"anonymous vercel", nil, ListOptions{Source: "vercel://store_parity", Connection: &live.Options{Anonymous: true}}, "Anonymous Connection is not supported for vercel://"},
 		{"a local source", nil, ListOptions{Source: "/data", Connection: &live.Options{}}, "is not an s3://"},
 		{"a service URL", nil, ListOptions{Source: "https://a.blob.core.windows.net/c", Connection: &live.Options{}}, "is not an s3://"},
 		{"a held root", nil, ListOptions{Root: &HeldRoot{}, Connection: &live.Options{}}, "Connection with Root"},
@@ -368,5 +394,105 @@ func TestConnectionCredentialsFile(t *testing.T) {
 	out := filepath.Join(t.TempDir(), "ds")
 	if r, err := List(t.Context(), ListOptions{Source: "s3://" + s3test.Name, Connection: &conn, Output: out}); err != nil || !r.Complete || signed.Load() == 0 || other.Load() != 0 {
 		t.Fatalf("a listing: %+v, %v; %d requests signed from the file, %d not", r, err, signed.Load(), other.Load())
+	}
+}
+
+// TestConnectionHDFS: decoded HDFS options round-trip through Connection into
+// swath list, preserving NameNode order across standby failover, and
+// HDFSNameNodes still works alongside Connection when Connection.HDFS.NameNodes
+// is empty.
+func TestConnectionHDFS(t *testing.T) {
+	t.Setenv("HDFS_DELEGATION_TOKEN", "")
+	t.Setenv("HADOOP_USER_NAME", "tester")
+
+	ns := hdfstest.New()
+	ns.Add("/warehouse/", "/warehouse/a.parquet", "/warehouse/b.parquet")
+	ns.Fault = func(w http.ResponseWriter, r hdfstest.Request) bool {
+		if r.NameNode == 0 {
+			hdfstest.Exception(w, http.StatusForbidden, "StandbyException", "Operation category READ is not supported in state standby")
+			return true
+		}
+		return false
+	}
+	nn0 := ns.NameNode(t, 0)
+	nn1 := ns.NameNode(t, 1)
+
+	conn, err := live.DecodeOptionValues("hdfs", map[string][]string{
+		"namenode": {nn0.URL, nn1.URL},
+	})
+	if err != nil {
+		t.Fatalf("DecodeOptionValues: %v", err)
+	}
+	conn.MaxRequests = 2
+
+	var stdout, stderr bytes.Buffer
+	r, err := List(t.Context(), ListOptions{
+		Source:     "hdfs://analytics/warehouse/",
+		Connection: &conn,
+		Format:     "tsv",
+		Columns:    []string{"key"},
+		NoHeader:   true,
+		Stdout:     &stdout,
+		Stderr:     &stderr,
+	})
+	if err != nil || !r.Complete {
+		t.Fatalf("hdfs list with Connection: %+v, %v: %s", r, err, stderr.String())
+	}
+	want := []string{"warehouse/a.parquet", "warehouse/b.parquet"}
+	if got := strings.Fields(stdout.String()); !slices.Equal(got, want) {
+		t.Errorf("listed %q, want %q", got, want)
+	}
+	reqs := ns.Requests()
+	if len(reqs) < 2 || reqs[0].NameNode != 0 || reqs[1].NameNode != 1 {
+		t.Errorf("requests = %+v, want nn0 standby then failover to nn1", reqs)
+	}
+
+	// Connection without HDFS.NameNodes composes cleanly with ListOptions.HDFSNameNodes.
+	stdout.Reset()
+	stderr.Reset()
+	r, err = List(t.Context(), ListOptions{
+		Source:        "hdfs://analytics/warehouse/",
+		HDFSNameNodes: []string{nn1.URL},
+		Connection:    &live.Options{MaxRequests: 2},
+		Format:        "tsv",
+		Columns:       []string{"key"},
+		NoHeader:      true,
+		Stdout:        &stdout,
+		Stderr:        &stderr,
+	})
+	if err != nil || !r.Complete {
+		t.Fatalf("hdfs list with HDFSNameNodes + Connection: %+v, %v: %s", r, err, stderr.String())
+	}
+	if got := strings.Fields(stdout.String()); !slices.Equal(got, want) {
+		t.Errorf("listed %q, want %q", got, want)
+	}
+}
+
+// TestConnectionHDFSAnonymousRefused: requesting Anonymous on HDFS fails with
+// ErrUsage before opening HDFS or sending any request with ambient credentials
+// (HDFS_DELEGATION_TOKEN / HADOOP_USER_NAME).
+func TestConnectionHDFSAnonymousRefused(t *testing.T) {
+	const token = "SAMPLESECRET_DELEGATION_TOKEN"
+	t.Setenv("HDFS_DELEGATION_TOKEN", token)
+	t.Setenv("HADOOP_USER_NAME", "tester")
+
+	ns := hdfstest.New()
+	ns.Add("/warehouse/", "/warehouse/a.parquet")
+	nn := ns.TLSNameNode(t, 0)
+
+	r, err := List(t.Context(), ListOptions{
+		Source:     "hdfs://analytics/warehouse/",
+		Connection: &live.Options{Anonymous: true, HDFS: live.HDFSOptions{NameNodes: []string{nn.URL}}},
+		Output:     filepath.Join(t.TempDir(), "ds"),
+	})
+	want := ListResult{Status: ListFailed, Class: "usage", ExitCode: 2}
+	if r != want || !errors.Is(err, ErrUsage) || !strings.Contains(err.Error(), "Anonymous Connection is not supported for hdfs://") {
+		t.Fatalf("got (%+v, %v), want (%+v, ErrUsage)", r, err, want)
+	}
+	if strings.Contains(err.Error(), token) {
+		t.Errorf("error leaked delegation token: %v", err)
+	}
+	if reqs := ns.Requests(); len(reqs) != 0 {
+		t.Errorf("sent %d HTTP requests to NameNode despite Anonymous refusal: %+v", len(reqs), reqs)
 	}
 }

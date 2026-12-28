@@ -75,7 +75,7 @@ const (
 // Options configure a listing.
 type Options struct {
 	// NameNodes are the web addresses of the nameservice's NameNodes, in
-	// any role, or of an HttpFS gateway: http(s)://HOST:PORT.
+	// any role, or of an HttpFS gateway: http(s)://host[:port].
 	NameNodes []string
 	Workers   int // the client's pool and limiter; 0: DefaultWorkers
 	Timeout   time.Duration
@@ -238,15 +238,11 @@ func parseNameNodes(addrs []string) ([]*url.URL, error) {
 	}
 	var out []*url.URL
 	for _, a := range addrs {
-		const form = "a NameNode's web address, http(s)://HOST:PORT,"
-		u, err := objhttp.ParseEndpoint(a, form)
+		u, err := source.ParseHDFSNameNode(a)
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("endpoint: %w", err)
 		}
-		if strings.Trim(u.Path, "/") != "" {
-			return nil, source.Unsupported(fmt.Errorf("endpoint: want %s without a path", form))
-		}
-		out = append(out, &url.URL{Scheme: u.Scheme, Host: u.Host})
+		out = append(out, u)
 	}
 	return out, nil
 }

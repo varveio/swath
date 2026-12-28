@@ -21,12 +21,13 @@ Every package here is experimental or at version 0: its API may change in any re
 
 | Package | What to use |
 | --- | --- |
-| `github.com/varveio/swath/source` | `Open` by address, then `Page`, `Lookup`, `Walk` and `Close` on the live source. `Protocols`, `ExpandAlias`, `ResolveAlias` and `DecodeOptions` for a program whose users choose the store. |
+| `github.com/varveio/swath/source` | `Open` by address, then `Page`, `Lookup`, `Walk` and `Close` on the live source. `Protocols`, `Options.CanRefresh`, `ExpandAlias`, `ResolveAlias`, `DecodeOptions` and `DecodeOptionValues` for a program whose users choose the store. |
 | `github.com/varveio/swath/source/all` | Import for its side effect to register all address-based providers. |
 | `github.com/varveio/swath/source/s3` | `Open` an S3 or S3-compatible bucket. |
 | `github.com/varveio/swath/source/gcs` | `Open` a Google Cloud Storage bucket. |
 | `github.com/varveio/swath/source/azblob` | `Open` an Azure Blob Storage container. |
 | `github.com/varveio/swath/source/vercel` | `Open` a Vercel Blob store. |
+| `github.com/varveio/swath/source/hdfs` | Register listing-only HDFS for `Protocols`, option decoding and `command.ListOptions.Connection`. |
 | `github.com/varveio/swath/source/local` | `Open` a directory your program holds. |
 | `github.com/varveio/swath/refresh` | `Prepare` a snapshot, or make it in two halves on two machines with `ReadPatch` and `ApplyPatch`, read or change its selection with `Current`, `SetCurrent` and `ClearCurrent`, and `Prune` retired snapshots. |
 | `github.com/varveio/swath/command` | `Main` for the command line or `List` for a typed listing, including a held directory. |

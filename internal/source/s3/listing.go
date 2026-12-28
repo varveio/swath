@@ -89,7 +89,7 @@ func (o *Options) listing() (tree bool, reason string, err error) {
 			return true, reasonR2Compat, nil
 		case s == CompatR2:
 			return true, reasonR2Endpoint, nil
-		case o.r2() && !o.RangeOnR2:
+		case source.S3CompatConflictOnR2(string(s), o.endpoint()) && !o.RangeOnR2:
 			// An R2 host given another store (--s3-compat s3 or b2), which
 			// auto would list by key ranges: allowing for no difference
 			// does not make R2's order byte order.
