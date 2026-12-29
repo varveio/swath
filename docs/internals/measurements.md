@@ -3241,7 +3241,7 @@ bit-packed run of dictionary indexes, not zstd. It stops at a group of eight ind
 uniform, so the grouped rows' `kind` column is encoded differently: 2,264 against 2,262 bytes uncompressed.
 The generic digests are the same on darwin/arm64 and linux/arm64 (CI), and on linux/amd64 with
 `GODEBUG=cpu.avx2=off` or `-tags purego`. `-tags noasm`, which removes klauspost/compress's assembly, leaves the
-AVX2 digests unchanged. The test now pins a golden per path
+AVX2 digests unchanged. The test pinned a golden per path until parquet-go v0.34.1 fixed the kernel
 ([parquet-output.md](parquet-output.md#byte-identity)).
 
 ## Downstream reader compatibility
