@@ -38,7 +38,7 @@ func TestFormatsCatalogAndDeepCopy(t *testing.T) {
 	// Mutating the returned Format must not leak into subsequent calls.
 	fs[0].Location.Schemes[0] = "mutated"
 	fs[0].Options[0].Name = "mutated"
-	fs[0].ExternalTool.Name = "mutated"
+	fs[0].Tool.Name = "mutated"
 	if opt, ok := fs[0].Option("mode"); ok {
 		opt.Values[0] = "mutated"
 	}
@@ -53,8 +53,8 @@ func TestFormatsCatalogAndDeepCopy(t *testing.T) {
 	if fresh.Options[0].Name != "all_versions" {
 		t.Errorf("Options mutated: %s", fresh.Options[0].Name)
 	}
-	if fresh.ExternalTool.Name != "duckdb" {
-		t.Errorf("ExternalTool mutated: %+v", fresh.ExternalTool)
+	if fresh.Tool.Name != "duckdb" {
+		t.Errorf("Tool mutated: %+v", fresh.Tool)
 	}
 	if opt, ok := fresh.Option("mode"); !ok || opt.Values[0] != "auto" {
 		t.Errorf("mode option Values mutated: %+v", opt)
@@ -162,33 +162,24 @@ func TestFormatMetadataContracts(t *testing.T) {
 		if f.Location.LocalOnly() != tc.localOnly {
 			t.Errorf("%s: LocalOnly() = %v, want %v", tc.name, f.Location.LocalOnly(), tc.localOnly)
 		}
-		if f.ToolRequirement() != tc.toolReq {
-			t.Errorf("%s: ToolRequirement() = %q, want %q", tc.name, f.ToolRequirement(), tc.toolReq)
-		}
-		if tc.toolName == "" {
-			if f.ExternalTool != nil {
-				t.Errorf("%s: ExternalTool = %+v, want nil", tc.name, f.ExternalTool)
-			}
-		} else {
-			if f.ExternalTool == nil || f.ExternalTool.Name != tc.toolName || f.ExternalTool.Requirement != tc.toolReq {
-				t.Errorf("%s: ExternalTool = %+v, want name=%q req=%q", tc.name, f.ExternalTool, tc.toolName, tc.toolReq)
-			}
+		if f.Tool.Requirement != tc.toolReq || f.Tool.Name != tc.toolName {
+			t.Errorf("%s: Tool = %+v, want name=%q req=%q", tc.name, f.Tool, tc.toolName, tc.toolReq)
 		}
 	}
 }
 
 func TestOptionSecurityClassifications(t *testing.T) {
 	type expect struct {
-		class             source.OptionClass
-		required          bool
-		destination       bool
-		costs             bool
-		writesDestination bool
-		versionedOnly     bool
+		class           source.OptionClass
+		required        bool
+		destination     bool
+		costs           bool
+		writesStaging   bool
+		enablesVersions bool
 	}
 	want := map[string]map[string]expect{
 		reader.OriginS3Inventory: {
-			"all_versions": {class: source.ClassPlain, versionedOnly: true},
+			"all_versions": {class: source.ClassPlain, enablesVersions: true},
 			"anonymous":    {class: source.ClassPlain},
 			"duckdb":       {class: source.ClassLocal},
 			"endpoint_url": {class: source.ClassEndpoint, destination: true},
@@ -198,7 +189,7 @@ func TestOptionSecurityClassifications(t *testing.T) {
 			"seed_from":    {class: source.ClassLocal},
 		},
 		reader.OriginS3Metadata: {
-			"all_versions": {class: source.ClassPlain, versionedOnly: true},
+			"all_versions": {class: source.ClassPlain, enablesVersions: true},
 			"duckdb":       {class: source.ClassLocal},
 			"s3_profile":   {class: source.ClassCredentialRef, destination: true},
 			"s3_region":    {class: source.ClassPlain, destination: true},
@@ -206,7 +197,7 @@ func TestOptionSecurityClassifications(t *testing.T) {
 			"snapshot":     {class: source.ClassPlain},
 		},
 		reader.OriginGCSInsights: {
-			"all_versions":         {class: source.ClassPlain, versionedOnly: true},
+			"all_versions":         {class: source.ClassPlain, enablesVersions: true},
 			"billing_project":      {class: source.ClassPlain, costs: true},
 			"bucket":               {class: source.ClassPlain, required: true},
 			"duckdb":               {class: source.ClassLocal},
@@ -214,7 +205,7 @@ func TestOptionSecurityClassifications(t *testing.T) {
 			"gcs_credentials_file": {class: source.ClassLocal},
 			"location":             {class: source.ClassPlain},
 			"max_bytes_billed":     {class: source.ClassPlain, costs: true},
-			"staging":              {class: source.ClassPlain, destination: true, writesDestination: true},
+			"staging":              {class: source.ClassPlain, destination: true, writesStaging: true},
 		},
 		reader.OriginGCSInventory: {
 			"duckdb":               {class: source.ClassLocal},
@@ -250,47 +241,51 @@ func TestOptionSecurityClassifications(t *testing.T) {
 				continue
 			}
 			got := expect{
-				class:             opt.Class,
-				required:          opt.Required,
-				destination:       opt.Destination,
-				costs:             opt.Costs,
-				writesDestination: opt.WritesDestination,
-				versionedOnly:     opt.VersionedOnly,
+				class:           opt.Class,
+				required:        opt.Required,
+				destination:     opt.Destination,
+				costs:           opt.Costs,
+				writesStaging:   opt.WritesStaging,
+				enablesVersions: opt.EnablesVersions,
 			}
 			if got != exp {
 				t.Errorf("%s.%s: got %+v, want %+v", f.Name, opt.Name, got, exp)
+			}
+			if wantFlag := strings.ReplaceAll(opt.Name, "_", "-"); opt.Flag() != wantFlag {
+				t.Errorf("%s.%s: Flag() = %q, want %q", f.Name, opt.Name, opt.Flag(), wantFlag)
 			}
 		}
 	}
 }
 
-func TestIsPinned(t *testing.T) {
+func TestValidatedIsPinned(t *testing.T) {
 	cases := []struct {
 		format  string
+		source  string
 		options map[string]string
+		policy  ValidationPolicy
 		want    bool
 	}{
-		{reader.OriginS3Inventory, nil, true},
-		{reader.OriginGCSInventory, nil, true},
-		{reader.OriginHDFSImage, nil, true},
-		{reader.OriginListing, nil, true},
-		{reader.OriginS3Metadata, nil, false},
-		{reader.OriginS3Metadata, map[string]string{"snapshot": ""}, false},
-		{reader.OriginS3Metadata, map[string]string{"snapshot": "12345"}, true},
-		{reader.OriginGCSInsights, nil, false},
-		{reader.OriginGCSInsights, map[string]string{"bucket": "logs"}, false},
+		{reader.OriginS3Inventory, "s3://inv/manifest.json", nil, ValidationPolicy{}, true},
+		{reader.OriginGCSInventory, "gs://inv/report_manifest.json", nil, ValidationPolicy{}, true},
+		{reader.OriginHDFSImage, "/tmp/fsimage", map[string]string{"hdfs_nameservice": "ns1"}, ValidationPolicy{AllowLocal: true}, true},
+		{reader.OriginListing, "/tmp/list.parquet", map[string]string{"source_uri": "https://example.org/pub/"}, ValidationPolicy{AllowLocal: true}, true},
+		{reader.OriginS3Metadata, "s3://logs", nil, ValidationPolicy{}, false},
+		{reader.OriginS3Metadata, "s3://logs/", nil, ValidationPolicy{}, false},
+		{reader.OriginS3Metadata, "s3://logs", map[string]string{"snapshot": "12345"}, ValidationPolicy{}, true},
+		{reader.OriginGCSInsights, "bq://my-project.my_insights", map[string]string{"bucket": "logs"}, ValidationPolicy{}, false},
 	}
 	for _, tc := range cases {
-		f, ok := Lookup(tc.format)
-		if !ok {
-			t.Fatalf("Lookup(%s) failed", tc.format)
+		v, err := Validate(tc.format, tc.source, tc.options, tc.policy)
+		if err != nil {
+			t.Fatalf("Validate(%s, %s): %v", tc.format, tc.source, err)
 		}
-		if got := f.IsPinned(tc.options); got != tc.want {
-			t.Errorf("%s.IsPinned(%v) = %v, want %v", tc.format, tc.options, got, tc.want)
+		if got := v.IsPinned(); got != tc.want {
+			t.Errorf("%s.IsPinned() = %v, want %v", tc.format, got, tc.want)
 		}
 	}
-	if (Format{}).IsPinned(nil) {
-		t.Error("zero Format.IsPinned = true, want false")
+	if (Validated{}).IsPinned() {
+		t.Error("zero Validated.IsPinned = true, want false")
 	}
 }
 
@@ -352,14 +347,13 @@ func TestValidateSuccessAndSchema(t *testing.T) {
 
 func TestValidatePolicyRefusals(t *testing.T) {
 	cases := []struct {
-		name     string
-		format   string
-		source   string
-		options  map[string]string
-		policy   ValidationPolicy
-		wantOpt  string
-		wantSub  string
-		noSecret string
+		name    string
+		format  string
+		source  string
+		options map[string]string
+		policy  ValidationPolicy
+		wantOpt string
+		wantSub string
 	}{
 		{
 			name:    "local source refused by default",
@@ -423,7 +417,7 @@ func TestValidatePolicyRefusals(t *testing.T) {
 		{
 			name:    "gcs-insights endpoint_url is ClassLocal, NOT allowed by AllowEndpointOverride alone",
 			format:  reader.OriginGCSInsights,
-			source:  "bq://proj.ds",
+			source:  "bq://my-project.my_ds",
 			options: map[string]string{"bucket": "logs", "endpoint_url": "https://private.example/bigquery/v2/"},
 			policy:  ValidationPolicy{AllowEndpointOverride: true},
 			wantOpt: "endpoint_url",
@@ -458,7 +452,7 @@ func TestValidatePolicyRefusals(t *testing.T) {
 		{
 			name:    "gcs-insights staging refused without AllowStaging",
 			format:  reader.OriginGCSInsights,
-			source:  "bq://proj.ds",
+			source:  "bq://my-project.my_ds",
 			options: map[string]string{"bucket": "logs", "staging": "gs://stage-bkt/prefix"},
 			policy:  ValidationPolicy{AllowLocal: true, AllowEndpointOverride: true},
 			wantOpt: "staging",
@@ -475,7 +469,7 @@ func TestValidatePolicyRefusals(t *testing.T) {
 		{
 			name:    "gcs-insights all_versions true refused without AllowAllVersions",
 			format:  reader.OriginGCSInsights,
-			source:  "bq://proj.ds",
+			source:  "bq://my-project.my_ds",
 			options: map[string]string{"bucket": "logs", "all_versions": "true"},
 			wantOpt: "all_versions",
 			wantSub: "versioned output",
@@ -518,7 +512,7 @@ func TestValidatePolicyRefusals(t *testing.T) {
 		t.Fatalf("expected allowed s3-inventory with full policy, got %v", err)
 	}
 
-	if _, err := Validate(reader.OriginGCSInsights, "bq://proj.ds", map[string]string{
+	if _, err := Validate(reader.OriginGCSInsights, "bq://my-project.my_ds", map[string]string{
 		"bucket":       "logs",
 		"endpoint_url": "https://private.example/bigquery/v2/",
 		"staging":      "gs://stage-bkt/tmp",
@@ -532,7 +526,7 @@ func TestValidatePolicyRefusals(t *testing.T) {
 	}
 }
 
-func TestValidateErrorsAndRedaction(t *testing.T) {
+func TestValidateRemoteGrammarStructuredOptionsAndRedaction(t *testing.T) {
 	fullPolicy := ValidationPolicy{
 		AllowLocal:            true,
 		AllowAllVersions:      true,
@@ -551,9 +545,22 @@ func TestValidateErrorsAndRedaction(t *testing.T) {
 		noLeak  string
 	}{
 		{
-			name:   "unknown format",
+			name:   "unknown safe format",
 			format: "bogus-format",
 			source: "s3://b/m.json",
+		},
+		{
+			name:   "unknown credential-bearing format does not leak",
+			format: "https://user:FORMATSECRET@example.org",
+			source: "s3://b/m.json",
+			noLeak: "FORMATSECRET",
+		},
+		{
+			name:    "unknown credential-bearing option key does not leak",
+			format:  reader.OriginS3Inventory,
+			source:  "s3://b/manifest.json",
+			options: map[string]string{"https://user:KEYSECRET@example.org": "v"},
+			noLeak:  "KEYSECRET",
 		},
 		{
 			name:   "empty source",
@@ -599,16 +606,71 @@ func TestValidateErrorsAndRedaction(t *testing.T) {
 			noLeak: "fragsecret",
 		},
 		{
+			name:   "s3 URI with empty host and port",
+			format: reader.OriginS3Inventory,
+			source: "s3://:443/manifest.json",
+		},
+		{
+			name:   "s3 URI with explicit port",
+			format: reader.OriginS3Inventory,
+			source: "s3://bucket:443/manifest.json",
+		},
+		{
+			name:   "s3-metadata rejects non-empty path",
+			format: reader.OriginS3Metadata,
+			source: "s3://bucket/path",
+		},
+		{
+			name:   "gcs-inventory rejects empty manifest path",
+			format: reader.OriginGCSInventory,
+			source: "gs://bucket/",
+		},
+		{
+			name:   "gcs-inventory rejects bare bucket",
+			format: reader.OriginGCSInventory,
+			source: "gs://bucket",
+		},
+		{
+			name:    "bq URI dot only",
+			format:  reader.OriginGCSInsights,
+			source:  "bq://.",
+			options: map[string]string{"bucket": "logs"},
+		},
+		{
+			name:    "bq URI missing dataset",
+			format:  reader.OriginGCSInsights,
+			source:  "bq://my-project.",
+			options: map[string]string{"bucket": "logs"},
+		},
+		{
+			name:    "bq URI missing project",
+			format:  reader.OriginGCSInsights,
+			source:  "bq://.my_dataset",
+			options: map[string]string{"bucket": "logs"},
+		},
+		{
+			name:    "bq URI invalid dataset hyphen",
+			format:  reader.OriginGCSInsights,
+			source:  "bq://my-project.bad-name",
+			options: map[string]string{"bucket": "logs"},
+		},
+		{
+			name:    "bq URI trailing slash",
+			format:  reader.OriginGCSInsights,
+			source:  "bq://my-project.my_dataset/",
+			options: map[string]string{"bucket": "logs"},
+		},
+		{
 			name:    "bq URI with userinfo",
 			format:  reader.OriginGCSInsights,
-			source:  "bq://user:secretpass@proj.ds",
+			source:  "bq://user:secretpass@my-project.my_ds",
 			options: map[string]string{"bucket": "logs"},
 			noLeak:  "secretpass",
 		},
 		{
 			name:    "bq URI with query",
 			format:  reader.OriginGCSInsights,
-			source:  "bq://proj.ds?token=secretquery",
+			source:  "bq://my-project.my_ds?token=secretquery",
 			options: map[string]string{"bucket": "logs"},
 			noLeak:  "secretquery",
 		},
@@ -653,34 +715,6 @@ func TestValidateErrorsAndRedaction(t *testing.T) {
 			wantOpt: "prefix",
 		},
 		{
-			name:    "runner-owned overwrite rejected",
-			format:  reader.OriginS3Inventory,
-			source:  "s3://b/manifest.json",
-			options: map[string]string{"overwrite": "true"},
-			wantOpt: "overwrite",
-		},
-		{
-			name:    "runner-owned report rejected",
-			format:  reader.OriginS3Inventory,
-			source:  "s3://b/manifest.json",
-			options: map[string]string{"report": "/tmp/r.json"},
-			wantOpt: "report",
-		},
-		{
-			name:    "runner-owned workers rejected",
-			format:  reader.OriginS3Inventory,
-			source:  "s3://b/manifest.json",
-			options: map[string]string{"workers": "4"},
-			wantOpt: "workers",
-		},
-		{
-			name:    "runner-owned part_size rejected",
-			format:  reader.OriginS3Inventory,
-			source:  "s3://b/manifest.json",
-			options: map[string]string{"part_size": "64MiB"},
-			wantOpt: "part_size",
-		},
-		{
 			name:    "empty option value rejected",
 			format:  reader.OriginS3Inventory,
 			source:  "s3://b/manifest.json",
@@ -704,7 +738,7 @@ func TestValidateErrorsAndRedaction(t *testing.T) {
 		{
 			name:    "missing required bucket for gcs-insights",
 			format:  reader.OriginGCSInsights,
-			source:  "bq://proj.ds",
+			source:  "bq://my-project.my_ds",
 			wantOpt: "bucket",
 		},
 		{
@@ -720,6 +754,95 @@ func TestValidateErrorsAndRedaction(t *testing.T) {
 			source:  "/tmp/list.parquet",
 			policy:  fullPolicy,
 			wantOpt: "source_uri",
+		},
+		// Structured plain option validators with secret redaction checks.
+		{
+			name:    "invalid snapshot does not leak secret",
+			format:  reader.OriginS3Metadata,
+			source:  "s3://logs",
+			options: map[string]string{"snapshot": "https://user:SNAPSECRET@example.org"},
+			wantOpt: "snapshot",
+			noLeak:  "SNAPSECRET",
+		},
+		{
+			name:    "zero snapshot rejected",
+			format:  reader.OriginS3Metadata,
+			source:  "s3://logs",
+			options: map[string]string{"snapshot": "0"},
+			wantOpt: "snapshot",
+		},
+		{
+			name:    "invalid billing_project does not leak secret",
+			format:  reader.OriginGCSInsights,
+			source:  "bq://my-project.my_ds",
+			options: map[string]string{"bucket": "logs", "billing_project": "https://user:BILLSECRET@example.org"},
+			wantOpt: "billing_project",
+			noLeak:  "BILLSECRET",
+		},
+		{
+			name:    "invalid location does not leak secret",
+			format:  reader.OriginGCSInsights,
+			source:  "bq://my-project.my_ds",
+			options: map[string]string{"bucket": "logs", "location": "https://user:LOCSECRET@example.org"},
+			wantOpt: "location",
+			noLeak:  "LOCSECRET",
+		},
+		{
+			name:    "invalid s3_region does not leak secret",
+			format:  reader.OriginS3Inventory,
+			source:  "s3://b/manifest.json",
+			options: map[string]string{"s3_region": "https://user:REGSECRET@example.org"},
+			wantOpt: "s3_region",
+			noLeak:  "REGSECRET",
+		},
+		{
+			name:    "invalid bucket does not leak secret",
+			format:  reader.OriginGCSInsights,
+			source:  "bq://my-project.my_ds",
+			options: map[string]string{"bucket": "gs://user:BKTSECRET@logs"},
+			wantOpt: "bucket",
+			noLeak:  "BKTSECRET",
+		},
+		{
+			name:    "invalid hdfs_nameservice does not leak secret",
+			format:  reader.OriginHDFSImage,
+			source:  "/tmp/fsimage",
+			options: map[string]string{"hdfs_nameservice": "hdfs://user:NSSECRET@ns1/path"},
+			policy:  fullPolicy,
+			wantOpt: "hdfs_nameservice",
+			noLeak:  "NSSECRET",
+		},
+		{
+			name:    "invalid listed_at does not leak secret",
+			format:  reader.OriginListing,
+			source:  "/tmp/list.parquet",
+			options: map[string]string{"source_uri": "https://example.org/pub/", "listed_at": "SECRET-NOT-TIME"},
+			policy:  fullPolicy,
+			wantOpt: "listed_at",
+			noLeak:  "SECRET-NOT-TIME",
+		},
+		{
+			name:    "out-of-range listed_at rejected",
+			format:  reader.OriginListing,
+			source:  "/tmp/list.parquet",
+			options: map[string]string{"source_uri": "https://example.org/pub/", "listed_at": "1969-12-31T23:59:59Z"},
+			policy:  fullPolicy,
+			wantOpt: "listed_at",
+		},
+		{
+			name:    "zero max_bytes_billed rejected",
+			format:  reader.OriginGCSInsights,
+			source:  "bq://my-project.my_ds",
+			options: map[string]string{"bucket": "logs", "max_bytes_billed": "0"},
+			wantOpt: "max_bytes_billed",
+		},
+		{
+			name:    "invalid max_bytes_billed does not leak secret",
+			format:  reader.OriginGCSInsights,
+			source:  "bq://my-project.my_ds",
+			options: map[string]string{"bucket": "logs", "max_bytes_billed": "SECRETBYTES"},
+			wantOpt: "max_bytes_billed",
+			noLeak:  "SECRETBYTES",
 		},
 		{
 			name:    "endpoint_url with credentials does not leak",
@@ -742,11 +865,19 @@ func TestValidateErrorsAndRedaction(t *testing.T) {
 		{
 			name:    "staging with query does not leak",
 			format:  reader.OriginGCSInsights,
-			source:  "bq://proj.ds",
+			source:  "bq://my-project.my_ds",
 			options: map[string]string{"bucket": "logs", "staging": "gs://bkt/p?token=secretstag"},
 			policy:  fullPolicy,
 			wantOpt: "staging",
 			noLeak:  "secretstag",
+		},
+		{
+			name:    "staging with wildcard rejected",
+			format:  reader.OriginGCSInsights,
+			source:  "bq://my-project.my_ds",
+			options: map[string]string{"bucket": "logs", "staging": "gs://bkt/dir/*/part"},
+			policy:  fullPolicy,
+			wantOpt: "staging",
 		},
 	}
 

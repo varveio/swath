@@ -27,6 +27,7 @@ import (
 	"github.com/varveio/swath/internal/importer/sorted"
 	"github.com/varveio/swath/internal/inventory"
 	"github.com/varveio/swath/internal/registry"
+	"github.com/varveio/swath/internal/source"
 )
 
 // importKinds are swath import's kinds, in the order its help lists
@@ -108,15 +109,21 @@ func kindFlags(f *pflag.FlagSet, c *importer.Common, k importer.Kind) importer.R
 	return run
 }
 
+type runImportResult struct {
+	summary   importer.Summary
+	output    string
+	committed bool
+}
+
 // runImport is swath import KIND, args what follows KIND. A usage error,
 // the kind's own included (importer.UsageError), sees the kind's help and
 // writes no report.
 func runImport(ctx context.Context, k importer.Kind, args []string, stdout io.Writer) error {
-	_, _, err := runImportWith(ctx, k, args, stdout)
+	_, err := runImportWith(ctx, k, args, stdout)
 	return err
 }
 
-func runImportWith(ctx context.Context, k importer.Kind, args []string, stdout io.Writer) (sum importer.Summary, out string, err error) {
+func runImportWith(ctx context.Context, k importer.Kind, args []string, stdout io.Writer) (res runImportResult, err error) {
 	cmd := "import " + k.Name
 	defer func() {
 		var u usageError
@@ -140,21 +147,21 @@ func runImportWith(ctx context.Context, k importer.Kind, args []string, stdout i
 		kindHelp(k).write(&b, s)
 		writeGroups(&b, f, s, func(*pflag.Flag) bool { return true })
 		fmt.Fprint(stdout, b.String())
-		return sum, out, err
+		return res, err
 	}
 	switch {
 	case err != nil:
-		return sum, out, err
+		return res, err
 	case len(p.operands) != 1:
-		return sum, out, usageError{fmt.Errorf("swath %s takes one %s", cmd, k.Help.Operand)}
+		return res, usageError{fmt.Errorf("swath %s takes one %s", cmd, k.Help.Operand)}
 	case c.Out == "":
-		return sum, out, usageError{fmt.Errorf("swath %s needs -o OUT, a dataset directory or a bucket prefix", cmd)}
+		return res, usageError{fmt.Errorf("swath %s needs -o OUT, a dataset directory or a bucket prefix", cmd)}
 	}
 	if err := t.validate(); err != nil {
-		return sum, out, usageError{err}
+		return res, usageError{err}
 	}
 	if err := c.Resolve(); err != nil {
-		return sum, out, usageError{err}
+		return res, usageError{err}
 	}
 	if c.Report != "" && c.Report != "-" { // - is stdout
 		// As swath list's --report (checkSidePaths): never a file of the
@@ -173,16 +180,16 @@ func runImportWith(ctx context.Context, k importer.Kind, args []string, stdout i
 		}
 		dest, err := checkSideFile(side, c.Report, false)
 		if err != nil {
-			return sum, out, usageError{fmt.Errorf("--report %s: %w", c.Report, err)}
+			return res, usageError{fmt.Errorf("--report %s: %w", c.Report, err)}
 		}
 		c.Report = dest
 	}
 	setLog(t, att.ID)
-	l, source := elog(), p.operands[0]
+	l, src := elog(), p.operands[0]
 	c.Log = func(msg string) { l.event(lvInfo, evProgress, msg, struct{}{}) }
-	start := startFields{registry.RedactPlace(source), modeDataset, registry.RedactPlace(c.Out)}
-	out = start.Destination
-	if abs, err := filepath.Abs(source); err == nil && !strings.Contains(source, "://") {
+	start := startFields{registry.RedactPlace(src), modeDataset, source.RedactURI(c.Out)}
+	res.output = start.Destination
+	if abs, err := filepath.Abs(src); err == nil && !strings.Contains(src, "://") {
 		start.Source = abs // as a listing's
 	}
 	var rep importer.Report
@@ -190,20 +197,21 @@ func runImportWith(ctx context.Context, k importer.Kind, args []string, stdout i
 	switch {
 	case runErr == nil:
 		l.start("importing", start)
-		rep, runErr = run(ctx, source, c)
+		rep, runErr = run(ctx, src, c)
 		if ue := (importer.UsageError{}); errors.As(runErr, &ue) {
-			return sum, out, usageError{runErr}
+			return res, usageError{runErr}
 		}
 	case !errors.Is(runErr, context.Cause(ctx)): // a signal is no usage error
-		return sum, out, usageError{runErr}
+		return res, usageError{runErr}
 	}
 
 	// From here an import ends as a listing does: one classification of its
 	// error, in the report, the outcome event and the exit code.
 	env := importer.Envelope{ReportVersion: inventory.ReportVersion, Kind: k.Name, Build: buildinfo.Read(), Attempt: att, Report: rep}
 	if runErr == nil {
-		sum = rep.Summary()
-		cov := &sum.Meta.Coverage
+		res.committed = true
+		res.summary = rep.Summary()
+		cov := &res.summary.Meta.Coverage
 		env.Outcome = inventory.Outcome{Status: inventory.StatusCommitted, Complete: cov.Complete, StopReason: cov.StopReason}
 	} else {
 		env.Outcome.Status = inventory.StatusFailed
@@ -219,18 +227,18 @@ func runImportWith(ctx context.Context, k importer.Kind, args []string, stdout i
 		runErr = &exitError{error: runErr, code: o.ExitCode, out: o}
 	}
 	if err := reportFailed(runErr, writeImportReport(c.Report, env, stdout)); err != nil {
-		return sum, out, err
+		return res, err
 	}
 	l.ended(o)
 	switch {
 	case l.quiet > 0:
-	case l.json && sum.Note != "":
-		l.print(lvInfo, evProgress, sum.Note, struct{}{}) // no closing lines have it
+	case l.json && res.summary.Note != "":
+		l.print(lvInfo, evProgress, res.summary.Note, struct{}{}) // no closing lines have it
 	case !l.json:
 		tty, _ := stderrTerminal()
-		writeStats(errOut, importStats(sum, start.Destination), palette(colorEnabled(t.color, os.LookupEnv, tty)), false)
+		writeStats(errOut, importStats(res.summary, start.Destination), palette(colorEnabled(t.color, os.LookupEnv, tty)), false)
 	}
-	return sum, out, nil
+	return res, nil
 }
 
 // importStats is a committed import's closing block: a listing's result line

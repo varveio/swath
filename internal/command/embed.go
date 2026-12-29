@@ -188,29 +188,53 @@ func Resume(ctx context.Context, args []string, stdout, stderr io.Writer, progre
 // ImportEnd is how an import run embedded in another program ended (Import).
 type ImportEnd struct {
 	ListEnd
-	StopReason string
-	Output     string
-	Summary    importer.Summary
+	Output    string
+	Committed bool
+	Summary   importer.Summary
 }
 
 // Import runs swath import kindName args in this process for a program that
 // embeds swath, sharing List's admission queue and cancellation behavior.
 func Import(ctx context.Context, kindName string, args []string, stdout, stderr io.Writer) ImportEnd {
-	var sum importer.Summary
-	var out string
+	var res runImportResult
 	end := embedded(ctx, nil, stdout, stderr, nil, func(*embedding) error {
 		k, err := importKind(kindName)
 		if err != nil {
 			return err
 		}
-		sum, out, err = runImportWith(ctx, k, args, stdout)
+		res, err = runImportWith(ctx, k, args, stdout)
 		return err
 	})
-	ie := ImportEnd{ListEnd: end, Output: out, Summary: sum}
-	if end.Err == nil {
-		ie.StopReason = sum.Meta.Coverage.StopReason
+	if end.Err != nil && end.Reason == "" {
+		end.Reason = importReason(end.Err)
 	}
-	return ie
+	return ImportEnd{ListEnd: end, Output: res.output, Committed: res.committed, Summary: res.summary}
+}
+
+// importReason maps an import failure to a stable Reason* without
+// misclassifying destination-side os.ErrNotExist/os.ErrPermission errors as
+// source errors.
+func importReason(err error) string {
+	if errors.Is(err, journal.ErrLocked) {
+		return ReasonOutputInUse
+	}
+	var se *importer.SourceError
+	if !errors.As(err, &se) {
+		return ""
+	}
+	var f *objhttp.Failure
+	var ce *objhttp.CredentialError
+	cause := ""
+	if errors.As(se, &f) || errors.As(se, &ce) {
+		cause = string(objhttp.Classify(se))
+	}
+	switch {
+	case cause == source.CauseNotFound, errors.Is(se, fs.ErrNotExist):
+		return ReasonSourceNotFound
+	case cause == string(objhttp.ClassAuth), cause == string(objhttp.ClassAccessDenied), errors.Is(se, fs.ErrPermission):
+		return ReasonSourceDenied
+	}
+	return ""
 }
 
 func embedded(ctx context.Context, held *source.Held, stdout, stderr io.Writer, progress func(inventory.ProgressSnapshot), run func(*embedding) error) ListEnd {

@@ -105,13 +105,13 @@ func Run(ctx context.Context, opt Options) (*Report, error) {
 		im.root = scheme + bucket
 		store, err := remote.OpenWith(ctx, im.root, remote.Options{CredentialsFile: opt.CredentialsFile})
 		if err != nil {
-			return rep, err
+			return rep, importer.WrapSource(err)
 		}
 		defer store.Close()
 		im.bucket = store
 	}
 	if im.inv, err = load(ctx, opt.Source, im.root, im.bucket); err != nil {
-		return rep, err
+		return rep, importer.WrapSource(err)
 	}
 	rep.Bucket, rep.SnapshotTime = im.inv.bucket, im.inv.taken.Format(time.RFC3339Nano)
 	rep.Files, rep.Dropped = len(im.inv.shards), im.inv.dropped

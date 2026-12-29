@@ -11,13 +11,22 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/parquet-go/parquet-go"
 	seekparquet "github.com/varveio/seekparquet/go"
 
+	"github.com/varveio/swath/internal/inventory"
+	"github.com/varveio/swath/internal/journal"
 	"github.com/varveio/swath/reader"
+	"github.com/varveio/swath/reader/listing"
+	"github.com/varveio/swath/report"
 )
+
+type failingWriter struct{ err error }
+
+func (w failingWriter) Write([]byte) (int, error) { return 0, w.err }
 
 func openAndCountDataset(t *testing.T, dir string, wantSchema reader.SchemaID, wantOrigin string, wantRows int64) {
 	t.Helper()
@@ -110,25 +119,25 @@ func TestImportListingEndToEndAndPolicy(t *testing.T) {
 		Output:  blockedOut,
 		Options: map[string]string{"source_uri": "https://example.org/pub/"},
 	})
-	if !errors.Is(err, ErrUsage) || res.Status != ListFailed || res.ExitCode != 2 {
+	if !errors.Is(err, ErrUsage) || !errors.Is(err, listing.ErrInvalidRequest) || res.Status != ListFailed || res.ExitCode != 2 || res.Committed {
 		t.Fatalf("AllowLocal=false: got res=%+v err=%v, want ErrUsage", res, err)
 	}
 	if _, statErr := os.Stat(blockedOut); !os.IsNotExist(statErr) {
 		t.Fatalf("AllowLocal=false touched output path %s (%v)", blockedOut, statErr)
 	}
 
-	// Succeeds with AllowLocal: true and produces a valid Swath dataset readable by reader.Open.
+	// Succeeds with AllowLocal: true and writes a valid report JSON + Swath dataset.
 	out := filepath.Join(t.TempDir(), "ds")
 	work := filepath.Join(t.TempDir(), "work")
 	reportPath := filepath.Join(t.TempDir(), "import-report.json")
 	res, err = Import(context.Background(), ImportOptions{
-		Format:     reader.OriginListing,
-		Source:     src,
-		Output:     out,
-		WorkDir:    work,
-		Report:     reportPath,
-		Workers:    2,
-		AllowLocal: true,
+		Format:  reader.OriginListing,
+		Source:  src,
+		Output:  out,
+		WorkDir: work,
+		Report:  reportPath,
+		Workers: 2,
+		Policy:  report.ValidationPolicy{AllowLocal: true},
 		Options: map[string]string{
 			"source_uri": "https://example.org/pub/",
 			"listed_at":  "2026-11-30T10:00:00Z",
@@ -137,13 +146,33 @@ func TestImportListingEndToEndAndPolicy(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Import(listing): %v", err)
 	}
-	if res.Status != ListCompleted || res.Format != reader.OriginListing || res.SchemaID != reader.ExternalV1 || res.Rows != 3 || res.Parts != 1 || !res.Complete {
+	if res.Status != ListCompleted || !res.Committed || res.Format != reader.OriginListing || res.SchemaID != reader.ExternalV1 || res.Rows != 3 || res.Parts != 1 || !res.Complete {
 		t.Fatalf("unexpected ImportResult: %+v", res)
 	}
 
 	openAndCountDataset(t, out, reader.ExternalV1, reader.OriginListing, 3)
-	if _, err := os.Stat(reportPath); err != nil {
-		t.Errorf("expected report file %s: %v", reportPath, err)
+
+	// Decode and verify the written JSON report contents.
+	rawRep, err := os.ReadFile(reportPath)
+	if err != nil {
+		t.Fatalf("read report %s: %v", reportPath, err)
+	}
+	var rep struct {
+		Kind     string            `json:"kind"`
+		SchemaID string            `json:"schema_id"`
+		Outcome  inventory.Outcome `json:"outcome"`
+		Counts   struct {
+			RowsRead    int64 `json:"rows_read"`
+			RowsEmitted int64 `json:"rows_emitted"`
+		} `json:"counts"`
+	}
+	if err := json.Unmarshal(rawRep, &rep); err != nil {
+		t.Fatalf("unmarshal report: %v\n%s", err, rawRep)
+	}
+	if rep.Kind != reader.OriginListing || rep.SchemaID != string(reader.ExternalV1) ||
+		rep.Outcome.Status != inventory.StatusCommitted || !rep.Outcome.Complete || rep.Outcome.ExitCode != 0 ||
+		rep.Counts.RowsRead != 3 || rep.Counts.RowsEmitted != 3 {
+		t.Errorf("unexpected report JSON: %+v", rep)
 	}
 }
 
@@ -158,7 +187,7 @@ func TestImportHDFSFSImageEndToEndAndPolicy(t *testing.T) {
 		Output:  blockedOut,
 		Options: map[string]string{"hdfs_nameservice": "analytics"},
 	})
-	if !errors.Is(err, ErrUsage) || res.Status != ListFailed {
+	if !errors.Is(err, ErrUsage) || res.Status != ListFailed || res.Committed {
 		t.Fatalf("AllowLocal=false hdfs: got res=%+v err=%v, want ErrUsage", res, err)
 	}
 	if _, statErr := os.Stat(blockedOut); !os.IsNotExist(statErr) {
@@ -173,13 +202,13 @@ func TestImportHDFSFSImageEndToEndAndPolicy(t *testing.T) {
 		Output:     out,
 		WorkDir:    filepath.Join(t.TempDir(), "scratch"),
 		DuckDBPath: "/nonexistent/duckdb-ignored-for-hdfs",
-		AllowLocal: true,
+		Policy:     report.ValidationPolicy{AllowLocal: true},
 		Options:    map[string]string{"hdfs_nameservice": "analytics"},
 	})
 	if err != nil {
 		t.Fatalf("Import(hdfs-fsimage): %v", err)
 	}
-	if res.Status != ListCompleted || res.SchemaID != reader.HDFSEntriesV1 || res.Rows != 813 || !res.Complete {
+	if res.Status != ListCompleted || !res.Committed || res.SchemaID != reader.HDFSEntriesV1 || res.Rows != 813 || !res.Complete {
 		t.Fatalf("unexpected hdfs ImportResult: %+v", res)
 	}
 
@@ -196,33 +225,45 @@ func TestImportS3InventoryEndToEndAndPolicies(t *testing.T) {
 	out := filepath.Join(t.TempDir(), "s3inv-ds")
 	var stdout bytes.Buffer
 	res, err := Import(context.Background(), ImportOptions{
-		Format:     reader.OriginS3Inventory,
-		Source:     manifest,
-		Output:     out,
-		Report:     "-",
-		WorkDir:    filepath.Join(t.TempDir(), "scratch"),
-		Workers:    2,
-		PartSize:   1 << 20,
-		AllowLocal: true,
-		Stdout:     &stdout,
+		Format:   reader.OriginS3Inventory,
+		Source:   manifest,
+		Output:   out,
+		Report:   "-",
+		WorkDir:  filepath.Join(t.TempDir(), "scratch"),
+		Workers:  2,
+		PartSize: 1 << 20,
+		Policy:   report.ValidationPolicy{AllowLocal: true},
+		Stdout:   &stdout,
 	})
 	if err != nil {
 		t.Fatalf("Import(s3-inventory): %v", err)
 	}
-	if res.Status != ListCompleted || res.Format != reader.OriginS3Inventory || res.SchemaID != reader.S3ObjectsV1 || res.Rows != 2 || res.Parts != 1 || !res.Complete {
+	if res.Status != ListCompleted || !res.Committed || res.Format != reader.OriginS3Inventory || res.SchemaID != reader.S3ObjectsV1 || res.Rows != 2 || res.Parts != 1 || !res.Complete {
 		t.Fatalf("unexpected s3-inventory ImportResult: %+v", res)
 	}
-	var rep map[string]any
-	if err := json.Unmarshal(stdout.Bytes(), &rep); err != nil || rep["kind"] != reader.OriginS3Inventory {
-		t.Errorf("report stdout invalid: %v (%s)", err, stdout.String())
+	var rep struct {
+		Kind     string            `json:"kind"`
+		SchemaID string            `json:"schema_id"`
+		Outcome  inventory.Outcome `json:"outcome"`
+		Counts   struct {
+			RowsEmitted int64 `json:"rows_emitted"`
+		} `json:"counts"`
+	}
+	if err := json.Unmarshal(stdout.Bytes(), &rep); err != nil {
+		t.Fatalf("report stdout invalid: %v (%s)", err, stdout.String())
+	}
+	if rep.Kind != reader.OriginS3Inventory || rep.SchemaID != string(reader.S3ObjectsV1) ||
+		rep.Outcome.Status != inventory.StatusCommitted || !rep.Outcome.Complete || rep.Counts.RowsEmitted != 2 {
+		t.Errorf("unexpected stdout report JSON: %+v", rep)
 	}
 
 	openAndCountDataset(t, out, reader.S3ObjectsV1, reader.OriginS3Inventory, 2)
 
 	// Policy refusals fail with ErrUsage BEFORE touching filesystem or cloud client.
 	refusals := []struct {
-		name string
-		opts ImportOptions
+		name    string
+		opts    ImportOptions
+		wantOpt string
 	}{
 		{
 			name: "ClassLocal duckdb refused when AllowLocal false",
@@ -232,6 +273,7 @@ func TestImportS3InventoryEndToEndAndPolicies(t *testing.T) {
 				Output:  filepath.Join(t.TempDir(), "o1"),
 				Options: map[string]string{"duckdb": "/usr/bin/duckdb"},
 			},
+			wantOpt: "duckdb",
 		},
 		{
 			name: "ClassLocal seed_from refused when AllowLocal false",
@@ -241,16 +283,18 @@ func TestImportS3InventoryEndToEndAndPolicies(t *testing.T) {
 				Output:  filepath.Join(t.TempDir(), "o2"),
 				Options: map[string]string{"seed_from": out},
 			},
+			wantOpt: "seed_from",
 		},
 		{
 			name: "AllowAllVersions false refuses all_versions=true",
 			opts: ImportOptions{
-				Format:     reader.OriginS3Inventory,
-				Source:     manifest,
-				Output:     filepath.Join(t.TempDir(), "o3"),
-				AllowLocal: true,
-				Options:    map[string]string{"all_versions": "true"},
+				Format:  reader.OriginS3Inventory,
+				Source:  manifest,
+				Output:  filepath.Join(t.TempDir(), "o3"),
+				Policy:  report.ValidationPolicy{AllowLocal: true},
+				Options: map[string]string{"all_versions": "true"},
 			},
+			wantOpt: "all_versions",
 		},
 		{
 			name: "AllowEndpointOverride false refuses endpoint_url",
@@ -260,6 +304,7 @@ func TestImportS3InventoryEndToEndAndPolicies(t *testing.T) {
 				Output:  filepath.Join(t.TempDir(), "o4"),
 				Options: map[string]string{"endpoint_url": "https://s3.example.com"},
 			},
+			wantOpt: "endpoint_url",
 		},
 		{
 			name: "AllowCredentialRef false refuses s3_profile",
@@ -269,13 +314,14 @@ func TestImportS3InventoryEndToEndAndPolicies(t *testing.T) {
 				Output:  filepath.Join(t.TempDir(), "o5"),
 				Options: map[string]string{"s3_profile": "prod"},
 			},
+			wantOpt: "s3_profile",
 		},
 		{
 			name: "missing Output refused",
 			opts: ImportOptions{
-				Format:     reader.OriginS3Inventory,
-				Source:     manifest,
-				AllowLocal: true,
+				Format: reader.OriginS3Inventory,
+				Source: manifest,
+				Policy: report.ValidationPolicy{AllowLocal: true},
 			},
 		},
 		{
@@ -285,7 +331,7 @@ func TestImportS3InventoryEndToEndAndPolicies(t *testing.T) {
 				Source:     manifest,
 				Output:     filepath.Join(t.TempDir(), "o6"),
 				DuckDBPath: "/usr/bin/duckdb",
-				AllowLocal: true,
+				Policy:     report.ValidationPolicy{AllowLocal: true},
 				Options:    map[string]string{"duckdb": "/opt/duckdb"},
 			},
 		},
@@ -294,12 +340,18 @@ func TestImportS3InventoryEndToEndAndPolicies(t *testing.T) {
 	for _, tc := range refusals {
 		t.Run(tc.name, func(t *testing.T) {
 			r, err := Import(context.Background(), tc.opts)
-			if !errors.Is(err, ErrUsage) || r.Status != ListFailed {
+			if !errors.Is(err, ErrUsage) || r.Status != ListFailed || r.Committed {
 				t.Fatalf("got r=%+v err=%v, want ErrUsage", r, err)
 			}
 			var ie *ImportError
 			if !errors.As(err, &ie) {
 				t.Fatalf("err %T is not *ImportError", err)
+			}
+			if tc.wantOpt != "" {
+				var oe *report.OptionError
+				if !errors.Is(err, listing.ErrInvalidRequest) || !errors.As(err, &oe) || oe.Option != tc.wantOpt {
+					t.Errorf("err = %v, want listing.ErrInvalidRequest + *report.OptionError(%q)", err, tc.wantOpt)
+				}
 			}
 			if tc.opts.Output != "" {
 				if _, statErr := os.Stat(tc.opts.Output); !os.IsNotExist(statErr) {
@@ -310,16 +362,246 @@ func TestImportS3InventoryEndToEndAndPolicies(t *testing.T) {
 	}
 }
 
+func TestImportSecretRedactionBoundary(t *testing.T) {
+	manifest := writeS3InventoryFixture(t, `"my-bucket","a.txt","10","2026-11-30T10:00:00.000Z"`)
+
+	// Output URLs carrying signed query params, Azure SAS tokens, userinfo, or fragments
+	// must NEVER leak secrets through the error, stderr, or ImportResult.
+	outputCases := []struct {
+		name   string
+		output string
+		secret string
+	}{
+		{"s3 signed URL query", "s3://out-bkt/prefix?X-Amz-Signature=S3SECRETQUERY", "S3SECRETQUERY"},
+		{"gcs URL fragment", "gs://out-bkt/prefix#GCSSECRETFRAG", "GCSSECRETFRAG"},
+		{"azure SAS query", "az://acct/cont/prefix?sv=2022-11-02&sig=AZSECRETSAS", "AZSECRETSAS"},
+		{"s3 URL userinfo", "s3://akid:USERINFOSECRET@out-bkt/prefix", "USERINFOSECRET"},
+		{"https URL userinfo", "https://user:HTTPSECRET@example.org/out", "HTTPSECRET"},
+	}
+	for _, tc := range outputCases {
+		t.Run("output/"+tc.name, func(t *testing.T) {
+			var stderr bytes.Buffer
+			res, err := Import(context.Background(), ImportOptions{
+				Format: reader.OriginS3Inventory,
+				Source: manifest,
+				Output: tc.output,
+				Policy: report.ValidationPolicy{AllowLocal: true},
+				Stderr: &stderr,
+			})
+			if !errors.Is(err, ErrUsage) || res.Status != ListFailed {
+				t.Fatalf("got res=%+v err=%v, want ErrUsage", res, err)
+			}
+			for where, text := range map[string]string{
+				"error":         err.Error(),
+				"stderr":        stderr.String(),
+				"Result.Output": res.Output,
+			} {
+				if strings.Contains(text, tc.secret) {
+					t.Errorf("%s leaked secret %q: %q", where, tc.secret, text)
+				}
+			}
+		})
+	}
+
+	// Untrusted format name, unknown option key, and structured plain option values
+	// must fail with ErrUsage + listing.ErrInvalidRequest (+ *report.OptionError) and zero leaks.
+	inputCases := []struct {
+		name      string
+		opts      ImportOptions
+		wantOpt   string
+		wantIsOpt bool
+		secret    string
+	}{
+		{
+			name: "credential-bearing format name",
+			opts: ImportOptions{
+				Format: "https://user:FMTSECRET@example.org",
+				Source: "s3://b/manifest.json",
+				Output: filepath.Join(t.TempDir(), "o"),
+			},
+			secret: "FMTSECRET",
+		},
+		{
+			name: "credential-bearing option key",
+			opts: ImportOptions{
+				Format:  reader.OriginS3Inventory,
+				Source:  "s3://b/manifest.json",
+				Output:  filepath.Join(t.TempDir(), "o"),
+				Options: map[string]string{"https://user:OPTKEYSECRET@example.org": "x"},
+			},
+			wantIsOpt: true,
+			secret:    "OPTKEYSECRET",
+		},
+		{
+			name: "credential-bearing snapshot",
+			opts: ImportOptions{
+				Format:  reader.OriginS3Metadata,
+				Source:  "s3://logs",
+				Output:  filepath.Join(t.TempDir(), "o"),
+				Options: map[string]string{"snapshot": "https://user:SNAPSECRET@example.org"},
+			},
+			wantOpt:   "snapshot",
+			wantIsOpt: true,
+			secret:    "SNAPSECRET",
+		},
+		{
+			name: "credential-bearing billing_project",
+			opts: ImportOptions{
+				Format:  reader.OriginGCSInsights,
+				Source:  "bq://my-project.my_ds",
+				Output:  filepath.Join(t.TempDir(), "o"),
+				Options: map[string]string{"bucket": "logs", "billing_project": "https://user:BILLSECRET@example.org"},
+			},
+			wantOpt:   "billing_project",
+			wantIsOpt: true,
+			secret:    "BILLSECRET",
+		},
+		{
+			name: "credential-bearing location",
+			opts: ImportOptions{
+				Format:  reader.OriginGCSInsights,
+				Source:  "bq://my-project.my_ds",
+				Output:  filepath.Join(t.TempDir(), "o"),
+				Options: map[string]string{"bucket": "logs", "location": "https://user:LOCSECRET@example.org"},
+			},
+			wantOpt:   "location",
+			wantIsOpt: true,
+			secret:    "LOCSECRET",
+		},
+	}
+	for _, tc := range inputCases {
+		t.Run("input/"+tc.name, func(t *testing.T) {
+			var stderr bytes.Buffer
+			tc.opts.Stderr = &stderr
+			res, err := Import(context.Background(), tc.opts)
+			if !errors.Is(err, ErrUsage) || !errors.Is(err, listing.ErrInvalidRequest) || res.Status != ListFailed {
+				t.Fatalf("got res=%+v err=%v, want ErrUsage + listing.ErrInvalidRequest", res, err)
+			}
+			if tc.wantIsOpt {
+				var oe *report.OptionError
+				if !errors.As(err, &oe) || oe.Option != tc.wantOpt {
+					t.Errorf("err = %v, want *report.OptionError(%q)", err, tc.wantOpt)
+				}
+			}
+			for where, text := range map[string]string{
+				"error":         err.Error(),
+				"stderr":        stderr.String(),
+				"Result.Format": res.Format,
+				"Result.Output": res.Output,
+			} {
+				if strings.Contains(text, tc.secret) {
+					t.Errorf("%s leaked secret %q: %q", where, tc.secret, text)
+				}
+			}
+		})
+	}
+}
+
+func TestImportErrorReasons(t *testing.T) {
+	src := writeListingFixture(t, filepath.Join(t.TempDir(), "listing.parquet"))
+
+	// Locked output reports ErrOutputInUse.
+	t.Run("locked output", func(t *testing.T) {
+		out := filepath.Join(t.TempDir(), "locked-ds")
+		lock, err := journal.TakeLock(out)
+		if err != nil {
+			t.Fatalf("TakeLock: %v", err)
+		}
+		defer lock.Release()
+
+		res, err := Import(context.Background(), ImportOptions{
+			Format:  reader.OriginListing,
+			Source:  src,
+			Output:  out,
+			Policy:  report.ValidationPolicy{AllowLocal: true},
+			Options: map[string]string{"source_uri": "https://example.org/pub/"},
+		})
+		if !errors.Is(err, ErrOutputInUse) || res.Status != ListFailed || res.Committed {
+			t.Fatalf("locked output: got res=%+v err=%v, want ErrOutputInUse", res, err)
+		}
+	})
+
+	// Missing local source reports ErrSourceNotFound.
+	t.Run("missing source", func(t *testing.T) {
+		res, err := Import(context.Background(), ImportOptions{
+			Format:  reader.OriginListing,
+			Source:  filepath.Join(t.TempDir(), "missing.parquet"),
+			Output:  filepath.Join(t.TempDir(), "ds"),
+			Policy:  report.ValidationPolicy{AllowLocal: true},
+			Options: map[string]string{"source_uri": "https://example.org/pub/"},
+		})
+		if !errors.Is(err, ErrSourceNotFound) || res.Status != ListFailed || res.Committed {
+			t.Fatalf("missing source: got res=%+v err=%v, want ErrSourceNotFound", res, err)
+		}
+	})
+
+	// Missing destination parent (file blocking directory) must NOT be misclassified as ErrSourceNotFound.
+	t.Run("destination error not misclassified as source missing", func(t *testing.T) {
+		blocker := filepath.Join(t.TempDir(), "not-a-dir")
+		if err := os.WriteFile(blocker, []byte("x"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		res, err := Import(context.Background(), ImportOptions{
+			Format:  reader.OriginListing,
+			Source:  src,
+			Output:  filepath.Join(blocker, "child", "ds"),
+			Policy:  report.ValidationPolicy{AllowLocal: true},
+			Options: map[string]string{"source_uri": "https://example.org/pub/"},
+		})
+		if err == nil || res.Status != ListFailed || res.Committed {
+			t.Fatalf("expected failure on blocked destination, got res=%+v err=%v", res, err)
+		}
+		if errors.Is(err, ErrSourceNotFound) {
+			t.Errorf("destination error was misclassified as ErrSourceNotFound: %v", err)
+		}
+	})
+}
+
+func TestImportPreservesCommittedDatasetWhenReportWriteFails(t *testing.T) {
+	src := writeListingFixture(t, filepath.Join(t.TempDir(), "listing.parquet"))
+	out := filepath.Join(t.TempDir(), "ds")
+	writeBoom := errors.New("stdout broken pipe")
+
+	res, err := Import(context.Background(), ImportOptions{
+		Format:  reader.OriginListing,
+		Source:  src,
+		Output:  out,
+		Report:  "-",
+		Policy:  report.ValidationPolicy{AllowLocal: true},
+		Options: map[string]string{"source_uri": "https://example.org/pub/", "partial": "true"},
+		Stdout:  failingWriter{err: writeBoom},
+	})
+	if err == nil || !errors.Is(err, writeBoom) {
+		t.Fatalf("expected report write error %v, got %v", writeBoom, err)
+	}
+	if res.Status != ListFailed {
+		t.Errorf("Status = %v, want ListFailed", res.Status)
+	}
+	if !res.Committed {
+		t.Fatalf("Committed = false, want true when dataset committed before report write failed")
+	}
+	if res.SchemaID != reader.ExternalV1 || res.Rows != 3 || res.Parts != 1 || res.Complete || res.StopReason != "source_partial" {
+		t.Errorf("committed metadata lost on report write failure: %+v", res)
+	}
+	var ie *ImportError
+	if !errors.As(err, &ie) || !ie.Result.Committed || ie.Result.Rows != 3 || ie.Result.StopReason != "source_partial" {
+		t.Errorf("ImportError.Result missing committed fields: %+v", ie)
+	}
+
+	// Verify the dataset on disk is genuinely committed and readable.
+	openAndCountDataset(t, out, reader.ExternalV1, reader.OriginListing, 3)
+}
+
 func TestImportCancellation(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 	out := filepath.Join(t.TempDir(), "canceled")
 	res, err := Import(ctx, ImportOptions{
-		Format:     reader.OriginListing,
-		Source:     "/nonexistent/listing.parquet",
-		Output:     out,
-		AllowLocal: true,
-		Options:    map[string]string{"source_uri": "https://example.org/pub/"},
+		Format:  reader.OriginListing,
+		Source:  "/nonexistent/listing.parquet",
+		Output:  out,
+		Policy:  report.ValidationPolicy{AllowLocal: true},
+		Options: map[string]string{"source_uri": "https://example.org/pub/"},
 	})
 	if res.Status != ListCanceled || !errors.Is(err, context.Canceled) {
 		t.Fatalf("canceled Import: got res=%+v err=%v, want ListCanceled + context.Canceled", res, err)

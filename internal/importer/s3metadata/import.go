@@ -124,7 +124,7 @@ func run(ctx context.Context, opt Options, open func(context.Context, Options) (
 	}
 	im := &job{opt: opt, rep: rep}
 	if im.table, err = open(ctx, opt); err != nil {
-		return rep, err
+		return rep, importer.WrapSource(err)
 	}
 	rep.Bucket = im.table.bucket
 	rep.Table = im.table.id()

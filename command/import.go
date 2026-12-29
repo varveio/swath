@@ -7,8 +7,6 @@ import (
 	"context"
 	"errors"
 	"io"
-	"maps"
-	"slices"
 	"strconv"
 
 	"github.com/varveio/swath/internal/command"
@@ -21,10 +19,11 @@ import (
 // ImportOptions describes one run of swath import in this process.
 //
 // Format, Source, and Options are validated through report.Validate against
-// the policy booleans below before touching any filesystem or cloud client.
-// Output, Report, WorkDir, DuckDBPath, Workers, PartSize, Overwrite, and
-// Prefix are trusted runner-controlled settings passed separately from caller
-// Options (so WorkDir and DuckDBPath work even when AllowLocal is false).
+// Policy (default zero value is fail-closed) before touching any filesystem or
+// cloud client. Output, Overwrite, Prefix, Report, WorkDir, DuckDBPath,
+// Workers, and PartSize are trusted runner-controlled settings passed
+// separately from caller Options (so WorkDir and DuckDBPath work even when
+// Policy.AllowLocal is false).
 type ImportOptions struct {
 	// Format is the report format name (reader.Origin*, such as "s3-inventory").
 	Format string
@@ -39,11 +38,11 @@ type ImportOptions struct {
 	// Report is the optional JSON report destination ("-" writes to Stdout).
 	Report string
 	// WorkDir is the trusted runner scratch directory (--scratch / Common.Scratch),
-	// permitted even when AllowLocal is false.
+	// permitted even when Policy.AllowLocal is false.
 	WorkDir string
 	// DuckDBPath is the trusted operator-controlled DuckDB command path, passed
 	// to formats that use DuckDB separately from caller Options (permitted even
-	// when AllowLocal is false). Ignored for formats that do not use DuckDB.
+	// when Policy.AllowLocal is false). Ignored for formats that do not use DuckDB.
 	DuckDBPath string
 	// Workers sets concurrency (0 uses swath's default).
 	Workers int
@@ -51,13 +50,9 @@ type ImportOptions struct {
 	PartSize int64
 	// Options are caller-supplied format options keyed by report.Option.Name.
 	Options map[string]string
-
-	// Policy flags passed to report.Validate. All default to false (fail-closed).
-	AllowLocal            bool
-	AllowAllVersions      bool
-	AllowEndpointOverride bool
-	AllowCredentialRef    bool
-	AllowStaging          bool
+	// Policy controls privileged sources and options in report.Validate.
+	// The zero value is fail-closed.
+	Policy report.ValidationPolicy
 
 	// Stdout takes --report - output; Stderr takes logs and closing statistics.
 	// Nil discards output.
@@ -65,10 +60,16 @@ type ImportOptions struct {
 }
 
 // ImportResult is the structured outcome of a call to Import.
+//
+// Committed reports whether the dataset itself was durably committed at Output.
+// When Committed is true, SchemaID, Rows, Parts, ParquetBytes, WallMs, Note,
+// Complete, and StopReason reflect the committed dataset even if a post-commit
+// step (such as writing --report) failed and Import returned a non-nil error.
 type ImportResult struct {
 	Status       ListStatus
 	Format       string
 	Output       string
+	Committed    bool
 	SchemaID     reader.SchemaID
 	Rows         int64
 	Parts        int
@@ -83,8 +84,9 @@ type ImportResult struct {
 }
 
 // ImportError is the error of an Import that did not complete. It matches
-// ErrUsage (and other stable reasons) with errors.Is, and for a canceled run
-// matches the context's error.
+// ErrUsage, ErrOutputInUse, ErrSourceNotFound, ErrSourceDenied,
+// listing.ErrInvalidRequest, and *report.OptionError with errors.Is/errors.As,
+// and for a canceled run matches the context's error.
 type ImportError struct {
 	Result ImportResult
 	err    error
@@ -115,15 +117,9 @@ func (e *ImportError) Unwrap() []error {
 // ErrUsage on refusal. Unlike Main, Import installs no signal handlers and no
 // forced exit: cancellation flows through ctx.
 func Import(ctx context.Context, opts ImportOptions) (ImportResult, error) {
-	v, err := report.Validate(opts.Format, opts.Source, opts.Options, report.ValidationPolicy{
-		AllowLocal:            opts.AllowLocal,
-		AllowAllVersions:      opts.AllowAllVersions,
-		AllowEndpointOverride: opts.AllowEndpointOverride,
-		AllowCredentialRef:    opts.AllowCredentialRef,
-		AllowStaging:          opts.AllowStaging,
-	})
+	v, err := report.Validate(opts.Format, opts.Source, opts.Options, opts.Policy)
 	if err != nil {
-		return importResult(opts.Format, command.ImportEnd{ListEnd: command.Refused(ctx, err)})
+		return importResult("", command.ImportEnd{ListEnd: command.Refused(ctx, err)})
 	}
 	if err := validateRunnerImportOptions(opts, v); err != nil {
 		return importResult(v.Format.Name, command.ImportEnd{ListEnd: command.Refused(ctx, err)})
@@ -175,39 +171,45 @@ func importArgs(opts ImportOptions, v report.Validated) []string {
 		}
 	}
 
-	for _, name := range slices.Sorted(maps.Keys(v.Options)) {
-		opt, ok := v.Format.Option(name)
-		if !ok {
+	for _, opt := range v.Format.Options {
+		val, present := v.Options[opt.Name]
+		if !present {
 			continue
 		}
-		val := v.Options[name]
+		flag := opt.Flag()
 		if opt.Type == source.OptionBool {
 			if val == "true" {
-				args = append(args, "--"+opt.Flag)
+				args = append(args, "--"+flag)
+			} else {
+				args = append(args, "--"+flag+"=false")
 			}
 			continue
 		}
-		args = append(args, "--"+opt.Flag+"="+val)
+		args = append(args, "--"+flag+"="+val)
 	}
 	return append(args, "--", v.Source)
 }
 
 func importResult(format string, end command.ImportEnd) (ImportResult, error) {
 	r := ImportResult{
-		Status:       ListCompleted,
-		Format:       format,
-		Output:       end.Output,
-		SchemaID:     reader.SchemaID(end.Summary.Meta.SchemaID),
-		Rows:         end.Summary.Rows,
-		Parts:        end.Summary.Parts,
-		ParquetBytes: end.Summary.ParquetBytes,
-		WallMs:       end.Summary.WallMs,
-		Note:         end.Summary.Note,
-		Class:        end.Class,
-		Cause:        end.Cause,
-		ExitCode:     end.ExitCode,
-		Complete:     end.Complete,
-		StopReason:   end.StopReason,
+		Status:    ListCompleted,
+		Format:    format,
+		Output:    end.Output,
+		Committed: end.Committed,
+		Class:     end.Class,
+		Cause:     end.Cause,
+		ExitCode:  end.ExitCode,
+		Complete:  end.Complete,
+	}
+	if end.Committed {
+		r.SchemaID = reader.SchemaID(end.Summary.Meta.SchemaID)
+		r.Rows = end.Summary.Rows
+		r.Parts = end.Summary.Parts
+		r.ParquetBytes = end.Summary.ParquetBytes
+		r.WallMs = end.Summary.WallMs
+		r.Note = end.Summary.Note
+		r.Complete = end.Summary.Meta.Coverage.Complete
+		r.StopReason = end.Summary.Meta.Coverage.StopReason
 	}
 	if end.Err == nil {
 		return r, nil

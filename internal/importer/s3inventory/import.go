@@ -118,14 +118,14 @@ func Run(ctx context.Context, opt Options) (*Report, error) {
 	if bucket != "" {
 		im.root = scheme + bucket
 		if im.bucket, err = openBucket(ctx, bucket, opt.Read); err != nil {
-			return rep, err
+			return rep, importer.WrapSource(err)
 		}
 	} else if _, err := importer.Stat("SOURCE", opt.Source); err != nil {
 		return rep, err
 	}
 	inv, err := load(ctx, opt.Source, im.root, im.bucket)
 	if err != nil {
-		return rep, err
+		return rep, importer.WrapSource(err)
 	}
 	im.inv = inv
 	rep.Manifest = inv.Manifest

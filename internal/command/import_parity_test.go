@@ -98,14 +98,11 @@ func TestImportCatalogParity(t *testing.T) {
 
 		optByFlag := make(map[string]report.Option, len(f.Options))
 		for _, opt := range f.Options {
-			if _, dup := optByFlag[opt.Flag]; dup {
-				t.Errorf("%s: duplicate option Flag %q", k.Name, opt.Flag)
+			flagName := opt.Flag()
+			if _, dup := optByFlag[flagName]; dup {
+				t.Errorf("%s: duplicate option Flag %q", k.Name, flagName)
 			}
-			wantName := strings.ReplaceAll(opt.Flag, "-", "_")
-			if opt.Name != wantName {
-				t.Errorf("%s: option Name=%q does not match snake_case of Flag=%q (%q)", k.Name, opt.Name, opt.Flag, wantName)
-			}
-			optByFlag[opt.Flag] = opt
+			optByFlag[flagName] = opt
 		}
 
 		seenOwn := map[string]bool{}

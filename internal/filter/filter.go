@@ -23,7 +23,6 @@ package filter
 import (
 	"errors"
 	"fmt"
-	"math/big"
 	"regexp"
 	"regexp/syntax"
 	"slices"
@@ -521,31 +520,8 @@ func regexLiteral(p string) string {
 // case: B or none bytes; K, M, G, T and KiB, MiB, GiB, TiB binary; KB, MB,
 // GB, TB decimal. It must come to a whole number of bytes.
 func ParseSize(text string) (int64, error) {
-	s := strings.ToLower(strings.TrimSpace(text))
-	i := 0
-	for i < len(s) && (s[i] >= '0' && s[i] <= '9' || s[i] == '.') {
-		i++
-	}
-	num, unit := s[:i], strings.TrimSpace(s[i:])
-	mult := map[string]int64{"": 1, "b": 1, "k": 1 << 10, "kib": 1 << 10, "kb": 1e3, "m": 1 << 20, "mib": 1 << 20, "mb": 1e6,
-		"g": 1 << 30, "gib": 1 << 30, "gb": 1e9, "t": 1 << 40, "tib": 1 << 40, "tb": 1e12}
-	m, ok := mult[unit]
-	r, parsed := new(big.Rat).SetString(num)
-	if num == "" || !ok || !parsed {
-		return 0, errSize
-	}
-	r.Mul(r, new(big.Rat).SetInt64(m))
-	switch {
-	case !r.IsInt():
-		return 0, errors.New("want a whole number of bytes: give a unit for a fraction (1.5K)")
-	case !r.Num().IsInt64():
-		return 0, errors.New("want a size below 8EiB")
-	}
-	return r.Num().Int64(), nil
+	return source.ParseSize(text)
 }
-
-// errSize refuses a size ParseSize cannot read, naming its units.
-var errSize = errors.New("want a size such as 1K, 1.5GiB or 256MB: bytes, or K, M, G, T, KiB, MiB, GiB, TiB (binary) or KB, MB, GB, TB (decimal)")
 
 // Resolve replaces a --modified-since or --modified-until given as a
 // duration (7d) by the time that long before now, the run's start, and one

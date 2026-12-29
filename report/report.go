@@ -19,8 +19,11 @@ import (
 	"maps"
 	"net/url"
 	"slices"
+	"strconv"
 	"strings"
+	"time"
 
+	storesource "github.com/varveio/swath/internal/source"
 	"github.com/varveio/swath/reader"
 	"github.com/varveio/swath/reader/listing"
 	"github.com/varveio/swath/source"
@@ -41,7 +44,7 @@ const (
 )
 
 // ExternalTool describes an external command-line tool that a format may or
-// must invoke during conversion.
+// must invoke during conversion. When Requirement is ToolNone, Name is empty.
 type ExternalTool struct {
 	Name        string
 	Requirement ToolRequirement
@@ -68,11 +71,8 @@ func (l LocationSpec) LocalOnly() bool {
 // Option describes one format-specific option of a report format.
 type Option struct {
 	// Name is the stable snake_case option name (for example, "s3_region" or
-	// "max_bytes_billed").
+	// "max_bytes_billed"). Flag derives the exact swath import CLI flag name.
 	Name string
-	// Flag is the exact swath import CLI flag name without the leading "--"
-	// (for example, "s3-region" or "max-bytes-billed").
-	Flag string
 	Type source.OptionType
 	// Values are the accepted values of an OptionEnum, with the default first.
 	Values []string
@@ -90,13 +90,18 @@ type Option struct {
 	// Costs reports that giving the option can direct or cap cloud query or
 	// request billing charges.
 	Costs bool
-	// WritesDestination reports that giving the option causes the import to
-	// write temporary files to a remote destination (such as BigQuery staging
-	// exports to GCS).
-	WritesDestination bool
-	// VersionedOnly reports that enabling the option switches output to the
+	// WritesStaging reports that giving the option causes the import to write
+	// temporary files to a remote staging destination (such as BigQuery exports
+	// to GCS).
+	WritesStaging bool
+	// EnablesVersions reports that enabling the option switches output to the
 	// format's versioned schema rather than current objects.
-	VersionedOnly bool
+	EnablesVersions bool
+}
+
+// Flag returns the exact swath import CLI flag name for o without the leading "--".
+func (o Option) Flag() string {
+	return strings.ReplaceAll(o.Name, "_", "-")
 }
 
 // Format describes one native report format supported by swath import.
@@ -117,38 +122,9 @@ type Format struct {
 	Location        LocationSpec
 	// Options are the format's own options, sorted by Name.
 	Options []Option
-	// ExternalTool describes any external CLI tool the format may or must use,
-	// or nil when the format uses none (ToolNone).
-	ExternalTool *ExternalTool
-}
-
-// ToolRequirement returns the format's external tool requirement (ToolNone when
-// ExternalTool is nil).
-func (f Format) ToolRequirement() ToolRequirement {
-	if f.ExternalTool == nil {
-		return ToolNone
-	}
-	return f.ExternalTool.Requirement
-}
-
-// IsPinned reports whether an import of f with options reads a fixed,
-// already-materialized point-in-time report or snapshot rather than a live
-// moving view.
-//
-// It returns true for s3-inventory, gcs-inventory, hdfs-fsimage, and listing;
-// true for s3-metadata if and only if options["snapshot"] is non-empty; and
-// false for gcs-insights (and any unknown format).
-func (f Format) IsPinned(options map[string]string) bool {
-	switch f.Name {
-	case reader.OriginS3Inventory, reader.OriginGCSInventory, reader.OriginHDFSImage, reader.OriginListing:
-		return true
-	case reader.OriginS3Metadata:
-		return options["snapshot"] != ""
-	case reader.OriginGCSInsights:
-		return false
-	default:
-		return false
-	}
+	// Tool describes the external CLI tool this format may or must invoke
+	// (Tool.Requirement is ToolNone when the format uses no external tool).
+	Tool ExternalTool
 }
 
 // Option returns a copy of the named option on f, or false if f has no option
@@ -173,11 +149,15 @@ func cloneFormat(f Format) Format {
 			out.Options[i] = o
 		}
 	}
-	if f.ExternalTool != nil {
-		tool := *f.ExternalTool
-		out.ExternalTool = &tool
-	}
 	return out
+}
+
+func lookupFormat(name string) (Format, bool) {
+	i := slices.IndexFunc(formats, func(f Format) bool { return f.Name == name })
+	if i < 0 {
+		return Format{}, false
+	}
+	return formats[i], true
 }
 
 // Formats returns all report formats supported by swath import in a
@@ -193,35 +173,40 @@ func Formats() []Format {
 // Lookup returns a deep copy of the report format with the given Name, or false
 // if no such format exists.
 func Lookup(name string) (Format, bool) {
-	i := slices.IndexFunc(formats, func(f Format) bool { return f.Name == name })
-	if i < 0 {
+	f, ok := lookupFormat(name)
+	if !ok {
 		return Format{}, false
 	}
-	return cloneFormat(formats[i]), true
+	return cloneFormat(f), true
 }
 
 // ValidationPolicy controls which privileged sources and options Validate
 // permits. Its zero value is fail-closed: local paths, local options, versioned
 // outputs, endpoint overrides, credential references, and staging writes are
 // all refused unless explicitly enabled.
+//
+// Treat AllowLocal as full operator-level trust on the runner host: it permits
+// local filesystem paths (source paths, seed_from, gcs_credentials_file,
+// hdfs_version_file), executable selection (duckdb), and GCS Insights'
+// endpoint_url (which receives the credentials' OAuth bearer token).
 type ValidationPolicy struct {
 	// AllowLocal allows local filesystem source paths and ClassLocal options
 	// (duckdb, seed_from, gcs_credentials_file, hdfs_version_file, and
 	// gcs-insights endpoint_url).
 	AllowLocal bool
-	// AllowAllVersions allows enabling VersionedOnly options (all_versions=true).
+	// AllowAllVersions allows enabling EnablesVersions options (all_versions=true).
 	AllowAllVersions bool
 	// AllowEndpointOverride allows ClassEndpoint options (s3-inventory endpoint_url).
 	AllowEndpointOverride bool
 	// AllowCredentialRef allows ClassCredentialRef options (s3_profile).
 	AllowCredentialRef bool
-	// AllowStaging allows WritesDestination options (gcs-insights staging).
+	// AllowStaging allows WritesStaging options (gcs-insights staging).
 	AllowStaging bool
 }
 
 // OptionError is Validate's refusal of a single option. It matches
-// listing.ErrInvalidRequest with errors.Is and never quotes secret values or
-// raw credential-bearing URLs.
+// listing.ErrInvalidRequest with errors.Is and never quotes secret values,
+// credential-bearing URLs, or unsafe untrusted option names.
 type OptionError struct {
 	Option string
 	Err    error
@@ -255,40 +240,24 @@ func (v Validated) Schema() reader.SchemaID {
 	return v.Format.Schema
 }
 
-// IsPinned reports whether this validated request reads a pinned report or
-// snapshot.
+// IsPinned reports whether this validated request reads a fixed,
+// already-materialized point-in-time report or snapshot rather than a live
+// moving view.
+//
+// It returns true for s3-inventory, gcs-inventory, hdfs-fsimage, and listing;
+// true for s3-metadata if and only if the validated snapshot option is set;
+// and false for gcs-insights.
 func (v Validated) IsPinned() bool {
-	return v.Format.IsPinned(v.Options)
-}
-
-// runnerOwnedOptions are common/runner-owned flags that callers must never
-// supply through format options (checked in both snake_case and kebab-case).
-var runnerOwnedOptions = map[string]bool{
-	"output":                      true,
-	"overwrite":                   true,
-	"prefix":                      true,
-	"work_dir":                    true,
-	"work-dir":                    true,
-	"scratch":                     true,
-	"report":                      true,
-	"workers":                     true,
-	"part_size":                   true,
-	"part-size":                   true,
-	"output_gcs_credentials_file": true,
-	"output-gcs-credentials-file": true,
-	"output_s3_region":            true,
-	"output-s3-region":            true,
-	"output_s3_profile":           true,
-	"output-s3-profile":           true,
-	"output_azure_sas_token":      true,
-	"output-azure-sas-token":      true,
-	"output_endpoint_url":         true,
-	"output-endpoint-url":         true,
-	"verbose":                     true,
-	"quiet":                       true,
-	"color":                       true,
-	"log_format":                  true,
-	"log-format":                  true,
+	switch v.Format.Name {
+	case reader.OriginS3Inventory, reader.OriginGCSInventory, reader.OriginHDFSImage, reader.OriginListing:
+		return true
+	case reader.OriginS3Metadata:
+		return v.Options["snapshot"] != ""
+	case reader.OriginGCSInsights:
+		return false
+	default:
+		return false
+	}
 }
 
 // Validate checks formatName, src, and options against the format catalog and
@@ -296,46 +265,49 @@ var runnerOwnedOptions = map[string]bool{
 //
 // Errors returned by Validate match listing.ErrInvalidRequest with errors.Is,
 // report option failures as *OptionError, and never echo credential-bearing
-// URLs or secret option values.
+// URLs, secret option values, or unsafe untrusted identifiers.
 func Validate(formatName, src string, options map[string]string, policy ValidationPolicy) (Validated, error) {
-	f, ok := Lookup(formatName)
+	f, ok := lookupFormat(formatName)
 	if !ok {
-		return Validated{}, fmt.Errorf("%w: unknown report format %q", listing.ErrInvalidRequest, formatName)
+		if storesource.SafeIdentifier(formatName) {
+			return Validated{}, fmt.Errorf("%w: unknown report format %q", listing.ErrInvalidRequest, formatName)
+		}
+		return Validated{}, fmt.Errorf("%w: unknown report format", listing.ErrInvalidRequest)
 	}
 	local, err := validateSource(f, src, policy)
 	if err != nil {
 		return Validated{}, err
 	}
 
-	cleaned := make(map[string]string, len(options))
+	values := make(map[string]string, len(options))
 	for _, name := range slices.Sorted(maps.Keys(options)) {
 		val := options[name]
-		opt, ok := f.Option(name)
-		if !ok {
-			if runnerOwnedOptions[name] {
-				return Validated{}, &OptionError{Option: name, Err: errors.New("runner-owned option cannot be set in format options")}
+		idx := slices.IndexFunc(f.Options, func(o Option) bool { return o.Name == name })
+		if idx < 0 {
+			if storesource.SafeIdentifier(name) {
+				return Validated{}, &OptionError{Option: name, Err: fmt.Errorf("format %s has no such option", f.Name)}
 			}
-			return Validated{}, &OptionError{Option: name, Err: fmt.Errorf("format %s has no such option", f.Name)}
+			return Validated{}, &OptionError{Err: fmt.Errorf("format %s has no such option", f.Name)}
 		}
-		if err := validateOptionValue(f.Name, opt, val, policy); err != nil {
+		if err := validateOptionValue(f.Name, f.Options[idx], val, policy); err != nil {
 			return Validated{}, &OptionError{Option: name, Err: err}
 		}
-		cleaned[name] = val
+		values[name] = val
 	}
 
 	for _, opt := range f.Options {
 		if opt.Required {
-			if _, present := cleaned[opt.Name]; !present {
+			if _, present := values[opt.Name]; !present {
 				return Validated{}, &OptionError{Option: opt.Name, Err: errors.New("required")}
 			}
 		}
 	}
 
 	return Validated{
-		Format:  f,
+		Format:  cloneFormat(f),
 		Source:  src,
 		Local:   local,
-		Options: cleaned,
+		Options: values,
 	}, nil
 }
 
@@ -347,7 +319,7 @@ func validateSource(f Format, src string, policy ValidationPolicy) (bool, error)
 		return false, fmt.Errorf("%w: source contains NUL byte", listing.ErrInvalidRequest)
 	}
 
-	if scheme, rest, isURI := strings.Cut(src, "://"); isURI {
+	if scheme, _, isURI := strings.Cut(src, "://"); isURI {
 		if len(f.Location.Schemes) == 0 {
 			return false, fmt.Errorf("%w: format %s accepts only local paths, not remote URIs", listing.ErrInvalidRequest, f.Name)
 		}
@@ -355,7 +327,7 @@ func validateSource(f Format, src string, policy ValidationPolicy) (bool, error)
 			return false, fmt.Errorf("%w: format %s does not accept scheme %s (want %s)",
 				listing.ErrInvalidRequest, f.Name, formatSchemeForError(scheme), formatAllowedSchemes(f.Location.Schemes))
 		}
-		if err := validateRemoteSourceURI(scheme, rest, src); err != nil {
+		if err := validateRemoteSourceURI(f.Name, scheme, src); err != nil {
 			return false, fmt.Errorf("%w: %w", listing.ErrInvalidRequest, err)
 		}
 		return false, nil
@@ -371,55 +343,36 @@ func validateSource(f Format, src string, policy ValidationPolicy) (bool, error)
 	return true, nil
 }
 
-func validateRemoteSourceURI(scheme, rest, raw string) error {
-	if strings.ContainsAny(raw, "?#") {
-		return errors.New("source URI must not include a query or fragment")
-	}
-	authority, _, _ := strings.Cut(rest, "/")
-	if strings.Contains(authority, "@") {
-		return errors.New("source URI must not include user information")
-	}
-	if authority == "" {
-		return fmt.Errorf("source URI %s:// requires a non-empty target", scheme)
-	}
-	if hasControlOrSpace(authority) {
-		return errors.New("source URI host contains control characters or whitespace")
-	}
-
-	// BigQuery dataset URIs allow legacy domain-scoped project IDs such as
-	// bq://example.com:my-project.my_dataset, whose colon url.Parse rejects as
-	// a non-numeric port. Validate them without url.Parse while enforcing the
-	// same userinfo/query/fragment/control-character rules.
-	if scheme == "bq" {
-		if strings.Contains(rest, "/") {
-			return errors.New("source URI must be bq://PROJECT.DATASET without a path")
+func validateRemoteSourceURI(formatName, scheme, raw string) error {
+	switch formatName {
+	case reader.OriginGCSInsights:
+		_, _, err := storesource.ParseBQSource(raw)
+		return err
+	case reader.OriginS3Inventory:
+		_, _, err := storesource.ParseBucketURI(raw, "s3")
+		return err
+	case reader.OriginS3Metadata:
+		_, key, err := storesource.ParseBucketURI(raw, "s3")
+		if err != nil {
+			return err
 		}
-		if strings.Contains(rest, "%") {
-			return errors.New("source URI must not contain percent-escapes")
-		}
-		if !strings.Contains(rest, ".") {
-			return errors.New("source URI must be bq://PROJECT.DATASET")
+		if key != "" {
+			return errors.New("want s3://BUCKET alone without a path")
 		}
 		return nil
+	case reader.OriginGCSInventory:
+		_, key, err := storesource.ParseBucketURI(raw, "gs")
+		if err != nil {
+			return err
+		}
+		if key == "" {
+			return errors.New("want gs://BUCKET/PATH, the report manifest path")
+		}
+		return nil
+	default:
+		_, _, err := storesource.ParseBucketURI(raw, scheme)
+		return err
 	}
-
-	u, err := url.Parse(raw)
-	if err != nil {
-		return errors.New("invalid source URI")
-	}
-	if u.User != nil {
-		return errors.New("source URI must not include user information")
-	}
-	if u.RawQuery != "" || u.Fragment != "" {
-		return errors.New("source URI must not include a query or fragment")
-	}
-	if u.Host == "" {
-		return fmt.Errorf("source URI %s:// requires a non-empty host", scheme)
-	}
-	if hasUnsafeDecodedPath(u.Path) || hasControlOrSpace(u.Host) {
-		return errors.New("source URI contains unsafe characters")
-	}
-	return nil
 }
 
 func validateOptionValue(formatName string, opt Option, val string, policy ValidationPolicy) error {
@@ -452,7 +405,7 @@ func validateOptionValue(formatName string, opt Option, val string, policy Valid
 		}
 	}
 
-	if opt.WritesDestination && !policy.AllowStaging {
+	if opt.WritesStaging && !policy.AllowStaging {
 		return errors.New("staging destination is not allowed by policy")
 	}
 
@@ -461,7 +414,7 @@ func validateOptionValue(formatName string, opt Option, val string, policy Valid
 		if val != "true" && val != "false" {
 			return errors.New("want true or false")
 		}
-		if opt.VersionedOnly && val == "true" && !policy.AllowAllVersions {
+		if opt.EnablesVersions && val == "true" && !policy.AllowAllVersions {
 			return errors.New("versioned output is not allowed by policy")
 		}
 	case source.OptionEnum:
@@ -469,10 +422,10 @@ func validateOptionValue(formatName string, opt Option, val string, policy Valid
 			return errors.New("want " + strings.Join(opt.Values, ", "))
 		}
 	case source.OptionString:
-		if opt.VersionedOnly && !policy.AllowAllVersions {
+		if opt.EnablesVersions && !policy.AllowAllVersions {
 			return errors.New("versioned output is not allowed by policy")
 		}
-		if err := validateOptionURI(formatName, opt.Name, val); err != nil {
+		if err := validateStructuredOption(formatName, opt.Name, val); err != nil {
 			return err
 		}
 	default:
@@ -481,79 +434,83 @@ func validateOptionValue(formatName string, opt Option, val string, policy Valid
 	return nil
 }
 
-// validateOptionURI checks URL-valued options without echoing raw values.
-func validateOptionURI(formatName, optName, val string) error {
+// validateStructuredOption checks format-specific structured string values
+// without ever quoting raw input values in error messages.
+func validateStructuredOption(formatName, optName, val string) error {
 	switch optName {
 	case "endpoint_url":
-		if !validHTTPURL(val) {
+		if _, ok := storesource.HTTPURL(val); !ok {
 			if formatName == reader.OriginGCSInsights {
 				return errors.New("want http(s)://host[:port]/bigquery/v2/ without user information, a query or a fragment")
 			}
 			return errors.New("want http(s)://host[:port][/path] without user information, a query or a fragment")
 		}
 	case "staging":
-		if !strings.HasPrefix(val, "gs://") {
-			return errors.New("want gs://BUCKET[/PREFIX]")
-		}
-		rest := strings.TrimPrefix(val, "gs://")
-		if err := validateRemoteSourceURI("gs", rest, val); err != nil {
-			return errors.New("want gs://BUCKET[/PREFIX] without user information, a query or a fragment")
+		bucket, key, err := storesource.ParseBucketURI(val, "gs")
+		if err != nil || !storesource.ValidGCSBucketName(bucket) || strings.Contains(key, "*") || !validStagingPrefix(key) {
+			return errors.New("want gs://BUCKET[/PREFIX] without a wildcard, user information, a query or a fragment")
 		}
 	case "source_uri":
 		scheme, rest, ok := strings.Cut(val, "://")
-		if !ok || !validScheme(scheme) || rest == "" {
+		if !ok || !storesource.ValidURIScheme(scheme) || rest == "" {
 			return errors.New("want an address with a scheme, such as https://example.org/pub/")
 		}
 		if strings.ContainsAny(val, "?#") {
 			return errors.New("want an address without user information, a query or a fragment")
 		}
 		u, err := url.Parse(val)
-		if err != nil || u.Scheme == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" {
+		if err != nil || u.Scheme == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" || storesource.UnsafeURL(val) {
 			return errors.New("want an address without user information, a query or a fragment")
+		}
+	case "snapshot":
+		id, err := strconv.ParseInt(val, 10, 64)
+		if err != nil || id <= 0 || strings.HasPrefix(val, "+") {
+			return errors.New("want a positive decimal snapshot ID")
+		}
+	case "billing_project":
+		if !storesource.ValidBQProject(val) {
+			return errors.New("want a BigQuery project ID")
+		}
+	case "location":
+		if !storesource.ValidBQLocation(val) {
+			return errors.New("want a BigQuery location, such as US or europe-west1")
+		}
+	case "s3_region":
+		if !storesource.ValidS3Region(val) {
+			return errors.New("want an S3 region name, such as us-east-1")
+		}
+	case "bucket":
+		if !storesource.ValidGCSBucketName(val) {
+			return errors.New("want a GCS bucket name without gs://")
+		}
+	case "hdfs_nameservice":
+		if !storesource.ValidHDFSNameservice(val) {
+			return errors.New("want letters, digits, '.', '-', '_' and ':'")
+		}
+	case "listed_at":
+		at, err := time.Parse(time.RFC3339, val)
+		if err != nil {
+			return errors.New("want a time in RFC 3339, such as 2026-12-01T00:00:00Z")
+		}
+		if at.Unix() < 0 || at.UTC().Year() > 9999 {
+			return errors.New("want a time from 1970 to 9999")
+		}
+	case "max_bytes_billed":
+		n, err := storesource.ParseSize(val)
+		if err != nil || n <= 0 {
+			return errors.New("want a positive byte size, such as 20GiB")
 		}
 	}
 	return nil
 }
 
-func validHTTPURL(raw string) bool {
-	if strings.ContainsAny(raw, "?#") {
-		return false
+func validStagingPrefix(prefix string) bool {
+	trimmed := strings.TrimSuffix(prefix, "/")
+	if trimmed == "" {
+		return true
 	}
-	u, err := url.Parse(raw)
-	if err != nil || u.User != nil {
-		return false
-	}
-	if (u.Scheme != "http" && u.Scheme != "https") || u.Hostname() == "" {
-		return false
-	}
-	return !hasUnsafeDecodedPath(u.Path) && !hasControlOrSpace(u.Host)
-}
-
-func hasUnsafeDecodedPath(p string) bool {
-	return strings.ContainsFunc(p, func(r rune) bool {
-		return r == '?' || r == '#' || r == '%' || r < 0x20 || r == 0x7f
-	})
-}
-
-func hasControlOrSpace(s string) bool {
-	return strings.ContainsFunc(s, func(r rune) bool {
-		return r <= 0x20 || r == 0x7f
-	})
-}
-
-func validScheme(s string) bool {
-	if s == "" {
-		return false
-	}
-	for i := 0; i < len(s); i++ {
-		c := s[i]
-		isAlpha := (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
-		isDigit := c >= '0' && c <= '9'
-		if i == 0 {
-			if !isAlpha {
-				return false
-			}
-		} else if !isAlpha && !isDigit && c != '+' && c != '-' && c != '.' {
+	for seg := range strings.SplitSeq(trimmed, "/") {
+		if seg == "" || seg == "." || seg == ".." {
 			return false
 		}
 	}
@@ -561,7 +518,7 @@ func validScheme(s string) bool {
 }
 
 func formatSchemeForError(scheme string) string {
-	if validScheme(scheme) && len(scheme) <= 32 {
+	if storesource.ValidURIScheme(scheme) && len(scheme) <= 32 {
 		return fmt.Sprintf("%q", scheme)
 	}
 	return "<invalid>"
@@ -578,7 +535,6 @@ func formatAllowedSchemes(schemes []string) string {
 func optMode() Option {
 	return Option{
 		Name:    "mode",
-		Flag:    "mode",
 		Type:    source.OptionEnum,
 		Values:  []string{"auto", "stream", "range"},
 		Default: "auto",
@@ -591,7 +547,6 @@ func optMode() Option {
 func optSeedFrom() Option {
 	return Option{
 		Name:  "seed_from",
-		Flag:  "seed-from",
 		Type:  source.OptionString,
 		Label: "Seed dataset",
 		Help:  "Local directory of a prior dataset of the bucket whose key distribution guides range sorting",
@@ -602,7 +557,6 @@ func optSeedFrom() Option {
 func optDuckDB(help string) Option {
 	return Option{
 		Name:    "duckdb",
-		Flag:    "duckdb",
 		Type:    source.OptionString,
 		Default: "duckdb",
 		Label:   "DuckDB command",
@@ -614,7 +568,6 @@ func optDuckDB(help string) Option {
 func optS3Region() Option {
 	return Option{
 		Name:        "s3_region",
-		Flag:        "s3-region",
 		Type:        source.OptionString,
 		Label:       "S3 region",
 		Help:        "The region of an s3:// source bucket",
@@ -626,7 +579,6 @@ func optS3Region() Option {
 func optS3Profile() Option {
 	return Option{
 		Name:        "s3_profile",
-		Flag:        "s3-profile",
 		Type:        source.OptionString,
 		Label:       "AWS profile",
 		Help:        "A profile in the AWS shared configuration for credentials and region",
@@ -638,7 +590,6 @@ func optS3Profile() Option {
 func optGCSCredentialsFile(help string) Option {
 	return Option{
 		Name:  "gcs_credentials_file",
-		Flag:  "gcs-credentials-file",
 		Type:  source.OptionString,
 		Label: "GCS credentials file",
 		Help:  help,
@@ -663,24 +614,22 @@ var formats = []Format{
 			Placeholder:      "s3://bucket/path/manifest.json",
 			Help:             "An S3 Inventory manifest.json (or its directory), local or s3://BUCKET/PATH",
 		},
-		ExternalTool: &ExternalTool{
+		Tool: ExternalTool{
 			Name:        "duckdb",
 			Requirement: ToolOptional,
 			Note:        "Required for ORC reports (with the orc extension) and for range-sorting heavily disordered inputs.",
 		},
 		Options: []Option{
 			{
-				Name:          "all_versions",
-				Flag:          "all-versions",
-				Type:          source.OptionBool,
-				Label:         "All versions",
-				Help:          "Import every version and delete marker (s3-versions/v1) instead of current objects",
-				Class:         source.ClassPlain,
-				VersionedOnly: true,
+				Name:            "all_versions",
+				Type:            source.OptionBool,
+				Label:           "All versions",
+				Help:            "Import every version and delete marker (s3-versions/v1) instead of current objects",
+				Class:           source.ClassPlain,
+				EnablesVersions: true,
 			},
 			{
 				Name:  "anonymous",
-				Flag:  "anonymous",
 				Type:  source.OptionBool,
 				Label: "Anonymous access",
 				Help:  "Read an s3:// source unsigned (a public bucket)",
@@ -689,7 +638,6 @@ var formats = []Format{
 			optDuckDB("The duckdb command line (1.5 or later) for range sorting and ORC reports"),
 			{
 				Name:        "endpoint_url",
-				Flag:        "endpoint-url",
 				Type:        source.OptionString,
 				Label:       "Endpoint URL",
 				Help:        "An S3-compatible endpoint URL for an s3:// source (path-style)",
@@ -716,20 +664,19 @@ var formats = []Format{
 			Placeholder:      "s3://bucket",
 			Help:             "An s3://BUCKET address or a local copy of the S3 Metadata table directory",
 		},
-		ExternalTool: &ExternalTool{
+		Tool: ExternalTool{
 			Name:        "duckdb",
 			Requirement: ToolRequired,
 			Note:        "Reads the Apache Iceberg table with its iceberg extension (2.0+ with httpfs and aws for s3://) and sorts rows by range.",
 		},
 		Options: []Option{
 			{
-				Name:          "all_versions",
-				Flag:          "all-versions",
-				Type:          source.OptionBool,
-				Label:         "All versions",
-				Help:          "Import every version and delete marker (s3-versions/v1) instead of current objects",
-				Class:         source.ClassPlain,
-				VersionedOnly: true,
+				Name:            "all_versions",
+				Type:            source.OptionBool,
+				Label:           "All versions",
+				Help:            "Import every version and delete marker (s3-versions/v1) instead of current objects",
+				Class:           source.ClassPlain,
+				EnablesVersions: true,
 			},
 			optDuckDB("The duckdb command line that reads the Iceberg table and sorts by range"),
 			optS3Profile(),
@@ -737,7 +684,6 @@ var formats = []Format{
 			optSeedFrom(),
 			{
 				Name:  "snapshot",
-				Flag:  "snapshot",
 				Type:  source.OptionString,
 				Label: "Snapshot ID",
 				Help:  "Decimal Iceberg snapshot ID to pin the read to (default: current snapshot)",
@@ -759,24 +705,22 @@ var formats = []Format{
 			Placeholder:      "bq://project.dataset",
 			Help:             "The linked Storage Insights BigQuery dataset, bq://PROJECT.DATASET",
 		},
-		ExternalTool: &ExternalTool{
+		Tool: ExternalTool{
 			Name:        "duckdb",
 			Requirement: ToolOptional,
 			Note:        "Used with staging when exported Parquet files cannot be merged in memory.",
 		},
 		Options: []Option{
 			{
-				Name:          "all_versions",
-				Flag:          "all-versions",
-				Type:          source.OptionBool,
-				Label:         "All generations",
-				Help:          "Import live and noncurrent generations (gcs-generations/v1) instead of live objects",
-				Class:         source.ClassPlain,
-				VersionedOnly: true,
+				Name:            "all_versions",
+				Type:            source.OptionBool,
+				Label:           "All generations",
+				Help:            "Import live and noncurrent generations (gcs-generations/v1) instead of live objects",
+				Class:           source.ClassPlain,
+				EnablesVersions: true,
 			},
 			{
 				Name:  "billing_project",
-				Flag:  "billing-project",
 				Type:  source.OptionString,
 				Label: "Billing project",
 				Help:  "Google Cloud project that runs and pays for BigQuery jobs (default: source project)",
@@ -785,7 +729,6 @@ var formats = []Format{
 			},
 			{
 				Name:     "bucket",
-				Flag:     "bucket",
 				Type:     source.OptionString,
 				Label:    "Bucket",
 				Help:     "GCS bucket name to import from the Storage Insights dataset (without gs://)",
@@ -795,7 +738,6 @@ var formats = []Format{
 			optDuckDB("The duckdb command line for sorting staging exports that cannot be merged"),
 			{
 				Name:        "endpoint_url",
-				Flag:        "endpoint-url",
 				Type:        source.OptionString,
 				Label:       "BigQuery endpoint URL",
 				Help:        "BigQuery API base URL in place of Google's; receives the credentials' bearer token",
@@ -805,7 +747,6 @@ var formats = []Format{
 			optGCSCredentialsFile("Service-account or authorized-user JSON file (default: Application Default Credentials)"),
 			{
 				Name:  "location",
-				Flag:  "location",
 				Type:  source.OptionString,
 				Label: "BigQuery location",
 				Help:  "BigQuery dataset location such as US or europe-west1 (default: auto-detected)",
@@ -813,7 +754,6 @@ var formats = []Format{
 			},
 			{
 				Name:    "max_bytes_billed",
-				Flag:    "max-bytes-billed",
 				Type:    source.OptionString,
 				Default: "20GiB",
 				Label:   "Max bytes billed",
@@ -822,14 +762,13 @@ var formats = []Format{
 				Costs:   true,
 			},
 			{
-				Name:              "staging",
-				Flag:              "staging",
-				Type:              source.OptionString,
-				Label:             "Staging prefix",
-				Help:              "GCS prefix (gs://BUCKET/PREFIX) where BigQuery exports temporary Parquet files",
-				Class:             source.ClassPlain,
-				Destination:       true,
-				WritesDestination: true,
+				Name:          "staging",
+				Type:          source.OptionString,
+				Label:         "Staging prefix",
+				Help:          "GCS prefix (gs://BUCKET/PREFIX) where BigQuery exports temporary Parquet files",
+				Class:         source.ClassPlain,
+				Destination:   true,
+				WritesStaging: true,
 			},
 		},
 	},
@@ -846,7 +785,7 @@ var formats = []Format{
 			Placeholder:      "gs://bucket/path/report_manifest.json",
 			Help:             "A GCS inventory report _manifest.json, local or gs://BUCKET/PATH",
 		},
-		ExternalTool: &ExternalTool{
+		Tool: ExternalTool{
 			Name:        "duckdb",
 			Requirement: ToolOptional,
 			Note:        "Used for range-sorting reports whose shards overlap beyond the in-memory threshold.",
@@ -870,10 +809,10 @@ var formats = []Format{
 			Placeholder:      "/path/to/fsimage_0000000000000004242",
 			Help:             "An HDFS NameNode fsimage file on local disk",
 		},
+		Tool: ExternalTool{Requirement: ToolNone},
 		Options: []Option{
 			{
 				Name:     "hdfs_nameservice",
-				Flag:     "hdfs-nameservice",
 				Type:     source.OptionString,
 				Label:    "HDFS nameservice",
 				Help:     "Namespace label recorded as hdfs://NAME in the dataset manifest",
@@ -882,7 +821,6 @@ var formats = []Format{
 			},
 			{
 				Name:  "hdfs_version_file",
-				Flag:  "hdfs-version-file",
 				Type:  source.OptionString,
 				Label: "HDFS VERSION file",
 				Help:  "Local VERSION file beside the fsimage whose cluster and block pool IDs are verified and recorded",
@@ -902,7 +840,7 @@ var formats = []Format{
 			Placeholder:      "/path/to/listing.parquet",
 			Help:             "A local Parquet file or directory of Parquet files with a key column",
 		},
-		ExternalTool: &ExternalTool{
+		Tool: ExternalTool{
 			Name:        "duckdb",
 			Requirement: ToolOptional,
 			Note:        "Used for range-sorting heavily overlapping or out-of-order Parquet inputs.",
@@ -911,7 +849,6 @@ var formats = []Format{
 			optDuckDB("The duckdb command line (1.5 or later) that sorts by range"),
 			{
 				Name:  "listed_at",
-				Flag:  "listed-at",
 				Type:  source.OptionString,
 				Label: "Listed at",
 				Help:  "When the source was listed, in RFC 3339 (default: not recorded)",
@@ -920,7 +857,6 @@ var formats = []Format{
 			optMode(),
 			{
 				Name:  "partial",
-				Flag:  "partial",
 				Type:  source.OptionBool,
 				Label: "Partial listing",
 				Help:  "Record that the listing is known to lack entries of the source",
@@ -928,7 +864,6 @@ var formats = []Format{
 			},
 			{
 				Name:     "source_uri",
-				Flag:     "source-uri",
 				Type:     source.OptionString,
 				Label:    "Source URI",
 				Help:     "URI with scheme describing what was listed, recorded in the dataset manifest",
