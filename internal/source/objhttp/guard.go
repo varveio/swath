@@ -81,11 +81,12 @@ func Cause(err error) error {
 // serves one attempt and is never shared
 // across goroutines.
 type Capture struct {
-	URL     *url.URL    // copied before sending, even if no response is delivered
-	Status  int         // the response delivered through the Guard, zero on failure
-	Header  http.Header // the delivered response headers
-	Body    []byte      // set by the Guard: the validated 2xx body
-	Replace []byte      // set by Validate's owner: handed upward instead of Body
+	URL       *url.URL    // copied before sending, even if no response is delivered
+	Status    int         // the response delivered through the Guard, zero on failure
+	Header    http.Header // the delivered response headers
+	Body      []byte      // set by the Guard: the validated 2xx body
+	ErrorBody []byte      // set by the Guard: the bounded non-2xx body
+	Replace   []byte      // set by Validate's owner: handed upward instead of Body
 }
 
 type captureKey struct{}
@@ -191,6 +192,8 @@ func (g *Guard) roundTrip(req *http.Request) (*http.Response, error) {
 				body = c.Replace
 			}
 		}
+	} else if c != nil {
+		c.ErrorBody = body
 	}
 
 	out := *resp

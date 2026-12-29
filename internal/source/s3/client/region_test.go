@@ -10,6 +10,8 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+
+	"github.com/varveio/swath/internal/source/objhttp"
 )
 
 // TestWrongRegionNamesTheFix: an answer that names the bucket's region
@@ -61,3 +63,92 @@ func TestRedirectFromACustomEndpoint(t *testing.T) {
 type roundTrip func(*http.Request) (*http.Response, error)
 
 func (f roundTrip) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+// TestHeadWrongRegion400: a signed HEAD lookup answered 400 with
+// X-Amz-Bucket-Region (and no XML body) is classed as a region redirect and
+// exposes the bucket's region.
+func TestHeadWrongRegion400(t *testing.T) {
+	isolate(t, t.TempDir())
+	answer := roundTrip(func(r *http.Request) (*http.Response, error) {
+		return &http.Response{
+			StatusCode: http.StatusBadRequest,
+			Request:    r,
+			Header:     http.Header{"X-Amz-Bucket-Region": {"eu-west-2"}, "X-Amz-Request-Id": {"RID"}},
+			Body:       http.NoBody,
+		}, nil
+	})
+	cl := newTest(t, Config{Region: "us-east-1", Anonymous: true, HTTPClient: &http.Client{Transport: answer}})
+	_, err := cl.HeadObject(context.Background(), "bkt", "key")
+	if got := objhttp.Classify(err); got != objhttp.ClassRegionRedirect {
+		t.Fatalf("class %q (%v), want %q", got, err, objhttp.ClassRegionRedirect)
+	}
+	var e *Error
+	if !errors.As(err, &e) || e.Region != "eu-west-2" {
+		t.Fatalf("got %#v, want Region eu-west-2", e)
+	}
+}
+
+// TestAuthorizationHeaderMalformedXMLRegion: when AuthorizationHeaderMalformed
+// names the bucket's region only in the XML body (no X-Amz-Bucket-Region header),
+// the error still exposes Region and classifies as a region redirect.
+func TestAuthorizationHeaderMalformedXMLRegion(t *testing.T) {
+	isolate(t, t.TempDir())
+	const xmlBody = `<?xml version="1.0" encoding="UTF-8"?>
+<Error>
+  <Code>AuthorizationHeaderMalformed</Code>
+  <Message>The authorization header is malformed; the region 'us-east-1' is wrong; expecting 'eu-west-2'</Message>
+  <Region>eu-west-2</Region>
+  <RequestId>RID</RequestId>
+</Error>`
+	answer := roundTrip(func(r *http.Request) (*http.Response, error) {
+		return &http.Response{
+			StatusCode: http.StatusBadRequest,
+			Request:    r,
+			Header:     http.Header{"Content-Type": {"application/xml"}},
+			Body:       io.NopCloser(strings.NewReader(xmlBody)),
+		}, nil
+	})
+	cl := newTest(t, Config{Region: "us-east-1", Anonymous: true, HTTPClient: &http.Client{Transport: answer}})
+	_, err := cl.ListObjectsV2(context.Background(), &ListInput{Bucket: "bkt"})
+	if got := objhttp.Classify(err); got != objhttp.ClassRegionRedirect {
+		t.Fatalf("class %q (%v), want %q", got, err, objhttp.ClassRegionRedirect)
+	}
+	var e *Error
+	if !errors.As(err, &e) || e.Region != "eu-west-2" {
+		t.Fatalf("got %#v, want Region eu-west-2", e)
+	}
+}
+
+// TestHeadNotFoundAndForbiddenWithRegionHeader: 403 and 404 responses that
+// carry X-Amz-Bucket-Region are not region redirects.
+func TestHeadNotFoundAndForbiddenWithRegionHeader(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		status int
+		want   objhttp.Class
+	}{
+		{"404 NotFound", http.StatusNotFound, objhttp.ClassOther},
+		{"403 Forbidden", http.StatusForbidden, objhttp.ClassAccessDenied},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			isolate(t, t.TempDir())
+			answer := roundTrip(func(r *http.Request) (*http.Response, error) {
+				return &http.Response{
+					StatusCode: tc.status,
+					Request:    r,
+					Header:     http.Header{"X-Amz-Bucket-Region": {"us-east-1"}, "X-Amz-Request-Id": {"RID"}},
+					Body:       http.NoBody,
+				}, nil
+			})
+			cl := newTest(t, Config{Region: "us-east-1", Anonymous: true, HTTPClient: &http.Client{Transport: answer}})
+			_, err := cl.HeadObject(context.Background(), "bkt", "key")
+			if got := objhttp.Classify(err); got != tc.want {
+				t.Fatalf("class %q (%v), want %q", got, err, tc.want)
+			}
+			var e *Error
+			if !errors.As(err, &e) || e.Region != "" {
+				t.Fatalf("got %#v, want empty Region", e)
+			}
+		})
+	}
+}
