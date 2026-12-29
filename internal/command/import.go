@@ -111,7 +111,12 @@ func kindFlags(f *pflag.FlagSet, c *importer.Common, k importer.Kind) importer.R
 // runImport is swath import KIND, args what follows KIND. A usage error,
 // the kind's own included (importer.UsageError), sees the kind's help and
 // writes no report.
-func runImport(ctx context.Context, k importer.Kind, args []string, stdout io.Writer) (err error) {
+func runImport(ctx context.Context, k importer.Kind, args []string, stdout io.Writer) error {
+	_, _, err := runImportWith(ctx, k, args, stdout)
+	return err
+}
+
+func runImportWith(ctx context.Context, k importer.Kind, args []string, stdout io.Writer) (sum importer.Summary, out string, err error) {
 	cmd := "import " + k.Name
 	defer func() {
 		var u usageError
@@ -135,21 +140,21 @@ func runImport(ctx context.Context, k importer.Kind, args []string, stdout io.Wr
 		kindHelp(k).write(&b, s)
 		writeGroups(&b, f, s, func(*pflag.Flag) bool { return true })
 		fmt.Fprint(stdout, b.String())
-		return err
+		return sum, out, err
 	}
 	switch {
 	case err != nil:
-		return err
+		return sum, out, err
 	case len(p.operands) != 1:
-		return usageError{fmt.Errorf("swath %s takes one %s", cmd, k.Help.Operand)}
+		return sum, out, usageError{fmt.Errorf("swath %s takes one %s", cmd, k.Help.Operand)}
 	case c.Out == "":
-		return usageError{fmt.Errorf("swath %s needs -o OUT, a dataset directory or a bucket prefix", cmd)}
+		return sum, out, usageError{fmt.Errorf("swath %s needs -o OUT, a dataset directory or a bucket prefix", cmd)}
 	}
 	if err := t.validate(); err != nil {
-		return usageError{err}
+		return sum, out, usageError{err}
 	}
 	if err := c.Resolve(); err != nil {
-		return usageError{err}
+		return sum, out, usageError{err}
 	}
 	if c.Report != "" && c.Report != "-" { // - is stdout
 		// As swath list's --report (checkSidePaths): never a file of the
@@ -168,7 +173,7 @@ func runImport(ctx context.Context, k importer.Kind, args []string, stdout io.Wr
 		}
 		dest, err := checkSideFile(side, c.Report, false)
 		if err != nil {
-			return usageError{fmt.Errorf("--report %s: %w", c.Report, err)}
+			return sum, out, usageError{fmt.Errorf("--report %s: %w", c.Report, err)}
 		}
 		c.Report = dest
 	}
@@ -176,6 +181,7 @@ func runImport(ctx context.Context, k importer.Kind, args []string, stdout io.Wr
 	l, source := elog(), p.operands[0]
 	c.Log = func(msg string) { l.event(lvInfo, evProgress, msg, struct{}{}) }
 	start := startFields{registry.RedactPlace(source), modeDataset, registry.RedactPlace(c.Out)}
+	out = start.Destination
 	if abs, err := filepath.Abs(source); err == nil && !strings.Contains(source, "://") {
 		start.Source = abs // as a listing's
 	}
@@ -186,16 +192,15 @@ func runImport(ctx context.Context, k importer.Kind, args []string, stdout io.Wr
 		l.start("importing", start)
 		rep, runErr = run(ctx, source, c)
 		if ue := (importer.UsageError{}); errors.As(runErr, &ue) {
-			return usageError{runErr}
+			return sum, out, usageError{runErr}
 		}
 	case !errors.Is(runErr, context.Cause(ctx)): // a signal is no usage error
-		return usageError{runErr}
+		return sum, out, usageError{runErr}
 	}
 
 	// From here an import ends as a listing does: one classification of its
 	// error, in the report, the outcome event and the exit code.
 	env := importer.Envelope{ReportVersion: inventory.ReportVersion, Kind: k.Name, Build: buildinfo.Read(), Attempt: att, Report: rep}
-	var sum importer.Summary
 	if runErr == nil {
 		sum = rep.Summary()
 		cov := &sum.Meta.Coverage
@@ -214,7 +219,7 @@ func runImport(ctx context.Context, k importer.Kind, args []string, stdout io.Wr
 		runErr = &exitError{error: runErr, code: o.ExitCode, out: o}
 	}
 	if err := reportFailed(runErr, writeImportReport(c.Report, env, stdout)); err != nil {
-		return err
+		return sum, out, err
 	}
 	l.ended(o)
 	switch {
@@ -225,7 +230,7 @@ func runImport(ctx context.Context, k importer.Kind, args []string, stdout io.Wr
 		tty, _ := stderrTerminal()
 		writeStats(errOut, importStats(sum, start.Destination), palette(colorEnabled(t.color, os.LookupEnv, tty)), false)
 	}
-	return nil
+	return sum, out, nil
 }
 
 // importStats is a committed import's closing block: a listing's result line

@@ -14,6 +14,7 @@ import (
 	azlog "github.com/Azure/azure-sdk-for-go/sdk/azcore/log"
 	"github.com/spf13/pflag"
 
+	"github.com/varveio/swath/internal/importer"
 	"github.com/varveio/swath/internal/inventory"
 	"github.com/varveio/swath/internal/journal"
 	"github.com/varveio/swath/internal/source"
@@ -182,6 +183,34 @@ func Resume(ctx context.Context, args []string, stdout, stderr io.Writer, progre
 	return embedded(ctx, nil, stdout, stderr, progress, func(e *embedding) error {
 		return resumeWith(ctx, args, stdout, e)
 	})
+}
+
+// ImportEnd is how an import run embedded in another program ended (Import).
+type ImportEnd struct {
+	ListEnd
+	StopReason string
+	Output     string
+	Summary    importer.Summary
+}
+
+// Import runs swath import kindName args in this process for a program that
+// embeds swath, sharing List's admission queue and cancellation behavior.
+func Import(ctx context.Context, kindName string, args []string, stdout, stderr io.Writer) ImportEnd {
+	var sum importer.Summary
+	var out string
+	end := embedded(ctx, nil, stdout, stderr, nil, func(*embedding) error {
+		k, err := importKind(kindName)
+		if err != nil {
+			return err
+		}
+		sum, out, err = runImportWith(ctx, k, args, stdout)
+		return err
+	})
+	ie := ImportEnd{ListEnd: end, Output: out, Summary: sum}
+	if end.Err == nil {
+		ie.StopReason = sum.Meta.Coverage.StopReason
+	}
+	return ie
 }
 
 func embedded(ctx context.Context, held *source.Held, stdout, stderr io.Writer, progress func(inventory.ProgressSnapshot), run func(*embedding) error) ListEnd {

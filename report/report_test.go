@@ -1,0 +1,773 @@
+// Copyright 2026 Varve Systems Ltd
+// SPDX-License-Identifier: Apache-2.0
+
+package report
+
+import (
+	"errors"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/varveio/swath/reader"
+	"github.com/varveio/swath/reader/listing"
+	"github.com/varveio/swath/source"
+)
+
+func TestFormatsCatalogAndDeepCopy(t *testing.T) {
+	fs := Formats()
+	wantNames := []string{
+		reader.OriginS3Inventory,
+		reader.OriginS3Metadata,
+		reader.OriginGCSInsights,
+		reader.OriginGCSInventory,
+		reader.OriginHDFSImage,
+		reader.OriginListing,
+	}
+	gotNames := make([]string, len(fs))
+	for i, f := range fs {
+		gotNames[i] = f.Name
+		if !slices.IsSortedFunc(f.Options, func(a, b Option) int { return strings.Compare(a.Name, b.Name) }) {
+			t.Errorf("%s: Options are not sorted by Name", f.Name)
+		}
+	}
+	if !slices.Equal(gotNames, wantNames) {
+		t.Fatalf("Formats() = %v, want %v", gotNames, wantNames)
+	}
+
+	// Mutating the returned Format must not leak into subsequent calls.
+	fs[0].Location.Schemes[0] = "mutated"
+	fs[0].Options[0].Name = "mutated"
+	fs[0].ExternalTool.Name = "mutated"
+	if opt, ok := fs[0].Option("mode"); ok {
+		opt.Values[0] = "mutated"
+	}
+
+	fresh, ok := Lookup(reader.OriginS3Inventory)
+	if !ok {
+		t.Fatal("Lookup(s3-inventory) returned false")
+	}
+	if fresh.Location.Schemes[0] != "s3" {
+		t.Errorf("Schemes mutated: %v", fresh.Location.Schemes)
+	}
+	if fresh.Options[0].Name != "all_versions" {
+		t.Errorf("Options mutated: %s", fresh.Options[0].Name)
+	}
+	if fresh.ExternalTool.Name != "duckdb" {
+		t.Errorf("ExternalTool mutated: %+v", fresh.ExternalTool)
+	}
+	if opt, ok := fresh.Option("mode"); !ok || opt.Values[0] != "auto" {
+		t.Errorf("mode option Values mutated: %+v", opt)
+	}
+
+	if _, ok := Lookup("unknown"); ok {
+		t.Error("Lookup(unknown) = true, want false")
+	}
+}
+
+func TestFormatMetadataContracts(t *testing.T) {
+	cases := []struct {
+		name            string
+		targetProtocol  string
+		schema          reader.SchemaID
+		versionedSchema reader.SchemaID
+		schemes         []string
+		acceptsLocal    bool
+		localOnly       bool
+		toolReq         ToolRequirement
+		toolName        string
+	}{
+		{
+			name:            reader.OriginS3Inventory,
+			targetProtocol:  "s3",
+			schema:          reader.S3ObjectsV1,
+			versionedSchema: reader.S3VersionsV1,
+			schemes:         []string{"s3"},
+			acceptsLocal:    true,
+			localOnly:       false,
+			toolReq:         ToolOptional,
+			toolName:        "duckdb",
+		},
+		{
+			name:            reader.OriginS3Metadata,
+			targetProtocol:  "s3",
+			schema:          reader.S3ObjectsV1,
+			versionedSchema: reader.S3VersionsV1,
+			schemes:         []string{"s3"},
+			acceptsLocal:    true,
+			localOnly:       false,
+			toolReq:         ToolRequired,
+			toolName:        "duckdb",
+		},
+		{
+			name:            reader.OriginGCSInsights,
+			targetProtocol:  "gcs",
+			schema:          reader.GCSObjectsV1,
+			versionedSchema: reader.GCSGenerationsV1,
+			schemes:         []string{"bq"},
+			acceptsLocal:    false,
+			localOnly:       false,
+			toolReq:         ToolOptional,
+			toolName:        "duckdb",
+		},
+		{
+			name:           reader.OriginGCSInventory,
+			targetProtocol: "gcs",
+			schema:         reader.GCSObjectsV1,
+			schemes:        []string{"gs"},
+			acceptsLocal:   true,
+			localOnly:      false,
+			toolReq:        ToolOptional,
+			toolName:       "duckdb",
+		},
+		{
+			name:           reader.OriginHDFSImage,
+			targetProtocol: "hdfs",
+			schema:         reader.HDFSEntriesV1,
+			acceptsLocal:   true,
+			localOnly:      true,
+			toolReq:        ToolNone,
+		},
+		{
+			name:           reader.OriginListing,
+			targetProtocol: "",
+			schema:         reader.ExternalV1,
+			acceptsLocal:   true,
+			localOnly:      true,
+			toolReq:        ToolOptional,
+			toolName:       "duckdb",
+		},
+	}
+
+	for _, tc := range cases {
+		f, ok := Lookup(tc.name)
+		if !ok {
+			t.Fatalf("missing format %s", tc.name)
+		}
+		if f.TargetProtocol != tc.targetProtocol {
+			t.Errorf("%s: TargetProtocol = %q, want %q", tc.name, f.TargetProtocol, tc.targetProtocol)
+		}
+		if f.Schema != tc.schema {
+			t.Errorf("%s: Schema = %q, want %q", tc.name, f.Schema, tc.schema)
+		}
+		if f.VersionedSchema != tc.versionedSchema {
+			t.Errorf("%s: VersionedSchema = %q, want %q", tc.name, f.VersionedSchema, tc.versionedSchema)
+		}
+		if !slices.Equal(f.Location.Schemes, tc.schemes) {
+			t.Errorf("%s: Schemes = %v, want %v", tc.name, f.Location.Schemes, tc.schemes)
+		}
+		if f.Location.AcceptsLocalPath != tc.acceptsLocal {
+			t.Errorf("%s: AcceptsLocalPath = %v, want %v", tc.name, f.Location.AcceptsLocalPath, tc.acceptsLocal)
+		}
+		if f.Location.LocalOnly() != tc.localOnly {
+			t.Errorf("%s: LocalOnly() = %v, want %v", tc.name, f.Location.LocalOnly(), tc.localOnly)
+		}
+		if f.ToolRequirement() != tc.toolReq {
+			t.Errorf("%s: ToolRequirement() = %q, want %q", tc.name, f.ToolRequirement(), tc.toolReq)
+		}
+		if tc.toolName == "" {
+			if f.ExternalTool != nil {
+				t.Errorf("%s: ExternalTool = %+v, want nil", tc.name, f.ExternalTool)
+			}
+		} else {
+			if f.ExternalTool == nil || f.ExternalTool.Name != tc.toolName || f.ExternalTool.Requirement != tc.toolReq {
+				t.Errorf("%s: ExternalTool = %+v, want name=%q req=%q", tc.name, f.ExternalTool, tc.toolName, tc.toolReq)
+			}
+		}
+	}
+}
+
+func TestOptionSecurityClassifications(t *testing.T) {
+	type expect struct {
+		class             source.OptionClass
+		required          bool
+		destination       bool
+		costs             bool
+		writesDestination bool
+		versionedOnly     bool
+	}
+	want := map[string]map[string]expect{
+		reader.OriginS3Inventory: {
+			"all_versions": {class: source.ClassPlain, versionedOnly: true},
+			"anonymous":    {class: source.ClassPlain},
+			"duckdb":       {class: source.ClassLocal},
+			"endpoint_url": {class: source.ClassEndpoint, destination: true},
+			"mode":         {class: source.ClassPlain},
+			"s3_profile":   {class: source.ClassCredentialRef, destination: true},
+			"s3_region":    {class: source.ClassPlain, destination: true},
+			"seed_from":    {class: source.ClassLocal},
+		},
+		reader.OriginS3Metadata: {
+			"all_versions": {class: source.ClassPlain, versionedOnly: true},
+			"duckdb":       {class: source.ClassLocal},
+			"s3_profile":   {class: source.ClassCredentialRef, destination: true},
+			"s3_region":    {class: source.ClassPlain, destination: true},
+			"seed_from":    {class: source.ClassLocal},
+			"snapshot":     {class: source.ClassPlain},
+		},
+		reader.OriginGCSInsights: {
+			"all_versions":         {class: source.ClassPlain, versionedOnly: true},
+			"billing_project":      {class: source.ClassPlain, costs: true},
+			"bucket":               {class: source.ClassPlain, required: true},
+			"duckdb":               {class: source.ClassLocal},
+			"endpoint_url":         {class: source.ClassLocal, destination: true},
+			"gcs_credentials_file": {class: source.ClassLocal},
+			"location":             {class: source.ClassPlain},
+			"max_bytes_billed":     {class: source.ClassPlain, costs: true},
+			"staging":              {class: source.ClassPlain, destination: true, writesDestination: true},
+		},
+		reader.OriginGCSInventory: {
+			"duckdb":               {class: source.ClassLocal},
+			"gcs_credentials_file": {class: source.ClassLocal},
+			"mode":                 {class: source.ClassPlain},
+			"seed_from":            {class: source.ClassLocal},
+		},
+		reader.OriginHDFSImage: {
+			"hdfs_nameservice":  {class: source.ClassPlain, required: true},
+			"hdfs_version_file": {class: source.ClassLocal},
+		},
+		reader.OriginListing: {
+			"duckdb":     {class: source.ClassLocal},
+			"listed_at":  {class: source.ClassPlain},
+			"mode":       {class: source.ClassPlain},
+			"partial":    {class: source.ClassPlain},
+			"source_uri": {class: source.ClassPlain, required: true},
+		},
+	}
+
+	for _, f := range Formats() {
+		expected, ok := want[f.Name]
+		if !ok {
+			t.Fatalf("unexpected format %s in catalog", f.Name)
+		}
+		if len(f.Options) != len(expected) {
+			t.Errorf("%s: got %d options, want %d", f.Name, len(f.Options), len(expected))
+		}
+		for _, opt := range f.Options {
+			exp, ok := expected[opt.Name]
+			if !ok {
+				t.Errorf("%s: unexpected option %s", f.Name, opt.Name)
+				continue
+			}
+			got := expect{
+				class:             opt.Class,
+				required:          opt.Required,
+				destination:       opt.Destination,
+				costs:             opt.Costs,
+				writesDestination: opt.WritesDestination,
+				versionedOnly:     opt.VersionedOnly,
+			}
+			if got != exp {
+				t.Errorf("%s.%s: got %+v, want %+v", f.Name, opt.Name, got, exp)
+			}
+		}
+	}
+}
+
+func TestIsPinned(t *testing.T) {
+	cases := []struct {
+		format  string
+		options map[string]string
+		want    bool
+	}{
+		{reader.OriginS3Inventory, nil, true},
+		{reader.OriginGCSInventory, nil, true},
+		{reader.OriginHDFSImage, nil, true},
+		{reader.OriginListing, nil, true},
+		{reader.OriginS3Metadata, nil, false},
+		{reader.OriginS3Metadata, map[string]string{"snapshot": ""}, false},
+		{reader.OriginS3Metadata, map[string]string{"snapshot": "12345"}, true},
+		{reader.OriginGCSInsights, nil, false},
+		{reader.OriginGCSInsights, map[string]string{"bucket": "logs"}, false},
+	}
+	for _, tc := range cases {
+		f, ok := Lookup(tc.format)
+		if !ok {
+			t.Fatalf("Lookup(%s) failed", tc.format)
+		}
+		if got := f.IsPinned(tc.options); got != tc.want {
+			t.Errorf("%s.IsPinned(%v) = %v, want %v", tc.format, tc.options, got, tc.want)
+		}
+	}
+	if (Format{}).IsPinned(nil) {
+		t.Error("zero Format.IsPinned = true, want false")
+	}
+}
+
+func TestValidateSuccessAndSchema(t *testing.T) {
+	// Default (fail-closed) policy allows safe remote requests.
+	v, err := Validate(reader.OriginS3Inventory, "s3://inv-bucket/daily/manifest.json", map[string]string{
+		"s3_region": "us-east-1",
+		"mode":      "stream",
+		"anonymous": "true",
+	}, ValidationPolicy{})
+	if err != nil {
+		t.Fatalf("Validate s3-inventory remote: %v", err)
+	}
+	if v.Local || v.Schema() != reader.S3ObjectsV1 || !v.IsPinned() {
+		t.Errorf("unexpected validated state: %+v", v)
+	}
+
+	// BigQuery domain-scoped project IDs are accepted under default policy.
+	v, err = Validate(reader.OriginGCSInsights, "bq://example.com:my-proj.my_insights", map[string]string{
+		"bucket":           "logs",
+		"billing_project":  "billing-proj",
+		"max_bytes_billed": "10GiB",
+		"location":         "US",
+	}, ValidationPolicy{})
+	if err != nil {
+		t.Fatalf("Validate gcs-insights domain-scoped: %v", err)
+	}
+	if v.Local || v.Schema() != reader.GCSObjectsV1 || v.IsPinned() {
+		t.Errorf("unexpected validated state: %+v", v)
+	}
+
+	// Versioned output switches Schema() when AllowAllVersions is enabled.
+	v, err = Validate(reader.OriginS3Metadata, "s3://logs", map[string]string{
+		"all_versions": "true",
+		"snapshot":     "42",
+	}, ValidationPolicy{AllowAllVersions: true})
+	if err != nil {
+		t.Fatalf("Validate s3-metadata versioned: %v", err)
+	}
+	if v.Schema() != reader.S3VersionsV1 || !v.IsPinned() {
+		t.Errorf("unexpected s3-metadata validated state: schema=%s pinned=%v", v.Schema(), v.IsPinned())
+	}
+
+	// Local paths succeed when AllowLocal is enabled (and fail for gcs-insights).
+	inOpts := map[string]string{"hdfs_nameservice": "analytics", "hdfs_version_file": "/data/VERSION"}
+	v, err = Validate(reader.OriginHDFSImage, "/data/fsimage_00001", inOpts, ValidationPolicy{AllowLocal: true})
+	if err != nil {
+		t.Fatalf("Validate hdfs-fsimage local: %v", err)
+	}
+	if !v.Local || v.Schema() != reader.HDFSEntriesV1 {
+		t.Errorf("unexpected hdfs validated state: %+v", v)
+	}
+	// Mutating input map does not mutate Validated.Options.
+	inOpts["hdfs_nameservice"] = "mutated"
+	if v.Options["hdfs_nameservice"] != "analytics" {
+		t.Errorf("Validated.Options aliased caller map")
+	}
+}
+
+func TestValidatePolicyRefusals(t *testing.T) {
+	cases := []struct {
+		name     string
+		format   string
+		source   string
+		options  map[string]string
+		policy   ValidationPolicy
+		wantOpt  string
+		wantSub  string
+		noSecret string
+	}{
+		{
+			name:    "local source refused by default",
+			format:  reader.OriginS3Inventory,
+			source:  "/tmp/manifest.json",
+			wantSub: "local path",
+		},
+		{
+			name:    "hdfs local-only source refused by default",
+			format:  reader.OriginHDFSImage,
+			source:  "/tmp/fsimage",
+			options: map[string]string{"hdfs_nameservice": "ns1"},
+			wantSub: "local path",
+		},
+		{
+			name:    "listing local-only source refused by default",
+			format:  reader.OriginListing,
+			source:  "/tmp/list.parquet",
+			options: map[string]string{"source_uri": "https://example.org/pub/"},
+			wantSub: "local path",
+		},
+		{
+			name:    "gcs-insights rejects local path even with AllowLocal",
+			format:  reader.OriginGCSInsights,
+			source:  "/tmp/insights",
+			options: map[string]string{"bucket": "logs"},
+			policy:  ValidationPolicy{AllowLocal: true},
+			wantSub: "does not accept local paths",
+		},
+		{
+			name:    "duckdb refused without AllowLocal",
+			format:  reader.OriginS3Inventory,
+			source:  "s3://b/manifest.json",
+			options: map[string]string{"duckdb": "/usr/bin/duckdb"},
+			wantOpt: "duckdb",
+			wantSub: "local option",
+		},
+		{
+			name:    "seed_from refused without AllowLocal",
+			format:  reader.OriginS3Inventory,
+			source:  "s3://b/manifest.json",
+			options: map[string]string{"seed_from": "/tmp/prev"},
+			wantOpt: "seed_from",
+			wantSub: "local option",
+		},
+		{
+			name:    "gcs_credentials_file refused without AllowLocal",
+			format:  reader.OriginGCSInventory,
+			source:  "gs://b/report_manifest.json",
+			options: map[string]string{"gcs_credentials_file": "/etc/gcp.json"},
+			wantOpt: "gcs_credentials_file",
+			wantSub: "local option",
+		},
+		{
+			name:    "hdfs_version_file refused without AllowLocal",
+			format:  reader.OriginHDFSImage,
+			source:  "/tmp/fsimage",
+			options: map[string]string{"hdfs_nameservice": "ns1", "hdfs_version_file": "/tmp/VERSION"},
+			wantSub: "local path",
+		},
+		{
+			name:    "gcs-insights endpoint_url is ClassLocal, NOT allowed by AllowEndpointOverride alone",
+			format:  reader.OriginGCSInsights,
+			source:  "bq://proj.ds",
+			options: map[string]string{"bucket": "logs", "endpoint_url": "https://private.example/bigquery/v2/"},
+			policy:  ValidationPolicy{AllowEndpointOverride: true},
+			wantOpt: "endpoint_url",
+			wantSub: "local option",
+		},
+		{
+			name:    "s3-inventory endpoint_url is ClassEndpoint, NOT allowed by AllowLocal alone",
+			format:  reader.OriginS3Inventory,
+			source:  "s3://b/manifest.json",
+			options: map[string]string{"endpoint_url": "https://s3.example.com"},
+			policy:  ValidationPolicy{AllowLocal: true},
+			wantOpt: "endpoint_url",
+			wantSub: "endpoint override",
+		},
+		{
+			name:    "s3_profile refused without AllowCredentialRef",
+			format:  reader.OriginS3Inventory,
+			source:  "s3://b/manifest.json",
+			options: map[string]string{"s3_profile": "prod"},
+			policy:  ValidationPolicy{AllowLocal: true, AllowEndpointOverride: true},
+			wantOpt: "s3_profile",
+			wantSub: "credential reference",
+		},
+		{
+			name:    "s3-metadata s3_profile refused without AllowCredentialRef",
+			format:  reader.OriginS3Metadata,
+			source:  "s3://logs",
+			options: map[string]string{"s3_profile": "prod"},
+			wantOpt: "s3_profile",
+			wantSub: "credential reference",
+		},
+		{
+			name:    "gcs-insights staging refused without AllowStaging",
+			format:  reader.OriginGCSInsights,
+			source:  "bq://proj.ds",
+			options: map[string]string{"bucket": "logs", "staging": "gs://stage-bkt/prefix"},
+			policy:  ValidationPolicy{AllowLocal: true, AllowEndpointOverride: true},
+			wantOpt: "staging",
+			wantSub: "staging destination",
+		},
+		{
+			name:    "all_versions true refused without AllowAllVersions",
+			format:  reader.OriginS3Inventory,
+			source:  "s3://b/manifest.json",
+			options: map[string]string{"all_versions": "true"},
+			wantOpt: "all_versions",
+			wantSub: "versioned output",
+		},
+		{
+			name:    "gcs-insights all_versions true refused without AllowAllVersions",
+			format:  reader.OriginGCSInsights,
+			source:  "bq://proj.ds",
+			options: map[string]string{"bucket": "logs", "all_versions": "true"},
+			wantOpt: "all_versions",
+			wantSub: "versioned output",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := Validate(tc.format, tc.source, tc.options, tc.policy)
+			if err == nil {
+				t.Fatalf("expected error, got nil")
+			}
+			if !errors.Is(err, listing.ErrInvalidRequest) {
+				t.Errorf("err %v does not match listing.ErrInvalidRequest", err)
+			}
+			if tc.wantOpt != "" {
+				var oe *OptionError
+				if !errors.As(err, &oe) || oe.Option != tc.wantOpt {
+					t.Errorf("err = %v, want *OptionError for %q", err, tc.wantOpt)
+				}
+			}
+			if tc.wantSub != "" && !strings.Contains(err.Error(), tc.wantSub) {
+				t.Errorf("err %q does not contain %q", err.Error(), tc.wantSub)
+			}
+		})
+	}
+
+	// Verify enabling each corresponding policy flag allows the option.
+	if _, err := Validate(reader.OriginS3Inventory, "s3://b/manifest.json", map[string]string{
+		"endpoint_url": "https://s3.example.com",
+		"s3_profile":   "prod",
+		"all_versions": "true",
+		"duckdb":       "/usr/bin/duckdb",
+	}, ValidationPolicy{
+		AllowLocal:            true,
+		AllowAllVersions:      true,
+		AllowEndpointOverride: true,
+		AllowCredentialRef:    true,
+	}); err != nil {
+		t.Fatalf("expected allowed s3-inventory with full policy, got %v", err)
+	}
+
+	if _, err := Validate(reader.OriginGCSInsights, "bq://proj.ds", map[string]string{
+		"bucket":       "logs",
+		"endpoint_url": "https://private.example/bigquery/v2/",
+		"staging":      "gs://stage-bkt/tmp",
+		"all_versions": "true",
+	}, ValidationPolicy{
+		AllowLocal:       true,
+		AllowAllVersions: true,
+		AllowStaging:     true,
+	}); err != nil {
+		t.Fatalf("expected allowed gcs-insights with full policy, got %v", err)
+	}
+}
+
+func TestValidateErrorsAndRedaction(t *testing.T) {
+	fullPolicy := ValidationPolicy{
+		AllowLocal:            true,
+		AllowAllVersions:      true,
+		AllowEndpointOverride: true,
+		AllowCredentialRef:    true,
+		AllowStaging:          true,
+	}
+
+	cases := []struct {
+		name    string
+		format  string
+		source  string
+		options map[string]string
+		policy  ValidationPolicy
+		wantOpt string
+		noLeak  string
+	}{
+		{
+			name:   "unknown format",
+			format: "bogus-format",
+			source: "s3://b/m.json",
+		},
+		{
+			name:   "empty source",
+			format: reader.OriginS3Inventory,
+			source: "   ",
+		},
+		{
+			name:   "source with NUL",
+			format: reader.OriginS3Inventory,
+			source: "/tmp/a\x00b",
+			policy: fullPolicy,
+		},
+		{
+			name:    "remote URI on local-only format",
+			format:  reader.OriginHDFSImage,
+			source:  "hdfs://user:topsecret@ns1/fsimage",
+			options: map[string]string{"hdfs_nameservice": "ns1"},
+			policy:  fullPolicy,
+			noLeak:  "topsecret",
+		},
+		{
+			name:   "wrong scheme on remote format",
+			format: reader.OriginS3Inventory,
+			source: "gs://user:topsecret@b/manifest.json",
+			noLeak: "topsecret",
+		},
+		{
+			name:   "source URI with userinfo",
+			format: reader.OriginS3Inventory,
+			source: "s3://akid:supersecret@b/manifest.json",
+			noLeak: "supersecret",
+		},
+		{
+			name:   "source URI with query",
+			format: reader.OriginS3Inventory,
+			source: "s3://b/manifest.json?X-Amz-Signature=deadbeefsecret",
+			noLeak: "deadbeefsecret",
+		},
+		{
+			name:   "source URI with fragment",
+			format: reader.OriginGCSInventory,
+			source: "gs://b/manifest.json#fragsecret",
+			noLeak: "fragsecret",
+		},
+		{
+			name:    "bq URI with userinfo",
+			format:  reader.OriginGCSInsights,
+			source:  "bq://user:secretpass@proj.ds",
+			options: map[string]string{"bucket": "logs"},
+			noLeak:  "secretpass",
+		},
+		{
+			name:    "bq URI with query",
+			format:  reader.OriginGCSInsights,
+			source:  "bq://proj.ds?token=secretquery",
+			options: map[string]string{"bucket": "logs"},
+			noLeak:  "secretquery",
+		},
+		{
+			name:   "empty remote host",
+			format: reader.OriginS3Inventory,
+			source: "s3:///manifest.json",
+		},
+		{
+			name:    "unknown option",
+			format:  reader.OriginS3Inventory,
+			source:  "s3://b/manifest.json",
+			options: map[string]string{"does_not_exist": "val"},
+			wantOpt: "does_not_exist",
+		},
+		{
+			name:    "runner-owned output rejected",
+			format:  reader.OriginS3Inventory,
+			source:  "s3://b/manifest.json",
+			options: map[string]string{"output": "/tmp/out"},
+			wantOpt: "output",
+		},
+		{
+			name:    "runner-owned work_dir rejected",
+			format:  reader.OriginS3Inventory,
+			source:  "s3://b/manifest.json",
+			options: map[string]string{"work_dir": "/tmp/work"},
+			wantOpt: "work_dir",
+		},
+		{
+			name:    "runner-owned scratch rejected",
+			format:  reader.OriginS3Inventory,
+			source:  "s3://b/manifest.json",
+			options: map[string]string{"scratch": "/tmp/work"},
+			wantOpt: "scratch",
+		},
+		{
+			name:    "runner-owned prefix rejected",
+			format:  reader.OriginS3Inventory,
+			source:  "s3://b/manifest.json",
+			options: map[string]string{"prefix": "logs/"},
+			wantOpt: "prefix",
+		},
+		{
+			name:    "runner-owned overwrite rejected",
+			format:  reader.OriginS3Inventory,
+			source:  "s3://b/manifest.json",
+			options: map[string]string{"overwrite": "true"},
+			wantOpt: "overwrite",
+		},
+		{
+			name:    "runner-owned report rejected",
+			format:  reader.OriginS3Inventory,
+			source:  "s3://b/manifest.json",
+			options: map[string]string{"report": "/tmp/r.json"},
+			wantOpt: "report",
+		},
+		{
+			name:    "runner-owned workers rejected",
+			format:  reader.OriginS3Inventory,
+			source:  "s3://b/manifest.json",
+			options: map[string]string{"workers": "4"},
+			wantOpt: "workers",
+		},
+		{
+			name:    "runner-owned part_size rejected",
+			format:  reader.OriginS3Inventory,
+			source:  "s3://b/manifest.json",
+			options: map[string]string{"part_size": "64MiB"},
+			wantOpt: "part_size",
+		},
+		{
+			name:    "empty option value rejected",
+			format:  reader.OriginS3Inventory,
+			source:  "s3://b/manifest.json",
+			options: map[string]string{"s3_region": ""},
+			wantOpt: "s3_region",
+		},
+		{
+			name:    "invalid bool value",
+			format:  reader.OriginS3Inventory,
+			source:  "s3://b/manifest.json",
+			options: map[string]string{"anonymous": "yes"},
+			wantOpt: "anonymous",
+		},
+		{
+			name:    "invalid enum value",
+			format:  reader.OriginS3Inventory,
+			source:  "s3://b/manifest.json",
+			options: map[string]string{"mode": "turbo"},
+			wantOpt: "mode",
+		},
+		{
+			name:    "missing required bucket for gcs-insights",
+			format:  reader.OriginGCSInsights,
+			source:  "bq://proj.ds",
+			wantOpt: "bucket",
+		},
+		{
+			name:    "missing required hdfs_nameservice",
+			format:  reader.OriginHDFSImage,
+			source:  "/tmp/fsimage",
+			policy:  fullPolicy,
+			wantOpt: "hdfs_nameservice",
+		},
+		{
+			name:    "missing required source_uri for listing",
+			format:  reader.OriginListing,
+			source:  "/tmp/list.parquet",
+			policy:  fullPolicy,
+			wantOpt: "source_uri",
+		},
+		{
+			name:    "endpoint_url with credentials does not leak",
+			format:  reader.OriginS3Inventory,
+			source:  "s3://b/manifest.json",
+			options: map[string]string{"endpoint_url": "https://user:secretpw@s3.example.com"},
+			policy:  fullPolicy,
+			wantOpt: "endpoint_url",
+			noLeak:  "secretpw",
+		},
+		{
+			name:    "source_uri with credentials does not leak",
+			format:  reader.OriginListing,
+			source:  "/tmp/list.parquet",
+			options: map[string]string{"source_uri": "https://user:secretpw@example.org/pub/"},
+			policy:  fullPolicy,
+			wantOpt: "source_uri",
+			noLeak:  "secretpw",
+		},
+		{
+			name:    "staging with query does not leak",
+			format:  reader.OriginGCSInsights,
+			source:  "bq://proj.ds",
+			options: map[string]string{"bucket": "logs", "staging": "gs://bkt/p?token=secretstag"},
+			policy:  fullPolicy,
+			wantOpt: "staging",
+			noLeak:  "secretstag",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := Validate(tc.format, tc.source, tc.options, tc.policy)
+			if err == nil {
+				t.Fatalf("expected error, got nil")
+			}
+			if !errors.Is(err, listing.ErrInvalidRequest) {
+				t.Errorf("err %v does not match listing.ErrInvalidRequest", err)
+			}
+			if tc.wantOpt != "" {
+				var oe *OptionError
+				if !errors.As(err, &oe) || oe.Option != tc.wantOpt {
+					t.Errorf("err = %v, want *OptionError for %q", err, tc.wantOpt)
+				}
+			}
+			if tc.noLeak != "" && strings.Contains(err.Error(), tc.noLeak) {
+				t.Errorf("err %q leaked sensitive text %q", err.Error(), tc.noLeak)
+			}
+		})
+	}
+}
