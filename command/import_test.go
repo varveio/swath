@@ -9,6 +9,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -601,6 +603,106 @@ func TestImportErrorReasons(t *testing.T) {
 		}
 		if errors.Is(err, ErrSourceNotFound) {
 			t.Errorf("destination error was misclassified as ErrSourceNotFound: %v", err)
+		}
+	})
+
+	// S3 Inventory HTTP 403 AccessDenied maps to ErrSourceDenied, HTTP 404 maps to ErrSourceNotFound.
+	t.Run("s3-inventory HTTP 403 and 404", func(t *testing.T) {
+		for _, tc := range []struct {
+			name   string
+			status int
+			code   string
+			want   error
+		}{
+			{"403 AccessDenied", http.StatusForbidden, "AccessDenied", ErrSourceDenied},
+			{"404 NoSuchBucket", http.StatusNotFound, "NoSuchBucket", ErrSourceNotFound},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+					w.Header().Set("Content-Type", "application/xml")
+					w.WriteHeader(tc.status)
+					_, _ = w.Write([]byte(`<Error><Code>` + tc.code + `</Code><Message>denied</Message></Error>`))
+				}))
+				defer srv.Close()
+
+				res, err := Import(context.Background(), ImportOptions{
+					Format: reader.OriginS3Inventory,
+					Source: "s3://inv-bkt/manifest.json",
+					Output: filepath.Join(t.TempDir(), "ds"),
+					Policy: report.ValidationPolicy{AllowEndpointOverride: true},
+					Options: map[string]string{
+						"anonymous":    "true",
+						"s3_region":    "us-east-1",
+						"endpoint_url": srv.URL,
+					},
+				})
+				if !errors.Is(err, tc.want) || res.Status != ListFailed || res.Committed {
+					t.Fatalf("s3-inventory %s: got res=%+v err=%v, want %v", tc.name, res, err, tc.want)
+				}
+			})
+		}
+	})
+
+	// S3 Metadata HTTP 403 AccessDenied maps to ErrSourceDenied, HTTP 404 NoSuchBucket maps to ErrSourceNotFound.
+	t.Run("s3-metadata HTTP 403 and 404 NoSuchBucket", func(t *testing.T) {
+		for _, tc := range []struct {
+			name   string
+			status int
+			code   string
+			want   error
+		}{
+			{"403 AccessDenied", http.StatusForbidden, "AccessDenied", ErrSourceDenied},
+			{"404 NoSuchBucket", http.StatusNotFound, "NoSuchBucket", ErrSourceNotFound},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+					w.Header().Set("Content-Type", "application/xml")
+					w.WriteHeader(tc.status)
+					_, _ = w.Write([]byte(`<Error><Code>` + tc.code + `</Code><Message>msg</Message></Error>`))
+				}))
+				defer srv.Close()
+
+				t.Setenv("AWS_ENDPOINT_URL_S3", srv.URL)
+				t.Setenv("AWS_ACCESS_KEY_ID", "test")
+				t.Setenv("AWS_SECRET_ACCESS_KEY", "test")
+				t.Setenv("AWS_EC2_METADATA_DISABLED", "true")
+				res, err := Import(context.Background(), ImportOptions{
+					Format:  reader.OriginS3Metadata,
+					Source:  "s3://logs",
+					Output:  filepath.Join(t.TempDir(), "ds"),
+					Options: map[string]string{"s3_region": "us-east-1"},
+				})
+				if !errors.Is(err, tc.want) || res.Status != ListFailed || res.Committed {
+					t.Fatalf("s3-metadata %s: got res=%+v err=%v, want %v", tc.name, res, err, tc.want)
+				}
+			})
+		}
+	})
+
+	// Missing AWS_CA_BUNDLE or missing gcs_credentials_file must NOT misclassify as ErrSourceNotFound.
+	t.Run("missing AWS_CA_BUNDLE not misclassified as source missing", func(t *testing.T) {
+		t.Setenv("AWS_CA_BUNDLE", filepath.Join(t.TempDir(), "no-such-ca.pem"))
+		res, err := Import(context.Background(), ImportOptions{
+			Format:  reader.OriginS3Inventory,
+			Source:  "s3://inv-bkt/manifest.json",
+			Output:  filepath.Join(t.TempDir(), "ds"),
+			Options: map[string]string{"anonymous": "true", "s3_region": "us-east-1"},
+		})
+		if err == nil || res.Status != ListFailed || errors.Is(err, ErrSourceNotFound) {
+			t.Fatalf("missing AWS_CA_BUNDLE: got res=%+v err=%v, want non-ErrSourceNotFound error", res, err)
+		}
+	})
+
+	t.Run("missing gcs_credentials_file not misclassified as source missing", func(t *testing.T) {
+		res, err := Import(context.Background(), ImportOptions{
+			Format:  reader.OriginGCSInventory,
+			Source:  "gs://inv-bkt/report_manifest.json",
+			Output:  filepath.Join(t.TempDir(), "ds"),
+			Policy:  report.ValidationPolicy{AllowLocal: true},
+			Options: map[string]string{"gcs_credentials_file": filepath.Join(t.TempDir(), "no-such-creds.json")},
+		})
+		if err == nil || res.Status != ListFailed || errors.Is(err, ErrSourceNotFound) {
+			t.Fatalf("missing gcs_credentials_file: got res=%+v err=%v, want non-ErrSourceNotFound error", res, err)
 		}
 	})
 }

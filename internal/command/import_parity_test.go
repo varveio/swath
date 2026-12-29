@@ -4,6 +4,10 @@
 package command
 
 import (
+	"errors"
+	"fmt"
+	"io/fs"
+	"net/http"
 	"slices"
 	"strings"
 	"testing"
@@ -12,8 +16,11 @@ import (
 
 	"github.com/varveio/swath/internal/cli"
 	"github.com/varveio/swath/internal/importer"
+	"github.com/varveio/swath/internal/registry"
+	"github.com/varveio/swath/internal/source/objhttp"
 	"github.com/varveio/swath/report"
 	"github.com/varveio/swath/source"
+	_ "github.com/varveio/swath/source/all"
 )
 
 // TestImportCatalogParity asserts 1:1 parity between internal/command.importKinds
@@ -173,5 +180,64 @@ func TestImportCatalogParity(t *testing.T) {
 		if _, err := report.Validate("s3-inventory", "s3://b/manifest.json", map[string]string{key: "x"}, fullPolicy); err == nil {
 			t.Errorf("report.Validate accepted runner-owned option %q", key)
 		}
+	}
+
+	// Verify listing's source_uri refuses every scheme Swath lists directly
+	// (matching both registry.Factories() and source.Protocols() + aliases).
+	seenSchemes := map[string]bool{}
+	for _, f := range registry.Factories() {
+		if f.Scheme != "" {
+			seenSchemes[f.Scheme] = true
+		}
+	}
+	for _, p := range source.Protocols() {
+		seenSchemes[p.Scheme] = true
+		for _, a := range p.Aliases {
+			seenSchemes[a.Scheme] = true
+		}
+	}
+	for scheme := range seenSchemes {
+		var oe *report.OptionError
+		_, err := report.Validate("listing", "/tmp/list.parquet", map[string]string{"source_uri": scheme + "://example/path"}, fullPolicy)
+		if !errors.As(err, &oe) || oe.Option != "source_uri" {
+			t.Errorf("report.Validate accepted swath-listed scheme %q in listing source_uri (err=%v)", scheme, err)
+		}
+	}
+}
+
+type stubHTTPStatusError struct {
+	code int
+	msg  string
+}
+
+func (e stubHTTPStatusError) Error() string       { return e.msg }
+func (e stubHTTPStatusError) HTTPStatusCode() int { return e.code }
+
+func TestImportReasonClassification(t *testing.T) {
+	// CredentialError wrapping fs.ErrNotExist (e.g. missing gcs_credentials_file)
+	// must classify as ReasonSourceDenied, never ReasonSourceNotFound.
+	credMissing := importer.WrapSource(&objhttp.CredentialError{
+		Source: "credentials_file",
+		Err:    fmt.Errorf("open /no/such/creds.json: %w", fs.ErrNotExist),
+	})
+	if got := importReason(credMissing); got != ReasonSourceDenied {
+		t.Errorf("importReason(CredentialError+ErrNotExist) = %q, want %q", got, ReasonSourceDenied)
+	}
+
+	// Unwrapped config/CA-bundle fs.ErrNotExist must NOT classify as ReasonSourceNotFound.
+	if got := importReason(fmt.Errorf("S3 configuration: %w", fs.ErrNotExist)); got != "" {
+		t.Errorf("importReason(config ErrNotExist) = %q, want empty", got)
+	}
+
+	// SourceError wrapping HTTP 403 AccessDenied must classify as ReasonSourceDenied.
+	http403 := importer.WrapSource(stubHTTPStatusError{code: http.StatusForbidden, msg: "403 AccessDenied"})
+	if got := importReason(http403); got != ReasonSourceDenied {
+		t.Errorf("importReason(SourceError+HTTP403) = %q, want %q", got, ReasonSourceDenied)
+	}
+
+	// SourceError wrapping fs.ErrNotExist (e.g. NoSuchBucket) classifies as ReasonSourceNotFound.
+	notFound := importer.WrapSource(fmt.Errorf("NoSuchBucket: %w", fs.ErrNotExist))
+	if got := importReason(notFound); got != ReasonSourceNotFound {
+		t.Errorf("importReason(SourceError+ErrNotExist) = %q, want %q", got, ReasonSourceNotFound)
 	}
 }

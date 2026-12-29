@@ -82,6 +82,12 @@ func ValidURIScheme(s string) bool {
 	return true
 }
 
+func hasControl(s string) bool {
+	return strings.ContainsFunc(s, func(r rune) bool {
+		return r < 0x20 || r == 0x7f
+	})
+}
+
 func hasControlOrSpace(s string) bool {
 	return strings.ContainsFunc(s, func(r rune) bool {
 		return r <= 0x20 || r == 0x7f
@@ -96,7 +102,8 @@ func hasUnsafeDecodedPath(p string) bool {
 
 // RedactURI redacts any remote URI that may carry credentials, userinfo,
 // explicit ports, queries, fragments, or malformed/unsafe escapes, while
-// leaving local filesystem paths and clean remote URIs unchanged.
+// leaving local filesystem paths and clean remote URIs (including literal '%'
+// in S3/GCS/Azure object keys) unchanged.
 func RedactURI(raw string) string {
 	scheme, rest, ok := strings.Cut(raw, "://")
 	if !ok {
@@ -105,9 +112,15 @@ func RedactURI(raw string) string {
 	if !ValidURIScheme(scheme) {
 		return "[redacted]"
 	}
-	authority, _, _ := strings.Cut(rest, "/")
+	authority, key, _ := strings.Cut(rest, "/")
 	if strings.ContainsAny(raw, "?#") || strings.ContainsAny(authority, "@:") || hasControlOrSpace(authority) {
 		return scheme + "://[redacted]"
+	}
+	if scheme == "s3" || scheme == "gs" || scheme == "az" {
+		if hasControl(key) {
+			return scheme + "://[redacted]"
+		}
+		return raw
 	}
 	u, err := url.Parse(raw)
 	if err != nil || u.User != nil || hasUnsafeDecodedPath(u.Path) || hasControlOrSpace(u.Host) {
@@ -132,7 +145,8 @@ func ParseBQSource(src string) (project, dataset string, err error) {
 
 // ParseBucketURI validates an s3:// or gs:// bucket URI, rejecting empty
 // authorities, userinfo, explicit ports, queries, fragments, whitespace, and
-// unsafe path escapes without echoing raw secrets.
+// control characters without echoing raw secrets. Literal '%' characters in
+// object keys (such as s3://reports/100%/manifest.json) are preserved.
 func ParseBucketURI(src, wantScheme string) (bucket, key string, err error) {
 	scheme, rest, ok := strings.Cut(src, "://")
 	if !ok || scheme != wantScheme {
@@ -148,6 +162,8 @@ func ParseBucketURI(src, wantScheme string) (bucket, key string, err error) {
 		return "", "", errors.New("not a bucket name")
 	case strings.ContainsAny(src, "?#"):
 		return "", "", fmt.Errorf("the %s:// URI takes no query or fragment", scheme)
+	case hasControl(key):
+		return "", "", fmt.Errorf("the %s:// URI contains control characters", scheme)
 	}
 	switch scheme {
 	case "gs":
@@ -158,13 +174,6 @@ func ParseBucketURI(src, wantScheme string) (bucket, key string, err error) {
 		if !ValidS3BucketName(authority) {
 			return "", "", errors.New("not a bucket name")
 		}
-	}
-	u, perr := url.Parse(src)
-	if perr != nil || u.User != nil || u.Port() != "" || u.Hostname() == "" || u.Host != u.Hostname() {
-		return "", "", fmt.Errorf("invalid %s:// URI", scheme)
-	}
-	if hasUnsafeDecodedPath(u.Path) || hasControlOrSpace(u.Host) {
-		return "", "", fmt.Errorf("the %s:// URI contains unsafe characters", scheme)
 	}
 	return authority, key, nil
 }

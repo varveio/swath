@@ -102,7 +102,8 @@ func openSource(ctx context.Context, opt Options) (*table, error) {
 		if _, err := importer.Stat("SOURCE", opt.Source); err != nil {
 			return nil, err
 		}
-		return openLocal(opt.Source)
+		t, err := openLocal(opt.Source)
+		return t, importer.WrapSource(err)
 	}
 	bucket, _, err := importer.SplitURI(opt.Source)
 	if err != nil {
@@ -124,7 +125,7 @@ func run(ctx context.Context, opt Options, open func(context.Context, Options) (
 	}
 	im := &job{opt: opt, rep: rep}
 	if im.table, err = open(ctx, opt); err != nil {
-		return rep, importer.WrapSource(err)
+		return rep, err
 	}
 	rep.Bucket = im.table.bucket
 	rep.Table = im.table.id()

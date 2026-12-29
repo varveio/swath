@@ -118,7 +118,7 @@ func Run(ctx context.Context, opt Options) (*Report, error) {
 	if bucket != "" {
 		im.root = scheme + bucket
 		if im.bucket, err = openBucket(ctx, bucket, opt.Read); err != nil {
-			return rep, importer.WrapSource(err)
+			return rep, err
 		}
 	} else if _, err := importer.Stat("SOURCE", opt.Source); err != nil {
 		return rep, err

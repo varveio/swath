@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"net/http"
 	"reflect"
 
 	azlog "github.com/Azure/azure-sdk-for-go/sdk/azcore/log"
@@ -212,8 +213,8 @@ func Import(ctx context.Context, kindName string, args []string, stdout, stderr 
 }
 
 // importReason maps an import failure to a stable Reason* without
-// misclassifying destination-side os.ErrNotExist/os.ErrPermission errors as
-// source errors.
+// misclassifying destination-side os.ErrNotExist/os.ErrPermission errors or
+// credential/config load failures as source-not-found errors.
 func importReason(err error) string {
 	if errors.Is(err, journal.ErrLocked) {
 		return ReasonOutputInUse
@@ -228,11 +229,21 @@ func importReason(err error) string {
 	if errors.As(se, &f) || errors.As(se, &ce) {
 		cause = string(objhttp.Classify(se))
 	}
-	switch {
-	case cause == source.CauseNotFound, errors.Is(se, fs.ErrNotExist):
-		return ReasonSourceNotFound
-	case cause == string(objhttp.ClassAuth), cause == string(objhttp.ClassAccessDenied), errors.Is(se, fs.ErrPermission):
+	// Check explicit auth/access-denied and 401/403 HTTP status BEFORE
+	// fs.ErrNotExist so a missing credential file wrapped in CredentialError
+	// or an HTTP 403 AccessDenied is never misclassified as ErrSourceNotFound.
+	if cause == string(objhttp.ClassAuth) || cause == string(objhttp.ClassAccessDenied) || errors.Is(se, fs.ErrPermission) {
 		return ReasonSourceDenied
+	}
+	var hs interface{ HTTPStatusCode() int }
+	if errors.As(se, &hs) {
+		switch hs.HTTPStatusCode() {
+		case http.StatusUnauthorized, http.StatusForbidden:
+			return ReasonSourceDenied
+		}
+	}
+	if cause == source.CauseNotFound || errors.Is(se, fs.ErrNotExist) {
+		return ReasonSourceNotFound
 	}
 	return ""
 }

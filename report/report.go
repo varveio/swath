@@ -305,12 +305,53 @@ func Validate(formatName, src string, options map[string]string, policy Validati
 		}
 	}
 
+	if err := validateCrossOptions(f.Name, local, values); err != nil {
+		return Validated{}, err
+	}
+
 	return Validated{
 		Format:  cloneFormat(f),
 		Source:  src,
 		Local:   local,
 		Options: values,
 	}, nil
+}
+
+func validateCrossOptions(formatName string, local bool, values map[string]string) error {
+	if values["anonymous"] == "true" && values["s3_profile"] != "" {
+		return &OptionError{Option: "anonymous", Err: errors.New("cannot be combined with s3_profile")}
+	}
+	if values["mode"] == "stream" && values["seed_from"] != "" {
+		return &OptionError{Option: "seed_from", Err: errors.New("cannot be combined with mode=stream")}
+	}
+	if !local {
+		return nil
+	}
+	switch formatName {
+	case reader.OriginS3Inventory:
+		for _, optName := range []string{"anonymous", "endpoint_url", "s3_profile", "s3_region"} {
+			if optName == "anonymous" {
+				if values[optName] == "true" {
+					return &OptionError{Option: optName, Err: errors.New("only valid for an s3:// source")}
+				}
+				continue
+			}
+			if values[optName] != "" {
+				return &OptionError{Option: optName, Err: errors.New("only valid for an s3:// source")}
+			}
+		}
+	case reader.OriginS3Metadata:
+		for _, optName := range []string{"s3_profile", "s3_region"} {
+			if values[optName] != "" {
+				return &OptionError{Option: optName, Err: errors.New("only valid for an s3:// source")}
+			}
+		}
+	case reader.OriginGCSInventory:
+		if values["gcs_credentials_file"] != "" {
+			return &OptionError{Option: "gcs_credentials_file", Err: errors.New("only valid for a gs:// source")}
+		}
+	}
+	return nil
 }
 
 func validateSource(f Format, src string, policy ValidationPolicy) (bool, error) {
@@ -457,12 +498,15 @@ func validateStructuredOption(formatName, optName, val string) error {
 		if !ok || !storesource.ValidURIScheme(scheme) || rest == "" {
 			return errors.New("want an address with a scheme, such as https://example.org/pub/")
 		}
-		if strings.ContainsAny(val, "?#") {
+		if strings.ContainsAny(val, "?#") || strings.ContainsFunc(val, func(r rune) bool { return r < 0x20 || r == 0x7f }) {
 			return errors.New("want an address without user information, a query or a fragment")
 		}
 		u, err := url.Parse(val)
-		if err != nil || u.Scheme == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" || storesource.UnsafeURL(val) {
+		if err != nil || u.Scheme == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" {
 			return errors.New("want an address without user information, a query or a fragment")
+		}
+		if swathListedSchemes[strings.ToLower(scheme)] {
+			return errors.New("swath lists this scheme directly (use swath list)")
 		}
 	case "snapshot":
 		id, err := strconv.ParseInt(val, 10, 64)
@@ -506,10 +550,27 @@ func validateStructuredOption(formatName, optName, val string) error {
 	return nil
 }
 
+// swathListedSchemes are the URI schemes (and scheme aliases) that swath lists
+// directly, which listing's --source-uri refuses.
+var swathListedSchemes = map[string]bool{
+	"az":     true,
+	"b2":     true,
+	"gs":     true,
+	"hdfs":   true,
+	"r2":     true,
+	"s3":     true,
+	"t3":     true,
+	"tigris": true,
+	"vercel": true,
+}
+
 func validStagingPrefix(prefix string) bool {
+	if prefix == "" {
+		return true
+	}
 	trimmed := strings.TrimSuffix(prefix, "/")
 	if trimmed == "" {
-		return true
+		return false
 	}
 	for seg := range strings.SplitSeq(trimmed, "/") {
 		if seg == "" || seg == "." || seg == ".." {

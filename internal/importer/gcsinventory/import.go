@@ -105,7 +105,7 @@ func Run(ctx context.Context, opt Options) (*Report, error) {
 		im.root = scheme + bucket
 		store, err := remote.OpenWith(ctx, im.root, remote.Options{CredentialsFile: opt.CredentialsFile})
 		if err != nil {
-			return rep, importer.WrapSource(err)
+			return rep, err
 		}
 		defer store.Close()
 		im.bucket = store

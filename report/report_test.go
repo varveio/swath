@@ -343,6 +343,27 @@ func TestValidateSuccessAndSchema(t *testing.T) {
 	if v.Options["hdfs_nameservice"] != "analytics" {
 		t.Errorf("Validated.Options aliased caller map")
 	}
+
+	// Literal '%' in S3/GCS keys, percent-encoded listing source_uri, and bare/single-slash staging prefixes are accepted.
+	if _, err := Validate(reader.OriginS3Inventory, "s3://reports/100%/manifest.json", nil, ValidationPolicy{}); err != nil {
+		t.Errorf("Validate s3-inventory with literal %% failed: %v", err)
+	}
+	if _, err := Validate(reader.OriginGCSInventory, "gs://my-bkt/100%/manifest.json", nil, ValidationPolicy{}); err != nil {
+		t.Errorf("Validate gcs-inventory with literal %% failed: %v", err)
+	}
+	if _, err := Validate(reader.OriginListing, "/tmp/list.parquet", map[string]string{
+		"source_uri": "https://example.org/100%25/",
+	}, ValidationPolicy{AllowLocal: true}); err != nil {
+		t.Errorf("Validate listing with percent-encoded source_uri failed: %v", err)
+	}
+	for _, staging := range []string{"gs://stage-bkt", "gs://stage-bkt/", "gs://stage-bkt/100%/tmp/"} {
+		if _, err := Validate(reader.OriginGCSInsights, "bq://my-project.my_ds", map[string]string{
+			"bucket":  "logs",
+			"staging": staging,
+		}, ValidationPolicy{AllowStaging: true}); err != nil {
+			t.Errorf("Validate gcs-insights with staging=%q failed: %v", staging, err)
+		}
+	}
 }
 
 func TestValidatePolicyRefusals(t *testing.T) {
@@ -892,6 +913,94 @@ func TestValidateRemoteGrammarStructuredOptionsAndRedaction(t *testing.T) {
 			options: map[string]string{"bucket": "logs", "staging": "gs://bkt/dir/*/part"},
 			policy:  fullPolicy,
 			wantOpt: "staging",
+		},
+		{
+			name:    "staging double slash rejected",
+			format:  reader.OriginGCSInsights,
+			source:  "bq://my-project.my_ds",
+			options: map[string]string{"bucket": "logs", "staging": "gs://bkt//"},
+			policy:  fullPolicy,
+			wantOpt: "staging",
+		},
+		{
+			name:    "source_uri rejects swath-listed s3 scheme",
+			format:  reader.OriginListing,
+			source:  "/tmp/list.parquet",
+			options: map[string]string{"source_uri": "s3://logs/"},
+			policy:  fullPolicy,
+			wantOpt: "source_uri",
+		},
+		{
+			name:    "source_uri rejects swath-listed scheme case-insensitively",
+			format:  reader.OriginListing,
+			source:  "/tmp/list.parquet",
+			options: map[string]string{"source_uri": "GS://logs/"},
+			policy:  fullPolicy,
+			wantOpt: "source_uri",
+		},
+		{
+			name:    "anonymous=true with s3_profile rejected",
+			format:  reader.OriginS3Inventory,
+			source:  "s3://b/manifest.json",
+			options: map[string]string{"anonymous": "true", "s3_profile": "prod"},
+			policy:  fullPolicy,
+			wantOpt: "anonymous",
+		},
+		{
+			name:    "mode=stream with seed_from rejected on s3-inventory",
+			format:  reader.OriginS3Inventory,
+			source:  "s3://b/manifest.json",
+			options: map[string]string{"mode": "stream", "seed_from": "/tmp/prev"},
+			policy:  fullPolicy,
+			wantOpt: "seed_from",
+		},
+		{
+			name:    "mode=stream with seed_from rejected on gcs-inventory",
+			format:  reader.OriginGCSInventory,
+			source:  "gs://bkt/manifest.json",
+			options: map[string]string{"mode": "stream", "seed_from": "/tmp/prev"},
+			policy:  fullPolicy,
+			wantOpt: "seed_from",
+		},
+		{
+			name:    "local s3-inventory with s3_region rejected",
+			format:  reader.OriginS3Inventory,
+			source:  "/tmp/manifest.json",
+			options: map[string]string{"s3_region": "us-east-1"},
+			policy:  fullPolicy,
+			wantOpt: "s3_region",
+		},
+		{
+			name:    "local s3-inventory with s3_profile rejected",
+			format:  reader.OriginS3Inventory,
+			source:  "/tmp/manifest.json",
+			options: map[string]string{"s3_profile": "prod"},
+			policy:  fullPolicy,
+			wantOpt: "s3_profile",
+		},
+		{
+			name:    "local s3-metadata with s3_region rejected",
+			format:  reader.OriginS3Metadata,
+			source:  "/tmp/table",
+			options: map[string]string{"s3_region": "us-east-1"},
+			policy:  fullPolicy,
+			wantOpt: "s3_region",
+		},
+		{
+			name:    "local s3-metadata with s3_profile rejected",
+			format:  reader.OriginS3Metadata,
+			source:  "/tmp/table",
+			options: map[string]string{"s3_profile": "prod"},
+			policy:  fullPolicy,
+			wantOpt: "s3_profile",
+		},
+		{
+			name:    "local gcs-inventory with gcs_credentials_file rejected",
+			format:  reader.OriginGCSInventory,
+			source:  "/tmp/report_manifest.json",
+			options: map[string]string{"gcs_credentials_file": "/tmp/creds.json"},
+			policy:  fullPolicy,
+			wantOpt: "gcs_credentials_file",
 		},
 	}
 
