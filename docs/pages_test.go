@@ -138,8 +138,8 @@ func TestPageLimits(t *testing.T) {
 	for _, p := range pages {
 		live[p.Path] = p.Published
 	}
-	// The site publishes docs recursively. Detect an unclassified page even
-	// without Node installed; check-site also compares the actual built set.
+	// varve.io publishes the pages manual-pages.tsv lists. An unlisted page
+	// would be left out without an error there.
 	err = filepath.WalkDir(".", func(name string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err

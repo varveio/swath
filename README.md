@@ -8,7 +8,7 @@
 [![Latest release](https://img.shields.io/github/v/release/varveio/swath?label=release&color=143c44)](https://github.com/varveio/swath/releases)
 [![Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-143c44)](LICENSE)
 
-![swath du s3://1000genomes: the largest prefixes of the bucket at any depth, each under its parent with its size, object count, share of the total as a bar, and newest object](site/readme/hero.png)
+![swath du s3://1000genomes: the largest prefixes of the bucket at any depth, each under its parent with its size, object count, share of the total as a bar, and newest object](docs/assets/readme-hero.png)
 
 *477,714 objects (697 TiB) totaled in 3.5 s in one anonymous listing of `s3://1000genomes` (us-east-1) on a 4-vCPU cloud VM with 7.7 GiB RAM and no competing listing (build `a07cba64`, 2026-11-16; [command, terminal and timing](docs/internals/measurements.md#the-home-pages-lead-view-1000genomes-2026-11-16)).*
 
