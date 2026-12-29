@@ -29,7 +29,6 @@ var (
 	gcsBucketNameRe = regexp.MustCompile(GCSBucketNamePattern)
 	bqLocationRe    = regexp.MustCompile(BQLocationPattern)
 	s3RegionRe      = regexp.MustCompile(S3RegionPattern)
-	safeIdentRe     = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$`)
 )
 
 // ValidBQProject reports whether s is a valid BigQuery project ID (including
@@ -42,15 +41,26 @@ func ValidBQDataset(s string) bool { return bqDatasetRe.MatchString(s) }
 // ValidGCSBucketName reports whether s is a bare GCS bucket name.
 func ValidGCSBucketName(s string) bool { return gcsBucketNameRe.MatchString(s) }
 
+// ValidS3BucketName reports whether s uses only valid S3/objfile bucket
+// characters (lowercase ASCII letters, digits, '.', '-', '_') and is not empty,
+// "." or "..".
+func ValidS3BucketName(s string) bool {
+	if s == "" || s == "." || s == ".." {
+		return false
+	}
+	for _, r := range s {
+		if !('a' <= r && r <= 'z' || '0' <= r && r <= '9' || r == '.' || r == '-' || r == '_') {
+			return false
+		}
+	}
+	return true
+}
+
 // ValidBQLocation reports whether s is a valid BigQuery location identifier.
 func ValidBQLocation(s string) bool { return bqLocationRe.MatchString(s) }
 
 // ValidS3Region reports whether s is a valid S3 region name.
 func ValidS3Region(s string) bool { return s3RegionRe.MatchString(s) }
-
-// SafeIdentifier reports whether s is a short ASCII identifier safe to echo in
-// error messages without risking credential or control-character leakage.
-func SafeIdentifier(s string) bool { return safeIdentRe.MatchString(s) }
 
 // ValidURIScheme reports whether s is a syntactically valid RFC 3986 URI scheme.
 func ValidURIScheme(s string) bool {
@@ -138,6 +148,16 @@ func ParseBucketURI(src, wantScheme string) (bucket, key string, err error) {
 		return "", "", errors.New("not a bucket name")
 	case strings.ContainsAny(src, "?#"):
 		return "", "", fmt.Errorf("the %s:// URI takes no query or fragment", scheme)
+	}
+	switch scheme {
+	case "gs":
+		if !ValidGCSBucketName(authority) {
+			return "", "", errors.New("not a bucket name")
+		}
+	case "s3":
+		if !ValidS3BucketName(authority) {
+			return "", "", errors.New("not a bucket name")
+		}
 	}
 	u, perr := url.Parse(src)
 	if perr != nil || u.User != nil || u.Port() != "" || u.Hostname() == "" || u.Host != u.Hostname() {

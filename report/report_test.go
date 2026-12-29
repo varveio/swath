@@ -402,7 +402,7 @@ func TestValidatePolicyRefusals(t *testing.T) {
 		{
 			name:    "gcs_credentials_file refused without AllowLocal",
 			format:  reader.OriginGCSInventory,
-			source:  "gs://b/report_manifest.json",
+			source:  "gs://bkt/report_manifest.json",
 			options: map[string]string{"gcs_credentials_file": "/etc/gcp.json"},
 			wantOpt: "gcs_credentials_file",
 			wantSub: "local option",
@@ -545,15 +545,23 @@ func TestValidateRemoteGrammarStructuredOptionsAndRedaction(t *testing.T) {
 		noLeak  string
 	}{
 		{
-			name:   "unknown safe format",
-			format: "bogus-format",
+			name:   "unknown format does not echo identifier-shaped secret",
+			format: "ghp_SECRET123",
 			source: "s3://b/m.json",
+			noLeak: "ghp_SECRET123",
 		},
 		{
 			name:   "unknown credential-bearing format does not leak",
 			format: "https://user:FORMATSECRET@example.org",
 			source: "s3://b/m.json",
 			noLeak: "FORMATSECRET",
+		},
+		{
+			name:    "unknown option key does not echo identifier-shaped secret",
+			format:  reader.OriginS3Inventory,
+			source:  "s3://b/manifest.json",
+			options: map[string]string{"ghp_SECRET123": "v"},
+			noLeak:  "ghp_SECRET123",
 		},
 		{
 			name:    "unknown credential-bearing option key does not leak",
@@ -602,8 +610,18 @@ func TestValidateRemoteGrammarStructuredOptionsAndRedaction(t *testing.T) {
 		{
 			name:   "source URI with fragment",
 			format: reader.OriginGCSInventory,
-			source: "gs://b/manifest.json#fragsecret",
+			source: "gs://bkt/manifest.json#fragsecret",
 			noLeak: "fragsecret",
+		},
+		{
+			name:   "gs URI with invalid bucket characters",
+			format: reader.OriginGCSInventory,
+			source: "gs://BAD!/manifest.json",
+		},
+		{
+			name:   "s3 URI with invalid bucket characters",
+			format: reader.OriginS3Inventory,
+			source: "s3://BAD!/manifest.json",
 		},
 		{
 			name:   "s3 URI with empty host and port",
@@ -684,35 +702,31 @@ func TestValidateRemoteGrammarStructuredOptionsAndRedaction(t *testing.T) {
 			format:  reader.OriginS3Inventory,
 			source:  "s3://b/manifest.json",
 			options: map[string]string{"does_not_exist": "val"},
-			wantOpt: "does_not_exist",
+			noLeak:  "does_not_exist",
 		},
 		{
 			name:    "runner-owned output rejected",
 			format:  reader.OriginS3Inventory,
 			source:  "s3://b/manifest.json",
 			options: map[string]string{"output": "/tmp/out"},
-			wantOpt: "output",
 		},
 		{
 			name:    "runner-owned work_dir rejected",
 			format:  reader.OriginS3Inventory,
 			source:  "s3://b/manifest.json",
 			options: map[string]string{"work_dir": "/tmp/work"},
-			wantOpt: "work_dir",
 		},
 		{
 			name:    "runner-owned scratch rejected",
 			format:  reader.OriginS3Inventory,
 			source:  "s3://b/manifest.json",
 			options: map[string]string{"scratch": "/tmp/work"},
-			wantOpt: "scratch",
 		},
 		{
 			name:    "runner-owned prefix rejected",
 			format:  reader.OriginS3Inventory,
 			source:  "s3://b/manifest.json",
 			options: map[string]string{"prefix": "logs/"},
-			wantOpt: "prefix",
 		},
 		{
 			name:    "empty option value rejected",

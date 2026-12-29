@@ -11,6 +11,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -413,6 +414,15 @@ func TestImportSecretRedactionBoundary(t *testing.T) {
 		secret    string
 	}{
 		{
+			name: "token-shaped unknown format name",
+			opts: ImportOptions{
+				Format: "ghp_SECRET123",
+				Source: "s3://b/manifest.json",
+				Output: filepath.Join(t.TempDir(), "o"),
+			},
+			secret: "ghp_SECRET123",
+		},
+		{
 			name: "credential-bearing format name",
 			opts: ImportOptions{
 				Format: "https://user:FMTSECRET@example.org",
@@ -420,6 +430,17 @@ func TestImportSecretRedactionBoundary(t *testing.T) {
 				Output: filepath.Join(t.TempDir(), "o"),
 			},
 			secret: "FMTSECRET",
+		},
+		{
+			name: "token-shaped unknown option key",
+			opts: ImportOptions{
+				Format:  reader.OriginS3Inventory,
+				Source:  "s3://b/manifest.json",
+				Output:  filepath.Join(t.TempDir(), "o"),
+				Options: map[string]string{"ghp_SECRET123": "x"},
+			},
+			wantIsOpt: true,
+			secret:    "ghp_SECRET123",
 		},
 		{
 			name: "credential-bearing option key",
@@ -535,6 +556,33 @@ func TestImportErrorReasons(t *testing.T) {
 		}
 	})
 
+	// Unreadable local listing directory reports ErrSourceDenied.
+	t.Run("unreadable listing directory", func(t *testing.T) {
+		if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+			t.Skip("chmod 0 permission test requires non-root Unix")
+		}
+		dir := filepath.Join(t.TempDir(), "no-read")
+		if err := os.Mkdir(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		writeListingFixture(t, filepath.Join(dir, "part.parquet"))
+		if err := os.Chmod(dir, 0); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = os.Chmod(dir, 0o755) })
+
+		res, err := Import(context.Background(), ImportOptions{
+			Format:  reader.OriginListing,
+			Source:  dir,
+			Output:  filepath.Join(t.TempDir(), "ds"),
+			Policy:  report.ValidationPolicy{AllowLocal: true},
+			Options: map[string]string{"source_uri": "https://example.org/pub/"},
+		})
+		if !errors.Is(err, ErrSourceDenied) || res.Status != ListFailed || res.Committed {
+			t.Fatalf("unreadable listing dir: got res=%+v err=%v, want ErrSourceDenied", res, err)
+		}
+	})
+
 	// Missing destination parent (file blocking directory) must NOT be misclassified as ErrSourceNotFound.
 	t.Run("destination error not misclassified as source missing", func(t *testing.T) {
 		blocker := filepath.Join(t.TempDir(), "not-a-dir")
@@ -580,11 +628,11 @@ func TestImportPreservesCommittedDatasetWhenReportWriteFails(t *testing.T) {
 	if !res.Committed {
 		t.Fatalf("Committed = false, want true when dataset committed before report write failed")
 	}
-	if res.SchemaID != reader.ExternalV1 || res.Rows != 3 || res.Parts != 1 || res.Complete || res.StopReason != "source_partial" {
+	if res.SchemaID != reader.ExternalV1 || res.Rows != 3 || res.Parts != 1 || res.ParquetBytes <= 0 || res.Complete || res.StopReason != "source_partial" {
 		t.Errorf("committed metadata lost on report write failure: %+v", res)
 	}
 	var ie *ImportError
-	if !errors.As(err, &ie) || !ie.Result.Committed || ie.Result.Rows != 3 || ie.Result.StopReason != "source_partial" {
+	if !errors.As(err, &ie) || !ie.Result.Committed || ie.Result.Rows != 3 || ie.Result.ParquetBytes <= 0 || ie.Result.StopReason != "source_partial" {
 		t.Errorf("ImportError.Result missing committed fields: %+v", ie)
 	}
 

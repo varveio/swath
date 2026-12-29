@@ -260,19 +260,24 @@ func (v Validated) IsPinned() bool {
 	}
 }
 
+func validFormatNames() string {
+	names := make([]string, len(formats))
+	for i, f := range formats {
+		names[i] = f.Name
+	}
+	return strings.Join(names, ", ")
+}
+
 // Validate checks formatName, src, and options against the format catalog and
 // policy without accessing the filesystem, environment, or network.
 //
 // Errors returned by Validate match listing.ErrInvalidRequest with errors.Is,
 // report option failures as *OptionError, and never echo credential-bearing
-// URLs, secret option values, or unsafe untrusted identifiers.
+// URLs, secret option values, or untrusted format/option identifiers.
 func Validate(formatName, src string, options map[string]string, policy ValidationPolicy) (Validated, error) {
 	f, ok := lookupFormat(formatName)
 	if !ok {
-		if storesource.SafeIdentifier(formatName) {
-			return Validated{}, fmt.Errorf("%w: unknown report format %q", listing.ErrInvalidRequest, formatName)
-		}
-		return Validated{}, fmt.Errorf("%w: unknown report format", listing.ErrInvalidRequest)
+		return Validated{}, fmt.Errorf("%w: unknown report format (want %s)", listing.ErrInvalidRequest, validFormatNames())
 	}
 	local, err := validateSource(f, src, policy)
 	if err != nil {
@@ -284,10 +289,7 @@ func Validate(formatName, src string, options map[string]string, policy Validati
 		val := options[name]
 		idx := slices.IndexFunc(f.Options, func(o Option) bool { return o.Name == name })
 		if idx < 0 {
-			if storesource.SafeIdentifier(name) {
-				return Validated{}, &OptionError{Option: name, Err: fmt.Errorf("format %s has no such option", f.Name)}
-			}
-			return Validated{}, &OptionError{Err: fmt.Errorf("format %s has no such option", f.Name)}
+			return Validated{}, &OptionError{Err: fmt.Errorf("unknown option for format %s", f.Name)}
 		}
 		if err := validateOptionValue(f.Name, f.Options[idx], val, policy); err != nil {
 			return Validated{}, &OptionError{Option: name, Err: err}
