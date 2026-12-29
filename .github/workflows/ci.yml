@@ -138,6 +138,12 @@ jobs:
       - name: Run explainer self-test
         run: python3 tools/explainer/explainer.py --self-test
 
+      # A page edit selects no Go tier, so this runs on every event.
+      - name: Documentation wording and image tags
+        run: |
+          python3 scripts/ci/check-docs.py --self-test
+          python3 scripts/ci/check-docs.py
+
   # Go jobs run concurrently. PRs test the module when a change affects it; main/dispatch
   # select the module, platforms, fixtures and images for release qualification.
   # The cheap verdicts first: license headers, Markdown links, formatting, vet, and the race
@@ -162,7 +168,7 @@ jobs:
           key: go-lint
 
       # `go test ./docs` checks the relative links and anchors of every Markdown file in the
-      # repository, the root prose and site/README.md among them, and that every test reading
+      # repository, the root prose among them, and that every test reading
       # docs/ goes through docs.Path (go-docs). A change to those selects no Go tier, so the check
       # runs on every event; it builds no package outside the standard library.
       - name: Markdown links (go test ./docs)

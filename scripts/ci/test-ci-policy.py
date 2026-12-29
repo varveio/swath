@@ -92,7 +92,7 @@ class PolicyTests(unittest.TestCase):
             (['docs/internals/testing.md', 'docs/internals/range-engine.md'], {'docs'}),
             # The conformance matrix moved under docs/internals/: a page the scripts job reads.
             (['docs/internals/replay-provider-conformance.md'], {'docs'}),
-            (['docs/troubleshooting.md', 'site/index.html', 'README.md', 'docs/ops/dev/CI.md'], {'docs'}),
+            (['docs/troubleshooting.md', 'docs/assets/demo.mp4', 'README.md', 'docs/ops/dev/CI.md'], {'docs'}),
             (['docs/start-here.md', 'objfile/object.go'], {'go', 'fixtures'}),
             (['docs/start-here.md', 'cmd/swath/main.go'], {'go', 'fixtures'}),
             (['docs/commands/swath-list.md', 'internal/command/main_test.go'], {'go', 'fixtures'}),
@@ -135,9 +135,7 @@ class PolicyTests(unittest.TestCase):
             (['docs/assets/diagram.svg'], set()),
             (['README.md', 'SECURITY.md'], {'docs'}),
             (['AGENTS.md', 'CONTRIBUTING.md', 'CHANGELOG.md'], set()),
-            (['site/data/runs/facts.json'], set()),
             (['docs/assets/demo.mp4'], set()),
-            (['site/index.html'], set()),
             (['config/osv/osv-scanner.toml'], set()),
             (['scripts/provider-conformance/campaign.py'], set()),
             (['scripts/benchmarks/replay/run_pair.py'], set()),

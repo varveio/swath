@@ -39,7 +39,7 @@ workflows are in `.github/workflows/`. The one required check is `ci.yml` `ci-ga
 | Script self-tests | the OSV image policy's self-test, the provider-conformance tools' tests and the replay benchmark runners' tests | PR, main, dispatch | ubuntu-latest | `ci.yml` `scripts` |
 | OSV scan | the `swath` and `swath-replay` images (`Dockerfile`), not [`swath-import`](dependencies.md#the-import-image-is-not-scanned): the Go version and modules linked into each binary, and the lister base's packages, against published advisories | nightly; dispatch `jobs=all` or `osv-scan` | ubuntu-latest | `nightly.yml` `osv-scan` |
 | Release guards | tag SHA and ancestry, the version's form and the release notes (`source`); the exact asset set, archives, signatures and attestations (`publish`, under the same condition as above) | tag push | ubuntu-latest | `release.yml` `source`, `publish` |
-| Site and documentation checks | VitePress build of the site, links and anchors of the built pages, `docs/style.md` terminology over `docs/**/*.md`, the channel, accessibility | PR, main, dispatch | ubuntu-latest | `site.yml` `site-checks` |
+| Documentation wording | `docs/style.md` terminology over the root prose and `docs/**/*.md`, and `latest` as the only container image tag in the README and the manual. `go test ./docs` checks links; varve.io's build checks the published pages, their anchors and the destinations of moved bookmarks | PR, main, dispatch | ubuntu-latest | `ci.yml` `scripts`, [`check-docs.py`](../../scripts/ci/check-docs.py) |
 | CodeQL (external check) | static analysis; languages and schedule are repository settings | as the setting says (on 2026-11-08: PR, push to `main`, weekly) | GitHub-hosted | code-scanning default setup, not configured in this repository (`gh api repos/varveio/swath/code-scanning/default-setup`); not in `ci-gate` |
 | CodeRabbit (external check) | review comments | pull requests, by the installed app | CodeRabbit | not configured in this repository (no `.coderabbit.yaml`); not in `ci-gate` |
 
@@ -161,7 +161,7 @@ suites of the module a change touches, not a guessed subset of individual tests:
 |---|---|
 | `reader/**`, `objfile/**`, `cmd/**`, `command/**`, `internal/**`, `source/**`, `bench/**`, `testdata/**`, `go.mod`, `go.sum`, `verify.py` and its Python siblings, including testdata and embeds; every file under `docs/` that is not a page (the `docs` package's Go files, data) | main |
 | Pages under `docs/` (`docs/**/*.md`) but the light ones below and the provider evidence | the [docs tier](#docs-tier) (`go-docs`) alone; with a main-module input, main instead, whose race shards run the same tests |
-| Root prose (`README.md`, `AGENTS.md`, ...), `site/**`, `docs/assets/**`, `docs/style.md`, `docs/ops/**` | none; `go-lint` checks every Markdown file's links on every event |
+| Root prose (`README.md`, `AGENTS.md`, ...), `docs/assets/**`, `docs/style.md`, `docs/ops/**` | none; `go-lint` checks every Markdown file's links on every event |
 | Main selected | main lint/race/non-race/build and replay fixture tiers |
 | Provider evidence (`docs/replay-provider-*`) | main and the fixture tier (the fixtures are written from it, and client tests read it directly) |
 | `acceptance/**`, `.github/workflows/acceptance.yml` | no Go tier; the [acceptance suite](#acceptance-suite)'s baseline on its five targets and candidate on the six (the workflow, as a shared workflow, also every tier) |
@@ -200,7 +200,7 @@ exact commit; a green PR or mere ancestry in main is insufficient.
 A pull request that changes only pages under `docs/`, alone or with the light files above, runs `go-lint`
 (the license headers and `go test ./docs`: links, anchors and the guards below), `scripts` (whose
 provider-conformance tests read `docs/replay-provider-ledger.json` and
-`docs/internals/replay-provider-conformance.md`), `site.yml`, and `go-docs`: the tests that read
+`docs/internals/replay-provider-conformance.md`, and `check-docs.py` the wording of every page), and `go-docs`: the tests that read
 pages, without the race shards, the non-race tier, the builds, the fixtures or the cross-OS legs. Those
 tests are named `TestDocs*` (`docs.TestPrefix`) and reach a page only through `docs.Path(t, "commands/swath-list.md")`.
 `docs.Path` fails a test of any other name, and a page under the light paths (`docs.Unread`, which
