@@ -21,7 +21,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"regexp"
 	"strings"
 	"time"
 
@@ -32,6 +31,7 @@ import (
 	"github.com/varveio/swath/internal/jsontime"
 	"github.com/varveio/swath/internal/registry"
 	"github.com/varveio/swath/internal/schema"
+	"github.com/varveio/swath/internal/source"
 	"github.com/varveio/swath/internal/source/objhttp"
 	"github.com/varveio/swath/internal/textout"
 	"github.com/varveio/swath/reader"
@@ -141,7 +141,7 @@ func Run(ctx context.Context, opt Options) (_ *Report, err error) {
 	rep.Dataset, rep.BillingProject = id, cmp.Or(opt.BillingProject, id.Project)
 	im := &job{opt: opt, rep: rep, schema: sch}
 	if im.bq, err = openBQ(ctx, &opt, rep.BillingProject, im.log); err != nil {
-		return rep, err
+		return rep, importer.WrapSource(err)
 	}
 	defer func() {
 		n := im.bq.tally.Load()
@@ -170,31 +170,20 @@ func Run(ctx context.Context, opt Options) (_ *Report, err error) {
 		}()
 	}
 	if err := im.ask(ctx); err != nil {
-		return rep, err
+		return rep, importer.WrapSource(err)
 	}
 	return rep, rep.Publish(ctx, opt.Destination, sch.ID, im.produce)
 }
 
 const scheme = "bq://"
 
-var (
-	// projectName is a project ID, a domain-scoped one (example.com:logs)
-	// included; datasetName a BigQuery dataset's. Neither needs an escape
-	// in a quoted SQL name or a URL's path.
-	projectName = regexp.MustCompile(`^([a-z0-9.-]+:)?[a-z][a-z0-9-]*[a-z0-9]$`)
-	datasetName = regexp.MustCompile(`^[A-Za-z0-9_]+$`)
-	bucketName  = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]*[a-z0-9]$`)
-	location    = regexp.MustCompile(`^[A-Za-z0-9-]+$`)
-)
-
 // parseSource is the dataset bq://PROJECT.DATASET names.
 func parseSource(src string) (DatasetID, error) {
-	rest, ok := strings.CutPrefix(src, scheme)
-	i := strings.LastIndexByte(rest, '.')
-	if !ok || i < 0 || !projectName.MatchString(rest[:i]) || !datasetName.MatchString(rest[i+1:]) {
-		return DatasetID{}, fmt.Errorf("SOURCE %s: want bq://PROJECT.DATASET, the linked BigQuery dataset", registry.RedactPlace(src))
+	project, ds, err := source.ParseBQSource(src)
+	if err != nil {
+		return DatasetID{}, fmt.Errorf("SOURCE %s: %w", source.RedactURI(src), err)
 	}
-	return DatasetID{Project: rest[:i], Dataset: rest[i+1:], View: objectsView}, nil
+	return DatasetID{Project: project, Dataset: ds, View: objectsView}, nil
 }
 
 // check refuses options no import can run with, before anything is read.
@@ -205,11 +194,11 @@ func (opt *Options) check() (DatasetID, error) {
 		return id, err
 	case opt.Bucket == "":
 		return id, errors.New("--bucket NAME is required: the dataset can cover many buckets, a Swath dataset holds one")
-	case !bucketName.MatchString(opt.Bucket):
+	case !source.ValidGCSBucketName(opt.Bucket):
 		return id, fmt.Errorf("--bucket %q: want a bucket's name alone (logs); --prefix keeps the names under a prefix", registry.RedactPlace(opt.Bucket))
-	case opt.BillingProject != "" && !projectName.MatchString(opt.BillingProject):
+	case opt.BillingProject != "" && !source.ValidBQProject(opt.BillingProject):
 		return id, fmt.Errorf("--billing-project %q: want a project ID", opt.BillingProject)
-	case opt.Location != "" && !location.MatchString(opt.Location):
+	case opt.Location != "" && !source.ValidBQLocation(opt.Location):
 		return id, fmt.Errorf("--location %q: want a BigQuery location, such as US or europe-west1", opt.Location)
 	case opt.MaxBytesBilled < 0:
 		return id, errors.New("--max-bytes-billed cannot be negative")

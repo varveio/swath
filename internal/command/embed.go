@@ -9,11 +9,13 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"net/http"
 	"reflect"
 
 	azlog "github.com/Azure/azure-sdk-for-go/sdk/azcore/log"
 	"github.com/spf13/pflag"
 
+	"github.com/varveio/swath/internal/importer"
 	"github.com/varveio/swath/internal/inventory"
 	"github.com/varveio/swath/internal/journal"
 	"github.com/varveio/swath/internal/source"
@@ -182,6 +184,68 @@ func Resume(ctx context.Context, args []string, stdout, stderr io.Writer, progre
 	return embedded(ctx, nil, stdout, stderr, progress, func(e *embedding) error {
 		return resumeWith(ctx, args, stdout, e)
 	})
+}
+
+// ImportEnd is how an import run embedded in another program ended (Import).
+type ImportEnd struct {
+	ListEnd
+	Output    string
+	Committed bool
+	Summary   importer.Summary
+}
+
+// Import runs swath import kindName args in this process for a program that
+// embeds swath, sharing List's admission queue and cancellation behavior.
+func Import(ctx context.Context, kindName string, args []string, stdout, stderr io.Writer) ImportEnd {
+	var res runImportResult
+	end := embedded(ctx, nil, stdout, stderr, nil, func(*embedding) error {
+		k, err := importKind(kindName)
+		if err != nil {
+			return err
+		}
+		res, err = runImportWith(ctx, k, args, stdout)
+		return err
+	})
+	if end.Err != nil && end.Reason == "" {
+		end.Reason = importReason(end.Err)
+	}
+	return ImportEnd{ListEnd: end, Output: res.output, Committed: res.committed, Summary: res.summary}
+}
+
+// importReason maps an import failure to a stable Reason* without
+// misclassifying destination-side os.ErrNotExist/os.ErrPermission errors or
+// credential/config load failures as source-not-found errors.
+func importReason(err error) string {
+	if errors.Is(err, journal.ErrLocked) {
+		return ReasonOutputInUse
+	}
+	var se *importer.SourceError
+	if !errors.As(err, &se) {
+		return ""
+	}
+	var f *objhttp.Failure
+	var ce *objhttp.CredentialError
+	cause := ""
+	if errors.As(se, &f) || errors.As(se, &ce) {
+		cause = string(objhttp.Classify(se))
+	}
+	// Check explicit auth/access-denied and 401/403 HTTP status BEFORE
+	// fs.ErrNotExist so a missing credential file wrapped in CredentialError
+	// or an HTTP 403 AccessDenied is never misclassified as ErrSourceNotFound.
+	if cause == string(objhttp.ClassAuth) || cause == string(objhttp.ClassAccessDenied) || errors.Is(se, fs.ErrPermission) {
+		return ReasonSourceDenied
+	}
+	var hs interface{ HTTPStatusCode() int }
+	if errors.As(se, &hs) {
+		switch hs.HTTPStatusCode() {
+		case http.StatusUnauthorized, http.StatusForbidden:
+			return ReasonSourceDenied
+		}
+	}
+	if cause == source.CauseNotFound || errors.Is(se, fs.ErrNotExist) {
+		return ReasonSourceNotFound
+	}
+	return ""
 }
 
 func embedded(ctx context.Context, held *source.Held, stdout, stderr io.Writer, progress func(inventory.ProgressSnapshot), run func(*embedding) error) ListEnd {

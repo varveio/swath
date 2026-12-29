@@ -101,7 +101,7 @@ func Run(ctx context.Context, opt Options) (*Report, error) {
 	for _, path := range paths {
 		fi, err := os.Stat(path)
 		if err != nil {
-			return rep, err
+			return rep, importer.WrapSource(err)
 		}
 		im.files = append(im.files, importer.File{Key: path, Size: fi.Size(), Path: path})
 	}
@@ -110,7 +110,7 @@ func Run(ctx context.Context, opt Options) (*Report, error) {
 	}
 	rep.Files, rep.InputBytes = len(im.files), importer.TotalBytes(im.files)
 	if im.cols, err = readColumns(paths); err != nil {
-		return rep, err
+		return rep, importer.WrapSource(err)
 	}
 	for _, c := range im.cols.extra {
 		rep.ExtraColumns = append(rep.ExtraColumns, c.Name)
@@ -177,7 +177,7 @@ func find(path string) ([]string, error) {
 	}
 	entries, err := os.ReadDir(path)
 	if err != nil {
-		return nil, err
+		return nil, importer.WrapSource(err)
 	}
 	var out []string
 	for _, e := range entries {

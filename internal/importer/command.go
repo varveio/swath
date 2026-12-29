@@ -22,7 +22,7 @@ import (
 	"github.com/varveio/swath/internal/filter"
 	"github.com/varveio/swath/internal/inventory"
 	"github.com/varveio/swath/internal/parquetout"
-	"github.com/varveio/swath/internal/registry"
+	"github.com/varveio/swath/internal/source"
 )
 
 // A Kind is one kind of SOURCE swath import converts, named by its
@@ -187,14 +187,14 @@ func (c *Common) Resolve() error {
 	case strings.Contains(c.Out, "://"): // a bucket, or a scheme Check refuses
 		r.Location = c.Out
 		if err := r.Check(); err != nil {
-			return fmt.Errorf("-o %s: %w", registry.Redact(c.Out), err)
+			return fmt.Errorf("-o %s: %w", source.RedactURI(c.Out), err)
 		}
 		c.Remote = &r
 	case r.CredentialsFile != "" || r.Region != "" || r.Profile != "" || r.SAS != "" || r.Endpoint != "":
 		return errors.New("the --output-* options are for a bucket -o")
 	}
 	if err := c.Check(); err != nil { // refused before any work
-		return fmt.Errorf("-o %s: %w", registry.Redact(c.Out), err)
+		return fmt.Errorf("-o %s: %w", source.RedactURI(c.Out), err)
 	}
 	return c.Complete()
 }

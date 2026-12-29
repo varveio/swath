@@ -390,6 +390,8 @@ var errText = errors.New("text output (table, tsv, jsonl) is not resumable: it k
 // usageError is a malformed command line.
 type usageError struct{ error }
 
+func (e usageError) Unwrap() error { return e.error }
+
 // dispatch runs one command: list (ls), du, resume, show, import KIND,
 // diag list or diag count, help or version. The global flags
 // (globalFlags) may come before the command word; they are handed to the

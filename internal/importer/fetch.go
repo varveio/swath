@@ -30,7 +30,7 @@ const MaxManifestBytes = 64 << 20
 func ReadManifest(p string) ([]byte, error) {
 	f, err := os.Open(p)
 	if err != nil {
-		return nil, err
+		return nil, WrapSource(err)
 	}
 	defer f.Close()
 	b, err := io.ReadAll(io.LimitReader(f, MaxManifestBytes+1))

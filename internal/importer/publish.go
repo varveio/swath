@@ -18,7 +18,6 @@ import (
 	"github.com/varveio/swath/internal/dataset"
 	"github.com/varveio/swath/internal/inventory"
 	"github.com/varveio/swath/internal/journal"
-	"github.com/varveio/swath/internal/registry"
 	"github.com/varveio/swath/internal/schema"
 	"github.com/varveio/swath/internal/source"
 )
@@ -143,7 +142,7 @@ func usable(d Destination, schemaID string) error {
 func openEmpty(ctx context.Context, d Destination) (*dataset.Remote, *dataset.UploadStats, func() error, error) {
 	rem, stats, closeFn, err := inventory.OpenRemote(ctx, d.Remote)
 	if err != nil {
-		return nil, nil, nil, fmt.Errorf("-o %s: %w", registry.RedactPlace(d.Out), err)
+		return nil, nil, nil, fmt.Errorf("-o %s: %w", source.RedactURI(d.Out), err)
 	}
 	switch state, _, _, rerr := dataset.ResolveManifest(ctx, rem, nil); {
 	case rerr != nil:
