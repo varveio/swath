@@ -44,7 +44,6 @@ manifest's `extensions.swath`, typed rows and current-object streaming);
 | `internal/` | the lister's packages ([architecture](architecture.md#packages)) |
 | `reader/`, `objfile/` | packages of the module, importable on their own ([`reader`](../../reader/README.md), [`objfile`](../../objfile/README.md)) |
 | `docs/` | the documentation; `go test ./docs` checks the relative links of the repository's Markdown |
-| `site/` | the website: a VitePress build of the user pages in `docs/` ([site/README.md](../../site/README.md)) |
 | `bench/`, `verify.py` | benchmarks and the independent DuckDB verifier |
 
 The gate is `go vet ./... && go test -race ./...` at the root, and the same in `objfile/` and `reader/`

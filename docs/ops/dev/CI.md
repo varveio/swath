@@ -18,7 +18,6 @@ runners are owned elsewhere and are only summarized here:
 | [`acceptance.yml`](../../../.github/workflows/acceptance.yml) | called by `ci.yml`; manual dispatch (the baseline, on the five targets) | the black-box [acceptance suite](#the-acceptance-suite) on built binaries, one leg per target |
 | [`nightly.yml`](../../../.github/workflows/nightly.yml) | 07:00 UTC on `main`; dispatch with a `jobs` selector | what is too slow, too timing-sensitive or too time-dependent for every commit |
 | [`release.yml`](../../../.github/workflows/release.yml) | a `v*` tag push | qualify the tag, build, sign and verify the assets, then publish a candidate or leave a final draft |
-| [`site.yml`](../../../.github/workflows/site.yml) | every pull request and push; dispatch | site consistency checks over the built site, with its videos fetched from a release and verified by sha256; deploy to GitHub Pages from `main` |
 | [`cache-maintenance.yml`](../../../.github/workflows/cache-maintenance.yml) | main CI or CodeQL completion, hourly, dispatch | bound Go and CodeQL cache generations |
 | [`go-stress.yml`](../../../.github/workflows/go-stress.yml) | dispatch only | repeat one Go test or pattern N times on a chosen runner |
 | [`s3check-local.yml`](../../../.github/workflows/s3check-local.yml) | a pull request that changes `cmd/swath-s3check/`, `scripts/ci/s3check-local.sh`, `scripts/ci/s3check-expect/` or the workflow (every store); dispatch, with a `stores` selector | `swath-s3check` against MinIO, SILO, SeaweedFS, versitygw, LocalStack 3.8 and 4.14.0, moto, s3proxy, Garage and Apache Ozone in Docker, one job a store ([`scripts/ci/s3check-local.sh`](../../../scripts/ci/s3check-local.sh)) |
@@ -28,8 +27,7 @@ The split follows one question: what does a failure mean? A red `ci.yml` means t
 something and must not merge. A red nightly means an invariant broke outside the per-commit gate,
 or time passed (a new advisory in the OSV scan of the `swath` and `swath-replay` images, built from the `Dockerfile`)
 without any commit at all. A red release means the
-tag must not be published. `site.yml` keeps its checks and its deploy in one file so the deploy's
-gate is the file itself, not a branch rule someone has to remember. `go-stress.yml` is a tool, not a
+tag must not be published. `go-stress.yml` is a tool, not a
 gate: it exists so a suspected flake is measured by repetition instead of being retried until green.
 `s3check-local.yml` is a tool too, no part of `ci-gate`: the stores it checks deviate, so a store's pinned
 image has an expectations file (`scripts/ci/s3check-expect/STORE.expect`) naming the checks it does not
@@ -124,8 +122,8 @@ Two details carry the weight:
 The job writes a table of every dependency and its result to the step summary; that table is the
 first place to look when the gate is red.
 
-Cache maintenance is a separate housekeeping workflow and is not gated. Neither `nightly.yml` nor
-`site.yml` is a required check.
+Cache maintenance is a separate housekeeping workflow and is not gated. `nightly.yml` is not a
+required check.
 
 ## Change detection
 
@@ -143,8 +141,8 @@ attempt to infer which individual assertions a source edit affects.
 
 Pages under `docs/` are inputs of the main module's tests, but only of a few: the generated option,
 synopsis, log-event, run report and counter blocks, and the refusals `docs/troubleshooting.md` quotes.
-A pull request that changes pages and nothing heavier (root prose, `site/`, the light pages) selects
-the docs tier alone: `go-lint`, `scripts` and `site.yml` as on every event, and `go-docs`, which runs
+A pull request that changes pages and nothing heavier (root prose, the light pages) selects
+the docs tier alone: `go-lint` and `scripts` as on every event, and `go-docs`, which runs
 those tests instead of the main module's race shards, non-race tier, builds, fixtures and
 cross-OS legs. A docs rewrite lands as many such pull requests, and every one of them used to pay for
 the whole suite. The tier is safe to select by path only because its membership is enforced rather
@@ -505,8 +503,7 @@ The cache maintenance workflow serializes cleanup in its own group, so two prune
 over the same cache generations.
 
 The other workflows follow the same rule: `nightly.yml` coalesces per ref; `release.yml` runs one
-release at a time and never cancels; `site.yml` cancels superseded pull request checks but never a
-running deploy.
+release at a time and never cancels.
 
 ## Runners and cost
 

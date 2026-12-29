@@ -14,8 +14,7 @@ implementation is preserved at the tag `java-final`.
 
 Start with [`README.md`](README.md) and the [user guide](docs/start-here.md). The public site is
 varve.io/swath. The website repository builds the manual at varve.io/swath/docs from this repo's
-`docs/`. The earlier VitePress site in [`site/`](site/README.md) still serves the field guide at
-swath.varve.io.
+`docs/` and owns the product page, the field guide and the published run report. swath.varve.io redirects there.
 
 ## Sources of truth
 

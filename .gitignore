@@ -50,11 +50,6 @@ __pycache__/
 # Browser-automation scratch (playwright-cli writes into the cwd it is invoked from)
 .playwright-cli/
 
-# The website's npm dependencies and VitePress build products (scripts/ci/build-site.sh).
-site/node_modules/
-site/.vitepress/cache/
-site/.vitepress/dist/
-
 # A workspace file is a developer's own: the repository is one module and commits none.
 /go.work
 /go.work.sum

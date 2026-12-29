@@ -8,10 +8,10 @@ that affects the rows their program returns.
 
 ## Page kinds
 
-Choose one job per page. The manifest lists the leaves in navigation order, with an example for each kind. Add a published row with the navigation group, kind and Markdown path. The site builds the sidebar from these rows.
+Choose one job per page. The manifest lists the leaves in navigation order, with an example for each kind. Add a published row with the navigation group, kind and Markdown path. varve.io builds the sidebar from these rows.
 [Manual pages](manual-pages.tsv)
 
-Create the page under `docs/` and its fixture at `docs/examples/testdata/pages/<page>.json`, mirroring subdirectories. For a moved page or heading, keep the old fragment beside a link and update the destination in the [route ledger](testdata/legacy-routes.tsv). Verify both addresses against the built site.
+Create the page under `docs/` and its fixture at `docs/examples/testdata/pages/<page>.json`, mirroring subdirectories. For a moved page or heading, keep the old fragment beside a link and update the destination in the [route ledger](testdata/legacy-routes.tsv). varve.io forwards the old address, and its build verifies the destination.
 
 | Kind | Normal prose target | Upper bound | Example under `docs/` |
 | --- | --- | --- | --- |
