@@ -81,3 +81,30 @@ _require-new-tags +TAGS:
 _outside-build:
     GOWORK=off go build ./...
     GOWORK=off go mod tidy -diff
+
+# The field tests run swath against real buckets that hold a known corpus:
+# docs/internals/fieldtest.md. A fill and a check take their credentials from the environment, which
+# bench/fieldtest/env/TARGET-ROLE.env.tpl names.
+
+# Print what a fill of TARGET writes and what a check asks, without a request
+fieldtest-plan TARGET:
+    go run ./bench/fieldtest plan "{{TARGET}}"
+
+# Write the corpus to TARGET, and its fill record (a filler's credentials)
+fieldtest-fill TARGET:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    dir="$(mktemp -d)"
+    trap 'rm -rf "$dir"' EXIT
+    go build -o "$dir/fieldtest" ./bench/fieldtest
+    "$dir/fieldtest" fill "{{TARGET}}"
+
+# Build swath and check that it lists TARGET exactly as the fill record tells (a lister's credentials)
+fieldtest-check TARGET:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    dir="$(mktemp -d)"
+    trap 'rm -rf "$dir"' EXIT
+    ./build.sh -o "$dir/swath"
+    go build -o "$dir/fieldtest" ./bench/fieldtest
+    "$dir/fieldtest" check "{{TARGET}}" -swath "$dir/swath"

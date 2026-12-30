@@ -35,6 +35,7 @@ workflows are in `.github/workflows/`. The one required check is `ci.yml` `ci-ga
 | S3 listing contract, local stores | `swath-s3check run --costly --junit` (a versioned bucket where the store versions) against MinIO, SILO, SeaweedFS, versitygw, LocalStack 3.8 and 4.14.0, moto, s3proxy, Garage and Apache Ozone in Docker, images pinned by digest (`scripts/ci/s3check-local.sh`), with `--expect` and the store's expectations file (`scripts/ci/s3check-expect/STORE.expect`) where it has one: a job fails when a check's outcome differs from its expectation (exit 1), on a check that could not finish or a cleanup not finished (exit 2), or a store not set up (3); a store without an expectations file passes on 0 or 1 | a pull request that changes the checker, the script, the expectations or the workflow (every store); dispatch (`stores`: all or one) | ubuntu-latest | `s3check-local.yml` `s3check (STORE)` |
 | GCS emulator checks | `SWATH_GCS_EMULATOR=http://127.0.0.1:4443 go test -race -v -run 'TestGCSEmulator' ./objfile/gcs ./objfile/remote ./internal/source/gcs/client` against `fsouza/fake-gcs-server` (pinned by digest) in Docker: metadata, `alt=media` reads, `CreateOnly` multipart and resumable uploads, conditional deletes, `STORAGE_EMULATOR_HOST` routing, and listing | pull requests and `main` pushes changing `objfile/gcs/`, `objfile/remote/`, `objfile/internal/ranged/`, `internal/source/gcs/`, or the workflow; dispatch | ubuntu-latest | `gcs-emulator.yml` `fake-gcs-server` |
 | Opt-in Go tiers | full-scale laws, fuzzing, replay load, the durable spill campaign, `verify.py`, the replay oracle against Java | manual only | a contributor's or a benchmark host | none ([opt-in tiers](#opt-in-tiers)) |
+| Field tests (`bench/fieldtest`) | the built binary lists a known corpus in a real bucket exactly: rows, totals, the refusal without credentials ([field tests](#field-tests)) | manual only | a maintainer's host | none |
 | Live buckets and benchmark sweeps | behavior and performance on real providers | manual only, never scheduled | cloud batch hosts | none ([live runs](#live-runs)) |
 | Script self-tests | the OSV image policy's self-test, the provider-conformance tools' tests and the replay benchmark runners' tests | PR, main, dispatch | ubuntu-latest | `ci.yml` `scripts` |
 | OSV scan | the `swath` and `swath-replay` images (`Dockerfile`), not [`swath-import`](dependencies.md#the-import-image-is-not-scanned): the Go version and modules linked into each binary, and the lister base's packages, against published advisories | nightly; dispatch `jobs=all` or `osv-scan` | ubuntu-latest | `nightly.yml` `osv-scan` |
@@ -658,6 +659,9 @@ only the two named.
 | `UPDATE=1` | rewrites the goldens: the option blocks of `docs/commands/` and `docs/internals/diagnostics.md`, the log events of `docs/reference/log-events.md`, the completion scripts in `internal/command/testdata`, `docs/internals/counters.md`, the report schema, the `swath-s3check` report | `internal/command`, `internal/source/s3`, `internal/inventory`, `cmd/swath-s3check` | never; the comparisons run in the default suite |
 | `-fuzz`, `-bench` | the fuzz targets and benchmarks | [fuzzing](#fuzzing) | never; seed corpora and `testdata/fuzz` run as tests in the default suite |
 
+Two checks against real stores are commands rather than gated tests: [`bench/fieldtest`](#field-tests) and
+`cmd/swath-s3check` ([store conformance](providers/s3.md#store-conformance)).
+
 The heap tier exists because the full arms allocate hundreds of MiB and measure the live heap, which `-race`
 distorts and slows (over three of the inventory package's six and a half minutes under `-race` at two
 processors).
@@ -671,6 +675,13 @@ server oracle](#replay-server-oracle)). The one automatic real-bucket listing is
 `scripts/ci/smoke-container.sh`, an anonymous listing of a small public prefix: of the Go release image in
 `release.yml` `publish` (against the pushed digest); `go-build` runs the same smoke offline,
 against `bench/s3fake`.
+
+### Field tests
+
+`bench/fieldtest` fills a private bucket with a known corpus and checks that a built `swath` binary lists it row
+for row ([fieldtest.md](fieldtest.md)). It is run by hand with a target's own credentials. Its tests are in the default suite:
+the real binary, built once (`-short` skips those), against gofakes3 behind a handler that adds what gofakes3
+lacks (URL-encoded listings, storage classes, upload ETags, refusals), with the whole corpus in it.
 
 ## Invariant tests
 
@@ -1227,8 +1238,8 @@ siblings that sort around `/`, a 50-level chain, a date layout whose newest day 
 one dense folder, folder-marker objects, trailing-byte variants, `%` in every key, three tiny buckets (100,
 1,000 and 10,000 keys), a top level of 200,000 folders, and a density cliff. `Shape.Keys(n)` is deterministic
 (the same keys on every machine for the same shape and scale), sorted and unique; nothing is read from disk.
-`shapes.Run` lists a shape through `scalefake` in process, with the command's engine defaults and any of its
-flags, and returns the report's numbers: wall over ideal (`(pages/workers + 7 + seed round trips) x RTT`),
+`shaperun.Run` (`internal/shapes/shaperun`) lists a shape through `scalefake` in process, with the command's
+engine defaults and any of its flags, and returns the report's numbers: wall over ideal (`(pages/workers + 7 + seed round trips) x RTT`),
 requests and HTTP attempts per 1,000 keys, `split.max_depth`, the mean of active ranges, splits, empty
 children, throttles, and for a dataset arm whether its keys are the shape's.
 
@@ -1254,7 +1265,7 @@ pages capped at 100; at 10, 50 and 200 ms on the reference shape: jitter, 1 % an
 without the limiter), a 300 request/s cap, a slow prefix over half the keys and over one folder, slow
 continuations, slow seeks and a slow first page; `--slow-split` arms; and Parquet arms. Every arm checks its
 output key for key against the shape, in order: a Parquet arm reads its dataset back, every other arm writes
-its rows as an ordered TSV stream compared in memory as it arrives (`shapes.Run`), so an overlap between
+its rows as an ordered TSV stream compared in memory as it arrives (`shaperun.Run`), so an overlap between
 ranges cannot hide behind an equal gap. It writes one JSON summary (the workflow's `go-shapes-summary`
 artifact, `schema_version` 1) and compares it with `bench/baselines/shapes.json`:
 
