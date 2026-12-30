@@ -494,6 +494,35 @@ func TestPrepareBucketMatchesFreshListing(t *testing.T) {
 
 // prepareBucket refreshes prefix of the listing in ds at base from src,
 // at eight workers, and fails the test on error.
+// TestSignedPrefix: a prefix with the query of a signed URL, which a manifest
+// and a patch would record, is refused before any request, and is in no error.
+func TestSignedPrefix(t *testing.T) {
+	noCredentials(t)
+	b := serveBucket(t, baseState())
+	p := providers[0]
+	ds := listBucket(t, p, b)
+	src := openBucket(t, p, b)
+	base := initialDigest(t, ds)
+	b.takeLists()
+	for _, q := range []string{"?X-Amz-Signature=", "?a=b&sig=", "#X-Amz-Credential=", "%3FX-Amz-Security-Token=", "%253ftoken%253D"} {
+		for _, prefix := range []string{"a" + q + "CANARY/", "a" + q + "CANARY"} {
+			_, prepared := refresh.Prepare(t.Context(), refresh.Request{Source: src, DatasetDir: ds, BaseManifestSHA256: base, Prefix: []byte(prefix), Workers: 1})
+			_, _, read := refresh.ReadPatch(t.Context(), refresh.ReadPatchRequest{Source: src, PatchDir: t.TempDir(), BaseManifest: baseManifest(t, ds, base), Prefix: []byte(prefix), Workers: 1})
+			for what, err := range map[string]error{"Prepare": prepared, "ReadPatch": read, "CheckPatchBase": refresh.CheckPatchBase(baseManifest(t, ds, base), []byte(prefix))} {
+				if !errors.Is(err, listing.ErrInvalidRequest) || strings.Contains(err.Error(), "CANARY") {
+					t.Errorf("%s %q: %v", what, prefix, err)
+				}
+			}
+		}
+	}
+	if sent := b.takeLists(); len(sent) > 0 {
+		t.Errorf("listed %v", sent)
+	}
+	if now := initialDigest(t, ds); now != base {
+		t.Error("the dataset changed")
+	}
+}
+
 func prepareBucket(t *testing.T, src *source.Source, ds, base, prefix string) refresh.Result {
 	t.Helper()
 	res, err := refresh.Prepare(context.Background(), refresh.Request{Source: src, DatasetDir: ds, BaseManifestSHA256: base, Prefix: []byte(prefix),
@@ -983,7 +1012,7 @@ func TestPrepareBucketOnePage(t *testing.T) {
 // store as they are, and only that prefix's rows are replaced.
 func TestPrepareBucketLiteralPrefix(t *testing.T) {
 	for _, p := range providers {
-		for _, prefix := range []string{"esc/a?sig=1/", "esc/a?sv=1/", "esc/a?sv=1&sig=[redacted]/", "esc/a?X-Amz-Signature=1/", "esc/a?b/", "esc/a#b/", "esc/a%2Fb/", "esc/a+b/", "/esc//"} {
+		for _, prefix := range []string{"esc/a?b=1/", "esc/a?design=1/", "esc/a?b/", "esc/a#b/", "esc/a%2Fb/", "esc/a+b/", "/esc//"} {
 			t.Run(p.name+" "+prefix, func(t *testing.T) {
 				noCredentials(t)
 				s := state{}

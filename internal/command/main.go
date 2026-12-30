@@ -873,8 +873,11 @@ func runDu(ctx context.Context, args []string, stdout io.Writer) error {
 // takes the diagnostic flags, and its source is told it serves a
 // diagnostic command (registry.Request.Diag), so a run that swath diag
 // list started continues.
+//
+// resumed is set for swath resume: the command line is what a run recorded.
 type command struct {
 	diag, count, du bool
+	resumed         bool
 	embed           *embedding
 }
 
@@ -941,6 +944,7 @@ func parseList(args []string, stdout io.Writer, cmd command) (o options, root st
 	}()
 	f := newFlags(&o, cmd.diag)
 	o.countOnly, o.du = cmd.count, cmd.du
+	o.filter.Recorded = cmd.resumed
 	p, err := parseFlags(f, cmd.name(), args, nil)
 	setLog(o.term, "")
 	if errors.Is(err, pflag.ErrHelp) {
@@ -965,6 +969,9 @@ func parseList(args []string, stdout io.Writer, cmd command) (o options, root st
 	}
 	o.parsed = err == nil
 	o.depthSet, o.sortSet = f.Changed("depth") || f.Changed("max-depth"), f.Changed("sort")
+	if err == nil && len(p.operands) == 1 && o.fromDataset == "" {
+		cli.AcceptTenant(f, p.operands[0])
+	}
 	o.argv = commandLine(cmd.name(), p, p.operands...)
 	o.protectLocalOperands(p.operands)
 	switch {
@@ -1804,7 +1811,7 @@ func narrowRoot(root string, f *filter.Spec) (string, []string, string) {
 	}
 	listed := root
 	if why == filter.Narrowed {
-		if r := pf.WithPrefix(root, narrowed); r != root {
+		if r := pf.WithPrefix(root, narrowed); r != root && source.RedactRoot(r) == r { // no signature is recorded, though a key has it
 			listed = r
 		} else {
 			return root, nil, filter.NarrowDeclined
@@ -1814,5 +1821,9 @@ func narrowRoot(root string, f *filter.Spec) (string, []string, string) {
 	if listed != root {
 		effective = narrowed
 	}
-	return listed, f.DisjointPrefixes(effective), why
+	apart := f.DisjointPrefixes(effective)
+	if slices.ContainsFunc(apart, func(p string) bool { return source.SignedQuery(p) >= 0 }) {
+		apart = nil // they are recorded
+	}
+	return listed, apart, why
 }

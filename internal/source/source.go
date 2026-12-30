@@ -305,33 +305,57 @@ func HTTPURL(raw string) (*url.URL, bool) {
 }
 
 // RedactRoot is root as it may be shown and recorded: SCHEME://[redacted] when
-// what is before the first / may be a credential (user information, a query or
-// a fragment; for a bucket, also a colon that is not part of an S3 name
-// (ValidS3BucketName), as it has no port, or a control character), else as
-// given. A bucket's key is shown as it is, but for a signed URL's query
-// (SignedQuery). An az:// address's query is its provider's to redact.
+// what is before the first / may be a credential (credentialed), else as given,
+// but for the query of a signed URL (SignedQuery): a bucket's key is shown as
+// it is. The query of an az:// address is its provider's to redact.
 func RedactRoot(root string) string {
 	scheme, rest, ok := strings.Cut(root, "://")
-	authority, _, _ := strings.Cut(rest, "/")
-	hide := strings.ContainsAny(authority, "@?#")
-	if bucketScheme(scheme) {
-		named := strings.EqualFold(scheme, "s3") && ValidS3BucketName(authority)
-		hide = hide || strings.Contains(authority, ":") && !named || strings.ContainsFunc(authority, unicode.IsControl)
+	if !ok {
+		return root
 	}
-	if ok && hide {
+	if credentialed(strings.ToLower(scheme), rest) {
 		return scheme + "://[redacted]"
 	}
-	if ok && bucketScheme(scheme) && !strings.EqualFold(scheme, "az") {
-		return RedactSigned(root)
+	if path, _, _ := strings.Cut(root, "?"); strings.EqualFold(scheme, "az") && SignedQuery(path) < 0 {
+		return root
 	}
-	return root
+	return RedactSigned(root)
+}
+
+// credentialed reports whether the authority of SCHEME://rest may be or hold a
+// credential: user information, a query or a fragment, percent-encoded or not;
+// or a colon, unless a port follows it or it is in an S3 bucket's name: the ARN
+// of an access point, or a TENANT:BUCKET that AcceptTenant took, whose key then
+// holds no @, as one after a / of a secret would be. A bucket has no port, and
+// no escape or control character in its name.
+func credentialed(scheme, rest string) bool {
+	if scheme != "file" {
+		rest = strings.TrimLeft(rest, "/") // s3:///NAME:SECRET@BUCKET
+	}
+	authority, key, _ := strings.Cut(rest, "/")
+	plain := unescape(authority)
+	if strings.ContainsAny(plain, "@?#/") {
+		return true
+	}
+	_, port, colon := strings.Cut(plain, ":")
+	switch {
+	case bucketScheme(scheme):
+		if colon && scheme == "s3" {
+			_, taken := tenants.Load(authority)
+			colon = !s3ARNRe.MatchString(authority) && (!taken || strings.Contains(unescape(key), "@"))
+		}
+		return colon || strings.Contains(authority, "%") || strings.ContainsFunc(plain, unicode.IsControl)
+	case scheme == "bq": // PROJECT may be example.com:logs
+		return false
+	}
+	return colon && !strings.HasPrefix(plain, "[") && !portRe.MatchString(port)
 }
 
 // RedactSigned is address without the query of a signed URL (SignedQuery). It
 // is for a local path too: a file may be saved under its signed URL's name.
 func RedactSigned(address string) string {
 	if i := SignedQuery(address); i >= 0 {
-		return address[:i+1] + "[redacted]"
+		return address[:i] + separator.FindString(address[i:]) + "[redacted]"
 	}
 	return address
 }

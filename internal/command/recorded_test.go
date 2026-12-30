@@ -10,12 +10,15 @@ import (
 	"errors"
 	"io"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/varveio/swath/internal/dataset"
+	"github.com/varveio/swath/internal/filter"
 	"github.com/varveio/swath/internal/inventory"
 	"github.com/varveio/swath/internal/source/s3/s3test"
+	"github.com/varveio/swath/internal/units"
 )
 
 // TestResumeRefusesRemovedFlag: a journal whose recorded command names a
@@ -100,36 +103,68 @@ func TestResumeRenamedFlag(t *testing.T) {
 	}
 }
 
-// TestResumeRecordedGrammar: a journal recorded by an earlier version, whose
-// grammar was wider, resumes: 0s for an option that a bare 0 turns off is off,
-// and a value refused now is refused by name until the resume gives another.
+// TestResumeRecordedGrammar: swath 0.6.0 read more forms of a size, a duration
+// and a time, and recorded them as typed. A run interrupted with any of them
+// resumes, with the filters its journal has.
 func TestResumeRecordedGrammar(t *testing.T) {
 	captureStderr(t)
 	url := s3test.Bucket(t, s3test.Keys(3000, 7))
-	interrupted := func(options ...string) string {
+	durations := []string{"+5m", ".5h", "1.h", "0s", "+0", "0.4ns", "0d", "0h0m", "1.5h.5m"}
+	forms := []struct {
+		flag   string
+		values []string
+	}{
+		{"--part-size", []string{" 4K ", "4K\n", "4  K", "4\tKiB", "4.K", "4\u212a", "4096 "}},
+		{"--sort-buffer", []string{".5G", "512.M", " 64M ", "64M\n", "64  M", "64\tMiB", "65536\u212a"}},
+		{"--spill-budget", []string{".5G", "0 ", "1  G"}},
+		{"--max-duration", durations}, {"--stall-timeout", durations}, {"--spill-wait-timeout", durations}, {"--part-interval", durations[:8]},
+		{"--request-timeout", []string{"0", "0s", "+30s", ".5m"}},
+		{"--progress-interval", []string{"0", "0s", "+5s", ".5m"}},
+		// The filters, whose text is of the run's identity.
+		{"--min-size", []string{".0K", "0.K", " 0K", "0  K", "0\tK", "0K\n", "0\u212a"}},
+		{"--max-size", []string{".5G", "1  G", " 5000 ", "1\u212a", "9.K"}},
+		{"--modified-since", []string{"2016-01-01 12:00:00Z", "2016-01-01   12:00:00Z", "2016-01-01T12:00:00+24:00", "2016-01-01T12:00:00.1234567890Z", " 2016-01-01T12:00:00Z ", "0000-01-01T00:00:00Z"}},
+		{"--modified-until", []string{"2096-12-01 12:00:00Z", "2096-12-01   12:00:00Z", "2096-12-01T12:00:00+24:00", "2096-12-01T12:00:00.1234567890Z", " 2096-12-01T12:00:00Z "}},
+	}
+	for n := range durations { // the nth form of every flag at once
 		dir := filepath.Join(t.TempDir(), "ds")
 		args := []string{"s3://bkt", "--endpoint-url", url, "--anonymous", "--workers", "2", "--part-size", "4KiB", "-o", dir}
-		recorded := append([]string{"list", "--endpoint-url=" + url, "--anonymous", "--workers=2", "--part-size=4KiB", "--output=" + dir}, options...)
-		if c := exitCode(t, runWith(deadlineAt(t, "recorded"), command{}, args, io.Discard, append(recorded, "s3://bkt"), false, nil)); c != exitDeadline {
-			t.Fatalf("first attempt: exit %d", c)
+		recorded := []string{"list", "--endpoint-url=" + url, "--anonymous", "--workers=2", "--output=" + dir}
+		if n >= len(forms[0].values) {
+			recorded = append(recorded, "--part-size=4KiB")
 		}
-		return dir
-	}
-	dir := interrupted("--part-interval=0s", "--max-duration=0ms", "--stall-timeout=0h0m", "--spill-wait-timeout=0")
-	if err := resume(context.Background(), []string{dir}, io.Discard); err != nil || !dataset.Committed(dir) {
-		t.Fatalf("resume: %v", err)
-	}
-	dir = interrupted("--stall-timeout=.5h", "--sort-buffer=.5G")
-	if err := resume(context.Background(), []string{dir, "--stall-timeout", "30m"}, io.Discard); err == nil || !strings.Contains(err.Error(), `--sort-buffer ".5G"`) {
-		t.Fatalf("resume: %v, want --sort-buffer refused", err)
-	}
-	if err := resume(context.Background(), []string{dir, "--stall-timeout", "30m", "--sort-buffer", "0.5G"}, io.Discard); err != nil || !dataset.Committed(dir) {
-		t.Fatalf("resume: %v", err)
-	}
-	for in, want := range map[string]string{"--max-duration=10s": "--max-duration=10s", "--min-size=0": "--min-size=0", "--request-timeout=0s": "--request-timeout=0s"} {
-		if got := renameRecorded([]string{in}); got[0] != want {
-			t.Errorf("%s: %s, want %s", in, got[0], want)
+		var filters []string
+		for _, f := range forms {
+			if n >= len(f.values) {
+				continue
+			}
+			a := f.flag + "=" + f.values[n]
+			recorded = append(recorded, a)
+			if strings.HasPrefix(f.flag, "--modified-") || f.flag == "--min-size" || f.flag == "--max-size" {
+				args = append(args, a)
+				text := f.values[n]
+				if at, err := units.RecordedTime(text); err == nil && f.flag[2:4] == "mo" {
+					text = at.Start.Format("2006-01-02T15:04:05.000000Z")
+				}
+				filters = append(filters, strings.ReplaceAll(f.flag[2:], "-", "_")+"="+text)
+			}
 		}
+		if c := exitCode(t, runWith(deadlineAt(t, "recorded"), command{resumed: true}, args, io.Discard, append(recorded, "s3://bkt"), false, nil)); c != exitDeadline {
+			t.Fatalf("%q: first attempt: exit %d", recorded, c)
+		}
+		if err := resume(context.Background(), []string{dir}, io.Discard); err != nil || !dataset.Committed(dir) {
+			t.Errorf("%q: resume: %v", recorded, err)
+			continue
+		}
+		var m dataset.Manifest
+		readJSON(t, filepath.Join(dir, dataset.ManifestName), &m)
+		if got := filter.Texts(m.Coverage.Filters); !slices.Equal(slices.Sorted(slices.Values(got)), slices.Sorted(slices.Values(filters))) {
+			t.Errorf("filters %q, want %q", got, filters)
+		}
+	}
+	// What this version is given is read by its own grammar.
+	if err := run(context.Background(), []string{"s3://bkt", "--endpoint-url", url, "--anonymous", "--min-size", ".5K"}, io.Discard, false); err == nil || !strings.Contains(err.Error(), `--min-size ".5K"`) {
+		t.Errorf("--min-size .5K: %v, want it refused", err)
 	}
 }
 

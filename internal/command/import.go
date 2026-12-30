@@ -159,6 +159,7 @@ func runImportWith(ctx context.Context, k importer.Kind, args []string, stdout i
 	if err := t.validate(); err != nil {
 		return res, usageError{err}
 	}
+	cli.AcceptTenant(f, p.operands[0])
 	if err := schemeTypo(p.operands[0]); err != nil {
 		return res, usageError{fmt.Errorf("%s %w", k.Help.Operand, err)}
 	}

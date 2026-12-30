@@ -18,6 +18,7 @@ import (
 	"github.com/varveio/swath/internal/importer"
 	"github.com/varveio/swath/internal/importer/gcsobject"
 	"github.com/varveio/swath/internal/importer/sorted"
+	"github.com/varveio/swath/internal/inventory"
 	"github.com/varveio/swath/internal/registry"
 	"github.com/varveio/swath/internal/source/gcs/client"
 	"github.com/varveio/swath/objfile"
@@ -45,7 +46,7 @@ type staging struct {
 
 // parseStaging is the location --staging names.
 func parseStaging(raw string) (objfile.Location, error) {
-	l, err := objfile.ParseLocation(raw)
+	l, err := inventory.ParseDestination(raw)
 	if err == nil && (l.Scheme != "gs" || strings.Contains(l.Prefix, "*")) { // a * is BigQuery's wildcard
 		err = fmt.Errorf("%s: want gs://BUCKET[/PREFIX], without a *", registry.RedactPlace(raw))
 	}

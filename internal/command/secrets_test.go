@@ -63,15 +63,28 @@ func TestSecretsInAddresses(t *testing.T) {
 	endpoint, requests := anyStore(t)
 	addresses := []string{
 		"s3://b/p?X-Amz-Signature=" + canary, "S3://b?list-type=2&X-Amz-Signature=" + canary, "s3://b/p?AWSAccessKeyId=a&Signature=" + canary,
-		"gs://b/p?X-Goog-Signature=" + canary, "az://acct/c/p?sv=1&sig=" + canary, "r2://b/p?sig=" + canary,
-		"s3://u:" + canary + "@b/p", "s3://" + canary + "@b/p", "s3://AKIAIOSFODNN7EXAMPLE:" + canary + "/p", "hdfs://u:" + canary + "@nn:8020/p", "https://u:" + canary + "@h/b",
-		"s3:/b/p?X-Amz-Signature=" + canary, "s3:/b?X-Amz-Signature=" + canary, "s3:/u:" + canary + "@b/p", "gs:/b/p?X-Goog-Signature=" + canary, // one slash: a local path
+		"s3://b/p?X-Amz-Credential=" + canary, "s3://b/p?X-Amz-Security-Token=" + canary, "s3://b/p?token=" + canary, "s3://b/p?se=1&sp=r&sv=1&sr=c&sig=" + canary,
+		"s3://b/p#X-Amz-Signature=" + canary, "s3://b/p%3FX-Amz-Signature=" + canary, "s3://b/p%3fX-Amz-Signature%3D" + canary, "s3://b/p%23Signature=" + canary, "s3://b/p%253Ftoken%253D" + canary,
+		"gs://b/p?X-Goog-Signature=" + canary, "gs://b/p#X-Goog-Signature=" + canary, "gs://b/p%3FX-Goog-Signature=" + canary, "gs://b/p?token=" + canary,
+		"az://acct/c/p?sv=1&sig=" + canary, "az://acct/c/p#sig=" + canary, "az://acct/c/p%3Fsv=1&sig=" + canary, "r2://b/p?sig=" + canary,
+		"hdfs://nn/p?delegation=" + canary, "https://acct.blob.core.windows.net/c/p?sv=1&sig=" + canary, "https://b.s3.amazonaws.com/p?X-Amz-Signature=" + canary,
+		// User information, plain and percent-encoded, and a secret with a /.
+		"s3://u:" + canary + "@b/p", "s3://" + canary + "@b/p", "s3://u%3A" + canary + "%40b/p", "s3://" + canary + "%40b", "s3://u:x/" + canary + "@b/p", "s3://minio:abc/" + canary + "@b/p",
+		"s3:///u:" + canary + "@b/p", "gs://u:" + canary + "@b/p", "r2://u:" + canary + "@b/p", "hdfs://u:" + canary + "@nn:8020/p", "hdfs://u%3A" + canary + "%40nn/p", "https://u:" + canary + "@h/b",
+		// NAME:SECRET, without the @.
+		"s3://minio:" + canary + "/p", "s3://minio:" + canary, "s3://minio:" + canary + "/m/manifest.json", "s3://AKIAIOSFODNN7EXAMPLE:" + canary + "/p", "r2://u:" + canary + "/p", "gs://u:" + canary + "/p", "hdfs://u:" + canary + "/p",
+		// A URL without its slashes, which reads as a local path.
+		"s3:/b/p?X-Amz-Signature=" + canary, "s3:/b?X-Amz-Signature=" + canary, "s3:/u:" + canary + "@b/p", "s3:/minio:" + canary + "/p", "gs:/b/p?X-Goog-Signature=" + canary,
+		"s3:b/p?X-Amz-Signature=" + canary, "s3:u:" + canary + "@b/p", "https:/b.s3.amazonaws.com/p?X-Amz-Signature=" + canary, "https:u:" + canary + "@h/b", "t3:b/p#token=" + canary,
 	}
-	saved := []string{"./x.parquet?X-Amz-Signature=" + canary} // a local file, under its signed URL's name
+	saved := []string{"./x.parquet?X-Amz-Signature=" + canary, "x%3Fsig=" + canary} // a local file, under its signed URL's name
 	commands := [][]string{
 		{"list", "ADDRESS", "-o", "ds", "--report", "r.json", "--anonymous", "--endpoint-url", endpoint},
 		{"list", "ADDRESS", "-o", "ds", "--report", "r.json", "-v", "--log-format", "json"},
+		{"list", "ADDRESS", "-o", "ds", "--report", "r.json", "--s3-profile", "none"},
+		{"list", "ADDRESS", "-o", "s3://out/x", "--output-endpoint-url", endpoint, "--work-dir", "w", "--report", "r.json", "--anonymous", "--endpoint-url", endpoint},
 		{"list", "src", "-o", "ADDRESS", "--work-dir", "w", "--report", "r.json"},
+		{"list", "src", "-o", "ADDRESS", "--output-endpoint-url", endpoint, "--work-dir", "w", "--report", "r.json"},
 		{"list", "src", "-o", "s3://b/x", "--work-dir", "ADDRESS", "--report", "r.json"},
 		{"list", "s3://b", "-o", "ds", "--anonymous", "--endpoint-url", endpoint, "--seed-from", "ADDRESS", "--report", "r.json"},
 		{"list", "src", "--report", "ADDRESS"},
@@ -85,6 +98,22 @@ func TestSecretsInAddresses(t *testing.T) {
 		{"import", "listing", "src", "-o", "ds", "--source-uri", "https://example.org/", "--work-dir", "ADDRESS", "--report", "r.json"},
 		{"import", "listing", "src", "-o", "ds", "--source-uri", "https://example.org/", "--report", "ADDRESS"},
 		{"import", "s3-inventory", "src", "-o", "ds", "--seed-from", "ADDRESS", "--report", "r.json"},
+		{"import", "s3-inventory", "ADDRESS", "-o", "ds", "--report", "r.json", "--anonymous", "--endpoint-url", endpoint},
+		{"import", "gcs-inventory", "ADDRESS", "-o", "ds", "--report", "r.json", "--anonymous", "--endpoint-url", endpoint + "/storage/v1/"},
+		{"import", "listing", "src", "-o", "ds", "--source-uri", "ADDRESS", "--report", "r.json"},
+		{"import", "gcs-insights", "bq://proj.d", "--bucket", "b", "--staging", "ADDRESS", "-o", "ds", "--report", "r.json"},
+		{"import", "gcs-insights", "bq://proj.d", "--bucket", "ADDRESS", "-o", "ds", "--report", "r.json"},
+		{"list", "s3://b", "-o", "ds", "--anonymous", "--endpoint-url", "ADDRESS", "--report", "r.json"},
+		{"list", "s3://b", "-o", "ds", "--anonymous", "--endpoint-url", endpoint, "--ca-bundle", "ADDRESS", "--report", "r.json"},
+		{"list", "s3://b", "-o", "ds", "--endpoint-url", endpoint, "--s3-credentials-file", "ADDRESS", "--report", "r.json"},
+		{"list", "gs://b", "-o", "ds", "--gcs-credentials-file", "ADDRESS", "--report", "r.json"},
+		{"list", "src", "-o", "s3://out/x", "--output-gcs-credentials-file", "ADDRESS", "--work-dir", "w", "--report", "r.json"},
+		{"list", "src", "-o", "gs://out/x", "--output-gcs-credentials-file", "ADDRESS", "--work-dir", "w", "--report", "r.json"},
+		{"list", "src", "-o", "s3://out/x", "--output-endpoint-url", "ADDRESS", "--work-dir", "w", "--report", "r.json"},
+		{"diag", "list", "src", "-o", "ds", "--trace-out", "ADDRESS", "--report", "r.json"},
+		{"import", "hdfs-fsimage", "src", "-o", "ds", "--hdfs-nameservice", "ADDRESS", "--report", "r.json"},
+		{"import", "hdfs-fsimage", "src", "-o", "ds", "--hdfs-nameservice", "nn", "--hdfs-version-file", "ADDRESS", "--report", "r.json"},
+		{"import", "listing", "src", "-o", "ds", "--source-uri", "https://example.org/", "--duckdb", "ADDRESS", "--report", "r.json"},
 	}
 	sources := [][]string{
 		{"list", "ADDRESS", "-o", "ds", "--report", "r.json", "-v"},
@@ -108,7 +137,7 @@ func TestSecretsInAddresses(t *testing.T) {
 			t.Fatal(err)
 		}
 		if blocked {
-			for _, scheme := range []string{"s3:", "gs:"} {
+			for _, scheme := range []string{"s3:", "gs:", "https:"} {
 				if err := os.WriteFile(scheme, nil, 0o644); err != nil {
 					t.Skip(err)
 				}
@@ -203,6 +232,8 @@ func TestTenantBucket(t *testing.T) {
 	for _, args := range [][]string{
 		{"list", "s3://tenant:bkt/p/"}, {"import", "s3-inventory", "s3://tenant:bkt/p/"}, // of Amazon's
 		{"list", "s3://b:9/p"}, {"list", "s3://b:9/p", "--endpoint-url", endpoint}, {"import", "s3-inventory", "s3://b:9/p", "--endpoint-url", endpoint},
+		{"list", "s3://tenant:Bkt/p/", "--endpoint-url", endpoint}, {"list", "s3://my.tenant:bkt/p/", "--endpoint-url", endpoint}, {"import", "s3-inventory", "s3://tenant:Bkt/p/", "--endpoint-url", endpoint},
+		{"list", "s3://tenant:bkt/x@b/p", "--endpoint-url", endpoint}, {"import", "s3-inventory", "s3://tenant:bkt/x@b/p", "--endpoint-url", endpoint},
 	} {
 		if code, text := run(args...); code != exitUsage || !strings.Contains(text, "TENANT:BUCKET") && !strings.Contains(text, `"s3://[redacted]"`) {
 			t.Errorf("%q: exit %d, %s", args, code, text)

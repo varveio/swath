@@ -104,7 +104,7 @@ func (o *Options) setRoot(root string) error {
 	if o.Client != nil {
 		return nil // whose endpoint is its own
 	}
-	if err := source.CheckTenant(bucket, o.Endpoint); err != nil {
+	if err := source.AcceptTenant(bucket, o.Endpoint); err != nil {
 		return source.Unsupported(err)
 	}
 	return nil

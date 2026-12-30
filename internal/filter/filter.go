@@ -49,6 +49,11 @@ type Spec struct {
 	// that counts back from the run's start by the instant they mean.
 	Since, Until   string
 	StorageClasses []string
+	// Recorded says that the sizes and times are those an interrupted run
+	// recorded, by this version or an earlier one with a wider grammar
+	// (units.RecordedSize, units.RecordedTime). Their text is kept: it is of
+	// the run's identity.
+	Recorded bool
 	// Base is the patterns' root: the key prefix the source names, up to
 	// its last '/' ("" for a local tree, whose keys are relative to its
 	// root).
@@ -91,7 +96,7 @@ func (s *Spec) Validate() error {
 	s.minSize, s.maxSize = 0, 1<<63-1
 	if s.MinSize != "" {
 		var fraction bool
-		if s.minSize, fraction, err = units.ParseSize(s.MinSize); err != nil {
+		if s.minSize, fraction, err = s.size(s.MinSize); err != nil {
 			return fmt.Errorf("--min-size %q: %w", s.MinSize, err)
 		}
 		if fraction && s.minSize < s.maxSize {
@@ -99,7 +104,7 @@ func (s *Spec) Validate() error {
 		}
 	}
 	if s.MaxSize != "" {
-		if s.maxSize, _, err = units.ParseSize(s.MaxSize); err != nil {
+		if s.maxSize, _, err = s.size(s.MaxSize); err != nil {
 			return fmt.Errorf("--max-size %q: %w", s.MaxSize, err)
 		}
 	}
@@ -109,12 +114,12 @@ func (s *Spec) Validate() error {
 	s.hasSize = s.MinSize != "" || s.MaxSize != ""
 	s.since, s.until = -1<<63, 1<<63-1
 	if s.Since != "" {
-		if s.since, err = bound(s.Since, first); err != nil {
+		if s.since, err = s.bound(s.Since, first); err != nil {
 			return fmt.Errorf("--modified-since %q: %w", s.Since, err)
 		}
 	}
 	if s.Until != "" {
-		if s.until, err = bound(s.Until, units.Time.Last); err != nil {
+		if s.until, err = s.bound(s.Until, units.Time.Last); err != nil {
 			return fmt.Errorf("--modified-until %q: %w", s.Until, err)
 		}
 	}
@@ -262,8 +267,8 @@ func (s *Spec) Descriptions() []reader.Filter {
 	}
 	add("min_size", s.MinSize)
 	add("max_size", s.MaxSize)
-	add("modified_since", timeText(s.Since, first))
-	add("modified_until", timeText(s.Until, units.Time.Last))
+	add("modified_since", s.timeText(s.Since, first))
+	add("modified_until", s.timeText(s.Until, units.Time.Last))
 	classes := slices.Clone(s.StorageClasses)
 	slices.Sort(classes)
 	for _, c := range slices.Compact(classes) {
@@ -275,8 +280,8 @@ func (s *Spec) Descriptions() []reader.Filter {
 // timeText is a --modified-since or --modified-until value (resolved) as
 // jsontime.Format (the rows' form, as every JSON time); text that is
 // not a time stays as given.
-func timeText(text string, instant func(units.Time) time.Time) string {
-	us, err := bound(text, instant)
+func (s *Spec) timeText(text string, instant func(units.Time) time.Time) string {
+	us, err := s.bound(text, instant)
 	if text == "" || err != nil {
 		return text
 	}
@@ -541,8 +546,11 @@ func first(t units.Time) time.Time { return t.Start }
 
 // bound is the epoch microseconds of a resolved time bound: of a date, the
 // instant of its day that instant takes.
-func bound(text string, instant func(units.Time) time.Time) (int64, error) {
+func (s *Spec) bound(text string, instant func(units.Time) time.Time) (int64, error) {
 	t, err := units.ParseBound(text, time.Time{})
+	if s.Recorded {
+		t, err = units.RecordedTime(text)
+	}
 	if err == nil && t.Relative {
 		err = errors.New("counts back from now, which is not known here")
 	}
@@ -550,6 +558,14 @@ func bound(text string, instant func(units.Time) time.Time) (int64, error) {
 		return 0, err
 	}
 	return instant(t).UnixMicro(), nil
+}
+
+// size is a --min-size or --max-size.
+func (s *Spec) size(text string) (bytes int64, fraction bool, err error) {
+	if s.Recorded {
+		return units.RecordedSize(text)
+	}
+	return units.ParseSize(text)
 }
 
 // Texts are filters as the run's identity records them, name=value each

@@ -229,6 +229,9 @@ func ParseTime(text string, now time.Time) (Time, error) {
 	}
 	if m := dayForm.FindStringSubmatch(text); m != nil {
 		day, err := time.Parse(time.DateOnly, m[1])
+		if day.Year() == 0 && err == nil {
+			return Time{}, refuse(ErrForm, wantTime) // years are 0001 to 9999
+		}
 		if err != nil {
 			return Time{}, refuse(ErrRange, "%s is no such day; %s", m[1], wantTime)
 		}
@@ -243,7 +246,7 @@ func ParseTime(text string, now time.Time) (Time, error) {
 	}
 	if instantForm.MatchString(text) {
 		at, err := time.Parse(time.RFC3339Nano, strings.ToUpper(text))
-		if at = at.UTC(); err == nil && at.Year() >= 0 && at.Year() <= 9999 {
+		if at = at.UTC(); err == nil && at.Year() >= 1 && at.Year() <= 9999 {
 			return instant(at, false), nil
 		}
 	}

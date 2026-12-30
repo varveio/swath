@@ -38,7 +38,7 @@ func StoreFlags(s *source.Store) []Flag {
 // filling t.
 func TrustFlags(t *source.Trust) []Flag {
 	return []Flag{
-		{Name: caBundleFlag, Value: Text(&t.CABundle), Metavar: "FILE", Usage: "trust the certificates in this PEM file besides the system's",
+		{Name: caBundleFlag, Shown: ShownPlace, Value: File(&t.CABundle), Metavar: "FILE", Usage: "trust the certificates in this PEM file besides the system's",
 			Long: "For a service behind a private certificate authority. S3: default AWS_CA_BUNDLE."},
 		{Name: noVerifyFlag, Value: Switch(&t.NoVerify), Usage: "do not verify the service's TLS certificate (warns)",
 			Long: "For a test endpoint only.", Resumed: "A resumed listing replays it, and warns again."},
@@ -82,7 +82,7 @@ func (a *S3Access) IdentityFlags() []Flag {
 			Long: "Default: AWS_REGION, AWS_DEFAULT_REGION, the profile's, else us-east-1."},
 		{Name: "s3-profile", Familiar: []string{"profile"}, Value: Text(&a.Profile), Metavar: "NAME", Usage: "the shared config profile: its credentials, region and endpoint",
 			Long: "Default: the AWS SDK chain (environment, AWS_PROFILE or default, SSO, web identity, IMDS)."},
-		{Name: "s3-credentials-file", Value: Text(&a.CredentialsFile), Metavar: "FILE", Usage: "read this shared credentials file in place of ~/.aws/credentials",
+		{Name: "s3-credentials-file", Shown: ShownPlace, Value: File(&a.CredentialsFile), Metavar: "FILE", Usage: "read this shared credentials file in place of ~/.aws/credentials",
 			Long: "Default: AWS_SHARED_CREDENTIALS_FILE, else ~/.aws/credentials. A file that cannot be opened is refused. Credentials in the environment still come first, unless --s3-profile names a profile."},
 	}
 }
@@ -166,6 +166,33 @@ func (a *S3Access) Config(ctx context.Context) (client.Config, error) {
 	return c, nil
 }
 
+// AcceptTenant makes an s3:// root s3://TENANT:BUCKET[/PREFIX] one that is shown,
+// recorded and listed (source.AcceptTenant), where the flags parsed with f give
+// the endpoint of a store that has tenants, or the AWS CLI's settings do. It
+// runs before the first message or record of a run: until then, and for any
+// other root, a colon is taken for a credential's.
+func AcceptTenant(f *pflag.FlagSet, root string) {
+	flag := func(name string) string {
+		if fl := f.Lookup(name); fl != nil {
+			return fl.Value.String()
+		}
+		return ""
+	}
+	if f.Lookup("endpoint-url") == nil {
+		return // it reaches no such store
+	}
+	scheme, rest, _ := strings.Cut(root, "://")
+	bucket, _, _ := strings.Cut(rest, "/")
+	if !strings.EqualFold(scheme, "s3") || !source.TenantBucket(bucket) {
+		return
+	}
+	endpoint := flag("endpoint-url")
+	if endpoint == "" {
+		endpoint, _, _ = client.ConfiguredEndpoint(context.Background(), flag("s3-profile"), flag("s3-credentials-file")) // an error is the run's to report
+	}
+	_ = source.AcceptTenant(bucket, endpoint) // Lookup refuses one it does not take
+}
+
 // envTrue reports whether environment variable v is true, read as the AWS
 // SDK reads its switches (in any case).
 func envTrue(v string) bool { return strings.EqualFold(os.Getenv(v), "true") }
@@ -181,7 +208,7 @@ type GCSAccess struct {
 
 // CredentialsFlag is --gcs-credentials-file, filling p.
 func CredentialsFlag(p *string) Flag {
-	return Flag{Name: "gcs-credentials-file", Familiar: []string{"gcs-credentials"}, Value: Text(p), Metavar: "FILE",
+	return Flag{Name: "gcs-credentials-file", Familiar: []string{"gcs-credentials"}, Shown: ShownPlace, Value: File(p), Metavar: "FILE",
 		Usage: "a service-account or authorized-user JSON file (default: ADC)",
 		Long:  "Without it, Application Default Credentials."}
 }

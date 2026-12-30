@@ -50,7 +50,7 @@ var TransportGroup = &registry.FlagGroup{
 		DefineAll(fs, nil, ForListing(TrustFlags(&t.Trust))...)
 		Define(fs, Flag{Name: requestTimeoutFlag, Value: Duration(&t.Timeout), Metavar: "DURATION", Usage: "per-request timeout; a request over it is retried",
 			Default: units.FormatDuration(source.DefaultRequestTimeout), Group: GroupLimits,
-			Long: "Raise it for a slow endpoint or emulator whose pages take longer to answer."})
+			Long: "Raise it for a slow endpoint or emulator whose pages take longer to answer." + DurationUnits})
 		return t
 	},
 	Operational: []string{requestTimeoutFlag, caBundleFlag, noVerifyFlag},
@@ -143,7 +143,7 @@ var EngineGroup = &registry.FlagGroup{
 				Usage: "list with one continuation-token chain (no ranges; the reference)"})
 			Define(f, Flag{Name: "max-keys", Value: Count64(&p.MaxKeys, 0), Metavar: "N",
 				Usage: "with --sequential, stop after N objects (marked incomplete)"})
-			Define(f, Flag{Name: TraceFlag, Value: Text(&c.Trace), Metavar: "FILE",
+			Define(f, Flag{Name: TraceFlag, Shown: ShownPlace, Value: File(&c.Trace), Metavar: "FILE",
 				Usage: "write the range engine's run trace (JSON Lines) to FILE",
 				Long:  "Every range made, claimed, paged, split and ended, with its keys; tools/explainer reads it. Events the file cannot keep up with are dropped, never waited for (trace.dropped)."})
 			Define(f, Flag{Name: "seed-from-tile-pages", Metavar: "N", Usage: fmt.Sprintf("a counted --seed-from's tiles hold N pages (default %d)", keyrange.TilePages),

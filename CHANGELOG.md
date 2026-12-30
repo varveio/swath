@@ -173,9 +173,8 @@ Notable changes per release. The human summary of the current release is in the
   zero with a unit (`0s`) or of less than a nanosecond (`--max-duration 0.4ns` set no limit), where a bare `0` still
   turns off `--max-duration`, `--stall-timeout`, `--spill-wait-timeout` and `--part-interval`; `0` for
   `--request-timeout`, `--progress-interval` and a time; for `--modified-since` and `--modified-until`, `ms`, `us` and
-  `ns`, a space for the `T` of a time with seconds, an offset past `+23:59` and more than nine digits of a second. An
-  interrupted run that recorded `0s` for an option `0` turns off still resumes; one that recorded another of these values
-  resumes with a new value given to `swath resume`.
+  `ns`, a space for the `T` of a time with seconds, an offset past `+23:59`, more than nine digits of a second and the year
+  0000. A run that an earlier version recorded with any of these values resumes with them, as that version read them.
 - `swath import` takes the options of `swath list` under the same names, with the same help and meaning. `s3-inventory` and
   `gcs-inventory` read a report in a bucket with every connection option of a listing (`--ca-bundle`, `--no-verify-ssl`,
   `--anonymous`, `--endpoint-url`, and the store's own). The options of BigQuery are `--bigquery-billing-project` and
@@ -183,14 +182,19 @@ Notable changes per release. The human summary of the current release is in the
 - `--no-s3-fips` and `--no-s3-dualstack` turn off what `AWS_USE_FIPS_ENDPOINT` and `AWS_USE_DUALSTACK_ENDPOINT` turned on.
   An option of a store that is set to false (`--s3-fips=false`) is accepted with a local report, as `report.Validate` has it.
 - `--work-dir` is where a run's working files go, on `swath list` and `swath import` alike.
-  It, `--report` and `--seed-from` refuse a URL, and a URL typed with one slash (`s3:/b/p`), as an import's SOURCE does.
+  It, `--report`, `--seed-from` and every other option that takes a file refuse a URL, and a URL typed without its two
+  slashes (`s3:/b/p`, `s3:b/p`, `https:/…`), as SOURCE and `-o` do. `./` before such a name gives the local path.
 - The address of a bucket is read one way by `swath list` and `swath import`. A port, credentials or a character no bucket
   name has is refused before any request, with the address hidden where it may hold a secret; `swath list s3://b:9/x` asked
   a store for a bucket of that name. `s3://TENANT:BUCKET`, a bucket of a Ceph RGW's tenant, needs `--endpoint-url` or a
-  configured endpoint. `swath import` takes `S3://` and `GS://` and a bucket with uppercase letters.
-- `swath list` refuses the query of a signed URL in an address (`s3://b/p?X-Amz-Signature=…`), which it took for part of the
-  prefix, sent to the store and recorded. Any other `?` or `#` is still a character of the prefix; an import, which reads one
-  object, still refuses both.
+  configured endpoint, and [the names Ceph allows](docs/sources/s3.md#tenants): any other `s3://NAME:SECRET` is refused with
+  the secret hidden. `swath import` takes `S3://` and `GS://` and a bucket with uppercase letters.
+- `swath list` refuses the query of a signed URL in an address (`s3://b/p?X-Amz-Signature=…`, or after `#`, or
+  percent-encoded), which it took for part of the prefix, sent to the store and recorded. Any other `?` or `#` is still a
+  character of the prefix; an import, which reads one object, still refuses both. `refresh` refuses such a prefix too, as
+  the manifest records it.
+- A run interrupted on an earlier version resumes, unless its recorded address is one refused now: a signed URL's query,
+  a port or credentials.
 - A `swath import listing --partial` that commits exits 3, class `incomplete`, as a partial listing does. The error of
   `command.Import`, `List` and `Resume` then matches the new `command.ErrIncomplete` (experimental).
 - `objfile/remote.Options` gains `TLS` and `UserProject`.
@@ -212,8 +216,8 @@ Notable changes per release. The human summary of the current release is in the
 ### Fixed
 
 - A secret typed in an address (the signature of a signed URL, or user information) is `[redacted]` in every message and
-  record, also where the address is refused: `swath show`, an address typed with one slash (`s3:/b?X-Amz-Signature=…`),
-  `-o`, `--seed-from`, `--report` and `--work-dir`.
+  record, also where the address is refused and where it is percent-encoded: `swath show`, an address typed without its two
+  slashes (`s3:/b?X-Amz-Signature=…`), `-o`, and every option that takes a file, a directory or a URL.
 - `--min-size` and `--max-size` read a unit written with the Kelvin sign (U+212A) as `K`; it is refused.
 - A partial HDFS listing names up to five directories the user may not list, with the cause, and the report has them in
   `source.stats.error_samples`. `swath show -v` names the first places a dataset's listing could not read, of any source.

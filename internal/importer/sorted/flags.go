@@ -37,7 +37,7 @@ func DefineSeedFrom(f *pflag.FlagSet, path *string) {
 
 // DefineDuckDB adds --duckdb, the command importer.FindDuckDB takes.
 func DefineDuckDB(f *pflag.FlagSet, command *string, also string) {
-	cli.Define(f, cli.Flag{Name: "duckdb", Value: cli.Text(command), Metavar: "COMMAND", Default: "duckdb", Group: cli.GroupPerformance,
+	cli.Define(f, cli.Flag{Name: "duckdb", Shown: cli.ShownPlace, Value: cli.File(command), Metavar: "COMMAND", Default: "duckdb", Group: cli.GroupPerformance,
 		Usage: "the duckdb command line (1.5 or later) that sorts by range", Long: also})
 }
 

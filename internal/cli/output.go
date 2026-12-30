@@ -5,8 +5,6 @@ package cli
 
 import (
 	"fmt"
-	"os"
-	"path/filepath"
 	"strings"
 
 	"github.com/spf13/pflag"
@@ -49,19 +47,19 @@ func WorkDirFlag(p *string) Flag {
 }
 
 // CheckLocal refuses the value of flag, which takes a local path alone, that
-// is a URL or was meant for one (registry.MistypedURL; a directory s3: that is
-// there was not): a file or directory of its name would be looked for, or
-// made, with whatever secret it holds.
+// is a URL or was meant for one (registry.MistypedURL), before anything looks
+// for a file or directory of its name, or makes one, with whatever secret it
+// holds. ./ before it names a local path.
 func CheckLocal(flag, path string) error {
-	_, typo := registry.MistypedURL(path)
-	if typo {
-		fi, err := os.Stat(filepath.Dir(path))
-		typo = err != nil || !fi.IsDir()
-	}
-	if typo || strings.Contains(path, "://") {
+	if urlForPath(path) {
 		return fmt.Errorf("%s %s: want a local path", flag, registry.RedactPlace(path))
 	}
 	return nil
+}
+
+func urlForPath(path string) bool {
+	_, typo := registry.MistypedURL(path)
+	return typo || strings.Contains(path, "://")
 }
 
 // WorkersFlag is --workers.
@@ -91,7 +89,7 @@ type OutputStore struct{ CredentialsFile, Region, Profile, SAS, Endpoint string 
 // Flags are the --output-* flags.
 func (s *OutputStore) Flags() []Flag {
 	return []Flag{
-		{Name: "output-gcs-credentials-file", Value: Text(&s.CredentialsFile), Metavar: "FILE", Group: GroupOutput,
+		{Name: "output-gcs-credentials-file", Shown: ShownPlace, Value: File(&s.CredentialsFile), Metavar: "FILE", Group: GroupOutput,
 			Usage: "credentials for a GCS -o (default: Application Default Credentials)",
 			Long:  "A service account key or authorized-user JSON, with the read-write scope. The destination's own: the source's credentials and --anonymous never apply to it.", Resumed: "A resumed listing may give another."},
 		{Name: "output-s3-region", Familiar: []string{"output-region"}, Value: Text(&s.Region), Metavar: "NAME", Group: GroupOutput,

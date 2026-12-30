@@ -76,7 +76,10 @@ given to `-o` are `[redacted]` in errors, logs, the report and the journal. A va
 `https` URL with none of them, and is `[redacted]` whole otherwise.
 Plain paths are shown as typed, but for a signed URL's query in a file's name (`x.parquet?X-Amz-Signature=…`).
 
-`swath list` refuses the query of a signed URL in SOURCE (exit 2): it would be part of the prefix. Any other `?` is.
+An address with the query of a signed URL is refused (exit 2), after `?` or `#`, percent-encoded or not: `X-Amz-…`, `X-Goog-…`,
+`Signature`, `token` or a SAS's `sig`, `se`, `sp`, `sv`, `sr`. Any other `?` is part of the prefix. So is refused what an `s3://`
+address has before its bucket, or after it and a colon (`s3://NAME:SECRET/`), but for a [tenant](../sources/s3.md#tenants).
+An option that takes a local path refuses a URL, also without its slashes (`s3:b/p`, `https:/…`); write `./s3:b` for that file.
 
 `-h` prints a command's short help (the usage, the examples and the most used options), `--help` all of it.
 Both go to stdout and exit 0; `swath` alone prints its own short help. `swath list` and `swath du` refuse `-h`
@@ -131,7 +134,7 @@ A TIME is one of these:
 | a date | `2026-01-01` | that day in UTC, whatever `TZ` is: from its first instant for `--modified-since`, to its last for `--modified-until` |
 | `now-DURATION`, `now` | `now-7d` | that long before the instant the run started; for `--modified-since` and `--modified-until`, `7d` alone is the same |
 
-A time of day without `Z` or an offset is refused, as it would be another instant on another machine; the message shows
+The year is 0001 to 9999. A time of day without `Z` or an offset is refused, as it would be another instant on another machine; the message shows
 the time to type.
 
 ### stdout and stderr

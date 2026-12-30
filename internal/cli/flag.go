@@ -188,6 +188,29 @@ func (t *textValue) Set(v string) error { *t = textValue(v); return nil }
 func (t *textValue) String() string     { return string(*t) }
 func (t *textValue) Type() string       { return "string" }
 
+// File is the flag value of a local file or directory that a run opens as it
+// is typed: a URL, or what was meant for one, is refused, as CheckLocal does,
+// with whatever secret it holds. Its flag is ShownPlace.
+func File(p *string) pflag.Value { return (*fileValue)(p) }
+
+type fileValue string
+
+func (t *fileValue) Set(v string) error {
+	if urlForPath(v) {
+		return errors.New("want a local path")
+	}
+	*t = fileValue(v)
+	return nil
+}
+func (t *fileValue) String() string { return string(*t) }
+func (t *fileValue) Type() string   { return "string" }
+
+// What the help of every flag with a Duration or a DurationOrOff value says of it.
+const (
+	DurationUnits      = " Units: w, d, h, m, s, ms, us and ns."
+	DurationOrOffUnits = DurationUnits + " A bare 0, and no other zero, turns it off."
+)
+
 // Duration is a duration flag value (units.ParseTimeout), above zero.
 func Duration(p *time.Duration) pflag.Value { return &durationValue{p, false} }
 

@@ -92,15 +92,8 @@ func s3Flags(f *pflag.FlagSet, diag bool, shared registry.SharedValues) any {
 		Usage: "a shell command printing a bearer token, sent instead of SigV4",
 		Long:  "For GCS's XML API: 'gcloud auth print-access-token'. Never recorded: swath resume needs it again."})
 	Define(f, Flag{Name: "s3-bearer-token-refresh-interval", Familiar: []string{"bearer-token-refresh-interval"}, Metavar: "DURATION", Default: units.FormatDuration(tokensource.DefaultRefresh),
-		Usage: "run --s3-bearer-token-command again after this long",
-		Value: Func(func(v string) error {
-			d, err := units.ParseTimeout(v)
-			if err != nil {
-				return err
-			}
-			o.BearerRefresh, o.refreshSet = d, true
-			return nil
-		})})
+		Usage: "run --s3-bearer-token-command again after this long", Long: strings.TrimSpace(DurationUnits),
+		Value: setDuration{Duration(&o.BearerRefresh), &o.refreshSet}})
 	Define(f, Flag{Name: "s3-compat", Metavar: "auto|s3|r2|b2", Default: string(s3.CompatAuto), Usage: "the S3-compatible store the bucket is on",
 		Long: "auto: by the endpoint's host name: Cloudflare R2 (*.r2.cloudflarestorage.com) is r2, Backblaze B2 (*.backblazeb2.com) is b2, any other s3. r2 does not list keys in byte order, so --s3-listing auto lists it folder by folder; b2 has its versions pages repaired and its 1,024-byte keys listed past. Give r2 or b2 for that store behind another host name, s3 to allow for no difference; on an R2 host, s3 or b2 lists by key ranges, which only swath diag does.",
 		Value: Func(func(v string) error {
@@ -272,3 +265,14 @@ var (
 	_ source.Reporter     = (*s3Source[s3.Version])(nil)
 	_ source.Priced       = (*s3Source[s3.Version])(nil)
 )
+
+// setDuration is a duration flag value that notes it was given.
+type setDuration struct {
+	pflag.Value
+	given *bool
+}
+
+func (d setDuration) Set(v string) error {
+	*d.given = true
+	return d.Value.Set(v)
+}

@@ -28,6 +28,7 @@ import (
 	"github.com/varveio/swath/internal/registry"
 	"github.com/varveio/swath/internal/shellword"
 	"github.com/varveio/swath/internal/textout"
+	"github.com/varveio/swath/internal/units"
 	"github.com/varveio/swath/reader"
 )
 
@@ -163,7 +164,7 @@ func resumeWith(ctx context.Context, args []string, stdout io.Writer, embed *emb
 	if i := slices.IndexFunc(base, func(a string) bool { return a == "--" || !strings.HasPrefix(a, "--") }); i >= 0 {
 		flags, operand = base[:i], base[i:]
 	}
-	flags = renameRecorded(flags)
+	flags = readRecorded(f, flags)
 	if name := unknownFlag(f, flags); name != "" {
 		return stop(usageError{fmt.Errorf("resume: the run in %s was recorded with --%s, which this build does not take (renamed or removed): finish it with the build that started it, or start over with swath list --overwrite", dir, name)})
 	}
@@ -184,9 +185,6 @@ func resumeWith(ctx context.Context, args []string, stdout io.Writer, embed *emb
 		if name == "work-dir" {
 			remote = true
 			continue
-		}
-		if t := f.Lookup(name).Value.Type(); f.Changed(name) && (t == "duration" || t == "size") {
-			continue // given again: an earlier version may have recorded what the grammar now refuses (.5h)
 		}
 		if eq && v == redacted && slices.Contains(secretFlags, name) {
 			secrets = append(secrets, name)
@@ -223,7 +221,7 @@ func resumeWith(ctx context.Context, args []string, stdout io.Writer, embed *emb
 	// (registry.Request.Diag) and allows what swath diag does, so a run on
 	// Cloudflare R2 by key ranges continues, also one an earlier build
 	// started with swath list, as the changelog says.
-	return runWith(ctx, command{diag: true, embed: embed}, cmd, stdout, argv, true, att)
+	return runWith(ctx, command{diag: true, resumed: true, embed: embed}, cmd, stdout, argv, true, att)
 }
 
 // renamedFlags are the flags renamed since a journal could record them,
@@ -233,27 +231,48 @@ func resumeWith(ctx context.Context, args []string, stdout io.Writer, embed *emb
 // journal is refused.
 var renamedFlags = map[string]string{"row-budget": "sort-buffer"}
 
-// offFlags are the flags 0 turns off. An earlier version read, and recorded,
-// 0s for it too.
+// offFlags are the flags a bare 0 turns off.
 var offFlags = []string{"part-interval", "max-duration", "stall-timeout", "spill-wait-timeout"}
 
-// renameRecorded is the canonical recorded flags (--name=value, --name)
-// with each renamed flag under its new name (renamedFlags), and 0 for a zero
-// with a unit (offFlags). The journal keeps the command as it was recorded.
-func renameRecorded(flags []string) []string {
-	out := make([]string, len(flags))
-	for i, a := range flags {
+// readRecorded is the canonical recorded flags (--name=value, --name) as this
+// build reads them: each renamed flag under its new name (renamedFlags), and
+// each size and duration in bytes and in today's units, by the reader of the
+// version that recorded it (units.RecordedSize, units.RecordedDuration). The
+// filters keep their text, which the run's identity has (filter.Spec.Recorded).
+// The journal keeps the command as it was recorded.
+func readRecorded(f *pflag.FlagSet, flags []string) []string {
+	out := make([]string, 0, len(flags))
+	for _, a := range flags {
 		name, v, eq := strings.Cut(strings.TrimPrefix(a, "--"), "=")
 		if to, ok := renamedFlags[name]; ok {
-			a = "--" + to
-			if eq {
-				a += "=" + v
+			name = to
+		}
+		typ := ""
+		if fl := f.Lookup(name); fl != nil {
+			typ = fl.Value.Type()
+		}
+		switch {
+		case !eq:
+		case typ == "size":
+			if n, _, err := units.RecordedSize(v); err == nil {
+				v = strconv.FormatInt(n, 10)
+			}
+		case typ == "duration":
+			switch d, err := units.RecordedDuration(v); {
+			case v == "0" && slices.Contains(offFlags, name), err != nil:
+			case d > 0:
+				v = d.String()
+			case slices.Contains(offFlags, name):
+				v = "0"
+			default:
+				continue // zero was the default
 			}
 		}
-		if slices.Contains(offFlags, name) && v != "" && strings.Trim(v, "0.nuµmshdw") == "" {
-			a = "--" + name + "=0"
+		a = "--" + name
+		if eq {
+			a += "=" + v
 		}
-		out[i] = a
+		out = append(out, a)
 	}
 	return out
 }

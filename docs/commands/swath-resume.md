@@ -94,6 +94,8 @@ See [Resume an interrupted run](../resume-and-refresh.md#resume-an-interrupted-r
 - <a id="option-s3-bearer-token-refresh-interval"></a>[`--s3-bearer-token-refresh-interval DURATION`](#option-s3-bearer-token-refresh-interval)\
   run --s3-bearer-token-command again after this long (default `45m`)
 
+  Units: w, d, h, m, s, ms, us and ns.
+
 ### GCS
 
 - <a id="option-gcs-credentials-file"></a>[`--gcs-credentials-file FILE`](#option-gcs-credentials-file)\
@@ -133,7 +135,7 @@ See [Resume an interrupted run](../resume-and-refresh.md#resume-an-interrupted-r
 - <a id="option-part-interval"></a>[`--part-interval DURATION`](#option-part-interval)\
   close a part with rows after this long, full or not (default `30s`)
 
-  0: by size only. Lower it to close parts sooner on a slow listing (it bounds how long rows wait in an open part, not how much a resume repeats: a closed part still publishes in order); 0 for part boundaries independent of timing.
+  0: by size only. Lower it to close parts sooner on a slow listing (it bounds how long rows wait in an open part, not how much a resume repeats: a closed part still publishes in order); 0 for part boundaries independent of timing. Units: w, d, h, m, s, ms, us and ns. A bare 0, and no other zero, turns it off.
 
 - <a id="option-seed-from"></a>[`--seed-from PATH`](#option-seed-from)\
   object stores: start from a previous listing's key distribution
@@ -145,22 +147,22 @@ See [Resume an interrupted run](../resume-and-refresh.md#resume-an-interrupted-r
 - <a id="option-max-duration"></a>[`--max-duration DURATION`](#option-max-duration)\
   stop the run after this long (exit 124); 0: no limit
 
-  Give every unattended run one. Only a dataset run of an object store (one with a journal) resumes where it stopped; text output and swath du run again.
+  Give every unattended run one. Only a dataset run of an object store (one with a journal) resumes where it stopped; text output and swath du run again. Units: w, d, h, m, s, ms, us and ns. A bare 0, and no other zero, turns it off.
 
 - <a id="option-stall-timeout"></a>[`--stall-timeout DURATION`](#option-stall-timeout)\
   stop as stuck after this long without progress (exit 75) (default `10m`)
 
-  0: never. Raise it for a service that is slow to answer for minutes at a time. Only a dataset run of an object store (one with a journal) resumes where it stopped.
+  0: never. Raise it for a service that is slow to answer for minutes at a time. Only a dataset run of an object store (one with a journal) resumes where it stopped. Units: w, d, h, m, s, ms, us and ns. A bare 0, and no other zero, turns it off.
 
 - <a id="option-spill-wait-timeout"></a>[`--spill-wait-timeout DURATION`](#option-spill-wait-timeout)\
   stop after waiting this long on a full spill cap (exit 74); 0: wait
 
-  Listing waits on the output while spill is refused, which on a large bucket can be close to a stall; after 2 minutes swath says so. Set it on an unattended run to stop instead (cause spill_budget), then resume with more disk or a larger --spill-budget. Only a dataset run of an object store (one with a journal) resumes where it stopped.
+  Listing waits on the output while spill is refused, which on a large bucket can be close to a stall; after 2 minutes swath says so. Set it on an unattended run to stop instead (cause spill_budget), then resume with more disk or a larger --spill-budget. Only a dataset run of an object store (one with a journal) resumes where it stopped. Units: w, d, h, m, s, ms, us and ns. A bare 0, and no other zero, turns it off.
 
 - <a id="option-request-timeout"></a>[`--request-timeout DURATION`](#option-request-timeout)\
   per-request timeout; a request over it is retried (default `30s`)
 
-  Raise it for a slow endpoint or emulator whose pages take longer to answer.
+  Raise it for a slow endpoint or emulator whose pages take longer to answer. Units: w, d, h, m, s, ms, us and ns.
 
 - <a id="option-request-rate"></a>[`--request-rate N`](#option-request-rate)\
   cap every HTTP attempt at N per second (0: no cap)
@@ -203,7 +205,7 @@ See [Resume an interrupted run](../resume-and-refresh.md#resume-an-interrupted-r
 - <a id="option-progress-interval"></a>[`--progress-interval DURATION`](#option-progress-interval)\
   how often progress is printed (at least 1s); implies --progress
 
-  Default 1s while the line redraws on a terminal, 30s for appended records.
+  Default 1s while the line redraws on a terminal, 30s for appended records. Units: w, d, h, m, s, ms, us and ns.
 
 - <a id="option-stats"></a>[`--stats`](#option-stats)\
   print the closing lines on stderr, with the run's statistics

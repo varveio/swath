@@ -33,7 +33,7 @@ var sch = &schema.Schema[obj]{Info: schema.Info{ID: "t", Key: schema.String, Sto
 }}
 
 func us(t *testing.T, s string) int64 {
-	v, err := bound(s, first)
+	v, err := (&Spec{}).bound(s, first)
 	if err != nil {
 		t.Fatal(err)
 	}

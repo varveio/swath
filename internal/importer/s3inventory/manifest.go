@@ -190,7 +190,7 @@ func openBucket(ctx context.Context, bucket string, a cli.S3Access) (objfile.Ope
 	if err != nil {
 		return nil, fmt.Errorf("S3 configuration: %w", err)
 	}
-	if err := source.CheckTenant(bucket, cfg.Endpoint); err != nil {
+	if err := source.AcceptTenant(bucket, cfg.Endpoint); err != nil {
 		return nil, importer.UsageError{Err: err}
 	}
 	c, err := client.SDK(ctx, cfg)

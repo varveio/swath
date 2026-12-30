@@ -335,8 +335,8 @@ func TestOutputEndpointRedaction(t *testing.T) {
 	ep := "https://user:" + secret + "@example.invalid/storage/v1/?token=" + secret
 	args := []string{"s3://src", "-o", "gs://dst/ds", "--work-dir", filepath.Join(t.TempDir(), "work"), "--output-endpoint-url", ep}
 	o, _, err := parseList(args, io.Discard, command{})
-	if err != nil {
-		t.Fatal(err)
+	if err == nil || strings.Contains(err.Error(), secret) || len(o.argv) == 0 { // refused, and recorded
+		t.Fatalf("%v, recorded as %q", err, o.argv)
 	}
 	for _, argv := range [][]string{o.argv, redactArgv(o.argv), redactArgv([]string{"list", "--output-endpoint-url=" + ep, "--output-endpoint-url", ep, "s3://src"})} {
 		if got := strings.Join(argv, " "); strings.Contains(got, secret) {

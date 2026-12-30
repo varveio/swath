@@ -152,8 +152,8 @@ func (opt *Options) check() (int64, error) {
 		if err != nil {
 			return 0, err
 		}
-		if err := source.CheckTenant(bucket, ""); err != nil {
-			return 0, err
+		if err := source.AcceptTenant(bucket, ""); err != nil {
+			return 0, errors.New("a bucket of Amazon S3 has no colon: want s3://BUCKET") // it has no --endpoint-url
 		}
 		if key != "" {
 			return 0, fmt.Errorf("SOURCE %s: want s3://%s alone; --prefix keeps the keys under a prefix", registry.RedactPlace(opt.Source), bucket)

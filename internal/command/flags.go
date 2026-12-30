@@ -171,7 +171,7 @@ func registerFlags(f *pflag.FlagSet, o *options, diag bool) {
 	out(cli.PartSizeFlag(&o.partSize))
 	def(cli.Flag{Name: "part-interval", Familiar: []string{"part-rotation-interval"}, Value: cli.DurationOrOff(&o.partInterval), Metavar: "DURATION", Default: units.FormatDuration(inventory.DefaultPartInterval),
 		Group: cli.GroupPerformance, Commands: writing, Usage: "close a part with rows after this long, full or not",
-		Long: "0: by size only. Lower it to close parts sooner on a slow listing (it bounds how long rows wait in an open part, not how much a resume repeats: a closed part still publishes in order); 0 for part boundaries independent of timing."})
+		Long: "0: by size only. Lower it to close parts sooner on a slow listing (it bounds how long rows wait in an open part, not how much a resume repeats: a closed part still publishes in order); 0 for part boundaries independent of timing." + cli.DurationOrOffUnits})
 	def(cli.Flag{Name: "part-max-rows", Familiar: []string{"part-rotation-max-rows"}, Value: cli.Count64(&o.partMaxRows, 0), Metavar: "N", Group: cli.GroupPerformance, Commands: writing,
 		Usage: "also close a part at N rows (0: by size and --part-interval only)",
 		Long:  "Set it when readers want parts of a bounded row count; it is fixed for the run."})
@@ -181,13 +181,13 @@ func registerFlags(f *pflag.FlagSet, o *options, diag bool) {
 
 	def(cli.Flag{Name: "max-duration", Value: cli.DurationOrOff(&o.maxDuration), Metavar: "DURATION", Group: cli.GroupLimits,
 		Usage: "stop the run after this long (exit 124); 0: no limit",
-		Long:  "Give every unattended run one. Only a dataset run of an object store (one with a journal) resumes where it stopped; text output and swath du run again."})
+		Long:  "Give every unattended run one. Only a dataset run of an object store (one with a journal) resumes where it stopped; text output and swath du run again." + cli.DurationOrOffUnits})
 	def(cli.Flag{Name: "stall-timeout", Familiar: []string{"idle-timeout", "no-progress-timeout"}, Value: cli.DurationOrOff(&o.stall), Metavar: "DURATION", Default: units.FormatDuration(o.stall), Group: cli.GroupLimits,
 		Usage: "stop as stuck after this long without progress (exit 75)",
-		Long:  "0: never. Raise it for a service that is slow to answer for minutes at a time. Only a dataset run of an object store (one with a journal) resumes where it stopped."})
+		Long:  "0: never. Raise it for a service that is slow to answer for minutes at a time. Only a dataset run of an object store (one with a journal) resumes where it stopped." + cli.DurationOrOffUnits})
 	def(cli.Flag{Name: "spill-wait-timeout", Value: cli.DurationOrOff(&o.spillWait), Metavar: "DURATION", Group: cli.GroupLimits, Commands: writing,
 		Usage: "stop after waiting this long on a full spill cap (exit 74); 0: wait",
-		Long:  "Listing waits on the output while spill is refused, which on a large bucket can be close to a stall; after 2 minutes swath says so. Set it on an unattended run to stop instead (cause spill_budget), then resume with more disk or a larger --spill-budget. Only a dataset run of an object store (one with a journal) resumes where it stopped."})
+		Long:  "Listing waits on the output while spill is refused, which on a large bucket can be close to a stall; after 2 minutes swath says so. Set it on an unattended run to stop instead (cause spill_budget), then resume with more disk or a larger --spill-budget. Only a dataset run of an object store (one with a journal) resumes where it stopped." + cli.DurationOrOffUnits})
 
 	def(cli.ReportFlag(&o.report, "Written on success or failure, not when the command line does not parse. Refused before listing (exit 2): a directory; a missing parent, unless it is the -o directory list creates; - where stdout carries rows; the local source or an existing regular file or symlink inside it, even inside -o. "+
 		"This covers every local operand, file:// URL and recorded resume source, even on a refused command line. A resume that cannot tell what the run listed warns and keeps an existing FILE. Non-regular streams are allowed; a stream to a multiply linked regular file is refused. Failing the final write exits 1."))

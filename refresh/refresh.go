@@ -44,6 +44,7 @@ import (
 	"github.com/varveio/swath/internal/dataset"
 	"github.com/varveio/swath/internal/live"
 	"github.com/varveio/swath/internal/order"
+	storesource "github.com/varveio/swath/internal/source"
 	"github.com/varveio/swath/objfile"
 	"github.com/varveio/swath/reader"
 	"github.com/varveio/swath/reader/listing"
@@ -403,8 +404,12 @@ func admit(ctx context.Context, lr listingRequest, lister live.Lister, m reader.
 // admitPrefix is the key rule of the saved listing whose metadata is m,
 // for a read of prefix: the prefix must have the form of the rule
 // (listing.ErrInvalidRequest), and the listing's scope must hold it
-// (ErrIncompatibleDataset).
+// (ErrIncompatibleDataset). One with the query of a signed URL is refused too,
+// as the manifest would record its signature: refresh a prefix above it.
 func admitPrefix(m reader.Metadata, prefix string) (keyRule, error) {
+	if storesource.SignedQuery(prefix) >= 0 {
+		return 0, fmt.Errorf("%w: prefix %q has a signed URL's query, which a manifest would record: refresh a prefix above it", listing.ErrInvalidRequest, storesource.RedactSigned(prefix))
+	}
 	rule, err := ruleOf(m.SchemaID)
 	if err != nil {
 		return 0, err
