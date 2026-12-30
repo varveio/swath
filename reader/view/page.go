@@ -87,7 +87,7 @@ func (inv *Inventory) Page(ctx context.Context, req listing.PageRequest) (listin
 		if err != nil {
 			return listing.Page{}, failed(ctx, err)
 		}
-		e.Entries = counts[i]
+		e.SubtreeEntries = counts[i]
 		page.Entries[i] = *e
 	}
 
@@ -160,10 +160,10 @@ func (s rowShape) listedEntry(le seekparquet.ListEntry) (*listing.Entry, error) 
 	return prefixEntry(le.CommonPrefix, listing.KindDir)
 }
 
-// rowCounts returns Entry.Entries of each of a page's entries: nil for one that
-// is no common prefix, and for one whose rows the listing did not find both
-// ends of, or that a part no read has checked holds rows of. It reads
-// nothing.
+// rowCounts returns Entry.SubtreeEntries of each of a page's entries: nil
+// for one that is no common prefix, and for one whose rows the listing did
+// not find both ends of, or that a part no read has checked holds rows of.
+// It reads nothing.
 func (inv *Inventory) rowCounts(ctx context.Context, entries []seekparquet.ListEntry) ([]*int64, error) {
 	counts := make([]*int64, len(entries))
 	var spans []seekparquet.RowSpan

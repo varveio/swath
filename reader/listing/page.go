@@ -11,29 +11,33 @@ type PageRequest struct {
 	// empty, for the root, or a directory's key.
 	Prefix []byte
 	// Token continues the level after an earlier page: that page's Next,
-	// unchanged. Empty starts the level. A token is opaque and versioned:
-	// it carries the backend's resume state, the last key returned, and a
-	// fingerprint of the source (an inventory's manifest digest) and of
-	// Prefix. A token that does not match them is ErrInvalidToken, refused
-	// before any request. Limit may change from page to page. Tokens are
-	// not signed; a caller that hands them to others signs its own.
+	// unchanged. Empty starts the level, unless After is set. A token is
+	// opaque and versioned: it carries the backend's resume state, the last
+	// key returned, and a fingerprint of the source (an inventory's manifest
+	// digest) and of Prefix. A token that does not match them is
+	// ErrInvalidToken, refused before any request. Limit may change from
+	// page to page. Tokens are not signed; a caller that hands them to
+	// others signs its own.
 	Token string
-	// After starts the page after the child whose key it is, the last key
-	// of an earlier page, where a Token cannot be kept: it is bound to no
-	// inventory. The key need not be a child any more, but it has a
-	// child's form: Prefix and one name, which a "/" may end, and which
-	// then leaves out everything under it. Such a page has no Self. After
-	// goes without a Token, and only an inventory takes it: a live source,
-	// which continues from its store's own token, refuses it with
-	// ErrUnsupported.
+	// After starts the page after a child, by its key: the last key of an
+	// earlier page, for a caller that cannot keep a Token. Nil and empty
+	// mean unset. After a key that ends in "/" the page goes on past
+	// everything under it. The key need not name a child any more, but it
+	// must have a child's form: Prefix, then one name, which a "/" may end.
+	// Any other key, and After with a Token, are ErrInvalidRequest. After is
+	// bound to no inventory: used on a later version of one, it misses
+	// children added since that sort before it. Such a page has no Self.
+	// Only an inventory takes After: a live source continues from its
+	// store's own token, and answers ErrUnsupported.
 	After []byte
-	// OmitValues asks for keys and kinds alone, to count or walk a level's
-	// names: an inventory reads no other column, and so checks none, and
-	// leaves every other value of the page's entries, its Self's
-	// and their own Selfs', nil. Entries is set as without it. The entries,
-	// their order and the tokens are the same, and a level may be paged
-	// with and without it by turns. A live source's entries keep the
-	// values the store's answer holds, which cost no request.
+	// OmitValues asks an inventory for keys and kinds alone, to count a
+	// level's names or collect its child prefixes. It neither reads nor
+	// checks the other columns, and sets none of the values they hold, on
+	// the children, on Page.Self or on an Entry.Self. The children, their
+	// order, which Selfs are present, SubtreeEntries and the tokens are the
+	// same as without it, and a level may be paged with and without it by
+	// turns. A live source may still return the values its store's answer
+	// holds: this saves reads, and hides nothing.
 	OmitValues bool
 	// Limit is the most children the page returns. It must be positive.
 	// The page's Self, the entry at exactly Prefix, is not a child and

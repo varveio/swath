@@ -50,12 +50,12 @@ func plannedRows(t *testing.T, inv *Inventory, prefix []byte) (int64, bool) {
 	return plan.Count()
 }
 
-// TestPageEntryEntriesAndSelf: a common prefix's or directory's Entries is the
-// count of the records under it, its own included, and of a plan of its
-// own, on pages of any size; every count is known once every part is
-// checked. A common prefix's Self is the object at its key, as the page of
-// that prefix returns it. No other entry has either.
-func TestPageEntryEntriesAndSelf(t *testing.T) {
+// TestPageSubtreeEntriesAndSelf: a common prefix's or directory's
+// SubtreeEntries is the count of the records under it, its own included, and
+// of a plan of its own, on pages of any size; every count is known once
+// every part is checked. A common prefix's Self is the object at its key, as
+// the page of that prefix returns it. No other entry has either.
+func TestPageSubtreeEntriesAndSelf(t *testing.T) {
 	for _, id := range []reader.SchemaID{reader.S3ObjectsV1, reader.LocalV1, reader.ExternalV1} {
 		t.Run(string(id), func(t *testing.T) {
 			rs, tiered := markerObjects(), id != reader.S3ObjectsV1
@@ -77,7 +77,7 @@ func TestPageEntryEntriesAndSelf(t *testing.T) {
 						_, entries := level(t, inv, prefix, limit)
 						for _, e := range entries {
 							under := e.Kind == listing.KindPrefix || e.Kind == listing.KindDir
-							if e.Entries != nil {
+							if e.SubtreeEntries != nil {
 								known++
 								want := int64(0)
 								for _, r := range rs {
@@ -86,11 +86,11 @@ func TestPageEntryEntriesAndSelf(t *testing.T) {
 									}
 								}
 								planned, _ := plannedRows(t, inv, e.Key)
-								if !under || *e.Entries != want || planned != want {
-									t.Fatalf("%q by %d: %q has Entries %d, a plan %d; want %d", prefix, limit, e.Key, *e.Entries, planned, want)
+								if !under || *e.SubtreeEntries != want || planned != want {
+									t.Fatalf("%q by %d: %q has SubtreeEntries %d, a plan %d; want %d", prefix, limit, e.Key, *e.SubtreeEntries, planned, want)
 								}
 							} else if under && checked {
-								t.Fatalf("%q by %d: %q has no Entries, with every part checked", prefix, limit, e.Key)
+								t.Fatalf("%q by %d: %q has no SubtreeEntries, with every part checked", prefix, limit, e.Key)
 							}
 							if e.Kind != listing.KindPrefix {
 								if e.Self != nil {
@@ -119,9 +119,10 @@ func TestPageEntryEntriesAndSelf(t *testing.T) {
 	}
 }
 
-// TestPageEntryEntriesUnknown: a child that spans a part no read has checked
-// has no Entries, though its neighbors do, and no zero. Once a read has checked the part, the count is there.
-func TestPageEntryEntriesUnknown(t *testing.T) {
+// TestPageSubtreeEntriesUnknown: a child that spans a part no read has
+// checked has no SubtreeEntries, though its neighbors do, and no zero. Once
+// a read has checked the part, the count is there.
+func TestPageSubtreeEntriesUnknown(t *testing.T) {
 	var rows []rec
 	for i := range 4000 {
 		rows = append(rows, rec{key: fmt.Sprintf("m/%05d/%016x", i, uint64(i+1)*0x9e3779b97f4a7c15), size: ptr(int64(1)), modified: ptr(base)})
@@ -142,11 +143,11 @@ func TestPageEntryEntriesUnknown(t *testing.T) {
 		return p.Entries
 	}
 	e := page()
-	if e[0].Entries == nil || *e[0].Entries != 1 || e[2].Entries == nil || *e[2].Entries != 1 {
-		t.Errorf("the children in checked parts: Entries %v and %v, want 1 and 1", e[0].Entries, e[2].Entries)
+	if e[0].SubtreeEntries == nil || *e[0].SubtreeEntries != 1 || e[2].SubtreeEntries == nil || *e[2].SubtreeEntries != 1 {
+		t.Errorf("the children in checked parts: SubtreeEntries %v and %v, want 1 and 1", e[0].SubtreeEntries, e[2].SubtreeEntries)
 	}
-	if e[1].Entries != nil {
-		t.Errorf("m/ has Entries %d, with parts of it unread", *e[1].Entries)
+	if e[1].SubtreeEntries != nil {
+		t.Errorf("m/ has SubtreeEntries %d, with parts of it unread", *e[1].SubtreeEntries)
 	}
 	if n, exact := plannedRows(t, inv, []byte("m/")); exact {
 		t.Fatalf("a plan calls %d rows exact: no part of m/ is unread", n)
@@ -154,8 +155,8 @@ func TestPageEntryEntriesUnknown(t *testing.T) {
 	if err := inv.sp.Verify(t.Context(), nil); err != nil {
 		t.Fatal(err)
 	}
-	if e := page(); e[1].Entries == nil || *e[1].Entries != 4000 {
-		t.Errorf("m/ has Entries %v once every part is checked, want 4000", e[1].Entries)
+	if e := page(); e[1].SubtreeEntries == nil || *e[1].SubtreeEntries != 4000 {
+		t.Errorf("m/ has SubtreeEntries %v once every part is checked, want 4000", e[1].SubtreeEntries)
 	}
 }
 
@@ -236,8 +237,9 @@ func (s *rangeSource) columnsRead(t *testing.T) []string {
 }
 
 // TestPageOmitValues: a page without values has the keys, kinds, order,
-// Self, Entries and tokens of the page with them, and no value; it reads no
-// value page of an object inventory, and of a tree's the kinds alone.
+// Self, SubtreeEntries and tokens of the page with them, and no value; it
+// reads no value page of an object inventory, and of a tree's the kinds
+// alone.
 func TestPageOmitValues(t *testing.T) {
 	bare := func(e *listing.Entry) *listing.Entry {
 		if e == nil {
@@ -269,7 +271,7 @@ func TestPageOmitValues(t *testing.T) {
 						want.Self = bare(want.Self)
 						for i, e := range want.Entries {
 							want.Entries[i] = *bare(&e)
-							want.Entries[i].Self, want.Entries[i].Entries = bare(e.Self), e.Entries
+							want.Entries[i].Self, want.Entries[i].SubtreeEntries = bare(e.Self), e.SubtreeEntries
 						}
 						req.OmitValues = true
 						got, err := names.Page(t.Context(), req)

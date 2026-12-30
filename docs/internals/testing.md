@@ -1300,7 +1300,7 @@ response bytes. `TestAdmissionRounds` separately checks concurrent admission:
 channel barriers hold all four footer reads, then all eight first/last key-page
 reads, until the entire phase has arrived. The stack without the adapter also
 has a four-request metadata phase. `TestSummarizeRounds` pins the requests and rounds of a cold
-`Summarize`, and that `SkipKeyCheck` lowers its bytes and not its totals: in a `testing/synctest` bubble its transport
+`Summarize`, and that `TrustKeyOrder` lowers its bytes and not its totals: in a `testing/synctest` bubble its transport
 answers the requests in flight only once nothing goes on without an answer. It runs the count a second time over objects
 that hide `objfile.ConcurrentPinner`, whose parts' heads and tails take a round each. Neither counts nor concurrency assertions use
 elapsed time or timestamp overlap; a deadline fails a stalled barrier. Browse lists a page as

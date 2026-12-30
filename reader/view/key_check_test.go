@@ -49,11 +49,11 @@ func summarizeCold(t *testing.T, dir string, targets []listing.Target, opts list
 	return answers, bytes
 }
 
-// TestSummarizeSkipKeyCheck: a summary that does not check the keys is the
+// TestSummarizeTrustKeyOrder: a summary that does not check the keys is the
 // one that does, over parts no read had opened, for object and local
 // inventories, overlapping, repeated, exact and absent targets, any split,
 // kinds and workers, with and without counting folder markers.
-func TestSummarizeSkipKeyCheck(t *testing.T) {
+func TestSummarizeTrustKeyOrder(t *testing.T) {
 	sub := func(key string) listing.Target { return listing.Target{Key: []byte(key), Subtree: true} }
 	exact := func(key string) listing.Target { return listing.Target{Key: []byte(key)} }
 	for _, c := range []struct {
@@ -73,7 +73,7 @@ func TestSummarizeSkipKeyCheck(t *testing.T) {
 				for _, workers := range []int{1, 3} {
 					opts := listing.SummaryOptions{Kinds: c.kinds, Split: split, CountFolderMarkers: markers, Workers: workers}
 					want, _ := summarizeCold(t, dir, c.targets, opts)
-					opts.SkipKeyCheck = true
+					opts.TrustKeyOrder = true
 					got, _ := summarizeCold(t, dir, c.targets, opts)
 					if !reflect.DeepEqual(got, want) {
 						t.Errorf("%s %+v:\n%s, want\n%s", c.id, opts, dump(t, got[0].sums), dump(t, want[0].sums))
@@ -87,11 +87,11 @@ func TestSummarizeSkipKeyCheck(t *testing.T) {
 	}
 }
 
-// TestSummarizeSkipKeyCheckReads: without the key check a summary reads
+// TestSummarizeTrustKeyOrderReads: without the key check a summary reads
 // the keys that find its targets and no more. The one with it reads
 // them all, once: a second reads none again, and then costs what the other
 // does.
-func TestSummarizeSkipKeyCheckReads(t *testing.T) {
+func TestSummarizeTrustKeyOrderReads(t *testing.T) {
 	rows := make([]rec, 20000)
 	var keys int64
 	for i := range rows {
@@ -105,7 +105,7 @@ func TestSummarizeSkipKeyCheckReads(t *testing.T) {
 	}
 	targets := []listing.Target{{Subtree: true}}
 	checked, checkedBytes := summarizeCold(t, dir, targets, listing.SummaryOptions{})
-	skipped, skippedBytes := summarizeCold(t, dir, targets, listing.SummaryOptions{SkipKeyCheck: true})
+	skipped, skippedBytes := summarizeCold(t, dir, targets, listing.SummaryOptions{TrustKeyOrder: true})
 	if !reflect.DeepEqual(skipped, checked) || skipped[0].sums[0].Entries != int64(len(rows)) {
 		t.Fatalf("summaries %s, want %s", dump(t, skipped[0].sums), dump(t, checked[0].sums))
 	}

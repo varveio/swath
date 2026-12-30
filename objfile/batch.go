@@ -44,14 +44,18 @@ type RangeReader interface {
 	ReadRanges(ctx context.Context, ranges []Range) error
 }
 
-// ConcurrentPinner is an Object that says whether requests may be sent
-// together before one has pinned it. PinsConcurrently is true when a read
-// begun on the unpinned Object returns bytes only once its own response is
-// found to be of the version the Object is pinned to, and otherwise fails
-// (with ErrObjectChanged when it is of another): a batch then sends its first
-// requests at once (ReadRangesWith). The Objects of the store packages are
-// such, through every wrapper; one that does not say is read one request at
-// a time until it is pinned.
+// ConcurrentPinner is an Object that can permit ReadRangesWith to send
+// its first requests together, before a read has pinned it.
+// PinsConcurrently returns true only if each read of the unpinned Object
+// checks its own response, and returns bytes only when they are of the
+// version the Object is pinned to (one of another version is
+// ErrObjectChanged). False, or no such method, is the safe answer: the
+// requests then go one at a time until one has pinned the Object.
+//
+// The store packages' Objects permit it, and this package's wrappers pass
+// their answer on. A wrapper of your own that embeds Object does not have
+// the method: to keep the first requests together it must forward it, and
+// may return true only if it keeps the check of each response.
 type ConcurrentPinner interface {
 	PinsConcurrently() bool
 }
@@ -205,8 +209,8 @@ func ReadRanges(ctx context.Context, f Object, ranges []Range) error {
 // an error wrapping fs.ErrInvalid, before any request.
 //
 // While f has no Identity (an OpenSized Object before a read pinned it),
-// the batch's requests are sent together only if f is a ConcurrentPinner,
-// whose requests each prove their own response; otherwise they are sent one
+// the batch's requests are sent together only if f is a ConcurrentPinner
+// whose PinsConcurrently returns true; otherwise they are sent one
 // at a time until one has pinned it (or one succeeds, for an Object without
 // identities). When one ends with an error wrapping ErrObjectChanged,
 // fs.ErrNotExist or a *SizeMismatchError before f is pinned, the ranges not

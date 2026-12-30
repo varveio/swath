@@ -198,7 +198,7 @@ refuse a dataset of versions, whose keys repeat, and one whose manifest records 
 `listing.ErrUnsupported`. `Page` is SeekParquet's delimited `List`, with opaque tokens bound to the manifest
 digest (that of the dataset's `manifest.json`, `initial_manifest_sha256`, on a later snapshot, so a token continues
 by key from one snapshot to a later one) and the prefix, or, where a token cannot be kept, continued after a child's
-key (`PageRequest.After`). Each child prefix or directory carries in `Entries` how many entries the inventory lists under
+key (`PageRequest.After`). Each child prefix or directory carries in `SubtreeEntries` how many entries the inventory lists under
 it, where listing the page established that (nil is unknown, never zero), and a child prefix in `Self` the object at
 exactly its key; neither costs a read. `PageRequest.OmitValues` reads keys and kinds alone, to count a level's names or
 collect its child prefixes. `Lookup` reads the key's row; `Walk` is a range scan, in parallel shards unless `Workers` is 1, handing each shard's batches to `emit` from its own worker when the request sets `ConcurrentEmit`;
@@ -217,7 +217,7 @@ overflows; beside it, `KnownBytes` and `KnownAllocatedBytes` add the values the 
 missing value. `SummaryOptions.OmitNewest` leaves every `Newest` nil, and the fold then reads no modification time.
 `SummaryOptions.CountFolderMarkers` also counts, in `FolderMarkers`, the counted objects whose key ends in `/` and
 whose size is 0, which the fold then reads the keys' values to find; a local inventory has none.
-`SummaryOptions.SkipKeyCheck` leaves the keys unread that a count otherwise reads only to check their order, which
+`SummaryOptions.TrustKeyOrder` leaves the keys unread that a count otherwise reads only to check their order, which
 can be most of the bytes it reads where keys compress badly: the manifest, footers and values are still checked, but a dataset whose
 keys are out of order then gives wrong totals instead of an error, unless an earlier read checked every key.
 `SummaryOptions.Workers` bounds the fold's workers, each of which decodes its own pages; zero is one for each processor.

@@ -61,7 +61,7 @@ var errUnknownTotal = wrap(listing.ErrUnsupported, "an aggregation left a total 
 
 // fold counts the rows of the selection's kinds in each span into their
 // groups, in one fold of opts.Workers workers that reads every value it
-// needs and, unless opts.SkipKeyCheck, checks the order of every key it
+// needs and, unless opts.TrustKeyOrder, checks the order of every key it
 // counts.
 func (inv *Inventory) fold(ctx context.Context, spans []seekparquet.RowSpan, sel selection, opts listing.SummaryOptions) ([]tallies, error) {
 	var f seekparquet.Fold[tallies]
@@ -74,8 +74,8 @@ func (inv *Inventory) fold(ctx context.Context, spans []seekparquet.RowSpan, sel
 	if workers == 0 {
 		workers = runtime.GOMAXPROCS(0)
 	}
-	opt := seekparquet.FoldOptions{Workers: workers, CheckKeys: !opts.SkipKeyCheck}
-	if opts.SkipKeyCheck {
+	opt := seekparquet.FoldOptions{Workers: workers, CheckKeys: !opts.TrustKeyOrder}
+	if opts.TrustKeyOrder {
 		// Without the key check SeekParquet leaves a span unknown while it
 		// covers a part no read has checked, whose rows only the manifest
 		// counts: planning the values checks every part they lie in.

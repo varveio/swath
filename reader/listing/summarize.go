@@ -42,24 +42,18 @@ type SummaryOptions struct {
 	// widest column, so the option is off by default. A local inventory, which has no folder
 	// marker, reads nothing more.
 	CountFolderMarkers bool
-	// SkipKeyCheck counts the entries under an inventory's subtree targets
-	// without reading their keys to check them. By default the count reads
-	// every key under the targets that no earlier read of the open
-	// inventory has checked, and fails when they are out of order; it needs
-	// none of them for a total, and where keys compress badly they can be
-	// most of the bytes it reads. Without that read the totals are those of the rows
-	// between each target's first and last, found by the few keys read to
-	// find them: right wherever the keys are in order, as the format
-	// requires and swath writes them. A dataset that breaks that order can
-	// then count an entry under a target that does not hold it, or miss one,
-	// and nothing says so. The manifest, each part's footer and row counts,
-	// the values read and the targets' own entries are checked as ever. A
-	// dataset whose every key a read has checked, such as a Walk of all of
-	// it or a Summarize of its root without this option, loses nothing;
-	// reader.Dataset.CheckSchema reads only some of the keys.
-	// CountFolderMarkers still reads the keys, as values: it sees each key's
-	// last byte, and does not check their order.
-	SkipKeyCheck bool
+	// TrustKeyOrder counts an inventory's subtree targets without checking
+	// that its keys are in order. Keys that are not can then put entries in
+	// the wrong target's totals, or in none, and nothing says so; by default
+	// they fail the count. The keys, which the check reads and a total does
+	// not need, stay unread but for the few that find each target's ends.
+	// The manifest, footers, row counts and values read are checked as ever.
+	// It gives up nothing where an earlier read has checked every key, such
+	// as a Walk of the whole inventory or a Summarize of its root without
+	// this option; reader.Dataset.CheckSchema checks only some.
+	// CountFolderMarkers still reads the keys, but does not check their
+	// order.
+	TrustKeyOrder bool
 	// Workers is the most workers that count the entries under the subtree
 	// targets at once, each decoding its own pages, so that it also bounds
 	// the memory of the count; zero selects one for each processor

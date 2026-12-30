@@ -155,7 +155,7 @@ func TestSummarizeRounds(t *testing.T) {
 						defer d.Close()
 						var inv *view.Inventory
 						if inv, err = view.Open(d); err == nil {
-							sums[j], _, err = inv.Summarize(t.Context(), targets, listing.SummaryOptions{Workers: 4, SkipKeyCheck: c.skip})
+							sums[j], _, err = inv.Summarize(t.Context(), targets, listing.SummaryOptions{Workers: 4, TrustKeyOrder: c.skip})
 						}
 					})
 					mustDo(t, err)

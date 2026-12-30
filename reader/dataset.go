@@ -47,6 +47,8 @@ func Open(ctx context.Context, src seekparquet.Source, opt seekparquet.OpenOptio
 // part through it; a non-regular CURRENT (such as a directory or symbolic
 // link) is refused as a SemanticError of KindMetadata without falling
 // back to manifest.json. The directory stays open until Close.
+// opt.Read.MetadataPrefetchBytes, how much of a part's end its first read
+// takes, defaults to 64 KiB here; a value the caller sets is kept.
 func OpenDir(ctx context.Context, path string, opt seekparquet.OpenOptions) (*Dataset, error) {
 	root, err := os.OpenRoot(path)
 	if err != nil {
