@@ -98,9 +98,11 @@ type Entry struct {
 	// nil when the inventory has none, and always on a live source, which
 	// reads no link.
 	LinkTarget []byte
-	// Self is the object whose key is exactly Key, such as a folder marker
-	// "a/", on a KindPrefix entry of an inventory's Page; nil there means the
-	// inventory lists none. It is nil on every other entry.
+	// Self is a child prefix's own object: the one whose key is exactly Key,
+	// such as a folder marker "a/", on a KindPrefix entry of an inventory's
+	// Page, where nil means the inventory lists none. It is nil on every other
+	// entry. Its values are checked as any entry's are: an invalid one is
+	// ErrInvalidPage for the page that returns the prefix.
 	Self *Entry
 	// SubtreeEntries is how many entries the inventory lists under Key, at any
 	// depth and of every kind, the one at Key included, on a KindPrefix or

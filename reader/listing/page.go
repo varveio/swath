@@ -22,9 +22,11 @@ type PageRequest struct {
 	// After, when not empty, starts the page after the child with this key, for
 	// a caller that cannot keep a Token: past everything under it when it ends
 	// in "/". The child need not exist, but the key must have a child's form:
-	// Prefix, then one name, which a "/" may end. Any other key, and After with
-	// a Token, are ErrInvalidRequest. Unlike a Token it is bound to no
-	// inventory. The page has no Self. A live source answers ErrUnsupported.
+	// Prefix, then one name, which a "/" may end. On a tree the name is not
+	// empty, on an object store the key is UTF-8, and neither holds a NUL. Any
+	// other key, and After with a Token, are ErrInvalidRequest. Unlike a Token
+	// it is bound to no inventory. The page has no Self. A live source answers
+	// ErrUnsupported.
 	After []byte
 	// OmitValues lists an inventory's keys and kinds alone: the other columns
 	// are neither read nor checked, and the values they hold are nil. Children,
@@ -56,10 +58,11 @@ type Page struct {
 	// child's key comes back inside that child's own level, as its Self,
 	// and on an inventory as the child's Entry.Self too.
 	Entries []Entry
-	// Self is the entry whose key is exactly the request's Prefix, such as
-	// an object "a/" in the level of "a/", on the one page of the level
-	// that returns it; it never comes back as a child with an empty name.
-	// A nil Self proves nothing about that key: Lookup answers it.
+	// Self is the parent's own entry, not a child's (Entry.Self): the one
+	// whose key is exactly the request's Prefix, such as an object "a/" in
+	// the level of "a/", on the one page of the level that returns it; it
+	// never comes back as a child with an empty name. A nil Self proves
+	// nothing about that key: Lookup answers it.
 	Self *Entry
 	// Next continues the level: pass it as the next request's Token. A
 	// page may be short or empty and still carry one. An empty Next ends

@@ -200,8 +200,8 @@ digest (that of the dataset's `manifest.json`, `initial_manifest_sha256`, on a l
 by key from one snapshot to a later one) and the prefix, or, where a token cannot be kept, continued after a
 child's key (`PageRequest.After`). Each child prefix or directory carries in `SubtreeEntries` how many entries the
 inventory lists under it, where listing the page established that (nil is unknown, never zero), and a child prefix in
-`Self` the object at exactly its key; neither costs a read. `PageRequest.OmitValues` reads keys and kinds alone, to
-count a level's names or collect its child prefixes. `Lookup` reads the key's row; `Walk` is a range scan, in parallel
+`Self` the object at exactly its key, checked as any entry is; neither costs a read. `PageRequest.OmitValues` reads
+keys and kinds alone, to count a level's names or collect its child prefixes. `Lookup` reads the key's row; `Walk` is a range scan, in parallel
 shards unless `Workers` is 1, handing each shard's batches to `emit` from its own worker when the request sets
 `ConcurrentEmit`;
 `Scan` is a page of that walk in the dataset's key order, unsigned byte order of the raw keys: SeekParquet's `Rows`

@@ -245,10 +245,21 @@ func TestPageRepeatRefused(t *testing.T) {
 	}
 }
 
+// refusing is a store that must not be asked to List.
+type refusing struct {
+	answering
+	t *testing.T
+}
+
+func (r refusing) List(context.Context, []byte, string, int) (*Level, error) {
+	r.t.Error("the store was asked to list")
+	return &Level{}, nil
+}
+
 // TestPageAfterUnsupported: a live source continues only from a token, and
 // says so before any request.
 func TestPageAfterUnsupported(t *testing.T) {
-	src := NewSource(answering{}, false)
+	src := NewSource(refusing{t: t}, false)
 	if _, err := src.Page(context.Background(), listing.PageRequest{After: []byte("a"), Limit: 1}); !errors.Is(err, listing.ErrUnsupported) {
 		t.Fatalf("a page after a key: %v, want ErrUnsupported", err)
 	}

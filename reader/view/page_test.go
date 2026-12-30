@@ -191,13 +191,44 @@ func TestPageTokens(t *testing.T) {
 	// A cursor outside the level or below a child of it, whose rest it would
 	// list, bound as a real token is: refused.
 	bind := inv.binding([]byte("a/"))
-	for _, c := range []*seekparquet.Cursor{seekparquet.RowCursor([]byte("b"), 0), seekparquet.RowCursor([]byte("a/c/d"), 0), seekparquet.PrefixCursor([]byte("a/c/e/"))} {
+	for _, c := range []*seekparquet.Cursor{seekparquet.RowCursor([]byte("b"), 0), seekparquet.RowCursor([]byte("a/c/d"), 0), seekparquet.PrefixCursor([]byte("a/c/e/")),
+		seekparquet.RowCursor([]byte("a/\x00x"), 0), seekparquet.RowCursor([]byte("a/\xff"), 0)} {
 		token, err := encodeToken(bind, c)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if _, err := decodeToken([]byte("a/"), bind, token); !errors.Is(err, listing.ErrInvalidToken) {
+		if _, err := inv.decodeToken([]byte("a/"), bind, token); !errors.Is(err, listing.ErrInvalidToken) {
 			t.Errorf("cursor %+v: %v, want ErrInvalidToken", c, err)
+		}
+	}
+}
+
+// TestPageTokensIssued: every token form an earlier version issued continues
+// its level, that after an empty name of a malformed tree inventory included.
+func TestPageTokensIssued(t *testing.T) {
+	for _, c := range []struct {
+		id     reader.SchemaID
+		prefix string
+		keys   []string
+		cursor string // as SeekParquet encodes it
+		want   string
+	}{
+		{reader.S3ObjectsV1, "a/", []string{"a/b", "a/c"}, "spc1.r.YS9i.0", "a/c"},
+		{reader.S3ObjectsV1, "a/", []string{"a/", "a/c"}, "spc1.r.YS8.0", "a/c"},
+		{reader.S3ObjectsV1, "a/", []string{"a/b/c", "a/c"}, "spc1.p.YS9iLw", "a/c"},
+		{reader.S3ObjectsV1, "a/", []string{"a//c", "a/c"}, "spc1.p.YS8v", "a/c"},
+		{reader.LocalV1, "a/", []string{"a//c", "a/c"}, "spc1.p.YS8v", "a/c"},
+		{reader.LocalV1, "", []string{"\xff", "\xff\xff"}, "spc1.r._w.0", "\xff\xff"},
+	} {
+		var rows []rec
+		for _, k := range c.keys {
+			rows = append(rows, rec{key: k, kind: "file"})
+		}
+		inv, _ := cold(t, write(t, fixture{id: c.id, rows: rows}))
+		token := "inv1." + inv.binding([]byte(c.prefix)) + "." + c.cursor
+		p, err := inv.Page(t.Context(), listing.PageRequest{Prefix: []byte(c.prefix), Token: token, Limit: 1})
+		if err != nil || len(p.Entries) != 1 || string(p.Entries[0].Key) != c.want {
+			t.Errorf("%s %q from %s: %+v, %v; want %q", c.id, c.keys, c.cursor, p.Entries, err, c.want)
 		}
 	}
 }

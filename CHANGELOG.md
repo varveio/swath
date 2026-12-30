@@ -222,8 +222,11 @@ Notable changes per release. The human summary of the current release is in the
   `--anonymous=false`, `--no-anonymous` and `--endpoint-url=` for `vercel://`, and `--seed-from=` for a local source, were
   let through. An interrupted run recorded with one of them cannot be resumed by this version: finish it with the one that
   started it, or start over with `--overwrite`. A resume refused for such an option leaves the run's `error.json` as it was.
-- A page token of an inventory whose cursor lies below a child of the level is refused with `ErrInvalidToken`. No page
-  issues one; a made-up one listed part of that child.
+- A page of an inventory fails with `ErrInvalidPage` where the object at exactly a child prefix's key (`a/`) has an
+  invalid value, such as a negative size: it is now returned as the child's `Self`. Only a page of that prefix itself
+  failed before. `PageRequest.OmitValues` reads no value and still succeeds.
+- A page token of an inventory whose cursor is after no key a page can list is refused with `ErrInvalidToken`: one below a
+  child of the level, with a NUL, or not UTF-8 on an object store. No page issues one; a made-up one listed from there.
 
 ### Fixed
 

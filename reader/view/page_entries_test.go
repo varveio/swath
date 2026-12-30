@@ -246,10 +246,56 @@ func TestPageAfter(t *testing.T) {
 			if i < 0 {
 				i = len(root)
 			}
-			if err != nil || len(p.Entries) != len(root)-i {
-				t.Errorf("after the absent %q: %d entries, %v; want %d", after, len(p.Entries), err, len(root)-i)
+			if err != nil || len(p.Entries) != len(root)-i || i < len(root) && !reflect.DeepEqual(p.Entries, root[i:]) {
+				t.Errorf("after the absent %q: %+v, %v; want %+v", after, p.Entries, err, root[i:])
 			}
 		}
+	}
+}
+
+// TestPageAfterForm: After has the form of a child's key in the inventory's
+// kind of source, checked before the scope.
+func TestPageAfterForm(t *testing.T) {
+	inventories := map[reader.SchemaID]*Inventory{
+		reader.S3ObjectsV1: open(t, write(t, fixture{id: reader.S3ObjectsV1, rows: objects()})),
+		reader.LocalV1:     open(t, write(t, fixture{id: reader.LocalV1, rows: tree()})),
+	}
+	ext := extension(reader.S3ObjectsV1)
+	ext["scope"] = map[string]any{"kind": "prefix", "prefix": "a/"}
+	scoped := open(t, write(t, fixture{id: reader.S3ObjectsV1, rows: objects()[1:5], ext: ext}))
+	for _, c := range []struct {
+		inv           *Inventory
+		prefix, after string
+		want          error
+	}{
+		{inventories[reader.S3ObjectsV1], "", "/", nil},
+		{inventories[reader.S3ObjectsV1], "a/", "a//", nil},
+		{inventories[reader.S3ObjectsV1], "a", "a/", nil},
+		{inventories[reader.S3ObjectsV1], "\xc3", "\xc3\xa9", nil},
+		{inventories[reader.S3ObjectsV1], "", "\xff", listing.ErrInvalidRequest},
+		{inventories[reader.LocalV1], "", "\xff", nil},
+		{inventories[reader.LocalV1], "d/", "d/\xff/", nil},
+		{inventories[reader.LocalV1], "", "/", listing.ErrInvalidRequest},
+		{inventories[reader.LocalV1], "d/", "d//", listing.ErrInvalidRequest},
+		{scoped, "b/", "b/a", listing.ErrOutOfScope},
+		{scoped, "b/", "b/\xff", listing.ErrInvalidRequest},
+	} {
+		if _, err := c.inv.Page(t.Context(), listing.PageRequest{Prefix: []byte(c.prefix), After: []byte(c.after), Limit: 1}); !errors.Is(err, c.want) {
+			t.Errorf("%q after %q: %v, want %v", c.prefix, c.after, err, c.want)
+		}
+	}
+}
+
+// TestPageMarkerInvalid: a page checks the object at a child prefix's key, as
+// that prefix's own page does, and without values has none to check.
+func TestPageMarkerInvalid(t *testing.T) {
+	inv := open(t, write(t, fixture{id: reader.S3ObjectsV1, rows: []rec{{key: "a/", size: ptr(int64(-1))}, {key: "a/x", size: ptr(int64(1))}}}))
+	if _, err := inv.Page(t.Context(), listing.PageRequest{Limit: 1}); !errors.Is(err, listing.ErrInvalidPage) {
+		t.Errorf("a page with a marker of negative size: %v, want ErrInvalidPage", err)
+	}
+	p, err := inv.Page(t.Context(), listing.PageRequest{Limit: 1, OmitValues: true})
+	if err != nil || len(p.Entries) != 1 || p.Entries[0].Self == nil || string(p.Entries[0].Self.Key) != "a/" {
+		t.Errorf("without values: %+v, %v; want a/ with its Self", p.Entries, err)
 	}
 }
 

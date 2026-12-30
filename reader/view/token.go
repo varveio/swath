@@ -8,6 +8,7 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"strings"
+	"unicode/utf8"
 
 	seekparquet "github.com/varveio/seekparquet/go"
 
@@ -47,7 +48,7 @@ func encodeToken(bind string, c *seekparquet.Cursor) (string, error) {
 // carries: nil for the empty token, which starts the level. A token of
 // another version or binding, or whose cursor is not after an entry of
 // the level, is ErrInvalidToken.
-func decodeToken(prefix []byte, bind, token string) (*seekparquet.Cursor, error) {
+func (inv *Inventory) decodeToken(prefix []byte, bind, token string) (*seekparquet.Cursor, error) {
 	if token == "" {
 		return nil, nil
 	}
@@ -62,34 +63,43 @@ func decodeToken(prefix []byte, bind, token string) (*seekparquet.Cursor, error)
 	if err != nil {
 		return nil, badToken("its cursor does not parse")
 	}
-	row := c.Key != nil && c.Offset == 0 && (bytes.Equal(c.Key, prefix) || isChild(prefix, c.Key) && !isDir(c.Key))
-	if !row && !(isChild(prefix, c.Prefix) && isDir(c.Prefix)) {
+	row := c.Key != nil && c.Offset == 0 && (bytes.Equal(c.Key, prefix) || inv.isChild(prefix, c.Key) && !isDir(c.Key))
+	if !row && !(inv.isChild(prefix, c.Prefix) && isDir(c.Prefix)) {
 		return nil, badToken("its cursor is after no entry of the level")
 	}
 	return c, nil
 }
 
-// isChild reports whether key has the form of a child of prefix: one name
-// after it, which a "/" may end and which an object store lets be empty
-// before one ("a//" in "a/").
-func isChild(prefix, key []byte) bool {
+// isChild reports whether a page of prefix can list key as a child: one name
+// after prefix, which a "/" may end, with no NUL and, on an object store, in
+// UTF-8. The name before the "/" may be empty ("a//" in "a/"): an object store
+// allows it, and a page of a malformed tree inventory lists it.
+func (inv *Inventory) isChild(prefix, key []byte) bool {
 	name, ok := bytes.CutPrefix(key, prefix)
-	return ok && len(name) > 0 && bytes.IndexByte(name[:len(name)-1], '/') < 0
+	return ok && len(name) > 0 && bytes.IndexByte(name[:len(name)-1], '/') < 0 &&
+		bytes.IndexByte(key, 0) < 0 && (inv.rows.hierarchical() || utf8.Valid(key))
 }
 
 // isDir reports whether a child's key is a common prefix's or a directory's.
 func isDir(key []byte) bool { return key[len(key)-1] == '/' }
 
-// cursorAfter returns the cursor after the child of prefix whose key is key
-// (PageRequest.After), past every key under it when it ends in "/".
-func cursorAfter(prefix, key []byte) (*seekparquet.Cursor, error) {
-	switch {
-	case !isChild(prefix, key) || bytes.IndexByte(key, 0) >= 0:
-		return nil, invalid("a page's After is not the key of a child of its Prefix")
-	case isDir(key):
-		return seekparquet.PrefixCursor(key), nil
+// checkAfter refuses a PageRequest.After that is not the key of a child of
+// prefix, or that has an empty name in a tree.
+func (inv *Inventory) checkAfter(prefix, key []byte) error {
+	empty := bytes.HasPrefix(key, []byte("/")) || bytes.HasSuffix(key, []byte("//"))
+	if !inv.isChild(prefix, key) || inv.rows.hierarchical() && empty {
+		return invalid("a page's After is not the key of a child of its Prefix")
 	}
-	return seekparquet.RowCursor(key, 0), nil
+	return nil
+}
+
+// cursorAfter returns the cursor after a child's key, past every key under it
+// when it ends in "/".
+func cursorAfter(key []byte) *seekparquet.Cursor {
+	if isDir(key) {
+		return seekparquet.PrefixCursor(key)
+	}
+	return seekparquet.RowCursor(key, 0)
 }
 
 func badToken(reason string) error {

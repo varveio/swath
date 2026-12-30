@@ -33,15 +33,12 @@ func (inv *Inventory) Page(ctx context.Context, req listing.PageRequest) (listin
 		return listing.Page{}, errOutOfScope
 	}
 	bind := inv.binding(req.Prefix)
-	var cursor *seekparquet.Cursor
-	var err error
-	if len(req.After) > 0 {
-		cursor, err = cursorAfter(req.Prefix, req.After)
-	} else {
-		cursor, err = decodeToken(req.Prefix, bind, req.Token)
-	}
+	cursor, err := inv.decodeToken(req.Prefix, bind, req.Token)
 	if err != nil {
 		return listing.Page{}, err
+	}
+	if len(req.After) > 0 {
+		cursor = cursorAfter(req.After)
 	}
 	rows := inv.rows
 	if req.OmitValues {
@@ -130,6 +127,9 @@ func (inv *Inventory) checkPage(req listing.PageRequest) error {
 	}
 	if req.Token != "" && len(req.After) > 0 {
 		return invalid("a page continues from a Token or an After, not both")
+	}
+	if len(req.After) > 0 {
+		return inv.checkAfter(req.Prefix, req.After)
 	}
 	return nil
 }
