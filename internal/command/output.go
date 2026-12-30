@@ -240,7 +240,7 @@ func resolveText(o *options, stdoutTTY bool) (*textout.Config, error) {
 	case o.countOnly: // swath du and swath diag count write no rows (placement refuses -o; du's --format is resolveTotals')
 		return nil, nil
 	case !remote && o.workDir != "":
-		return nil, errors.New("--work-dir: a dataset directory holds the listing's working files itself, where swath resume looks for them; swath list takes a work directory with a bucket -o alone")
+		return nil, errors.New("--work-dir is the work directory of a dataset in a bucket; a dataset directory is its own")
 	case !remote && o.outputStore != cli.OutputStore{}:
 		return nil, errors.New("--output-gcs-credentials-file, --output-s3-profile, --output-s3-region, --output-azure-sas-token and --output-endpoint-url apply to a dataset in a bucket")
 	case remote:
