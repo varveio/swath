@@ -182,6 +182,9 @@ func resumeWith(ctx context.Context, args []string, stdout io.Writer, embed *emb
 			remote = true
 			continue
 		}
+		if t := f.Lookup(name).Value.Type(); f.Changed(name) && (t == "duration" || t == "size") {
+			continue // given again: an earlier version may have recorded what the grammar now refuses (.5h)
+		}
 		if eq && v == redacted && slices.Contains(secretFlags, name) {
 			secrets = append(secrets, name)
 			continue

@@ -104,7 +104,10 @@ func (o *Options) setRoot(root string) error {
 	if o.Client != nil {
 		return nil // whose endpoint is its own
 	}
-	return source.CheckTenant(bucket, o.Endpoint)
+	if err := source.CheckTenant(bucket, o.Endpoint); err != nil {
+		return source.Unsupported(err)
+	}
+	return nil
 }
 
 // opened binds p to its row schema s (bind.Provider).

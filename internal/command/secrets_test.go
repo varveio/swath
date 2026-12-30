@@ -187,7 +187,7 @@ func TestTenantBucket(t *testing.T) {
 		{"list", "s3://tenant:bkt/p/"}, {"import", "s3-inventory", "s3://tenant:bkt/p/"}, // of Amazon's
 		{"list", "s3://b:9/p"}, {"list", "s3://b:9/p", "--endpoint-url", endpoint}, {"import", "s3-inventory", "s3://b:9/p", "--endpoint-url", endpoint},
 	} {
-		if code, text := run(args...); code == exitOK || !strings.Contains(text, "TENANT:BUCKET") && !strings.Contains(text, `"s3://[redacted]"`) {
+		if code, text := run(args...); code != exitUsage || !strings.Contains(text, "TENANT:BUCKET") && !strings.Contains(text, `"s3://[redacted]"`) {
 			t.Errorf("%q: exit %d, %s", args, code, text)
 		}
 	}

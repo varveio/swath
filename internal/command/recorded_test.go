@@ -100,18 +100,30 @@ func TestResumeRenamedFlag(t *testing.T) {
 	}
 }
 
-// TestResumeRecordedZero: a journal that recorded 0s for an option that a bare
-// 0 turns off, as an earlier version read it, resumes with it off.
-func TestResumeRecordedZero(t *testing.T) {
+// TestResumeRecordedGrammar: a journal recorded by an earlier version, whose
+// grammar was wider, resumes: 0s for an option that a bare 0 turns off is off,
+// and a value refused now is refused by name until the resume gives another.
+func TestResumeRecordedGrammar(t *testing.T) {
 	captureStderr(t)
 	url := s3test.Bucket(t, s3test.Keys(3000, 7))
-	dir := filepath.Join(t.TempDir(), "ds")
-	args := []string{"s3://bkt", "--endpoint-url", url, "--anonymous", "--workers", "2", "--part-size", "4KiB", "--part-interval", "0", "-o", dir}
-	recorded := []string{"list", "--endpoint-url=" + url, "--anonymous", "--workers=2", "--part-size=4KiB", "--part-interval=0s", "--max-duration=0ms", "--stall-timeout=0h0m", "--spill-wait-timeout=0", "--output=" + dir, "s3://bkt"}
-	if c := exitCode(t, runWith(deadlineAt(t, "recorded"), command{}, args, io.Discard, recorded, false, nil)); c != exitDeadline {
-		t.Fatalf("first attempt: exit %d", c)
+	interrupted := func(options ...string) string {
+		dir := filepath.Join(t.TempDir(), "ds")
+		args := []string{"s3://bkt", "--endpoint-url", url, "--anonymous", "--workers", "2", "--part-size", "4KiB", "-o", dir}
+		recorded := append([]string{"list", "--endpoint-url=" + url, "--anonymous", "--workers=2", "--part-size=4KiB", "--output=" + dir}, options...)
+		if c := exitCode(t, runWith(deadlineAt(t, "recorded"), command{}, args, io.Discard, append(recorded, "s3://bkt"), false, nil)); c != exitDeadline {
+			t.Fatalf("first attempt: exit %d", c)
+		}
+		return dir
 	}
+	dir := interrupted("--part-interval=0s", "--max-duration=0ms", "--stall-timeout=0h0m", "--spill-wait-timeout=0")
 	if err := resume(context.Background(), []string{dir}, io.Discard); err != nil || !dataset.Committed(dir) {
+		t.Fatalf("resume: %v", err)
+	}
+	dir = interrupted("--stall-timeout=.5h", "--sort-buffer=.5G")
+	if err := resume(context.Background(), []string{dir, "--stall-timeout", "30m"}, io.Discard); err == nil || !strings.Contains(err.Error(), `--sort-buffer ".5G"`) {
+		t.Fatalf("resume: %v, want --sort-buffer refused", err)
+	}
+	if err := resume(context.Background(), []string{dir, "--stall-timeout", "30m", "--sort-buffer", "0.5G"}, io.Discard); err != nil || !dataset.Committed(dir) {
 		t.Fatalf("resume: %v", err)
 	}
 	for in, want := range map[string]string{"--max-duration=10s": "--max-duration=10s", "--min-size=0": "--min-size=0", "--request-timeout=0s": "--request-timeout=0s"} {

@@ -174,7 +174,8 @@ Notable changes per release. The human summary of the current release is in the
   turns off `--max-duration`, `--stall-timeout`, `--spill-wait-timeout` and `--part-interval`; `0` for
   `--request-timeout`, `--progress-interval` and a time; for `--modified-since` and `--modified-until`, `ms`, `us` and
   `ns`, a space for the `T` of a time with seconds, an offset past `+23:59` and more than nine digits of a second. An
-  interrupted run that recorded `0s` for an option `0` turns off still resumes.
+  interrupted run that recorded `0s` for an option `0` turns off still resumes; one that recorded another of these values
+  resumes with a new value given to `swath resume`.
 - `swath import` takes the options of `swath list` under the same names, with the same help and meaning. `s3-inventory` and
   `gcs-inventory` read a report in a bucket with every connection option of a listing (`--ca-bundle`, `--no-verify-ssl`,
   `--anonymous`, `--endpoint-url`, and the store's own). The options of BigQuery are `--bigquery-billing-project` and
