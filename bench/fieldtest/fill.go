@@ -50,7 +50,7 @@ func (s site) open(ctx context.Context, retried func(op string, err error)) (*bu
 	if s.scheme == "s3" {
 		return s.openS3(ctx, retried)
 	}
-	o := remote.Options{Endpoint: s.endpoint, SAS: os.Getenv("AZURE_STORAGE_SAS_TOKEN"),
+	o := remote.Options{Endpoint: s.endpoint, SAS: os.Getenv(sasVariable), RequestTimeout: s.caps.answerTime,
 		GCSWrite: gcs.WriteOptions{Retried: retried}, AzureWrite: azblob.WriteOptions{Retried: retried}}
 	if s.scheme == "gs" && o.Endpoint == "" {
 		o.Endpoint = gcs.DefaultEndpoint // and not an emulator that the environment names
@@ -80,7 +80,7 @@ const maxReadTries = s3.DefaultMaxAttempts
 // endpoint; and it logs nothing.
 func (s site) openS3(ctx context.Context, retried func(op string, err error)) (*bucket, error) {
 	hc := awshttp.NewBuildableClient().WithTransportOptions(func(t *http.Transport) {
-		t.ResponseHeaderTimeout, t.MaxIdleConnsPerHost = remote.DefaultRequestTimeout, s.caps.fillWorkers
+		t.ResponseHeaderTimeout, t.MaxIdleConnsPerHost = s.caps.answerTime, s.caps.fillWorkers
 	})
 	cfg, err := config.LoadDefaultConfig(ctx, config.WithHTTPClient(hc), config.WithLogger(logging.Nop{}), config.WithDefaultRegion("us-east-1"),
 		config.WithCredentialsCacheOptions(func(o *aws.CredentialsCacheOptions) { o.ExpiryWindow = 0 })) // RefreshAhead keeps one
@@ -145,6 +145,9 @@ func (r toldRetryer) GetRetryToken(ctx context.Context, err error) (func(error) 
 	if terr != nil {
 		return release, terr
 	}
+	if one, ok := objfile.ObserverFromContext(ctx).(*read); ok { // which sees none of the SDK's own attempts
+		one.failed(objfile.RedactError(err))
+	}
 	r.retried("GetObject", err)
 	if ctx.Err() != nil { // which retried may have seen to
 		_ = release(nil)
@@ -158,8 +161,17 @@ func (r toldRetryer) GetRetryToken(ctx context.Context, err error) (func(error) 
 type read struct {
 	retried func(op string, err error)
 	stop    context.CancelCauseFunc
-	again   int // one request at a time: an object is read whole
+	again   int             // one request at a time: an object is read whole
+	time    context.Context // what ends it
 	last    error
+}
+
+// failed notes an attempt's failure, but for the one that the end of the read
+// makes.
+func (r *read) failed(err error) {
+	if r.time.Err() == nil {
+		r.last = err
+	}
 }
 
 func (r *read) Begin(q objfile.Request) func(objfile.RequestResult) {
@@ -170,10 +182,14 @@ func (r *read) Begin(q objfile.Request) func(objfile.RequestResult) {
 			r.retried("read", r.last)
 		}
 	}
-	return func(res objfile.RequestResult) { r.last = res.Err }
+	return func(res objfile.RequestResult) { r.failed(res.Err) }
 }
 func (*read) BatchPlanned(_, _, _ int64) {}
 func (*read) CacheHit(int64)             {}
+
+// errNoAnswer ends a read in which no request failed, as none was sent or the
+// first is still out. GCS's client keeps a token's failure to itself.
+var errNoAnswer = errors.New("no request was answered, or no token could be had for one")
 
 // put creates o. An object that stands at its key already and holds the same
 // bytes is o, kept: an earlier fill's, or this write's own whose answer was
@@ -188,12 +204,13 @@ func (b *bucket) put(ctx context.Context, o object) (kept bool, err error) {
 	// A read whose token cannot be had sends no request for read to count.
 	timed, cancel := context.WithTimeout(ctx, b.time)
 	defer cancel()
-	got, _, err := objfile.ReadObject(objfile.WithObserver(timed, &read{retried: b.retried, stop: stop}), b, o.key, maxSize)
+	one := &read{retried: b.retried, stop: stop, time: timed}
+	got, _, err := objfile.ReadObject(objfile.WithObserver(timed, one), b, o.key, maxSize)
 	if err != nil {
 		if ctx.Err() != nil {
 			err = context.Cause(ctx)
 		} else if timed.Err() != nil {
-			err = fmt.Errorf("given up after %v: %w", b.time, err)
+			err = fmt.Errorf("given up after %v: %w", b.time, cmp.Or(one.last, errNoAnswer))
 		}
 		return false, fmt.Errorf("an object stands there, and could not be read to compare it: %w", err)
 	}

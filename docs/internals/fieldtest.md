@@ -44,7 +44,7 @@ also needs `-swath BIN`.
 |---|---|
 | the source | where the corpus stands, as `swath` takes it (below). The prefix is required, holds nothing else, and is at most 256 bytes, the last `/` included, of plain names: ASCII letters, digits, `.`, `_`, `=` and `-` between single slashes. No segment ends in a `.`, and `.well-known/acme-challenge/` does not begin it: Azure and GCS refuse or change those. Keep the bucket private, or the `anonymous` case fails |
 | `-store KIND` | the kind of store the bucket is on |
-| `-endpoint-url`, `-s3-region` | the store's endpoint and an S3 bucket's region, named as `swath` names them. The endpoint has no user, query, fragment or quote |
+| `-endpoint-url`, `-s3-region` | the store's endpoint and an S3 bucket's region, named as `swath` names them. The endpoint has no user, query or fragment, and no quote, angle bracket, space or control character |
 | `-filled FROM/TO` | when the corpus was written, as `fill` prints it. Without it a check accepts any time after the epoch's first second and up to a minute from now, and reports that as the window |
 | `-out DIR` | an empty or absent directory for what the check leaves; a temporary one by default |
 
@@ -127,7 +127,7 @@ The `anonymous` case passes only for these, and never for a run that sent no req
 | Kind | Exit | Cause |
 |---|---|---|
 | `aws` | 1 | `access_denied` |
-| `r2` | 1 | none: Swath does not class R2's answer, a 400. Its code, `InvalidArgument`, must be in the error that Swath reports |
+| `r2` | 1 | none: Swath does not class R2's answer, a 400. The error that Swath reports must begin with `S3 400 InvalidArgument` |
 | `gcs` | 1 | `auth` or `access_denied` |
 | `azure` | 2 | `unsupported`: Swath asks for the account's namespace first, and was refused that |
 | `azure` | 1 | `auth` or `access_denied`: the account told its namespace, and refused the listing |
@@ -163,10 +163,13 @@ on what retries send again. The retry past the cap ends the fill, but the count 
 - Go's HTTP client may on its own send a read once more whose connection the store had closed, and that is not counted.
 
 One object's write or read is given up after five attempts at most, whatever the environment sets (`AWS_MAX_ATTEMPTS`).
-On S3 a read whose body is cut short is asked for up to twice more, each time with its own five.
+On S3 a read whose body is cut short is asked for up to twice more, each time with its own five. An attempt that is not
+answered within 20 seconds has failed.
 
-Requests for credentials are not counted. Where a token cannot be had, a read is given up after two minutes and anything
-else ends with the fill's ten.
+The read of an object that stands there is given up after two minutes in all: the token it may need, its requests, their
+retries and the waits between them. Five attempts without an answer fit in that; a store that asks for longer waits may
+use it up sooner. Requests for credentials are not counted, and a write that waits for a token ends only with the
+fill's ten minutes.
 
 `swath` has no request cap, so a check counts the requests in its log as it runs and kills it at the first one past the
 cap. No run starts with nothing left of the cap. Two things can still pass it:
@@ -193,7 +196,8 @@ profile names is not used, nor are AWS's FIPS and dual-stack hosts, whatever the
 `r2` is signed for `auto`, and on `aws` both take the region that the AWS SDK finds, else `us-east-1`. The option is the
 bucket's region alone: a token service that issues the credentials keeps the environment's.
 
-No secret is printed: URLs in errors are shown without their query, where a SAS goes, and the SDKs' own logs are off.
+No secret is printed: URLs in errors are shown without their query, where a SAS goes, and the SDKs' own logs are off. A
+SAS with a quote, an angle bracket, a space or a control character in it is refused before anything is sent.
 
 ## Independence
 

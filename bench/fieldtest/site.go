@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
+	"os"
 	"regexp"
 	"strings"
 	"time"
@@ -33,11 +34,23 @@ type store struct {
 }
 
 // A refusal is swath's exit status and cause for one and, where swath has no
-// cause for the store's answer, the code in that answer.
+// cause for the store's answer, how swath words its status and code.
 type refusal struct {
-	exit  int
-	cause string
-	code  string
+	exit   int
+	cause  string
+	answer string
+}
+
+// is reports whether a run that ended so, with the error why, was refused as w
+// says. After the answer come its message, or notes, if there are any.
+func (w refusal) is(exit int, cause, why string) bool {
+	if w.answer != "" {
+		rest, ok := strings.CutPrefix(why, w.answer)
+		if !ok || rest != "" && !strings.HasPrefix(rest, ": ") && !strings.HasPrefix(rest, " (") {
+			return false
+		}
+	}
+	return w.exit == exit && w.cause == cause
 }
 
 // caps are the hard limits of one invocation.
@@ -46,7 +59,8 @@ type caps struct {
 	fillWorkers   int
 	fillRetries   int64 // of all writes and reads together
 	fillTime      time.Duration
-	readTime      time.Duration // of one read in a fill, its retries included
+	readTime      time.Duration // of one read in a fill, its token and retries included
+	answerTime    time.Duration // for a fill's request to be answered; all tries of a read fit in readTime
 	checkRequests int64         // HTTP requests over all of a check's runs (see checker.swath)
 	checkTime     time.Duration
 }
@@ -55,7 +69,7 @@ type caps struct {
 // check of it some room: a check lists S3 with about 650 requests, and R2,
 // which swath walks folder by folder, with about 1,550.
 var defaultCaps = caps{
-	fillBytes: 16 << 20, fillWorkers: 16, fillRetries: 200, fillTime: 10 * time.Minute, readTime: 2 * time.Minute,
+	fillBytes: 16 << 20, fillWorkers: 16, fillRetries: 200, fillTime: 10 * time.Minute, readTime: 2 * time.Minute, answerTime: 20 * time.Second,
 	checkRequests: 2000, checkTime: 20 * time.Minute,
 }
 
@@ -63,7 +77,7 @@ var defaultCaps = caps{
 var stores = []store{
 	{kind: "aws", scheme: "s3", schema: reader.S3ObjectsV1, md5: "etag", refusals: []refusal{{1, "access_denied", ""}}, caps: defaultCaps},
 	{kind: "r2", scheme: "s3", schema: reader.S3ObjectsV1, md5: "etag", signFor: "auto", ownHost: true,
-		refusals: []refusal{{1, "", "InvalidArgument"}}, without: coreOnly, caps: defaultCaps},
+		refusals: []refusal{{1, "", "S3 400 InvalidArgument"}}, without: coreOnly, caps: defaultCaps},
 	{kind: "gcs", scheme: "gs", schema: reader.GCSObjectsV1, md5: "md5", refusals: []refusal{{1, "auth", ""}, {1, "access_denied", ""}}, without: coreOnly, caps: defaultCaps},
 	{kind: "azure", scheme: "az", schema: reader.AzureObjectsV1, md5: "md5",
 		// swath asks for the account's namespace first: refused that, it exits
@@ -146,6 +160,14 @@ func siteAt(where string, k store) (site, error) {
 	return site{store: k, at: at}, nil
 }
 
+const sasVariable = "AZURE_STORAGE_SAS_TOKEN"
+
+// redactable reports whether the redaction of errors, which takes some
+// characters for the end of a URL, finds the whole query after url.
+func redactable(url, query string) bool {
+	return objfile.RedactText(url+"?"+query) == objfile.RedactText(url)+"?[redacted]"
+}
+
 // reach sets how the site is reached, from the options.
 func (s *site) reach(endpoint, region string) error {
 	if region != "" && s.scheme != "s3" {
@@ -157,13 +179,15 @@ func (s *site) reach(endpoint, region string) error {
 	if endpoint != "" {
 		// The endpoint is printed and reported: it must hold no password
 		// and no signature. A path whose escapes decode to a query is
-		// refused too: the S3 resolver parses it decoded. A quote would end
-		// the URL early for the redaction of errors.
+		// refused too: the S3 resolver parses it decoded.
 		u, err := url.Parse(endpoint)
 		if err != nil || u.Scheme != "http" && u.Scheme != "https" || u.Host == "" || u.User != nil || strings.ContainsAny(endpoint, "?#") ||
-			strings.ContainsFunc(u.Path+u.Host, func(r rune) bool { return strings.ContainsRune(`?#%'"`, r) || r <= ' ' || r == 0x7f }) {
-			return errors.New("the endpoint is not http[s]://HOST[:PORT][/PATH], without a user, a query, a fragment or a quote")
+			strings.ContainsAny(u.Path+u.Host, "?#%") || !redactable("http://"+u.Host+u.Path, "q") {
+			return errors.New("the endpoint is not http[s]://HOST[:PORT][/PATH], without a user, a query, a fragment, a quote, a space or the like")
 		}
+	}
+	if sas := os.Getenv(sasVariable); s.scheme == "az" && sas != "" && !redactable("http://h/", sas) {
+		return errors.New(sasVariable + " holds a quote, a space, a line break or the like, which no shared access signature does")
 	}
 	if region == "" {
 		region = s.signFor

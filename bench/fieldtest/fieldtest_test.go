@@ -444,7 +444,7 @@ func testPublic(t *testing.T, s *fakeStore, st site, checked checkFunc) {
 				t.Errorf("%s: %s (%s), want %s", c.Case, c.Verdict, c.Reason, want)
 			}
 		}
-		if c := runOf(t, r, "anonymous"); r.Verdict != fail || !strings.Contains(c.Reason, `exit 0, cause "": want [{exit:1 cause:access_denied code:}]`) {
+		if c := runOf(t, r, "anonymous"); r.Verdict != fail || !strings.Contains(c.Reason, `exit 0, cause "": want [{exit:1 cause:access_denied answer:}]`) {
 			t.Errorf("verdict %s (%s), want the anonymous case to fail for its exit", r.Verdict, c.Reason)
 		}
 	})
@@ -830,26 +830,30 @@ func TestAnonymous(t *testing.T) {
 	}{
 		{"aws", "s3://bkt/r1", 1, "access_denied", "", 1, pass, `refused with exit 1, cause "access_denied"`},
 		{"aws", "s3://bkt/r1", 1, "access_denied", "", 0, fail, "without a request"},
-		{"aws", "s3://bkt/r1", 1, "auth", "", 1, fail, "want [{exit:1 cause:access_denied code:}]"},
-		{"aws", "s3://bkt/r1", 2, "access_denied", "", 1, fail, "want [{exit:1 cause:access_denied code:}]"},
+		{"aws", "s3://bkt/r1", 1, "auth", "", 1, fail, "want [{exit:1 cause:access_denied answer:}]"},
+		{"aws", "s3://bkt/r1", 2, "access_denied", "", 1, fail, "want [{exit:1 cause:access_denied answer:}]"},
 		{"r2", "s3://bkt/r1", 1, "", "S3 400 InvalidArgument: Authorization", 1, pass, `refused with exit 1, cause ""`},
+		{"r2", "s3://bkt/r1", 1, "", "S3 400 InvalidArgument", 1, pass, `refused with exit 1, cause ""`},
+		{"r2", "s3://bkt/r1", 1, "", "S3 400 InvalidArgument (request id 1)", 1, pass, `refused with exit 1, cause ""`},
 		{"r2", "s3://bkt/r1", 1, "", "S3 400 InvalidArgument: Authorization", 0, fail, "without a request"},
 		// Failures that swath has no cause for either.
-		{"r2", "s3://bkt/r1", 1, "", "S3 500 InternalError: InvalidArgument", 1, fail, "want [{exit:1 cause: code:InvalidArgument}]"},
-		{"r2", "s3://bkt/r1", 1, "", "Get \"https://h/\": tls: failed to verify certificate", 1, fail, "want [{exit:1 cause: code:InvalidArgument}]"},
-		{"r2", "s3://bkt/r1", 1, "", "", 1, fail, "want [{exit:1 cause: code:InvalidArgument}]"},
-		{"r2", "s3://bkt/r1", 1, "not_found", "S3 400 InvalidArgument: Authorization", 1, fail, "want [{exit:1 cause: code:InvalidArgument}]"},
-		{"r2", "s3://bkt/r1", 2, "", "S3 400 InvalidArgument: Authorization", 1, fail, "want [{exit:1 cause: code:InvalidArgument}]"},
+		{"r2", "s3://bkt/r1", 1, "", "after 9 attempts: S3 500 InternalError: upstream InvalidArgument: bad header", 1, fail, "want [{exit:1 cause: answer:S3 400 InvalidArgument}]"},
+		{"r2", "s3://bkt/r1", 1, "", "S3 500 InternalError: S3 400 InvalidArgument: x", 1, fail, "want [{exit:1 cause: answer:S3 400 InvalidArgument}]"},
+		{"r2", "s3://bkt/r1", 1, "", "S3 400 InvalidArgumentCombination: x", 1, fail, "want [{exit:1 cause: answer:S3 400 InvalidArgument}]"},
+		{"r2", "s3://bkt/r1", 1, "", "Get \"https://h/\": tls: failed to verify certificate", 1, fail, "want [{exit:1 cause: answer:S3 400 InvalidArgument}]"},
+		{"r2", "s3://bkt/r1", 1, "", "", 1, fail, "want [{exit:1 cause: answer:S3 400 InvalidArgument}]"},
+		{"r2", "s3://bkt/r1", 1, "not_found", "S3 400 InvalidArgument: Authorization", 1, fail, "want [{exit:1 cause: answer:S3 400 InvalidArgument}]"},
+		{"r2", "s3://bkt/r1", 2, "", "S3 400 InvalidArgument: Authorization", 1, fail, "want [{exit:1 cause: answer:S3 400 InvalidArgument}]"},
 		{"gcs", "gs://bkt/r1", 1, "auth", "", 1, pass, `refused with exit 1, cause "auth"`},
 		{"gcs", "gs://bkt/r1", 1, "access_denied", "", 1, pass, `refused with exit 1, cause "access_denied"`},
-		{"gcs", "gs://bkt/r1", 1, "not_found", "", 1, fail, "want [{exit:1 cause:auth code:} {exit:1 cause:access_denied code:}]"},
+		{"gcs", "gs://bkt/r1", 1, "not_found", "", 1, fail, "want [{exit:1 cause:auth answer:} {exit:1 cause:access_denied answer:}]"},
 		{"azure", "az://acct/c/r1", 1, "auth", "", 1, pass, `refused with exit 1, cause "auth"`},
 		{"azure", "az://acct/c/r1", 1, "access_denied", "", 1, pass, `refused with exit 1, cause "access_denied"`},
-		{"azure", "az://acct/c/r1", 1, "not_found", "", 1, fail, "want [{exit:2 cause:unsupported code:} {exit:1 cause:auth code:} {exit:1 cause:access_denied code:}]"},
+		{"azure", "az://acct/c/r1", 1, "not_found", "", 1, fail, "want [{exit:2 cause:unsupported answer:} {exit:1 cause:auth answer:} {exit:1 cause:access_denied answer:}]"},
 		{"azure", "az://acct/c/r1", 2, "unsupported", "", 1, pass, `refused with exit 2, cause "unsupported"`},
 		{"azure", "az://acct/c/r1", 2, "unsupported", "", 0, fail, "without a request"},
-		{"azure", "az://acct/c/r1", 2, "other", "", 1, fail, "want [{exit:2 cause:unsupported code:} {exit:1 cause:auth code:} {exit:1 cause:access_denied code:}]"},
-		{"azure", "az://acct/c/r1", 0, "", "", 1, fail, "want [{exit:2 cause:unsupported code:} {exit:1 cause:auth code:} {exit:1 cause:access_denied code:}]"},
+		{"azure", "az://acct/c/r1", 2, "other", "", 1, fail, "want [{exit:2 cause:unsupported answer:} {exit:1 cause:auth answer:} {exit:1 cause:access_denied answer:}]"},
+		{"azure", "az://acct/c/r1", 0, "", "", 1, fail, "want [{exit:2 cause:unsupported answer:} {exit:1 cause:auth answer:} {exit:1 cause:access_denied answer:}]"},
 	} {
 		t.Setenv(stubReport, fmt.Sprintf(`%d {"outcome":{"cause":%q,"error":%q},"requests":{"http_attempts":%d}}`, tc.exit, tc.cause, tc.err, tc.requests))
 		k := &checker{site: siteOf(t, tc.kind, tc.where, "http://127.0.0.1:1", ""), bin: bin, dir: t.TempDir(), report: report{Cap: 10}}
@@ -914,8 +918,58 @@ func TestReadWithoutAToken(t *testing.T) {
 	})
 	p.site.caps.fillWorkers, p.site.caps.readTime = 1, 200*time.Millisecond
 	err := fill(context.Background(), p.site, io.Discard)
-	if n := p.sent()[http.MethodGet]; err == nil || !strings.Contains(err.Error(), "could not be read to compare it: given up after 200ms: ") || n != 0 {
+	if n := p.sent()[http.MethodGet]; err == nil || !strings.Contains(err.Error(), "could not be read to compare it: given up after 200ms: "+errNoAnswer.Error()) || n != 0 {
 		t.Errorf("%v after %d reads, want it given up in time without one", err, n)
+	}
+}
+
+// An attempt that the store never answers is given up in time for another.
+func TestStalledReadIsSentAgain(t *testing.T) {
+	for _, st := range eachStore {
+		t.Run(st.kind, func(t *testing.T) {
+			p := st.serve(t)
+			first := p.site.objects()[0]
+			p.add(first.key, string(first.body()))
+			var reads atomic.Int64
+			p.hook(func(_ http.ResponseWriter, r *http.Request) bool {
+				if r.Method != http.MethodGet || reads.Add(1) > 1 {
+					return false
+				}
+				<-r.Context().Done() // the client has hung up
+				return true
+			})
+			p.site.caps.answerTime = time.Second
+			var out bytes.Buffer
+			if err := fill(context.Background(), p.site, &out); err != nil || !strings.Contains(out.String(), " 1 there already, 1 retries") {
+				t.Errorf("%v\n%s", err, out.String())
+			}
+		})
+	}
+}
+
+// A read that its time ends tells of the store's last answer.
+func TestReadOutOfTimeTellsWhy(t *testing.T) {
+	for _, st := range eachStore {
+		t.Run(st.kind, func(t *testing.T) {
+			p := st.serve(t)
+			first := p.site.objects()[0]
+			p.add(first.key, string(first.body()))
+			var reads atomic.Int64
+			p.hook(func(w http.ResponseWriter, r *http.Request) bool {
+				if r.Method != http.MethodGet {
+					return false
+				}
+				if reads.Add(1) > 1 {
+					<-r.Context().Done()
+				}
+				w.WriteHeader(http.StatusServiceUnavailable)
+				return true
+			})
+			p.site.caps.fillWorkers, p.site.caps.readTime = 1, 2*time.Second
+			if err := fill(context.Background(), p.site, io.Discard); err == nil || !strings.Contains(err.Error(), "given up after 2s: ") || !strings.Contains(err.Error(), "503") {
+				t.Errorf("%v, want the 503 that came before the time was up", err)
+			}
+		})
 	}
 }
 
@@ -1331,6 +1385,29 @@ func portable(t *testing.T, keys []string) {
 	}
 }
 
+// A SAS that the redaction of errors would not see to its end is refused by a
+// fill and a check, before a request, and is not repeated.
+func TestSASIsRefused(t *testing.T) {
+	p := serveAzure(t)
+	for _, sas := range []string{"'sv=1&sig=" + testSecret + "'", "'sv=1&sig=" + testSecret + "'\n", "sv=1&x=\"&sig=" + testSecret,
+		"sv=<1>&sig=" + testSecret, "sv=1 &sig=" + testSecret, "sv=1&sig=" + testSecret + "\r", "sv=\x01&sig=" + testSecret, "sv=1&sig=" + testSecret + "\x7f"} {
+		t.Setenv(sasVariable, sas)
+		for _, args := range [][]string{{"fill"}, {"check", "-swath", "none"}} {
+			var out bytes.Buffer
+			code := command(context.Background(), append(args, p.site.source(), "-store", "azure", "-endpoint-url", p.site.endpoint), &out, &out)
+			if code != 2 || !strings.Contains(out.String(), sasVariable+" holds") || strings.Contains(out.String(), testSecret) || len(p.sent()) > 0 {
+				t.Errorf("%s with %q: exit %d after %v requests\n%s", args[0], sas, code, p.sent(), out.String())
+			}
+		}
+	}
+	for _, sas := range []string{"sv=1&sig=a%2Bb%3D", "?sv=1&sig=a%2Bb%3D"} {
+		t.Setenv(sasVariable, sas)
+		if err := p.site.reach(p.site.endpoint, ""); err != nil {
+			t.Errorf("%q: %v", sas, err)
+		}
+	}
+}
+
 // The kinds of store are a closed list, and each is whole.
 func TestStores(t *testing.T) {
 	const kinds = "the kinds are aws, r2, gcs, azure"
@@ -1341,7 +1418,7 @@ func TestStores(t *testing.T) {
 	}
 	for _, k := range stores {
 		c := k.caps
-		if c.fillBytes < 1 || c.fillWorkers < 1 || c.fillRetries < 1 || c.fillTime <= 0 || c.readTime <= 0 || c.checkRequests < 1 || c.checkTime <= 0 {
+		if c.fillBytes < 1 || c.fillWorkers < 1 || c.fillRetries < 1 || c.fillTime <= 0 || c.answerTime <= 0 || c.readTime < maxReadTries*c.answerTime || c.checkRequests < 1 || c.checkTime <= 0 {
 			t.Errorf("%s lacks a cap: %+v", k.kind, c)
 		}
 		for name := range k.without {
@@ -1409,11 +1486,17 @@ func TestReach(t *testing.T) {
 		{"r2", "", "", "a store of kind r2 needs its -endpoint-url"},
 		{"gcs", "", "eu-west-1", "-s3-region has no effect on a store of kind gcs"},
 		{"aws", "localhost:9000", "", "the endpoint is not http[s]://HOST[:PORT]"},
-		{"aws", "https://given.test/?hidden", "", "without a user, a query, a fragment or a quote"},
-		{"aws", "https://given.test/#hidden", "", "without a user, a query, a fragment or a quote"},
-		{"aws", "https://given.test/p%3Fsig=hidden", "", "without a user, a query, a fragment or a quote"},
-		{"aws", "https://given.test/it's", "", "or a quote"},
-		{"aws", "https://u:hidden@given.test", "", "without a user, a query, a fragment or a quote"},
+		{"aws", "https://given.test/?hidden", "", "without a user, a query, a fragment, a quote"},
+		{"aws", "https://given.test/#hidden", "", "without a user, a query, a fragment, a quote"},
+		{"aws", "https://given.test/p%3Fsig=hidden", "", "without a user, a query, a fragment, a quote"},
+		{"aws", "https://given.test/it's", "", "a quote, a space or the like"},
+		{"aws", "https://given.test/it%27s", "", "a quote, a space or the like"},
+		{"aws", "https://given.test/a%22b", "", "a quote, a space or the like"},
+		{"azure", "https://given<test", "", "a quote, a space or the like"},
+		{"azure", "https://given.test/a>b", "", "a quote, a space or the like"},
+		{"aws", "https://given.test/a%20b", "", "a quote, a space or the like"},
+		{"aws", "https://given.test/a%01b", "", "a quote, a space or the like"},
+		{"aws", "https://u:hidden@given.test", "", "without a user, a query, a fragment, a quote"},
 	} {
 		k, err := lookup(tc.kind)
 		if err != nil {

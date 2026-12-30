@@ -294,8 +294,9 @@ func (k *checker) anonymous(ctx context.Context) run {
 	if r.Requests == 0 {
 		return r.failed("exit %d, cause %q, without a request: the store was not asked: %s", r.Exit, r.Cause, s.Outcome.Error)
 	}
+	why := strings.TrimPrefix(s.Outcome.Error, "list "+k.site.source()+": ")
 	if !slices.ContainsFunc(k.site.refusals, func(w refusal) bool {
-		return w.exit == r.Exit && w.cause == r.Cause && (w.code == "" || strings.Contains(s.Outcome.Error, " "+w.code+": "))
+		return w.is(r.Exit, r.Cause, why)
 	}) {
 		return r.failed("exit %d, cause %q: want %+v: %s", r.Exit, r.Cause, k.site.refusals, s.Outcome.Error)
 	}
