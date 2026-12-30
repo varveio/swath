@@ -188,7 +188,7 @@ SOURCE of a form it does not read.
 
 An import that fails before it commits leaves no dataset at the destination: what it copied, spooled or
 encoded is removed, and a dataset it was to replace is left as it was. The corrected command runs on the same
-`-o`. The `--report` file is written last, after the commit, and also when the import
+`-o`, unless something else was put there, such as the `--report` file: keep that outside. The `--report` file is written last, after the commit, and also when the import
 fails (a usage error aside). So a failed import can still write its report, and a report that cannot be
 written exits 1 though the dataset is committed.
 
@@ -200,7 +200,8 @@ earlier one, the new import fails and deletes its own parts. Once a manifest is 
 runs, the parts under `data/` that it does not name can be deleted.
 
 An import killed before it can clean up leaves the parts it uploaded under `data/`, in a directory no other import uses. In a
-local directory its remains are an interrupted import, which `swath show` names and only `--overwrite` replaces.
+local directory its remains are an interrupted import, which only `--overwrite` replaces. `swath show` names it, unless it
+was to replace a dataset: that one is still there, and is what `swath show` prints.
 
 An import cannot be resumed (`swath resume` continues listings only): run it again, and it starts over.
 

@@ -511,6 +511,10 @@ func show(args []string, stdout io.Writer) error {
 	st, err := journal.Read(dir)
 	switch {
 	case errors.Is(err, journal.ErrNoJournal) && dataset.InterruptedImport(dir):
+		if journal.Locked(dir) {
+			fmt.Fprintf(stdout, "%s: an import is running\n", dir)
+			return nil
+		}
 		fmt.Fprintf(stdout, "%s: interrupted import, not resumable\n", dir)
 		label(stdout, "stopped", "not recorded (a killed import records nothing)")
 		label(stdout, "resume", "none: an import starts over")

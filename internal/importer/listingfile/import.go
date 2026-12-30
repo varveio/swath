@@ -97,13 +97,18 @@ func Run(ctx context.Context, opt Options) (*Report, error) {
 		return rep, err
 	}
 	im := &job{opt: opt, rep: rep}
-	paths, skipped, err := find(opt.Source)
+	paths, others, err := find(opt.Source)
 	if err != nil {
 		return rep, err
 	}
-	rep.Skipped = skipped
-	if len(skipped) > 0 && opt.Warn != nil {
-		opt.Warn(source.WarnSourceSkipped, fmt.Sprintf("%s: only its .parquet files are imported; left out %s", rep.Source, some(skipped)))
+	if rep.Skipped, err = checkDir(opt.Source, opt.Out, others); err != nil {
+		return rep, err
+	}
+	if len(paths) == 0 {
+		return rep, fmt.Errorf("%s: no .parquet file in the directory", opt.Source)
+	}
+	if len(rep.Skipped) > 0 && opt.Warn != nil {
+		opt.Warn(source.WarnSourceSkipped, fmt.Sprintf("%s: only its .parquet files are imported; left out %s", rep.Source, some(rep.Skipped)))
 	}
 	for _, path := range paths {
 		fi, err := os.Stat(path)
@@ -173,10 +178,8 @@ func (opt *Options) check() (*time.Time, error) {
 }
 
 // find is the Parquet file at path, or those in the directory there, by name,
-// with what else the directory holds, a subdirectory's name ending in /. A
-// .parquet file below a subdirectory is refused: its rows would be missed, and
-// read they would lack what a partition's directory says of them (day=1).
-func find(path string) (files, skipped []string, err error) {
+// with what else the directory holds, a subdirectory's name ending in /.
+func find(path string) (files, others []string, err error) {
 	fi, err := importer.Stat("FILE", path)
 	if err != nil {
 		return nil, nil, err
@@ -188,32 +191,62 @@ func find(path string) (files, skipped []string, err error) {
 	if err != nil {
 		return nil, nil, importer.WrapSource(err)
 	}
-	skipped = []string{}
+	others = []string{}
 	for _, e := range entries {
-		at := filepath.Join(path, e.Name())
 		switch {
 		case e.IsDir():
-			if below := parquetBelow(at); below != "" {
-				return nil, nil, importer.UsageError{Err: fmt.Errorf("FILE %s: %s is in a subdirectory, which this import does not read: put the .parquet files in one directory, or write them as one file", path, below)}
-			}
-			skipped = append(skipped, e.Name()+"/")
+			others = append(others, e.Name()+"/")
 		case strings.HasSuffix(e.Name(), ".parquet"):
-			files = append(files, at)
+			files = append(files, filepath.Join(path, e.Name()))
 		default:
-			skipped = append(skipped, e.Name())
+			others = append(others, e.Name())
 		}
 	}
-	if len(files) == 0 {
-		return nil, nil, fmt.Errorf("%s: no .parquet file in the directory", path)
+	return files, others, nil
+}
+
+// checkDir is what an import of the directory at path into out leaves out: the
+// others find gives but out itself, which an earlier import may have made. A
+// .parquet file below a subdirectory is refused: its rows would be missed, and
+// read they would lack what a partition's directory says of them (day=1).
+func checkDir(path, out string, others []string) (skipped []string, err error) {
+	made, err := os.Stat(out)
+	if err != nil {
+		made = nil // not there, or in a bucket
 	}
-	return files, skipped, nil
+	skipped = []string{}
+	for _, name := range others {
+		if strings.HasSuffix(name, "/") {
+			at := filepath.Join(path, name)
+			if fi, err := os.Lstat(at); err == nil && os.SameFile(fi, made) {
+				continue
+			}
+			if below := parquetBelow(at, made); below != "" {
+				return nil, importer.UsageError{Err: fmt.Errorf("FILE %s: %s is in a subdirectory, which this import does not read: put the .parquet files in one directory, or write them as one file", path, below)}
+			}
+		}
+		skipped = append(skipped, name)
+	}
+	return skipped, nil
 }
 
 // parquetBelow is the first .parquet file in dir, at any depth; "" for none.
-// What it cannot read it passes over: dir is named as left out then.
-func parquetBelow(dir string) (file string) {
+// It does not enter the output, made, nor a directory whose name starts with _
+// or ., which readers of Parquet directories pass over: a table's own files are
+// there (_delta_log). What it cannot read it passes over too: the directory is
+// named as left out then.
+func parquetBelow(dir string, made fs.FileInfo) (file string) {
 	_ = filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
-		if err == nil && !d.IsDir() && strings.HasSuffix(d.Name(), ".parquet") {
+		switch {
+		case err != nil:
+		case d.IsDir():
+			if strings.HasPrefix(d.Name(), "_") || strings.HasPrefix(d.Name(), ".") {
+				return fs.SkipDir
+			}
+			if fi, err := d.Info(); err == nil && os.SameFile(fi, made) {
+				return fs.SkipDir
+			}
+		case strings.HasSuffix(d.Name(), ".parquet"):
 			file = path
 			return fs.SkipAll
 		}

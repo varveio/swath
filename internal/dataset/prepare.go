@@ -738,11 +738,12 @@ func Cleanup(out string) {
 const importRun = "import"
 
 // ImportParts is the directory an import into out encodes its parts in: the
-// mark of an import that was interrupted there (InterruptedImport).
+// mark of an import that runs or was interrupted there (InterruptedImport).
 func ImportParts(out string) string { return filepath.Join(out, Workspace, PartsDir, importRun) }
 
 // InterruptedImport reports whether out holds what an import left that was
-// killed before it committed or cleaned up.
+// killed before it committed or cleaned up, or what one has made that still
+// runs (journal.Locked tells).
 func InterruptedImport(out string) bool {
 	fi, err := os.Lstat(ImportParts(out))
 	return err == nil && fi.IsDir() && !Committed(out)

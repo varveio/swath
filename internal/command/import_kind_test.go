@@ -284,6 +284,28 @@ func TestImportRetry(t *testing.T) {
 	}
 }
 
+// TestShowRunningImport: swath show does not call an import that still runs
+// interrupted, nor say to start it over.
+func TestShowRunningImport(t *testing.T) {
+	captureStderr(t)
+	out := filepath.Join(t.TempDir(), "ds")
+	var shown bytes.Buffer
+	showed := errors.New("not shown")
+	defer faults.Set(func(p string) error {
+		if p == "published" {
+			showed = show([]string{out}, &shown)
+		}
+		return nil
+	})()
+	src := csvInventory(t, `"bkt","a","1","2026-11-30T10:00:00.000Z"`)
+	if err := dispatch(context.Background(), []string{"import", "s3-inventory", src, "-o", out}, &bytes.Buffer{}); err != nil {
+		t.Fatal(err)
+	}
+	if want := out + ": an import is running\n"; showed != nil || shown.String() != want {
+		t.Errorf("%q (%v), want %q", shown.String(), showed, want)
+	}
+}
+
 // interruptedImport leaves at out what an import of src killed with its parts
 // in place does.
 func interruptedImport(t *testing.T, src, out string) {
@@ -296,7 +318,7 @@ func interruptedImport(t *testing.T, src, out string) {
 			ws := filepath.Join(out, dataset.Workspace)
 			copied = errors.Join(os.CopyFS(filepath.Join(out, dataset.DataDir), os.DirFS(filepath.Join(at, dataset.DataDir))),
 				os.CopyFS(filepath.Join(ws, dataset.PartsDir), os.DirFS(filepath.Join(at, dataset.Workspace, dataset.PartsDir))),
-				os.WriteFile(filepath.Join(ws, "lock"), nil, 0o644))
+				os.WriteFile(filepath.Join(ws, dataset.LockName), nil, 0o644))
 		}
 		return nil
 	})

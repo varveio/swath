@@ -32,7 +32,7 @@ record `listing` and `listing_reason`. Range listing relies on byte order and co
 tokens. Detectable omissions stop the run (exit 1, cause `protocol` or `omitted_keys`).
 [Diagnose a listing failure](../guide/troubleshoot-a-run.md#the-listing-stopped-with-protocol-omitted_keys-or-folder_limit).
 
-Amazon's keys are refused at R2, B2 and Tigris.
+Amazon's keys are refused at R2, B2 and Tigris hosts.
 
 ## Cloudflare R2
 
@@ -91,7 +91,7 @@ by a byte before `/`, such as `a-1` beside `a/`. A detected omission stops Swath
 
 ## TrueNAS
 
-TrueNAS 27's own S3 service needs no compatibility flag: listings, resumes and a dataset
+TrueNAS 27's S3 service needs no compatibility flag: listings, resumes and a dataset
 destination were exact on 112,427 keys (27.0.0, measured 2026-12-18). Keep `--all-versions` to eight
 workers or fewer. Its versions pages slow with depth, and at 64 workers the run stopped with `stuck`.
 ETags there are opaque tokens, not content hashes. [TrueNAS findings](../measurements/s3-truenas.md)
