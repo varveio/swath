@@ -288,6 +288,8 @@ type cachedObject struct {
 
 func (f *cachedObject) ReportsIO() bool { return reportsIO(f.Object) }
 
+func (f *cachedObject) PinsConcurrently() bool { return pinsConcurrently(f.Object) }
+
 func (f *cachedObject) batchPolicy() BatchPolicy { return policyOf(f.Object) }
 
 func (f *cachedObject) Close() error {

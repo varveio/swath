@@ -44,6 +44,25 @@ type RangeReader interface {
 	ReadRanges(ctx context.Context, ranges []Range) error
 }
 
+// ConcurrentPinner is an Object that says whether requests may be sent
+// together before one has pinned it. PinsConcurrently is true when a read
+// begun on the unpinned Object returns bytes only once its own response is
+// found to be of the version the Object is pinned to, and otherwise fails
+// (with ErrObjectChanged when it is of another): a batch then sends its first
+// requests at once (ReadRangesWith). The Objects of the store packages are
+// such, through every wrapper; one that does not say is read one request at
+// a time until it is pinned.
+type ConcurrentPinner interface {
+	PinsConcurrently() bool
+}
+
+// pinsConcurrently is what f reports as a ConcurrentPinner, false when it is
+// not one.
+func pinsConcurrently(f Object) bool {
+	p, ok := f.(ConcurrentPinner)
+	return ok && p.PinsConcurrently()
+}
+
 // BatchError is the error of a batch in which some ranges failed: Errs[i]
 // is the error of the batch's ranges[i], nil for a range that was filled.
 // errors.Is and errors.As see each range's error.
@@ -186,10 +205,12 @@ func ReadRanges(ctx context.Context, f Object, ranges []Range) error {
 // an error wrapping fs.ErrInvalid, before any request.
 //
 // While f has no Identity (an OpenSized Object before a read pinned it),
-// the batch's requests are sent one at a time until one has pinned it (or
-// one succeeds, for an Object without identities); when one ends with an
-// error wrapping ErrObjectChanged, fs.ErrNotExist or a *SizeMismatchError
-// before that, the ranges not yet read fail with that error, unsent.
+// the batch's requests are sent together only if f is a ConcurrentPinner,
+// whose requests each prove their own response; otherwise they are sent one
+// at a time until one has pinned it (or one succeeds, for an Object without
+// identities). When one ends with an error wrapping ErrObjectChanged,
+// fs.ErrNotExist or a *SizeMismatchError before f is pinned, the ranges not
+// yet sent fail with that error, unsent.
 func ReadRangesWith(ctx context.Context, f Object, ranges []Range, p BatchPolicy) error {
 	// Snapshot cache eligibility once, before validation or admission can wait.
 	var filters []batchCache
@@ -434,7 +455,8 @@ func (b *batch) run(ctx context.Context, f Object, p BatchPolicy) {
 		inBytes        int64
 		stop           error // set: send nothing more; the unsent spans fail with it
 		cancelled      = ctx.Done()
-		alone          = f.Identity() == "" // one at a time until the Object is pinned
+		unpinned       = f.Identity() == ""
+		together       = !unpinned || pinsConcurrently(f) // else one at a time until the Object is pinned
 	)
 	for next < len(b.spans) || inFlight > 0 {
 		if stop == nil && ctx.Err() != nil {
@@ -442,7 +464,7 @@ func (b *batch) run(ctx context.Context, f Object, p BatchPolicy) {
 		}
 		if next < len(b.spans) && stop == nil {
 			n := b.spans[next].end - b.spans[next].off
-			if (inFlight == 0 || !alone && inFlight < p.MaxConcurrent) && inBytes+n <= p.MaxInFlightBytes {
+			if (inFlight == 0 || together && inFlight < p.MaxConcurrent) && inBytes+n <= p.MaxInFlightBytes {
 				k := next
 				next++
 				inFlight++
@@ -462,12 +484,12 @@ func (b *batch) run(ctx context.Context, f Object, p BatchPolicy) {
 			b.spans[res.k].err = res.err
 			inFlight--
 			inBytes -= b.spans[res.k].end - b.spans[res.k].off
-			if alone {
+			if unpinned {
 				switch {
 				case res.err != nil && terminal(res.err):
 					stop = res.err // the object is not the one expected: no more requests
 				case res.err == nil || f.Identity() != "":
-					alone = false // pinned (or never will be): the rest at once
+					unpinned, together = false, true // pinned (or never will be): the rest at once
 				}
 			}
 		case <-cancelled:
@@ -594,6 +616,8 @@ func (f batchedObject) ReadRanges(ctx context.Context, ranges []Range) error {
 }
 
 func (f batchedObject) ReportsIO() bool { return reportsIO(f.Object) }
+
+func (f batchedObject) PinsConcurrently() bool { return pinsConcurrently(f.Object) }
 
 func (f batchedObject) batchPolicy() BatchPolicy { return f.p }
 

@@ -156,6 +156,8 @@ Notable changes per release. The human summary of the current release is in the
   unchanged and has no DuckDB. Its licenses are in `/licenses/DUCKDB_NOTICES`.
 - `SWATH_DUCKDB_EXTENSION_DIR` names the directory `swath import` has `duckdb` load its extensions from, in place of the
   one in the home directory.
+- `objfile.ConcurrentPinner`: an `Object` that says it can prove reads sent together before it is pinned. The S3, GCS and
+  Azure objects do, and objfile's wrappers pass it on; any other object is read one request at a time until pinned.
 
 ### Changed
 
@@ -173,6 +175,10 @@ Notable changes per release. The human summary of the current release is in the
   `--anonymous=false`, `--no-anonymous` and `--endpoint-url=` for `vercel://`, and `--seed-from=` for a local source, were
   let through. An interrupted run recorded with one of them cannot be resumed by this version: finish it with the one that
   started it, or start over with `--overwrite`. A resume refused for such an option leaves the run's `error.json` as it was.
+- The first reads of an S3, GCS or Azure object opened by its size (`OpenSized`) are sent together instead of one ahead of
+  the rest, so a dataset part's head and tail take one round trip. Every answer must name the same object, or the read
+  fails with `ErrObjectChanged`, and every later request is conditioned on it. A missing or replaced object is now asked
+  for as many times as the batch has requests.
 
 ### Fixed
 

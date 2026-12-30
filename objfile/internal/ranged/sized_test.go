@@ -173,9 +173,10 @@ func TestSizedStatCancelled(t *testing.T) {
 	}
 }
 
-// TestBatchRequestsCarryPin: every request of a batch on a sized Object
-// after the first carries the pin the first took; a body cut short is
-// resumed with that pin, from where it stopped.
+// TestBatchRequestsCarryPin: the first requests of a batch on a sized Object
+// are sent together, without a condition; a body cut short is resumed with
+// the pin they took, from where it stopped, and every request of a later
+// batch carries it.
 func TestBatchRequestsCarryPin(t *testing.T) {
 	s := newStore(100000)
 	s.cut = func(req int) int {
@@ -184,26 +185,164 @@ func TestBatchRequestsCarryPin(t *testing.T) {
 		}
 		return -1
 	}
-	f := NewSized("obj", 100000, s.get, s.stat, false)
-	var rs []objfile.Range
-	for i := range 10 {
-		rs = append(rs, objfile.Range{Off: int64(i * 10000), Buf: make([]byte, 100)})
-	}
-	if err := f.(objfile.RangeReader).ReadRanges(context.Background(), rs); err != nil {
-		t.Fatal(err)
-	}
-	for i, r := range rs {
-		if !bytes.Equal(r.Buf, s.data[r.Off:r.Off+100]) {
-			t.Fatalf("range %d holds the wrong bytes", i)
+	const n = 10
+	var sent atomic.Int32
+	together := make(chan struct{}) // closed once the first n are in flight
+	f := NewSized("obj", 100000, func(ctx context.Context, off, l int64, pin Pin) (Response, error) {
+		if sent.Add(1) == n {
+			close(together)
+		}
+		select {
+		case <-together:
+		case <-time.After(20 * time.Second):
+			return Response{}, errors.New("the first requests were not sent together")
+		}
+		return s.get(ctx, off, l, pin)
+	}, s.stat, false)
+	batch := func() {
+		t.Helper()
+		var rs []objfile.Range
+		for i := range n {
+			rs = append(rs, objfile.Range{Off: int64(i * 10000), Buf: make([]byte, 100)})
+		}
+		if err := f.(objfile.RangeReader).ReadRanges(context.Background(), rs); err != nil {
+			t.Fatal(err)
+		}
+		for i, r := range rs {
+			if !bytes.Equal(r.Buf, s.data[r.Off:r.Off+100]) {
+				t.Fatalf("range %d holds the wrong bytes", i)
+			}
 		}
 	}
-	if len(s.gets) != 11 || !s.gets[0].IsZero() {
-		t.Fatalf("%d requests (want 10 and one resumption), the first pinned %+v", len(s.gets), s.gets[0])
+	batch()
+	if len(s.gets) != n+1 {
+		t.Fatalf("%d requests, want %d and one resumption", len(s.gets), n)
 	}
-	for i, p := range s.gets[1:] {
-		if p != s.pin {
-			t.Fatalf("request %d carried %+v, want the pin %+v", i+1, p, s.pin)
+	batch()
+	if len(s.gets) != 2*n+1 || s.stats.Load() != 0 {
+		t.Fatalf("%d requests and %d metadata requests after a second batch, want %d and none", len(s.gets), s.stats.Load(), 2*n+1)
+	}
+	// In the order served, in which the resumption can come before the last of
+	// the first requests.
+	unpinned := 0
+	for i, p := range s.gets {
+		switch {
+		case p.IsZero() && i <= n:
+			unpinned++
+		case p != s.pin:
+			t.Fatalf("request %d carried %+v, want the pin %+v", i, p, s.pin)
 		}
+	}
+	if unpinned != n {
+		t.Fatalf("%d requests without a condition, want the first %d", unpinned, n)
+	}
+}
+
+// TestUnpinnedResponseAfterPin: a request sent without a condition, whose
+// answer comes once another read has pinned the Object. A response of
+// another version, of equal content or not, is ErrObjectChanged at once;
+// whatever else does not prove the pinned version (a response that names less
+// of it, or only a weak tag, or states no total)
+// or contradicts it (a missing object, another size) is settled by a request
+// that carries the pin, so that a size found then is a change, not a
+// SizeMismatchError.
+func TestUnpinnedResponseAfterPin(t *testing.T) {
+	const size = 100
+	pin := Pin{Version: "1", ETag: "a"}
+	data := bytes.Repeat([]byte("abcdefghij"), size/10)
+	serve := func(p Pin, off, n, total int64) (Response, error) {
+		return Response{Body: io.NopCloser(bytes.NewReader(data[off : off+n])), Pin: p, Start: off, Total: total, Length: n}, nil
+	}
+	for _, c := range []struct {
+		name  string
+		pin   Pin                                  // zero for pin
+		late  func(off, n int64) (Response, error) // the answer without a condition
+		gone  bool                                 // the pinned version is gone for the request that carries it
+		again bool                                 // that request is made
+		stats int32
+		err   error
+	}{
+		{name: "same version", late: func(off, n int64) (Response, error) { return serve(pin, off, n, size) }},
+		{name: "another version", late: func(off, n int64) (Response, error) {
+			return serve(Pin{Version: "2", ETag: "a"}, off, n, size)
+		}, err: objfile.ErrObjectChanged},
+		{name: "names less", late: func(off, n int64) (Response, error) { return serve(Pin{ETag: "a"}, off, n, size) }, again: true},
+		{name: "same weak tag", pin: Pin{ETag: `W/"a"`}, late: func(off, n int64) (Response, error) {
+			return serve(Pin{ETag: `W/"a"`}, off, n, size)
+		}, again: true},
+		{name: "same weak tag and version", pin: Pin{Version: "1", ETag: `W/"a"`}, late: func(off, n int64) (Response, error) {
+			return serve(Pin{Version: "1", ETag: `W/"a"`}, off, n, size)
+		}},
+		{name: "same null version, no tag", pin: Pin{Version: "null"}, late: func(off, n int64) (Response, error) {
+			return serve(Pin{Version: "null"}, off, n, size)
+		}, again: true},
+		{name: "same null version and tag", pin: Pin{Version: "null", ETag: "a"}, late: func(off, n int64) (Response, error) {
+			return serve(Pin{Version: "null", ETag: "a"}, off, n, size)
+		}},
+		{name: "null version, another tag", pin: Pin{Version: "null", ETag: "a"}, late: func(off, n int64) (Response, error) {
+			return serve(Pin{Version: "null", ETag: "b"}, off, n, size)
+		}, err: objfile.ErrObjectChanged},
+		{name: "no total", late: func(off, n int64) (Response, error) { return serve(pin, off, n, -1) }, again: true},
+		{name: "missing", late: func(int64, int64) (Response, error) { return Response{}, fs.ErrNotExist },
+			gone: true, again: true, err: objfile.ErrObjectChanged},
+		{name: "another size", late: func(off, n int64) (Response, error) { return serve(Pin{Version: "2", ETag: "b"}, off, n, size+1) },
+			gone: true, again: true, err: objfile.ErrObjectChanged},
+		{name: "clipped", late: func(int64, int64) (Response, error) {
+			return Response{}, &StatedTotal{Total: size / 2, Err: errors.New("clipped")}
+		}, gone: true, again: true, err: objfile.ErrObjectChanged},
+		{name: "unsatisfiable", late: func(int64, int64) (Response, error) {
+			return Response{}, fmt.Errorf("%w: 416", ErrUnsatisfiable)
+		}, gone: true, again: true, stats: 1, err: objfile.ErrObjectChanged},
+		{name: "a failure that proves nothing", late: func(int64, int64) (Response, error) { return Response{}, io.ErrClosedPipe }, err: io.ErrClosedPipe},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			pin := pin
+			if !c.pin.IsZero() {
+				pin = c.pin
+			}
+			sent, answer := make(chan struct{}), make(chan struct{})
+			var again, stats atomic.Int32
+			f := NewSized("obj", size, func(_ context.Context, off, n int64, p Pin) (Response, error) {
+				switch {
+				case off == 0:
+					return serve(pin, off, n, size)
+				case p.IsZero():
+					close(sent)
+					<-answer
+					return c.late(off, n)
+				case p != pin:
+					return Response{}, fmt.Errorf("the request carried %+v", p)
+				}
+				again.Add(1)
+				if c.gone {
+					return Response{}, objfile.ErrObjectChanged
+				}
+				return serve(pin, off, n, size)
+			}, func(context.Context) (int64, Pin, error) {
+				stats.Add(1)
+				return size / 2, Pin{Version: "2", ETag: "b"}, nil
+			}, false)
+
+			p := make([]byte, 10)
+			late := make(chan error, 1)
+			go func() { _, err := f.ReadAt(p, 50); late <- err }()
+			within(t, sent, "the late read's request")
+			if _, err := f.ReadAt(make([]byte, 10), 0); err != nil || f.Identity() != identity(pin) {
+				t.Fatalf("the read that pins: %v, Identity %q", err, f.Identity())
+			}
+			close(answer)
+			err := within(t, late, "the late read's return")
+			var sm *objfile.SizeMismatchError
+			if !errors.Is(err, c.err) || errors.As(err, &sm) {
+				t.Fatalf("late read = %v, want %v", err, c.err)
+			}
+			if err == nil && !bytes.Equal(p, data[50:60]) {
+				t.Fatalf("late read holds %q", p)
+			}
+			if (again.Load() == 1) != c.again || stats.Load() != c.stats || f.Identity() != identity(pin) {
+				t.Fatalf("%d requests of the pin, %d metadata requests, Identity %q; want again %v, %d, the pin's", again.Load(), stats.Load(), f.Identity(), c.again, c.stats)
+			}
+		})
 	}
 }
 
@@ -351,9 +490,9 @@ func (c *doneWatch) Done() <-chan struct{} {
 	return c.Context.Done()
 }
 
-// TestSizedWaiterCancelled: a read waiting for another to pin the Object
-// gives up when its own context ends, while the other's metadata request
-// is still in flight.
+// TestSizedWaiterCancelled: a read whose response stated no total, waiting
+// for another's metadata request to prove the size, gives up when its own
+// context ends, while that request is still in flight.
 func TestSizedWaiterCancelled(t *testing.T) {
 	s := newStore(1000)
 	entered, release := make(chan struct{}), make(chan struct{})
@@ -383,8 +522,8 @@ func TestSizedWaiterCancelled(t *testing.T) {
 	if err := within(t, waiter, "the cancelled waiter's return"); !errors.Is(err, context.Canceled) {
 		t.Fatalf("cancelled waiter: %v", err)
 	}
-	if n := gets.Load(); n != 1 {
-		t.Fatalf("%d requests; the waiter sent one while unpinned", n)
+	if n := gets.Load(); n != 2 {
+		t.Fatalf("%d requests; want one of each read, and none for the waiter after it", n)
 	}
 	close(release)
 	if err := within(t, owner, "the owner's return"); err != nil || f.Identity() != "a" {
@@ -495,8 +634,15 @@ func TestConcurrentFirstIdentities(t *testing.T) {
 // point where it would send its request (or has sent it) before A's
 // metadata request asks for the connection. Each request takes the one
 // connection, a response holding it until its body is closed. B must not
-// hold the connection while A proves the size.
+// hold the connection while it waits for A to prove the size: its own
+// response states a total, and pins, or states none, and is let go first.
 func TestOneConnectionInterleaving(t *testing.T) {
+	for _, stated := range []bool{true, false} {
+		t.Run(fmt.Sprintf("B states a total=%v", stated), func(t *testing.T) { oneConnection(t, stated) })
+	}
+}
+
+func oneConnection(t *testing.T, stated bool) {
 	s := newStore(1000)
 	conn := make(chan struct{}, 1)                                           // the one connection
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second) // a deadlock fails, not hangs
@@ -526,8 +672,8 @@ func TestOneConnectionInterleaving(t *testing.T) {
 			<-conn
 			return res, err
 		}
-		if off == 0 && pin.IsZero() {
-			res.Total = -1 // A's response: a metadata request must prove it
+		if pin.IsZero() && (off == 0 || !stated) {
+			res.Total = -1 // a metadata request must prove it
 		}
 		res.Body = &releasing{ReadCloser: res.Body, conn: conn}
 		return res, nil

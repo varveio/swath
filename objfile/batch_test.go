@@ -27,13 +27,15 @@ type span struct{ off, n int64 }
 
 // countingObject is an Object over data that records each ReadAt as a
 // request: its range, how many were in flight at once, and how many are in
-// flight now. With pinFirst, its Identity is "" until a read succeeds. With
+// flight now. With pinFirst, its Identity is "" until a read succeeds, and
+// with together it is a ConcurrentPinner before that. With
 // barrier above 1, each read waits until that many are in flight (or all
 // reads of the batch have started), so that a test sees concurrency without
 // timing. fail, if set, fails a request before it reads.
 type countingObject struct {
 	data     []byte
 	pinFirst bool
+	together bool
 	barrier  int
 	fail     func(off, n int64) error
 	block    chan struct{} // if set, a read waits for it to close or its context
@@ -63,6 +65,8 @@ func (o *countingObject) Close() error {
 	return nil
 }
 
+func (o *countingObject) PinsConcurrently() bool { return o.together }
+
 func (o *countingObject) Identity() string {
 	o.mu.Lock()
 	defer o.mu.Unlock()
@@ -88,7 +92,7 @@ func (o *countingObject) read(ctx context.Context, p []byte, off int64) (int, er
 	o.maxIn = max(o.maxIn, o.inFlight)
 	o.maxBytes = max(o.maxBytes, o.inBytes)
 	arrived := o.arrived
-	if o.pinFirst && !o.pinned {
+	if o.pinFirst && !o.pinned && !o.together {
 		arrived = nil // the read that pins is alone: it waits for no others
 	} else if o.barrier > 1 && arrived != nil && (o.inFlight >= o.barrier || len(o.reqs) >= o.expected) {
 		close(arrived)
@@ -534,7 +538,8 @@ func waitFor[T any](t *testing.T, ch <-chan T, what string) T {
 // TestComposition: Batch, Limit, Pin, Root and KnownSizes in the orders
 // callers stack them (varve: Pin or Restore over Limit over a store whose
 // Root is inside it) keep batching under Batch's policy, the first read's
-// verification (alone, then the rest at once up to the limit), one slot
+// verification (alone, then the rest at once up to the limit; at once from
+// the start for a ConcurrentPinner, which every wrapper passes on), one slot
 // per request (a limit of one never deadlocks against the batch's own
 // requests) and cancellation; opened plainly (pinned at open) and sized
 // (pinned by the first read).
@@ -564,13 +569,18 @@ func TestComposition(t *testing.T) {
 			{"Batch(Limit)", func(t *testing.T, o objfile.Opener) objfile.Opener {
 				return mustBatch(t, objfile.Limit(o, limit), small)
 			}},
+			{"Cache(Limit(Batch))", func(t *testing.T, o objfile.Opener) objfile.Opener {
+				return objfile.Cache(objfile.Limit(mustBatch(t, o, small), limit), scope, newCache(t, 1<<20))
+			}},
 			{"Limit(Batch)", func(t *testing.T, o objfile.Opener) objfile.Opener {
 				return objfile.Limit(mustBatch(t, o, small), limit)
 			}},
 		} {
-			for _, sized := range []bool{false, true} {
-				t.Run(fmt.Sprintf("%s/limit=%d/sized=%v", c.name, limit, sized), func(t *testing.T) {
+			for _, mode := range []struct{ sized, together bool }{{false, false}, {true, false}, {true, true}} {
+				sized := mode.sized
+				t.Run(fmt.Sprintf("%s/limit=%d/sized=%v/together=%v", c.name, limit, sized, mode.together), func(t *testing.T) {
 					o := newCounting(4096)
+					o.together = mode.together
 					stack := c.stack(t, sliceOpener{"obj": o})
 					var f objfile.Object
 					var err error
@@ -587,12 +597,12 @@ func TestComposition(t *testing.T) {
 					}
 					var first atomic.Int32
 					o.fail = func(int64, int64) error {
-						if first.Add(1) == 1 && sized && o.inFlightNow() != 1 {
+						if first.Add(1) == 1 && sized && !mode.together && o.inFlightNow() != 1 {
 							return errors.New("the first request of an unpinned Object was not alone")
 						}
 						return nil
 					}
-					o.expect(limit, 10)                                      // the requests after the first wait until limit are in flight
+					o.expect(limit, 10)                                      // the requests after the first (all, together) wait until limit are in flight
 					rctx, cancel := context.WithTimeout(ctx, 20*time.Second) // a deadlock fails, not hangs
 					defer cancel()
 					rs := ranges(0, 100)
@@ -650,6 +660,22 @@ func TestCompositionRestoredMismatch(t *testing.T) {
 	var be *objfile.BatchError
 	if !errors.Is(err, objfile.ErrObjectChanged) || !errors.As(err, &be) || len(be.Unwrap()) != 1 || len(o.reqs) != 1 {
 		t.Fatalf("batch of a replaced pinned object = %v after %d requests; want ErrObjectChanged after 1", err, len(o.reqs))
+	}
+
+	// A ConcurrentPinner's requests go together, and each is checked: no
+	// range counts as filled.
+	o.pinned, o.together = false, true
+	if f, err = p.OpenSized(ctx, "obj", 4096); err != nil {
+		t.Fatal(err)
+	}
+	err = objfile.ReadRanges(rctx, f, ranges(0, 10, 1000, 10, 2000, 10))
+	if !errors.As(err, &be) || len(be.Unwrap()) != 3 || f.Identity() != "" {
+		t.Fatalf("batch of a replaced pinned object, sent together = %v, Identity %q; want every range failed", err, f.Identity())
+	}
+	for i, e := range be.Errs {
+		if !errors.Is(e, objfile.ErrObjectChanged) {
+			t.Fatalf("range %d failed with %v, want ErrObjectChanged", i, e)
+		}
 	}
 }
 

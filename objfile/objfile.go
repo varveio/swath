@@ -44,7 +44,10 @@ import (
 // validate each response's range offset, and its total size and length when
 // the response states them; an Object from OpenSized is not pinned until a
 // response, or a metadata request after one that states none, has shown its
-// total size, and until then its requests are made one at a time. A wrong range fails with an error; a changed identity or size
+// total size. Requests sent before then, together or not, carry no condition,
+// and each returns bytes only once its response is found to be of the version
+// the Object is pinned to; later ones are conditioned on that version. A
+// wrong range fails with an error; a changed identity or size
 // fails with ErrObjectChanged. A short response body is requested again from
 // where it stopped, at most twice for each request, in addition to the SDK's
 // request retries. The GCS package documents the transport required for this
@@ -91,6 +94,8 @@ type Opener interface {
 	// Object never read makes no request and so proves nothing. Size 0 is
 	// the exception: no read of an empty object reaches the store, so
 	// OpenSized(..., 0) proves it at once by a metadata request (OpenEmpty).
+	// Of reads made together before the pin, the first proved pins; one
+	// served another version fails with ErrObjectChanged.
 	OpenSized(ctx context.Context, name string, size int64) (Object, error)
 }
 
@@ -368,6 +373,8 @@ type limitedObject struct {
 }
 
 func (f limitedObject) ReportsIO() bool { return reportsIO(f.Object) }
+
+func (f limitedObject) PinsConcurrently() bool { return pinsConcurrently(f.Object) }
 
 func (f limitedObject) ReadAt(p []byte, off int64) (int, error) {
 	return f.readAt(context.Background(), p, off)

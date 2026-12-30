@@ -265,7 +265,7 @@ func (p *Pinned) check(name, op string, got pin) error {
 // against the pin until one has pinned the Object and matched it. Its
 // Identity is "" until then: the wrapped Object's, which a read may have
 // pinned to a version the check rejects, is only checked, never shown, so
-// that a batch keeps its first request alone until the check has passed.
+// that a batch takes the Object for unpinned until the check has passed.
 type pinnedObject struct {
 	Object
 	p       *Pinned
@@ -324,14 +324,16 @@ func (f *pinnedObject) readAt(ctx context.Context, p []byte, off int64) (int, er
 }
 
 // ReadRanges runs the batch through the Object's own checked reads, under
-// the policy of the Object it wraps, so that the first read's check against
-// the pin comes before the rest of the batch is sent, and a mismatch stops
-// it.
+// the policy of the Object it wraps, so that every read is checked against
+// the pin before its range counts as filled, and a mismatch found before one
+// has passed stops the batch.
 func (f *pinnedObject) ReadRanges(ctx context.Context, ranges []Range) error {
 	return ReadRangesWith(ctx, f, ranges, policyOf(f.Object))
 }
 
 func (f *pinnedObject) ReportsIO() bool { return reportsIO(f.Object) }
+
+func (f *pinnedObject) PinsConcurrently() bool { return pinsConcurrently(f.Object) }
 
 func (f *pinnedObject) batchPolicy() BatchPolicy { return policyOf(f.Object) }
 
