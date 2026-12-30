@@ -57,8 +57,9 @@ const priorCuts = 4096
 // seedFrom gives src the prior at path, before Root (source.Seeded).
 func seedFrom(cfg Config, src registry.Source) (*Prior, error) {
 	path := cfg.Source.SeedFrom
+	shown := registry.RedactPlace(path)
 	bad := func(f string, a ...any) error {
-		return fmt.Errorf("%w: --seed-from %s: %s", ErrPrior, path, fmt.Sprintf(f, a...))
+		return fmt.Errorf("%w: --seed-from %s: %s", ErrPrior, shown, fmt.Sprintf(f, a...))
 	}
 	seeded, ok := src.(source.Seeded)
 	if why, no := src.(interface{ NoPrior() string }); !ok && no {
@@ -71,6 +72,9 @@ func seedFrom(cfg Config, src registry.Source) (*Prior, error) {
 		return nil, bad("the prior is the output directory (write each refresh to a new directory)")
 	}
 	fi, err := os.Stat(path)
+	if pe := (*os.PathError)(nil); errors.As(err, &pe) {
+		err = pe.Err // the path is named already
+	}
 	if err != nil {
 		return nil, bad("%v", err)
 	}
@@ -99,12 +103,12 @@ func seedFrom(cfg Config, src registry.Source) (*Prior, error) {
 		err = seeded.SeedFrom(pr)
 	}
 	if err != nil {
-		return nil, fmt.Errorf("--seed-from %s: %w", path, err)
+		return nil, fmt.Errorf("--seed-from %s: %w", shown, err)
 	}
 	if side.refused != "" && cfg.Warn != nil {
-		cfg.Warn(source.WarnSeedFromCuts, fmt.Sprintf("--seed-from %s: its %s is not used (%s): its key page index is read instead", path, dataset.CutsName, side.refused))
+		cfg.Warn(source.WarnSeedFromCuts, fmt.Sprintf("--seed-from %s: its %s is not used (%s): its key page index is read instead", shown, dataset.CutsName, side.refused))
 	}
-	return &Prior{Path: path, Source: pr.Source, Cuts: len(pr.Cuts), Counted: pr.Counted, CutsFile: side.state, CutsRefused: side.refused}, nil
+	return &Prior{Path: shown, Source: pr.Source, Cuts: len(pr.Cuts), Counted: pr.Counted, CutsFile: side.state, CutsRefused: side.refused}, nil
 }
 
 // samePath: a and b name the same directory (both exist and are one

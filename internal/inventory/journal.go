@@ -308,9 +308,9 @@ const (
 	UnrecordedComplete = unrecordedComplete
 	UnrecordedNoRun    = unrecordedNoRun
 	UnrecordedNoOutput = "the invocation has no output directory"
-	// UnrecordedDiscarded: nothing in the run was answered, and it removed
+	// UnrecordedDiscarded: the source did not answer the run, and it removed
 	// its own files (runJournal.discardUnanswered).
-	UnrecordedDiscarded = "nothing in the run was answered: it removed its files, so the output holds no run"
+	UnrecordedDiscarded = "the source did not answer the run, which removed its files: the output holds no run"
 	unrecordedRefused   = "refused before owning the output, which is left as it was"
 )
 
@@ -1065,14 +1065,15 @@ func (jr *runJournal) close(cfg Config, rep Report, err error) {
 
 // discardUnanswered removes the run's own files when nothing in it was
 // ever answered (err is source.ErrUnreachable: a mistyped endpoint, a
-// service not up) and its journal holds no part, so the directory holds no
+// service not up), or only that the source is elsewhere (Config.Misplaced:
+// another region's bucket), and its journal holds no part, so the directory holds no
 // run and the corrected command runs on the same output; a journal with
 // parts is kept for swath resume. It reports whether it removed them: the
 // journal, the workspace (the lock kept, released by close) and the empty
 // data directory. The progress file's writer is stopped first, so nothing
 // writes into the workspace after.
 func (jr *runJournal) discardUnanswered(cfg Config, err error) bool {
-	if jr == nil || jr.j == nil || !errors.Is(err, source.ErrUnreachable) || jr.resumedParts() > 0 || jr.acked.parts.Load() > 0 {
+	if jr == nil || jr.j == nil || !errors.Is(err, source.ErrUnreachable) && (err == nil || cfg.Misplaced == nil || !cfg.Misplaced(err)) || jr.resumedParts() > 0 || jr.acked.parts.Load() > 0 {
 		return false
 	}
 	cfg.Progress.own(nil)

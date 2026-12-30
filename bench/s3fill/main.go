@@ -31,17 +31,16 @@ import (
 	"fmt"
 	"io"
 	"log"
-	"net/http"
 	"os"
-	"sync"
 	"sync/atomic"
 	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
-	"github.com/aws/aws-sdk-go-v2/config"
 	"github.com/aws/aws-sdk-go-v2/service/s3"
 	"github.com/aws/aws-sdk-go-v2/service/s3/types"
 	"github.com/aws/smithy-go"
+
+	"github.com/varveio/swath/internal/plains3"
 )
 
 // fill is one run's settings.
@@ -84,16 +83,12 @@ func (f fill) run(ctx context.Context, out io.Writer) error {
 	if err != nil {
 		return err
 	}
-	cfg, err := config.LoadDefaultConfig(ctx, config.WithRegion(f.region))
+	client, err := plains3.New(ctx, plains3.Options{Endpoint: f.endpoint, Region: f.region})
 	if err != nil {
 		return err
 	}
-	var sent atomic.Int64
-	defer func() { fmt.Fprintf(out, "requests sent: %d\n", sent.Load()) }()
-	c := s3.NewFromConfig(cfg, func(o *s3.Options) {
-		o.BaseEndpoint, o.UsePathStyle = aws.String(f.endpoint), true
-		o.HTTPClient = &http.Client{Transport: counting{http.DefaultTransport, &sent}}
-	})
+	defer func() { fmt.Fprintf(out, "requests sent: %d\n", client.Sent()) }()
+	c := client.S3
 	mb, mk := f.marker(sum)
 	if f.create {
 		for _, b := range []string{f.bucket, mb} {
@@ -118,40 +113,33 @@ func (f fill) run(ctx context.Context, out io.Writer) error {
 	}
 	defer kf.Close()
 	start := time.Now()
-	ctx, cancel := context.WithCancelCause(ctx)
-	defer cancel(nil)
-	work := make(chan string, 4*f.workers)
 	var put, refused atomic.Int64
-	var wg sync.WaitGroup
-	for range f.workers {
-		wg.Go(func() {
-			for k := range work {
-				_, err := c.PutObject(ctx, &s3.PutObjectInput{Bucket: aws.String(f.bucket), Key: aws.String(k), Body: bytes.NewReader(nil)})
-				var api smithy.APIError
-				switch {
-				case err == nil:
-					put.Add(1)
-				case ctx.Err() != nil:
-				case errors.As(err, &api):
-					if refused.Add(1) <= 10 {
-						fmt.Fprintf(out, "refused %q: %s\n", k, api.ErrorCode())
-					}
-				default:
-					cancel(fmt.Errorf("put %q: %w", k, err))
-				}
-			}
-		})
-	}
+	w := plains3.Writer{Client: client, Bucket: f.bucket}
 	sc := bufio.NewScanner(kf)
 	sc.Buffer(make([]byte, 64<<10), 1<<20)
-	for sc.Scan() && ctx.Err() == nil {
-		if k := sc.Text(); k != "" {
-			work <- k
+	keys := func(yield func(plains3.Object) bool) {
+		for sc.Scan() {
+			if k := sc.Text(); k != "" && !yield(plains3.Object{Key: k}) {
+				return
+			}
 		}
 	}
-	close(work)
-	wg.Wait()
-	if err := context.Cause(ctx); err != nil {
+	err = plains3.Fill(ctx, keys, f.workers, func(ctx context.Context, o plains3.Object) error {
+		_, err := w.Put(ctx, o)
+		var api smithy.APIError
+		switch {
+		case err == nil:
+			put.Add(1)
+		case ctx.Err() == nil && errors.As(err, &api):
+			if refused.Add(1) <= 10 {
+				fmt.Fprintf(out, "refused %q: %s\n", o.Key, api.ErrorCode())
+			}
+		default:
+			return fmt.Errorf("put %q: %w", o.Key, err)
+		}
+		return nil
+	})
+	if err != nil {
 		return err
 	}
 	if err := sc.Err(); err != nil {
@@ -162,17 +150,6 @@ func (f fill) run(ctx context.Context, out io.Writer) error {
 	}
 	fmt.Fprintf(out, "%s: %d objects put, %d refused, in %s\n", f.bucket, put.Load(), refused.Load(), time.Since(start).Round(time.Second))
 	return nil
-}
-
-// counting counts the requests it sends.
-type counting struct {
-	http.RoundTripper
-	n *atomic.Int64
-}
-
-func (c counting) RoundTrip(r *http.Request) (*http.Response, error) {
-	c.n.Add(1)
-	return c.RoundTripper.RoundTrip(r)
 }
 
 // owned: the bucket exists already and is ours.

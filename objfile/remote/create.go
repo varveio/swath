@@ -5,6 +5,7 @@ package remote
 
 import (
 	"context"
+	"crypto/tls"
 	"errors"
 	"fmt"
 	"io"
@@ -85,6 +86,16 @@ type Options struct {
 	// token request, the metadata server's own on Compute Engine, an mTLS
 	// client for X.509 workload identity.
 	RequestTimeout time.Duration
+	// TLS, if set, is how the servers' certificates are verified (RootCAs,
+	// InsecureSkipVerify), copied, for the storage requests and the token
+	// requests of the S3 credential chain and a GCS CredentialsFile; nil is
+	// the system's roots. It does not change the client of Azure's
+	// DefaultAzureCredential or of GCS Application Default Credentials. For
+	// s3://, a CA bundle the AWS configuration names is trusted besides.
+	TLS *tls.Config
+	// UserProject (gs://) is the project billed for a requester-pays
+	// bucket's requests; "" is the credentials' quota project, if any.
+	UserProject string
 	// Region (s3://) is the bucket's region, which requests are signed for;
 	// "" is AWS_REGION, AWS_DEFAULT_REGION or the profile's, else (for
 	// OpenDestination) us-east-1. Destination.Region is the one resolved.
@@ -120,6 +131,16 @@ func (o Options) timeout() time.Duration {
 		return o.RequestTimeout
 	}
 	return DefaultRequestTimeout
+}
+
+// pool is a transport of its own for o's storage requests.
+func (o Options) pool() *http.Transport {
+	t := http.DefaultTransport.(*http.Transport).Clone()
+	t.ResponseHeaderTimeout = o.timeout()
+	if o.TLS != nil {
+		t.TLSClientConfig = o.TLS.Clone()
+	}
+	return t
 }
 
 // Destination provides reads and conditional writes under a location's
@@ -160,8 +181,7 @@ func OpenDestination(ctx context.Context, location string, o Options) (*Destinat
 	case "az":
 		return createAzure(l, o)
 	}
-	pool := http.DefaultTransport.(*http.Transport).Clone()
-	pool.ResponseHeaderTimeout = o.timeout()
+	pool := o.pool()
 	d := &Destination{scope: l.String()}
 	if o.Endpoint == "" && !o.Emulator {
 		o.Endpoint, o.Emulator = ResolveEndpoint("")
@@ -215,7 +235,12 @@ func createS3(ctx context.Context, l objfile.Location, o Options) (*Destination,
 	// has a pool of its own), so the configuration can add a CA bundle to it
 	// (AWS_CA_BUNDLE, a profile's ca_bundle), which a plain *http.Client
 	// refuses.
-	hc := awshttp.NewBuildableClient().WithTransportOptions(func(t *http.Transport) { t.ResponseHeaderTimeout = timeout })
+	hc := awshttp.NewBuildableClient().WithTransportOptions(func(t *http.Transport) {
+		t.ResponseHeaderTimeout = timeout
+		if o.TLS != nil {
+			t.TLSClientConfig = o.TLS.Clone()
+		}
+	})
 	opts := []func(*config.LoadOptions) error{config.WithHTTPClient(hc), config.WithLogger(logging.Nop{}),
 		// s3.RefreshAhead keeps the window (below): the SDK's cache none.
 		config.WithCredentialsCacheOptions(func(co *aws.CredentialsCacheOptions) { co.ExpiryWindow = 0 })}
@@ -285,8 +310,7 @@ func createAzure(l objfile.Location, o Options) (*Destination, error) {
 		return nil, err
 	}
 	d.scope = s.scope
-	pool := http.DefaultTransport.(*http.Transport).Clone()
-	pool.ResponseHeaderTimeout = o.timeout()
+	pool := o.pool()
 	client, err := azureClient(l.Account, o, pool)
 	if err != nil {
 		return nil, err

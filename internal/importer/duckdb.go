@@ -306,7 +306,7 @@ func CheckPaths(files []File) error {
 // CheckScratch is CheckPaths for copies in the scratch directory dir, for a
 // reader that needs it.
 func CheckScratch(dir string) error {
-	return checkPath(dir, "give a directory without them with --scratch DIR")
+	return checkPath(dir, "give a directory without them with --work-dir DIR")
 }
 
 func checkPath(p, remedy string) error {

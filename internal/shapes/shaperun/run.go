@@ -1,7 +1,11 @@
 // Copyright 2026 Varve Systems Ltd
 // SPDX-License-Identifier: Apache-2.0
 
-package shapes
+// Package shaperun runs one listing of a bucket shape (package shapes)
+// through the in-process fake (package scalefake) with the fake's service
+// behaviors, and measures it. It is apart from the shapes so that a program
+// that needs only the keys (bench/fieldtest) links none of the lister.
+package shaperun
 
 import (
 	"bytes"

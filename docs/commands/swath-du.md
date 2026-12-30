@@ -103,18 +103,18 @@ sizes) with exit 2.
 - <a id="option-min-size"></a>[`--min-size SIZE`](#option-min-size)\
   keep objects (local: entries) of at least this size (1K, 1.5GiB)
 
-  Every SIZE: bytes, or K, M, G, T and KiB, MiB, GiB, TiB (binary) or KB, MB, GB, TB (decimal), any case.
+  Every SIZE: a number, 1.5 too, of bytes, or of K, M, G, T, P, E or KiB, MiB, ... (powers of 1024) or KB, MB, ... (powers of 1000), in any case.
 
 - <a id="option-max-size"></a>[`--max-size SIZE`](#option-max-size)\
   keep objects or entries of at most this size
 
 - <a id="option-modified-since"></a>[`--modified-since TIME`](#option-modified-since)\
-  keep objects or entries modified at or after TIME (2026-01-01, 7d)
+  keep objects or entries modified at or after TIME (2026-01-01, now-7d)
 
-  2026-01-01, 2026-01-01T12:00 or 2026-01-01 12:00:00 is local time (TZ), as the tables print it; with Z or an offset, that zone. A duration (7d, 12h) is that long before the run started. Either is recorded as the UTC time it names.
+  Every TIME: an RFC 3339 time (2026-01-01T12:00:00Z, or with an offset), a date, or now-DURATION (now-7d; 7d is the same), that long before the run started. A date is its day in UTC, whatever TZ is: since its start, until its end. What it comes to is recorded, and a resume keeps it.
 
 - <a id="option-modified-until"></a>[`--modified-until TIME`](#option-modified-until)\
-  keep objects or entries modified at or before this time
+  keep objects or entries modified at or before TIME (a date: its end)
 
 - <a id="option-storage-class"></a>[`--storage-class NAME[,NAME...]`](#option-storage-class)\
   keep objects in these storage classes (STANDARD,GLACIER; repeatable)
@@ -126,12 +126,12 @@ sizes) with exit 2.
 - <a id="option-anonymous"></a>[`--anonymous`](#option-anonymous)\
   send no credentials (a public bucket or container)
 
-  Ignores any configured. Without it a source with no usable credentials fails (auth) before listing.
+  Ignores any configured. Without it a source with no usable credentials fails (auth) before anything is read.
 
 - <a id="option-endpoint-url"></a>[`--endpoint-url URL`](#option-endpoint-url)\
   the service URL in place of the provider's own (emulators, MinIO)
 
-  S3: path-style addressing unless --no-s3-path-style; default AWS_ENDPOINT_URL_S3, else AWS_ENDPOINT_URL, else the profile's endpoint_url. GCS: the JSON API base URL (fake-gcs-server). Azure Blob: the blob service URL, the account then its first path segment (Azurite). User information, a query and a fragment are refused. Part of the resume identity.
+  S3: path-style addressing unless --no-s3-path-style; default AWS_ENDPOINT_URL_S3, else AWS_ENDPOINT_URL, else the profile's endpoint_url. GCS: the JSON API base URL (fake-gcs-server). Azure Blob: the blob service URL, the account then its first path segment (Azurite). User information, a query and a fragment are refused. Part of the listing's resume identity.
 
 - <a id="option-ca-bundle"></a>[`--ca-bundle FILE`](#option-ca-bundle)\
   trust the certificates in this PEM file besides the system's
@@ -141,7 +141,7 @@ sizes) with exit 2.
 - <a id="option-no-verify-ssl"></a>[`--no-verify-ssl`](#option-no-verify-ssl)\
   do not verify the service's TLS certificate (warns)
 
-  For a test endpoint only. A resume replays it, and warns again.
+  For a test endpoint only. A resumed listing replays it, and warns again.
 
 - <a id="option-all-versions"></a>[`--all-versions`](#option-all-versions)\
   list every version of every key, not only the current objects
@@ -181,6 +181,22 @@ sizes) with exit 2.
 - <a id="option-no-s3-path-style"></a>[`--no-s3-path-style`](#option-no-s3-path-style)\
   address the bucket in the host name, also with --endpoint-url
 
+- <a id="option-s3-fips"></a>[`--s3-fips`](#option-s3-fips)\
+  use the FIPS endpoint (s3-fips.REGION.amazonaws.com)
+
+  Default: AWS_USE_FIPS_ENDPOINT. Refused with --endpoint-url, where it would select nothing.
+
+- <a id="option-no-s3-fips"></a>[`--no-s3-fips`](#option-no-s3-fips)\
+  do not use FIPS, also with AWS_USE_FIPS_ENDPOINT
+
+- <a id="option-s3-dualstack"></a>[`--s3-dualstack`](#option-s3-dualstack)\
+  use the dual-stack (IPv6) endpoint
+
+  Default: AWS_USE_DUALSTACK_ENDPOINT. Refused with --endpoint-url, where it would select nothing.
+
+- <a id="option-no-s3-dualstack"></a>[`--no-s3-dualstack`](#option-no-s3-dualstack)\
+  do not use dual stack, also with AWS_USE_DUALSTACK_ENDPOINT
+
 - <a id="option-s3-bearer-token-command"></a>[`--s3-bearer-token-command COMMAND`](#option-s3-bearer-token-command)\
   a shell command printing a bearer token, sent instead of SigV4
 
@@ -189,15 +205,7 @@ sizes) with exit 2.
 - <a id="option-s3-bearer-token-refresh-interval"></a>[`--s3-bearer-token-refresh-interval DURATION`](#option-s3-bearer-token-refresh-interval)\
   run --s3-bearer-token-command again after this long (default `45m`)
 
-- <a id="option-s3-fips"></a>[`--s3-fips`](#option-s3-fips)\
-  use the FIPS endpoint (s3-fips.REGION.amazonaws.com)
-
-  Default: AWS_USE_FIPS_ENDPOINT. Refused with --endpoint-url, where it would select nothing.
-
-- <a id="option-s3-dualstack"></a>[`--s3-dualstack`](#option-s3-dualstack)\
-  use the dual-stack (IPv6) endpoint
-
-  Default: AWS_USE_DUALSTACK_ENDPOINT. Refused with --endpoint-url, where it would select nothing.
+  Units: w, d, h, m, s, ms, us and ns.
 
 - <a id="option-s3-compat"></a>[`--s3-compat auto|s3|r2|b2`](#option-s3-compat)\
   the S3-compatible store the bucket is on (default `auto`)
@@ -292,17 +300,17 @@ sizes) with exit 2.
 - <a id="option-max-duration"></a>[`--max-duration DURATION`](#option-max-duration)\
   stop the run after this long (exit 124); 0: no limit
 
-  Give every unattended run one. Only a dataset run of an object store (one with a journal) resumes where it stopped; text output and swath du run again.
+  Give every unattended run one. Only a dataset run of an object store (one with a journal) resumes where it stopped; text output and swath du run again. Units: w, d, h, m, s, ms, us and ns. A bare 0, and no other zero, turns it off.
 
 - <a id="option-stall-timeout"></a>[`--stall-timeout DURATION`](#option-stall-timeout)\
   stop as stuck after this long without progress (exit 75) (default `10m`)
 
-  0: never. Raise it for a service that is slow to answer for minutes at a time. Only a dataset run of an object store (one with a journal) resumes where it stopped.
+  0: never. Raise it for a service that is slow to answer for minutes at a time. Only a dataset run of an object store (one with a journal) resumes where it stopped. Units: w, d, h, m, s, ms, us and ns. A bare 0, and no other zero, turns it off.
 
 - <a id="option-request-timeout"></a>[`--request-timeout DURATION`](#option-request-timeout)\
   per-request timeout; a request over it is retried (default `30s`)
 
-  Raise it for a slow endpoint or emulator whose pages take longer to answer.
+  Raise it for a slow endpoint or emulator whose pages take longer to answer. Units: w, d, h, m, s, ms, us and ns.
 
 - <a id="option-request-rate"></a>[`--request-rate N`](#option-request-rate)\
   cap every HTTP attempt at N per second (0: no cap)
@@ -342,7 +350,7 @@ sizes) with exit 2.
 - <a id="option-progress-interval"></a>[`--progress-interval DURATION`](#option-progress-interval)\
   how often progress is printed (at least 1s); implies --progress
 
-  Default 1s while the line redraws on a terminal, 30s for appended records.
+  Default 1s while the line redraws on a terminal, 30s for appended records. Units: w, d, h, m, s, ms, us and ns.
 
 - <a id="option-stats"></a>[`--stats`](#option-stats)\
   print the closing lines on stderr, with the run's statistics

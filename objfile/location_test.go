@@ -67,6 +67,11 @@ func TestParseLocationDiagnostic(t *testing.T) {
 		{"s3://UPPER/team@home", "s3://UPPER/team@home"},
 		{"s3:/user:SECRET@bkt", "[redacted]"},
 		{"s3:/bkt/p", "s3:/bkt/p"},
+		{"s3:/user:SECRET/bkt", "[redacted]"},
+		{"user:SECRET", "[redacted]"},
+		{"s3:///user:SECRET@bkt/p", "[redacted]"},
+		{"s3://user%3ASECRET%40bkt/p", "[redacted]"},
+		{"s3://UPPER/p%3FX-Amz-Signature=SECRET", "[redacted]"},
 		{"https://host/p", "https://host/p"},
 	} {
 		_, err := objfile.ParseLocation(c.raw)

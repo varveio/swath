@@ -8,8 +8,6 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
-	"os"
-	"strconv"
 	"strings"
 
 	"github.com/spf13/pflag"
@@ -22,9 +20,9 @@ import (
 	"github.com/varveio/swath/internal/source/keyrange"
 	"github.com/varveio/swath/internal/source/objhttp"
 	"github.com/varveio/swath/internal/source/s3"
-	"github.com/varveio/swath/internal/source/s3/client"
 	"github.com/varveio/swath/internal/source/tokensource"
 	"github.com/varveio/swath/internal/source/tree"
+	"github.com/varveio/swath/internal/units"
 )
 
 func init() {
@@ -76,65 +74,26 @@ func s3Suggest(root string) (string, bool) {
 // s3Flagged is what the S3 flags fill: the S3 options, and the values of
 // the groups every store on the range engine names.
 type s3Flagged struct {
-	s3.Options
-	shared       engineStore
-	pathStyleSet bool // --s3-path-style given (else on with a custom endpoint, as Java's)
-	refreshSet   bool // --s3-bearer-token-refresh-interval given
-	fipsSet      bool // --s3-fips given (else AWS_USE_FIPS_ENDPOINT)
-	dualStackSet bool // --s3-dualstack given (else AWS_USE_DUALSTACK_ENDPOINT)
-}
-
-// tracked is a switch's value that sets *p to whether the value given is
-// on, and records in *set that it was given.
-func tracked(p *bool, on bool, set *bool) pflag.Value {
-	return Func(func(s string) error {
-		v, err := strconv.ParseBool(s)
-		if err != nil {
-			return errors.New("want true or false")
-		}
-		*p, *set = v == on, true
-		return nil
-	})
+	s3.Options          // those that access and the groups do not have
+	access     S3Access // its Store and Trust are the groups'
+	shared     engineStore
+	refreshSet bool // --s3-bearer-token-refresh-interval given
 }
 
 func s3Defaults() any { return &s3Flagged{} }
-
-// What --s3-region and --s3-profile say, here and where a kind of
-// swath import reads an s3:// SOURCE with them.
-const (
-	S3RegionLong   = "Default: AWS_REGION, AWS_DEFAULT_REGION, the profile's, else us-east-1."
-	S3ProfileUsage = "the shared config profile: its credentials, region and endpoint"
-	S3ProfileLong  = "Default: the AWS SDK chain (environment, AWS_PROFILE or default, SSO, web identity, IMDS)."
-)
 
 // s3Flags registers the S3 flag group beside the shared groups' values;
 // the returned value is filled when the flag set is parsed.
 func s3Flags(f *pflag.FlagSet, diag bool, shared registry.SharedValues) any {
 	o := &s3Flagged{shared: newEngineStore(shared)}
-	Define(f, Flag{Name: "s3-region", Familiar: []string{"region"}, Value: Text(&o.Region), Metavar: "NAME", Usage: "the bucket's region", Long: S3RegionLong})
-	Define(f, Flag{Name: "s3-profile", Familiar: []string{"profile"}, Value: Text(&o.Profile), Metavar: "NAME", Usage: S3ProfileUsage, Long: S3ProfileLong})
-	Define(f, Flag{Name: "s3-credentials-file", Value: Text(&o.CredentialsFile), Metavar: "FILE", Usage: "read this shared credentials file in place of ~/.aws/credentials",
-		Long: "Default: AWS_SHARED_CREDENTIALS_FILE, else ~/.aws/credentials. A file that cannot be opened is refused. Credentials in the environment still come first, unless --s3-profile names a profile."})
-	Define(f, Flag{Name: "s3-requester-pays", Familiar: []string{"requester-pays", "request-payer"}, Value: Switch(&o.RequestPayer), Usage: "accept the request charges of a requester-pays bucket"})
-	Define(f, Flag{Name: "s3-path-style", Familiar: []string{"path-style", "force-path-style"}, Value: tracked(&o.PathStyle, true, &o.pathStyleSet), Usage: "address the bucket in the path (default with --endpoint-url)"})
-	Define(f, Flag{Name: "no-s3-path-style", Familiar: []string{"no-force-path-style"}, Value: tracked(&o.PathStyle, false, &o.pathStyleSet), Usage: "address the bucket in the host name, also with --endpoint-url"})
+	DefineAll(f, nil, ForListing(o.access.IdentityFlags())...)
+	DefineAll(f, nil, ForListing(o.access.ServiceFlags())...)
 	Define(f, Flag{Name: "s3-bearer-token-command", Shown: ShownNever, Familiar: []string{"bearer-token-command"}, Value: Text(&o.BearerCommand), Metavar: "COMMAND",
 		Usage: "a shell command printing a bearer token, sent instead of SigV4",
 		Long:  "For GCS's XML API: 'gcloud auth print-access-token'. Never recorded: swath resume needs it again."})
-	Define(f, Flag{Name: "s3-bearer-token-refresh-interval", Familiar: []string{"bearer-token-refresh-interval"}, Metavar: "DURATION", Default: source.FormatDuration(tokensource.DefaultRefresh),
-		Usage: "run --s3-bearer-token-command again after this long",
-		Value: Func(func(v string) error {
-			d, err := source.ParseDuration(v)
-			if err != nil || d <= 0 {
-				return fmt.Errorf("want a positive duration such as 90s, 1h30m")
-			}
-			o.BearerRefresh, o.refreshSet = d, true
-			return nil
-		})})
-	Define(f, Flag{Name: "s3-fips", Familiar: []string{"fips"}, Value: tracked(&o.FIPS, true, &o.fipsSet), Usage: "use the FIPS endpoint (s3-fips.REGION.amazonaws.com)",
-		Long: "Default: AWS_USE_FIPS_ENDPOINT. Refused with --endpoint-url, where it would select nothing."})
-	Define(f, Flag{Name: "s3-dualstack", Familiar: []string{"dualstack"}, Value: tracked(&o.DualStack, true, &o.dualStackSet), Usage: "use the dual-stack (IPv6) endpoint",
-		Long: "Default: AWS_USE_DUALSTACK_ENDPOINT. Refused with --endpoint-url, where it would select nothing."})
+	Define(f, Flag{Name: "s3-bearer-token-refresh-interval", Familiar: []string{"bearer-token-refresh-interval"}, Metavar: "DURATION", Default: units.FormatDuration(tokensource.DefaultRefresh),
+		Usage: "run --s3-bearer-token-command again after this long", Long: strings.TrimSpace(DurationUnits),
+		Value: setDuration{Duration(&o.BearerRefresh), &o.refreshSet}})
 	Define(f, Flag{Name: "s3-compat", Metavar: "auto|s3|r2|b2", Default: string(s3.CompatAuto), Usage: "the S3-compatible store the bucket is on",
 		Long: "auto: by the endpoint's host name: Cloudflare R2 (*.r2.cloudflarestorage.com) is r2, Backblaze B2 (*.backblazeb2.com) is b2, any other s3. r2 does not list keys in byte order, so --s3-listing auto lists it folder by folder; b2 has its versions pages repaired and its 1,024-byte keys listed past. Give r2 or b2 for that store behind another host name, s3 to allow for no difference; on an R2 host, s3 or b2 lists by key ranges, which only swath diag does.",
 		Value: Func(func(v string) error {
@@ -257,68 +216,29 @@ var (
 // other are refused.
 func (o *s3Flagged) options(ctx context.Context) (s3.Options, error) {
 	opt := o.Options
-	v := o.shared.values()
-	opt.Endpoint, opt.Anonymous, opt.Timeout, opt.Trust = v.Endpoint, v.Anonymous, v.Timeout, v.Trust
-	opt.Policy, opt.Admission, opt.AllVersions = v.Policy, v.Admission, v.AllVersions
-	opt.HTTPClient = s3.CommandHTTPClient
+	v, access := o.shared.values(), o.access
+	access.Store, access.Trust = source.Store{Endpoint: v.Endpoint, Anonymous: v.Anonymous}, v.Trust
 	switch {
 	case o.refreshSet && opt.BearerCommand == "":
 		return s3.Options{}, source.Unsupported(errors.New("--s3-bearer-token-refresh-interval requires --s3-bearer-token-command"))
-	case opt.Anonymous && opt.Profile != "":
-		return s3.Options{}, source.AnonymousConflict("--s3-profile")
-	case opt.Anonymous && opt.CredentialsFile != "":
-		return s3.Options{}, source.AnonymousConflict("--s3-credentials-file")
-	case opt.Anonymous && opt.BearerCommand != "":
+	case access.Anonymous && opt.BearerCommand != "":
 		return s3.Options{}, source.AnonymousConflict("--s3-bearer-token-command")
-	case opt.BearerCommand != "" && opt.Profile != "":
+	case opt.BearerCommand != "" && access.Profile != "":
 		return s3.Options{}, source.Unsupported(errors.New("--s3-bearer-token-command excludes --s3-profile: the token is the credential"))
-	case opt.BearerCommand != "" && opt.CredentialsFile != "":
+	case opt.BearerCommand != "" && access.CredentialsFile != "":
 		return s3.Options{}, source.Unsupported(errors.New("--s3-bearer-token-command excludes --s3-credentials-file: the token is the credential"))
 	}
-	if err := o.environment(ctx, &opt); err != nil {
+	c, err := access.Config(ctx)
+	if err != nil {
 		return s3.Options{}, err
 	}
-	if !o.pathStyleSet && opt.Endpoint != "" {
-		opt.PathStyle = true // Java's default for a custom endpoint
-	}
+	opt.Region, opt.Endpoint, opt.PathStyle, opt.FIPS, opt.DualStack = c.Region, c.Endpoint, c.PathStyle, c.FIPS, c.DualStack
+	opt.Profile, opt.CredentialsFile, opt.Anonymous, opt.RequestPayer = c.Profile, c.CredentialsFile, c.Anonymous, c.RequestPayer
+	opt.Timeout, opt.Trust = v.Timeout, v.Trust
+	opt.Policy, opt.Admission, opt.AllVersions = v.Policy, v.Admission, v.AllVersions
+	opt.HTTPClient = s3.CommandHTTPClient
 	return opt, nil
 }
-
-// environment applies the AWS CLI's settings where no flag was given: its
-// endpoint (client.ConfiguredEndpoint) as --endpoint-url, and
-// AWS_USE_FIPS_ENDPOINT and AWS_USE_DUALSTACK_ENDPOINT as --s3-fips and
-// --s3-dualstack. FIPS and dual-stack select among AWS's own endpoints, so
-// either with a custom endpoint is refused, whichever named them.
-func (o *s3Flagged) environment(ctx context.Context, opt *s3.Options) error {
-	endpoint, fips, dualStack := "--endpoint-url", "--s3-fips", "--s3-dualstack"
-	if opt.Endpoint == "" {
-		e, from, err := client.ConfiguredEndpoint(ctx, opt.Profile, opt.CredentialsFile)
-		if err != nil {
-			return err
-		}
-		if e != "" {
-			opt.Endpoint, endpoint = e, from
-		}
-	}
-	if !o.fipsSet && envTrue("AWS_USE_FIPS_ENDPOINT") {
-		opt.FIPS, fips = true, "AWS_USE_FIPS_ENDPOINT"
-	}
-	if !o.dualStackSet && envTrue("AWS_USE_DUALSTACK_ENDPOINT") {
-		opt.DualStack, dualStack = true, "AWS_USE_DUALSTACK_ENDPOINT"
-	}
-
-	switch {
-	case opt.Endpoint != "" && opt.FIPS:
-		return source.Unsupported(fmt.Errorf("%s has no effect with %s: it selects among AWS's own S3 endpoints", fips, endpoint))
-	case opt.Endpoint != "" && opt.DualStack:
-		return source.Unsupported(fmt.Errorf("%s has no effect with %s: it selects among AWS's own S3 endpoints", dualStack, endpoint))
-	}
-	return nil
-}
-
-// envTrue reports whether environment variable v is true, read as the AWS
-// SDK reads its switches (in any case).
-func envTrue(v string) bool { return strings.EqualFold(os.Getenv(v), "true") }
 
 // s3Source is an opened S3 listing as a run takes it: its rows, bound when
 // it opened, go where the run's Env sends them (registry.Bound, whose
@@ -345,3 +265,14 @@ var (
 	_ source.Reporter     = (*s3Source[s3.Version])(nil)
 	_ source.Priced       = (*s3Source[s3.Version])(nil)
 )
+
+// setDuration is a duration flag value that notes it was given.
+type setDuration struct {
+	pflag.Value
+	given *bool
+}
+
+func (d setDuration) Set(v string) error {
+	*d.given = true
+	return d.Value.Set(v)
+}

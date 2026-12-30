@@ -30,7 +30,7 @@ func TestNegativeDurationsRefused(t *testing.T) {
 	} {
 		var buf bytes.Buffer
 		err := run(context.Background(), args, &buf, false)
-		if exitOf(err) != exitUsage || !strings.Contains(err.Error(), "negative") {
+		if exitOf(err) != exitUsage || !strings.Contains(err.Error(), "want a duration above zero") {
 			t.Errorf("%v: exit %d (%v), want %d", args, exitOf(err), err, exitUsage)
 		}
 	}

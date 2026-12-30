@@ -14,6 +14,7 @@ import (
 	"github.com/varveio/swath/internal/source"
 	"github.com/varveio/swath/internal/source/keyrange"
 	"github.com/varveio/swath/internal/source/objhttp"
+	"github.com/varveio/swath/internal/units"
 )
 
 // The store and transport groups' flag names.
@@ -33,10 +34,7 @@ var StoreGroup = &registry.FlagGroup{
 	Name: "store",
 	Flags: func(fs *pflag.FlagSet, _ bool) any {
 		s := &source.Store{}
-		Define(fs, Flag{Name: anonymousFlag, Familiar: []string{"no-sign-request"}, Value: Switch(&s.Anonymous), Usage: "send no credentials (a public bucket or container)",
-			Long: "Ignores any configured. Without it a source with no usable credentials fails (auth) before listing."})
-		Define(fs, Flag{Name: endpointFlag, Familiar: []string{"endpoint"}, Shown: ShownURL, Value: Text(&s.Endpoint), Metavar: "URL", Usage: "the service URL in place of the provider's own (emulators, MinIO)",
-			Long: "S3: path-style addressing unless --no-s3-path-style; default AWS_ENDPOINT_URL_S3, else AWS_ENDPOINT_URL, else the profile's endpoint_url. GCS: the JSON API base URL (fake-gcs-server). Azure Blob: the blob service URL, the account then its first path segment (Azurite). User information, a query and a fragment are refused. Part of the resume identity."})
+		DefineAll(fs, nil, ForListing(StoreFlags(s))...)
 		return s
 	},
 	Operational: []string{anonymousFlag},
@@ -49,13 +47,10 @@ var TransportGroup = &registry.FlagGroup{
 	Name: "transport",
 	Flags: func(fs *pflag.FlagSet, _ bool) any {
 		t := &source.Transport{Timeout: source.DefaultRequestTimeout}
-		Define(fs, Flag{Name: caBundleFlag, Value: Text(&t.Trust.CABundle), Metavar: "FILE", Usage: "trust the certificates in this PEM file besides the system's",
-			Long: "For a service behind a private certificate authority. S3: default AWS_CA_BUNDLE."})
-		Define(fs, Flag{Name: noVerifyFlag, Value: Switch(&t.Trust.NoVerify), Usage: "do not verify the service's TLS certificate (warns)",
-			Long: "For a test endpoint only. A resume replays it, and warns again."})
+		DefineAll(fs, nil, ForListing(TrustFlags(&t.Trust))...)
 		Define(fs, Flag{Name: requestTimeoutFlag, Value: Duration(&t.Timeout), Metavar: "DURATION", Usage: "per-request timeout; a request over it is retried",
-			Default: source.FormatDuration(source.DefaultRequestTimeout), Group: GroupLimits,
-			Long: "Raise it for a slow endpoint or emulator whose pages take longer to answer."})
+			Default: units.FormatDuration(source.DefaultRequestTimeout), Group: GroupLimits,
+			Long: "Raise it for a slow endpoint or emulator whose pages take longer to answer." + DurationUnits})
 		return t
 	},
 	Operational: []string{requestTimeoutFlag, caBundleFlag, noVerifyFlag},
@@ -133,7 +128,7 @@ var EngineGroup = &registry.FlagGroup{
 		// (StructureAuto). A library caller's zero Policy has neither.
 		c := &keyrange.Common{Policy: keyrange.Policy{Seed: true, Structure: keyrange.StructureAuto}}
 		p := &c.Policy
-		Define(f, Flag{Name: AllVersionsFlag, Value: Switch(&c.AllVersions), Usage: "list every version of every key, not only the current objects",
+		Define(f, Flag{Name: AllVersionsFlag, Familiar: []string{"versions"}, Value: Switch(&c.AllVersions), Usage: "list every version of every key, not only the current objects",
 			Long: "S3: versions and delete markers (needs s3:ListBucketVersions). GCS: generations, live and noncurrent. Azure Blob: versions, snapshots and soft-deleted blobs. A key's rows are consecutive and never split across parts."})
 		if diag {
 			Define(f, Flag{Name: "no-seed", Value: Off(&p.Seed),
@@ -148,7 +143,7 @@ var EngineGroup = &registry.FlagGroup{
 				Usage: "list with one continuation-token chain (no ranges; the reference)"})
 			Define(f, Flag{Name: "max-keys", Value: Count64(&p.MaxKeys, 0), Metavar: "N",
 				Usage: "with --sequential, stop after N objects (marked incomplete)"})
-			Define(f, Flag{Name: TraceFlag, Value: Text(&c.Trace), Metavar: "FILE",
+			Define(f, Flag{Name: TraceFlag, Shown: ShownPlace, Value: File(&c.Trace), Metavar: "FILE",
 				Usage: "write the range engine's run trace (JSON Lines) to FILE",
 				Long:  "Every range made, claimed, paged, split and ended, with its keys; tools/explainer reads it. Events the file cannot keep up with are dropped, never waited for (trace.dropped)."})
 			Define(f, Flag{Name: "seed-from-tile-pages", Metavar: "N", Usage: fmt.Sprintf("a counted --seed-from's tiles hold N pages (default %d)", keyrange.TilePages),

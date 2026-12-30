@@ -171,7 +171,7 @@ func groupOrder() []string {
 	for _, k := range importKinds {
 		order = append(order, k.Help.Group)
 	}
-	order = append(order, cli.GroupOutputStore, cli.GroupFilters, cli.GroupStores)
+	order = append(order, cli.GroupFilters, cli.GroupStores)
 	fs := registry.Factories()
 	for i := len(fs) - 1; i >= 0; i-- {
 		order = append(order, fs[i].Title)

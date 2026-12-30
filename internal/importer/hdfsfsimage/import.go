@@ -113,8 +113,10 @@ func (opt *Options) check() error {
 		return fmt.Errorf("IMAGE %s: want a local path", registry.RedactPlace(opt.Image))
 	case opt.Nameservice == "":
 		return errors.New("--hdfs-nameservice NAME is required: an image does not record its namespace's name")
+	case strings.ContainsAny(opt.Nameservice, ":@") && registry.Redact(hdfs.Root(opt.Nameservice, "")) != hdfs.Root(opt.Nameservice, ""):
+		return errors.New("--hdfs-nameservice: want a name alone, or HOST:PORT: the manifest records it") // it may be NAME:SECRET
 	case !hdfs.ValidNameservice(opt.Nameservice):
-		return fmt.Errorf("--hdfs-nameservice %q: want letters, digits, '.', '-', '_' and ':'", opt.Nameservice)
+		return fmt.Errorf("--hdfs-nameservice %q: want letters, digits, '.', '-', '_' and ':'", registry.RedactPlace(opt.Nameservice))
 	}
 	if opt.Prefix == "" {
 		return nil
@@ -160,7 +162,7 @@ func (im *job) load(ctx context.Context, frameBytes int) error {
 	})
 	g.Go(func() error { return im.decode(ctx, f, fi.Size(), version, frameBytes) })
 	if err := g.Wait(); err != nil {
-		return fmt.Errorf("IMAGE %s: %w", im.opt.Image, err)
+		return fmt.Errorf("IMAGE %s: %w", registry.RedactPlace(im.opt.Image), err)
 	}
 	im.rep.Image = &im.origin
 	return nil

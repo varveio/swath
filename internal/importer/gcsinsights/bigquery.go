@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/varveio/swath/internal/importer"
+	"github.com/varveio/swath/internal/source"
 	"github.com/varveio/swath/internal/source/gcs/client"
 	"github.com/varveio/swath/internal/source/objhttp"
 	"github.com/varveio/swath/internal/textout"
@@ -144,7 +145,14 @@ type bq struct {
 
 // openBQ loads the credentials and builds the client; it sends no query.
 func openBQ(ctx context.Context, opt *Options, project string, log func(string, ...any)) (*bq, error) {
-	pool := objhttp.Pool(1, nil, nil, nil)[0]
+	trust, err := opt.Trust.Config()
+	if err != nil {
+		return nil, err
+	}
+	if opt.Trust.NoVerify && opt.Warn != nil {
+		opt.Warn(source.WarnTLSUnverified, source.NoVerifyWarning)
+	}
+	pool := objhttp.Pool(1, nil, trust, nil)[0]
 	tokens, err := client.FindTokens(ctx, opt.CredentialsFile, scope, &http.Client{Transport: pool.Transport, CheckRedirect: pool.CheckRedirect, Timeout: requestTimeout})
 	if err != nil {
 		return nil, err
@@ -314,7 +322,7 @@ func (c *bq) explain(err error) error {
 	case e.Reason == reasonResources:
 		return fmt.Errorf("%w; list the bucket instead, or import it by --prefix: %w", errResources, err)
 	case e.Status == http.StatusForbidden && strings.Contains(e.Message, "bigquery.jobs.create"):
-		return fmt.Errorf("%w (--billing-project names another project to run the queries in)", err)
+		return fmt.Errorf("%w (--bigquery-billing-project names another project to run the queries in)", err)
 	case e.Status == http.StatusNotFound && c.location == "":
 		return fmt.Errorf("%w (--location names the dataset's location, if BigQuery did not find it)", err)
 	}

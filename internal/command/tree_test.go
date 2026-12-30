@@ -20,7 +20,7 @@ import (
 
 	"github.com/varveio/swath/internal/faults"
 	"github.com/varveio/swath/internal/inventory"
-	"github.com/varveio/swath/internal/shapes"
+	"github.com/varveio/swath/internal/shapes/shaperun"
 	"github.com/varveio/swath/internal/source/s3/s3test"
 	"github.com/varveio/swath/internal/source/vercel"
 	"github.com/varveio/swath/internal/source/vercel/verceltest"
@@ -121,7 +121,7 @@ func TestTreeRunInterruptedResumes(t *testing.T) {
 			if err := run(context.Background(), args(ref), &out, false); err != nil {
 				t.Fatalf("the uninterrupted run: %v\n%s", err, stderr)
 			}
-			if got, err := shapes.DatasetKeys(ref); err != nil || !slices.Equal(got, keys) {
+			if got, err := shaperun.DatasetKeys(ref); err != nil || !slices.Equal(got, keys) {
 				t.Fatalf("the uninterrupted run holds %d keys, want %d (%v)", len(got), len(keys), err)
 			}
 			if strings.Contains(stderr.String(), "swath resume cannot continue it") {
@@ -162,7 +162,7 @@ func TestTreeRunInterruptedResumes(t *testing.T) {
 			if err := resume(context.Background(), append([]string{dir, "--report", report}, extra...), &out); err != nil {
 				t.Fatalf("resume: exit %d: %v\n%s", exitOf(err), err, stderr)
 			}
-			if got, err := shapes.DatasetKeys(dir); err != nil || !slices.Equal(got, keys) {
+			if got, err := shaperun.DatasetKeys(dir); err != nil || !slices.Equal(got, keys) {
 				t.Fatalf("%d keys after the resume, want %d (%v):\n got %q\nwant %q", len(got), len(keys), err, got, keys)
 			}
 			parts, _ := filepath.Glob(filepath.Join(ref, "data", "*.parquet"))

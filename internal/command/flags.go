@@ -17,8 +17,8 @@ import (
 	"github.com/varveio/swath/internal/cli"
 	"github.com/varveio/swath/internal/inventory"
 	"github.com/varveio/swath/internal/registry"
-	"github.com/varveio/swath/internal/source"
 	"github.com/varveio/swath/internal/totals"
+	"github.com/varveio/swath/internal/units"
 )
 
 // The list commands as typed (command.name), which a flag's table entry
@@ -109,9 +109,9 @@ func registerFlags(f *pflag.FlagSet, o *options, diag bool) {
 			"without this option swath du DIR totals DIR's own files. Options that shape a listing are refused. Stderr names the dataset's source, " +
 			"when it was listed and what its listing covered."})
 
-	def(cli.Flag{Name: "output", Short: "o", Shown: cli.ShownPlace, Value: cli.Text(&o.out), Metavar: "PATH", Group: cli.GroupOutput, Commands: writing,
-		Usage: "a dataset DIR, a .tsv or .jsonl file (.gz, .zst), or - (stdout)",
-		Long:  "A name ending in .parquet is refused unless it ends in / (an explicit directory). A file's name says its format; a --format that agrees with it is accepted."})
+	out := func(flags ...cli.Flag) { cli.DefineAll(f, writing, flags...) }
+	out(cli.OutputFlag(&o.out, cli.Said{Usage: "a dataset DIR, a .tsv or .jsonl file (.gz, .zst), or - (stdout)",
+		Long: "A name ending in .parquet is refused unless it ends in / (an explicit directory). A file's name says its format; a --format that agrees with it is accepted."}))
 	def(cli.Flag{Name: "format", Value: cli.Text(&o.format), Metavar: "auto|table|tsv|jsonl", Group: cli.GroupOutput,
 		Commands: []string{cmdList, cmdDu, cmdDiagList}, Usage: "on stdout: auto is the table on a terminal, TSV otherwise"})
 	def(cli.Flag{Name: "no-header", Value: cli.Switch(&o.noHeader), Group: cli.GroupOutput, Commands: []string{cmdList, cmdDu, cmdDiagList},
@@ -121,31 +121,14 @@ func registerFlags(f *pflag.FlagSet, o *options, diag bool) {
 		Usage: "TSV and JSONL: these columns, in order (repeatable)",
 		Long:  "By the dataset's column names; a name the source's schema lacks is refused, listing its columns. Not with the table or a dataset; on a terminal the rows are then TSV.",
 		Value: cli.Func(names(&o.columns))})
-	def(cli.Flag{Name: "overwrite", Familiar: []string{"force", "restart"}, Value: cli.Switch(&o.overwrite), Group: cli.GroupOutput, Commands: writing,
-		Usage: "replace a previous dataset in -o"})
+	out(cli.OverwriteFlag(&o.overwrite))
 	def(cli.Flag{Name: "no-sort", Familiar: []string{"unsorted"}, Value: cli.Switch(&o.noSort), Group: cli.GroupOutput, Commands: writing,
 		Usage: "text rows: write each as it is listed, in no order",
 		Long: "No row is held to be sorted and nothing spills: memory is the pages in flight (a provider that reads a folder whole holds that folder), each worker's formatted batch and the ranges waiting to be listed, not the listing's size. " +
 			"The order changes from run to run, and a key's versions need not be adjacent. Each range's keys are still checked, but a key that two ranges list is written twice: only a sorted listing checks the whole stream. " +
 			"Not with a dataset, whose parts are sorted, or with the options of the sort (--sort-buffer, --spill-budget, --spill-wait-timeout)."})
-	def(cli.Flag{Name: "work-dir", Value: cli.Text(&o.workDir), Metavar: "DIR", Group: cli.GroupOutput, Commands: writing,
-		Usage: "with a bucket -o: the local work directory (lock, journal, spill)",
-		Long:  "Required when -o is a bucket prefix (GCS, S3 or Azure Blob), and only then. It holds what a resume needs, never a part: swath resume DIR continues the run. Size it for the spill budget, the journal and receipts, and a reserve."})
-	def(cli.Flag{Name: "output-gcs-credentials-file", Value: cli.Text(&o.outputCreds), Metavar: "FILE", Group: cli.GroupOutput, Commands: writing,
-		Usage: "credentials for a GCS -o (default: Application Default Credentials)",
-		Long:  "A service account key or authorized-user JSON, with the read-write scope. The destination's own: the source's credentials and --anonymous never apply to it. It may change on resume."})
-	def(cli.Flag{Name: "output-s3-region", Familiar: []string{"output-region"}, Value: cli.Text(&o.outputRegion), Metavar: "NAME", Group: cli.GroupOutput, Commands: writing,
-		Usage: "the region of an S3 -o",
-		Long:  "Default: AWS_REGION, AWS_DEFAULT_REGION, the --output-s3-profile's, else us-east-1. The region resolved is fixed for the run."})
-	def(cli.Flag{Name: "output-s3-profile", Familiar: []string{"output-profile"}, Value: cli.Text(&o.outputProfile), Metavar: "NAME", Group: cli.GroupOutput, Commands: writing,
-		Usage: "the shared config profile an S3 -o takes credentials (and region) from",
-		Long:  "Default: the AWS SDK chain (environment, AWS_PROFILE or default, SSO, web identity, IMDS). The destination's own: the source's credentials and --anonymous never apply to it, and its requests are always signed. It may change on resume."})
-	def(cli.Flag{Name: "output-azure-sas-token", Shown: cli.ShownNever, Value: cli.Text(&o.outputSAS), Metavar: "TOKEN", Group: cli.GroupOutput, Commands: writing,
-		Usage: "a shared access signature for an Azure -o; never recorded",
-		Long:  "Default: Entra ID (DefaultAzureCredential). The destination's own: the source's SAS, key and --anonymous never apply to it. Give it again to swath resume; it may change there."})
-	def(cli.Flag{Name: "output-endpoint-url", Shown: cli.ShownURL, Value: cli.Text(&o.outputEndpoint), Metavar: "URL", Group: cli.GroupOutput, Commands: writing,
-		Usage: "the endpoint of a bucket -o (default: the provider's)",
-		Long:  "GCS's JSON API base, an S3-compatible endpoint URL, or an Azure blob service base. GCS: as the SDK takes it (https://storage.googleapis.com/storage/v1/). S3: addressed path-style; AWS_ENDPOINT_URL and AWS_ENDPOINT_URL_S3 are never applied to the destination. Azure: the account is its first path segment, as for an emulator (http://127.0.0.1:10000 serves ENDPOINT/ACCOUNT/CONTAINER). Fixed for the run."})
+	out(cli.WorkDirFlag(&o.workDir))
+	out(cli.ForListing(o.outputStore.Flags())...)
 
 	def(cli.Flag{Name: "include", Repeatable: true, Value: appendTo(&o.filter.Include), Metavar: "GLOB", Group: cli.GroupFilters,
 		Usage: "keep keys this glob matches (repeatable: any of them)",
@@ -161,58 +144,53 @@ func registerFlags(f *pflag.FlagSet, o *options, diag bool) {
 		Usage: "drop keys this RE2 regex matches anywhere in the key (repeatable)"})
 	def(cli.Flag{Name: "min-size", Value: cli.Text(&o.filter.MinSize), Metavar: "SIZE", Group: cli.GroupFilters,
 		Usage: "keep objects (local: entries) of at least this size (1K, 1.5GiB)",
-		Long:  "Every SIZE: bytes, or K, M, G, T and KiB, MiB, GiB, TiB (binary) or KB, MB, GB, TB (decimal), any case."})
+		Long:  "Every SIZE: a number, 1.5 too, of bytes, or of K, M, G, T, P, E or KiB, MiB, ... (powers of 1024) or KB, MB, ... (powers of 1000), in any case."})
 	def(cli.Flag{Name: "max-size", Value: cli.Text(&o.filter.MaxSize), Metavar: "SIZE", Group: cli.GroupFilters,
 		Usage: "keep objects or entries of at most this size"})
 	def(cli.Flag{Name: "modified-since", Value: cli.Text(&o.filter.Since), Metavar: "TIME", Group: cli.GroupFilters,
-		Usage: "keep objects or entries modified at or after TIME (2026-01-01, 7d)",
-		Long:  "2026-01-01, 2026-01-01T12:00 or 2026-01-01 12:00:00 is local time (TZ), as the tables print it; with Z or an offset, that zone. A duration (7d, 12h) is that long before the run started. Either is recorded as the UTC time it names."})
+		Usage: "keep objects or entries modified at or after TIME (2026-01-01, now-7d)",
+		Long:  "Every TIME: an RFC 3339 time (2026-01-01T12:00:00Z, or with an offset), a date, or now-DURATION (now-7d; 7d is the same), that long before the run started. A date is its day in UTC, whatever TZ is: since its start, until its end. What it comes to is recorded, and a resume keeps it."})
 	def(cli.Flag{Name: "modified-until", Value: cli.Text(&o.filter.Until), Metavar: "TIME", Group: cli.GroupFilters,
-		Usage: "keep objects or entries modified at or before this time"})
+		Usage: "keep objects or entries modified at or before TIME (a date: its end)"})
 	def(cli.Flag{Name: "storage-class", Repeatable: true, Metavar: "NAME[,NAME...]", Group: cli.GroupFilters, Usage: "keep objects in these storage classes (STANDARD,GLACIER; repeatable)",
 		Long:  "In any case; an object without one is in none. Azure Blob: the access tier (Hot, Cool, Cold, Archive).",
 		Value: cli.Func(names(&o.filter.StorageClasses))})
 
 	o.partSize, o.partInterval, o.stall = inventory.DefaultPartSize, inventory.DefaultPartInterval, 10*time.Minute
-	def(cli.Flag{Name: "workers", Familiar: []string{"concurrency"}, Short: "j", Value: cli.Count(&o.workers, 1), Metavar: "N", Group: cli.GroupPerformance,
-		Usage: "listing workers (normally 64; source-specific defaults may differ)",
-		Long:  "Raise it (128, 256) for a large listing the service does not throttle: listing waits on round trips, not the CPU; lower it when it throttles at the default."})
+	def(cli.WorkersFlag(&o.workers, cli.Said{Usage: "listing workers (normally 64; source-specific defaults may differ)",
+		Long: "Raise it (128, 256) for a large listing the service does not throttle: listing waits on round trips, not the CPU; lower it when it throttles at the default."}))
 	def(cli.Flag{Name: "encoders", Value: cli.Count(&o.encoders, 1), Metavar: "N", Group: cli.GroupPerformance, Commands: writing,
 		Usage: "Parquet encoders, or a .zst file's compression jobs (default: CPUs)",
 		Long:  "Lower it to leave cores to other work; the default follows GOMAXPROCS, the descriptor limit and an encoder allowance of 1/16 of memory (as the default sort buffer, whatever --sort-buffer says; at most 1GiB). An explicit count is kept, with a warning when they cannot carry it."})
-	def(cli.Flag{Name: "sort-buffer", Value: &o.rowBudget, Metavar: "SIZE", Group: cli.GroupPerformance, Commands: writing,
+	def(cli.Flag{Name: "sort-buffer", Value: cli.Size(&o.rowBudget, 1), Metavar: "SIZE", Group: cli.GroupPerformance, Commands: writing,
 		Usage: "bytes buffered for sorted output; not a total-memory limit",
 		Long:  "Covers rows ahead of output, queues and scheduler metadata. Rows spill above this budget or wait when spill is full. Request pages, directory reads, writers, compression and the Go runtime need additional memory. Draining can take another buffer. Encoders have a separate allowance. Default: 1/16 of the lowest detected physical memory, cgroup limit or GOMEMLIMIT, capped at 1GiB (128MiB if unknown). See diagnostics.sort_buffer in the report. Raise it to reduce spill if memory permits. To reduce memory use, lower it along with --workers and --encoders; a text listing that needs no order holds none of this with --no-sort."})
-	def(cli.Flag{Name: "spill-budget", Value: &o.spillBudget, Metavar: "SIZE", Group: cli.GroupPerformance, Commands: writing,
+	def(cli.Flag{Name: "spill-budget", Value: cli.Size(&o.spillBudget, 0), Metavar: "SIZE", Group: cli.GroupPerformance, Commands: writing,
 		Usage: "fixed cap on spill (default: follows the spill disk's free space)",
 		Long:  "By default spill may use the spill filesystem's free space after a reserve (half of it unless the dataset is in a bucket, as the output shares it), re-read while it holds listing back, so a disk grown under a live run is used. Set it when the filesystem is shared with other work. Past it, or at the reserve, listing waits instead of spilling."})
-	def(cli.Flag{Name: "part-size", Familiar: []string{"parquet-part-size"}, Value: &o.partSize, Metavar: "SIZE", Default: sizeText(inventory.DefaultPartSize), Group: cli.GroupPerformance, Commands: writing,
-		Usage: "target size of a Parquet part",
-		Long:  "Smaller parts for readers that load whole parts, larger for fewer files on a very large listing."})
-	def(cli.Flag{Name: "part-interval", Familiar: []string{"part-rotation-interval"}, Value: cli.Duration(&o.partInterval), Metavar: "DURATION", Default: source.FormatDuration(inventory.DefaultPartInterval),
+	out(cli.PartSizeFlag(&o.partSize))
+	def(cli.Flag{Name: "part-interval", Familiar: []string{"part-rotation-interval"}, Value: cli.DurationOrOff(&o.partInterval), Metavar: "DURATION", Default: units.FormatDuration(inventory.DefaultPartInterval),
 		Group: cli.GroupPerformance, Commands: writing, Usage: "close a part with rows after this long, full or not",
-		Long: "0: by size only. Lower it to close parts sooner on a slow listing (it bounds how long rows wait in an open part, not how much a resume repeats: a closed part still publishes in order); 0 for part boundaries independent of timing."})
+		Long: "0: by size only. Lower it to close parts sooner on a slow listing (it bounds how long rows wait in an open part, not how much a resume repeats: a closed part still publishes in order); 0 for part boundaries independent of timing." + cli.DurationOrOffUnits})
 	def(cli.Flag{Name: "part-max-rows", Familiar: []string{"part-rotation-max-rows"}, Value: cli.Count64(&o.partMaxRows, 0), Metavar: "N", Group: cli.GroupPerformance, Commands: writing,
 		Usage: "also close a part at N rows (0: by size and --part-interval only)",
 		Long:  "Set it when readers want parts of a bounded row count; it is fixed for the run."})
-	def(cli.Flag{Name: seedFlag, Value: cli.Text(&o.seedFrom), Metavar: "PATH", Group: cli.GroupPerformance,
+	def(cli.Flag{Name: seedFlag, Shown: cli.ShownPlace, Value: cli.Text(&o.seedFrom), Metavar: "PATH", Group: cli.GroupPerformance,
 		Usage: "object stores: start from a previous listing's key distribution",
 		Long:  "A committed dataset of the same source and scope (its cuts.txt, else its parts' key page index), or a cut file (one key per line, ascending bytewise, optionally TAB and the keys expected since the previous cut; a bucket dataset's cuts.txt is one); the engine still splits adaptively."})
 
-	def(cli.Flag{Name: "max-duration", Value: cli.Duration(&o.maxDuration), Metavar: "DURATION", Group: cli.GroupLimits,
+	def(cli.Flag{Name: "max-duration", Value: cli.DurationOrOff(&o.maxDuration), Metavar: "DURATION", Group: cli.GroupLimits,
 		Usage: "stop the run after this long (exit 124); 0: no limit",
-		Long:  "Give every unattended run one. Only a dataset run of an object store (one with a journal) resumes where it stopped; text output and swath du run again."})
-	def(cli.Flag{Name: "stall-timeout", Familiar: []string{"idle-timeout", "no-progress-timeout"}, Value: cli.Duration(&o.stall), Metavar: "DURATION", Default: source.FormatDuration(o.stall), Group: cli.GroupLimits,
+		Long:  "Give every unattended run one. Only a dataset run of an object store (one with a journal) resumes where it stopped; text output and swath du run again." + cli.DurationOrOffUnits})
+	def(cli.Flag{Name: "stall-timeout", Familiar: []string{"idle-timeout", "no-progress-timeout"}, Value: cli.DurationOrOff(&o.stall), Metavar: "DURATION", Default: units.FormatDuration(o.stall), Group: cli.GroupLimits,
 		Usage: "stop as stuck after this long without progress (exit 75)",
-		Long:  "0: never. Raise it for a service that is slow to answer for minutes at a time. Only a dataset run of an object store (one with a journal) resumes where it stopped."})
-	def(cli.Flag{Name: "spill-wait-timeout", Value: cli.Duration(&o.spillWait), Metavar: "DURATION", Group: cli.GroupLimits, Commands: writing,
+		Long:  "0: never. Raise it for a service that is slow to answer for minutes at a time. Only a dataset run of an object store (one with a journal) resumes where it stopped." + cli.DurationOrOffUnits})
+	def(cli.Flag{Name: "spill-wait-timeout", Value: cli.DurationOrOff(&o.spillWait), Metavar: "DURATION", Group: cli.GroupLimits, Commands: writing,
 		Usage: "stop after waiting this long on a full spill cap (exit 74); 0: wait",
-		Long:  "Listing waits on the output while spill is refused, which on a large bucket can be close to a stall; after 2 minutes swath says so. Set it on an unattended run to stop instead (cause spill_budget), then resume with more disk or a larger --spill-budget. Only a dataset run of an object store (one with a journal) resumes where it stopped."})
+		Long:  "Listing waits on the output while spill is refused, which on a large bucket can be close to a stall; after 2 minutes swath says so. Set it on an unattended run to stop instead (cause spill_budget), then resume with more disk or a larger --spill-budget. Only a dataset run of an object store (one with a journal) resumes where it stopped." + cli.DurationOrOffUnits})
 
-	def(cli.Flag{Name: "report", Value: cli.Text(&o.report), Metavar: "FILE", Group: cli.GroupReporting,
-		Usage: "write the run report (JSON) to FILE, or - for stdout, at the end",
-		Long: "Written on success or failure, not when the command line does not parse. Refused before listing (exit 2): a directory; a missing parent, unless it is the -o directory list creates; - where stdout carries rows; the local source or an existing regular file or symlink inside it, even inside -o. " +
-			"This covers every local operand, file:// URL and recorded resume source, even on a refused command line. A resume that cannot tell what the run listed warns and keeps an existing FILE. Non-regular streams are allowed; a stream to a multiply linked regular file is refused. Failing the final write exits 1."})
+	def(cli.ReportFlag(&o.report, "Written on success or failure, not when the command line does not parse. Refused before listing (exit 2): a directory; a missing parent, unless it is the -o directory list creates; - where stdout carries rows; the local source or an existing regular file or symlink inside it, even inside -o. "+
+		"This covers every local operand, file:// URL and recorded resume source, even on a refused command line. A resume that cannot tell what the run listed warns and keeps an existing FILE. Non-regular streams are allowed; a stream to a multiply linked regular file is refused. Failing the final write exits 1."))
 	o.term.register(f)
 
 	o.spillCompress = true
@@ -227,7 +205,7 @@ func registerFlags(f *pflag.FlagSet, o *options, diag bool) {
 			Usage: "publish parts only at the end, without the journal resume needs"})
 		def(cli.Flag{Name: "no-spill", Value: cli.Switch(&o.noSpill), Commands: []string{cmdDiagList},
 			Usage: "wait on the sort buffer instead of spilling rows to disk"})
-		def(cli.Flag{Name: "spill-reserve", Value: &o.spillReserve, Metavar: "SIZE", Commands: []string{cmdDiagList},
+		def(cli.Flag{Name: "spill-reserve", Value: cli.Size(&o.spillReserve, 0), Metavar: "SIZE", Commands: []string{cmdDiagList},
 			Usage: "free space spill leaves on its filesystem (0: derived)",
 			Long:  "Derived: one part per encoder, at least 1 GiB."})
 	}
@@ -359,19 +337,6 @@ func names(dst *[]string) func(string) error {
 		*dst = append(*dst, add...)
 		return nil
 	}
-}
-
-// sizeText is n bytes as a user types it: 64MiB, 1GiB, or the bytes.
-func sizeText(n int64) string {
-	for _, u := range []struct {
-		name  string
-		shift uint
-	}{{"GiB", 30}, {"MiB", 20}, {"KiB", 10}} {
-		if n != 0 && n%(1<<u.shift) == 0 {
-			return strconv.FormatInt(n>>u.shift, 10) + u.name
-		}
-	}
-	return strconv.FormatInt(n, 10)
 }
 
 // seeHelp is a usage error that ends with the help to read: Main prints

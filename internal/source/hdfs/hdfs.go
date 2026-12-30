@@ -13,6 +13,7 @@ import (
 	"os/user"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
 
@@ -119,6 +120,8 @@ type Opened struct {
 	ns, prefix string
 	stats      Stats // all but its counters
 	unreadable func(prefix string)
+	mu         sync.Mutex // samples, which the walk's workers add to
+	samples    []string
 }
 
 var (
@@ -177,6 +180,7 @@ func Open(_ context.Context, root string, opt Options) (*Opened, error) {
 				return nil, false
 			case exception(err) == accessControl:
 				c.inc(cUnreadable)
+				o.sample(folder)
 				if o.unreadable != nil {
 					o.unreadable(folder)
 				}
@@ -258,6 +262,19 @@ func (o *Opened) PruneDirectories(spec *filter.Spec) error {
 	return nil
 }
 
+// maxSamples is how many refused directories the report names: more than the
+// command shows.
+const maxSamples = 8
+
+// sample keeps folder, a directory the user may not list, as an example.
+func (o *Opened) sample(folder string) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	if len(o.samples) < maxSamples {
+		o.samples = append(o.samples, "/"+strings.TrimSuffix(folder, "/")+": the user may not list it ("+accessControl+")")
+	}
+}
+
 // ObserveUnreadable has see told the key prefix of each directory the user
 // may not list, from the walk's workers at once. It is called before the
 // listing starts.
@@ -290,7 +307,12 @@ type Stats struct {
 	NameNodes      []string          `json:"namenodes"`
 	NoVerifySSL    bool              `json:"no_verify_ssl,omitempty"`
 	Counters       counters.Snapshot `json:"counters"`
+	Samples        []string          `json:"error_samples,omitempty"` // the first directories this attempt might not list
 }
+
+// ErrorSamples are the first directories the user might not list, each
+// "path: cause": the command names them on stderr.
+func (s *Stats) ErrorSamples() []string { return s.Samples }
 
 // Report records the scope, the work performed, and whether this attempt
 // read every directory it had to.
@@ -298,6 +320,9 @@ func (o *Opened) Report() source.Report {
 	o.Activity.Store(o.counts, 0)
 	st := o.stats
 	st.Counters = o.counts.Snapshot(o.off...)
+	o.mu.Lock()
+	st.Samples = slices.Sorted(slices.Values(o.samples))
+	o.mu.Unlock()
 	w := o.Walker.Stats()
 	v := st.Counters.Value
 	unreadable, vanished := v("hdfs.unreadable_dirs"), v("hdfs.vanished_dirs")

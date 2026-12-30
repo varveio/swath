@@ -407,8 +407,8 @@ func TestListHeldRootAsPath(t *testing.T) {
 	if rp != rh || (errp == nil) != (errh == nil) {
 		t.Errorf("as a path: %+v %v; held: %+v %v", rp, errp, rh, errh)
 	}
-	if rh.Complete || rh.ExitCode != 3 {
-		t.Errorf("held: %+v %v", rh, errh)
+	if rh.Complete || rh.ExitCode != 3 || !errors.Is(errp, ErrIncomplete) || !errors.Is(errh, ErrIncomplete) {
+		t.Errorf("held: %+v %v; as a path: %v; want ErrIncomplete", rh, errh, errp)
 	}
 	pk, hk := heldKeys(t, asPath), heldKeys(t, asHeld)
 	want := []string{"a", "link", "locked/", "z/", "z/y"}

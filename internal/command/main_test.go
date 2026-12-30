@@ -26,7 +26,6 @@ import (
 	"github.com/varveio/swath/internal/buildinfo"
 	"github.com/varveio/swath/internal/cli"
 	"github.com/varveio/swath/internal/dataset"
-	"github.com/varveio/swath/internal/filter"
 	"github.com/varveio/swath/internal/importer"
 	"github.com/varveio/swath/internal/inventory"
 	"github.com/varveio/swath/internal/journal"
@@ -358,34 +357,6 @@ func TestVersion(t *testing.T) {
 		if exitOf(err) != exitUsage || err.Error() != fmt.Sprintf("unexpected argument %q: %s takes none", args[1], c.what) || out.Len() != 0 {
 			t.Errorf("%q: %v (exit %d), stdout %q", args, err, exitOf(err), out.String())
 		}
-	}
-}
-
-func TestSize(t *testing.T) {
-	// One syntax with the size filters (filter.ParseSize): K, M, G, T and
-	// KiB... binary, KB... decimal, in any case, exact decimal quantities.
-	for in, want := range map[string]int64{"4MiB": 4 << 20, "4MB": 4e6, "4mb": 4e6, "4m": 4 << 20, "123": 123, "2GiB": 2 << 30,
-		"1.5g": 3 << 29, "0.5KiB": 512, " 64 MiB ": 64 << 20, "1t": 1 << 40} {
-		var s size
-		if err := s.Set(in); err != nil || int64(s) != want {
-			t.Errorf("%s: %d, %v", in, s, err)
-		}
-		if f, err := filter.ParseSize(in); err != nil || f != want {
-			t.Errorf("%s: the filter parser reads %d, %v", in, f, err)
-		}
-	}
-	var s size
-	for _, bad := range []string{"0", "0KiB", "x", "-1", "1.3b", "9223372036854775807GiB", "8589934592GiB", "4PB"} {
-		if s.Set(bad) == nil {
-			t.Errorf("invalid size %q accepted", bad)
-		}
-	}
-	var z zsize
-	if err := z.Set("0"); err != nil || z != 0 {
-		t.Errorf("zsize 0: %d, %v", z, err)
-	}
-	if err := z.Set("2k"); err != nil || z != 2048 {
-		t.Errorf("zsize 2k: %d, %v", z, err)
 	}
 }
 

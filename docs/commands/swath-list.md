@@ -48,7 +48,7 @@ and its own credentials. See
   By the dataset's column names; a name the source's schema lacks is refused, listing its columns. Not with the table or a dataset; on a terminal the rows are then TSV.
 
 - <a id="option-overwrite"></a>[`--overwrite`](#option-overwrite)\
-  replace a previous dataset in -o
+  replace a previous dataset in a local -o
 
 - <a id="option-no-sort"></a>[`--no-sort`](#option-no-sort)\
   text rows: write each as it is listed, in no order
@@ -56,34 +56,34 @@ and its own credentials. See
   No row is held to be sorted and nothing spills: memory is the pages in flight (a provider that reads a folder whole holds that folder), each worker's formatted batch and the ranges waiting to be listed, not the listing's size. The order changes from run to run, and a key's versions need not be adjacent. Each range's keys are still checked, but a key that two ranges list is written twice: only a sorted listing checks the whole stream. Not with a dataset, whose parts are sorted, or with the options of the sort (--sort-buffer, --spill-budget, --spill-wait-timeout).
 
 - <a id="option-work-dir"></a>[`--work-dir DIR`](#option-work-dir)\
-  with a bucket -o: the local work directory (lock, journal, spill)
+  the local directory for a run's working files, never the dataset
 
-  Required when -o is a bucket prefix (GCS, S3 or Azure Blob), and only then. It holds what a resume needs, never a part: swath resume DIR continues the run. Size it for the spill budget, the journal and receipts, and a reserve.
+  A listing's lock, journal and spill, or an import's copies of files and spill. A dataset directory holds its own, where swath resume looks for them, so swath list takes this with a bucket -o (GCS, S3 or Azure Blob) alone, and needs it there: swath resume DIR continues the run. swath import, which is not resumed, takes it with any -o, makes a directory of its own there and removes it at the end; its default is the output's workspace, or for a bucket -o the system's temporary directory (TMPDIR). Size it for the spill budget and a reserve.
 
 - <a id="option-output-gcs-credentials-file"></a>[`--output-gcs-credentials-file FILE`](#option-output-gcs-credentials-file)\
   credentials for a GCS -o (default: Application Default Credentials)
 
-  A service account key or authorized-user JSON, with the read-write scope. The destination's own: the source's credentials and --anonymous never apply to it. It may change on resume.
+  A service account key or authorized-user JSON, with the read-write scope. The destination's own: the source's credentials and --anonymous never apply to it. A resumed listing may give another.
 
 - <a id="option-output-s3-region"></a>[`--output-s3-region NAME`](#option-output-s3-region)\
   the region of an S3 -o
 
-  Default: AWS_REGION, AWS_DEFAULT_REGION, the --output-s3-profile's, else us-east-1. The region resolved is fixed for the run.
+  Default: AWS_REGION, AWS_DEFAULT_REGION, the --output-s3-profile's, else us-east-1. A resumed listing keeps the region resolved.
 
 - <a id="option-output-s3-profile"></a>[`--output-s3-profile NAME`](#option-output-s3-profile)\
   the shared config profile an S3 -o takes credentials (and region) from
 
-  Default: the AWS SDK chain (environment, AWS_PROFILE or default, SSO, web identity, IMDS). The destination's own: the source's credentials and --anonymous never apply to it, and its requests are always signed. It may change on resume.
+  Default: the AWS SDK chain (environment, AWS_PROFILE or default, SSO, web identity, IMDS). The destination's own: the source's credentials and --anonymous never apply to it, and its requests are always signed. A resumed listing may give another.
 
 - <a id="option-output-azure-sas-token"></a>[`--output-azure-sas-token TOKEN`](#option-output-azure-sas-token)\
   a shared access signature for an Azure -o; never recorded
 
-  Default: Entra ID (DefaultAzureCredential). The destination's own: the source's SAS, key and --anonymous never apply to it. Give it again to swath resume; it may change there.
+  Default: Entra ID (DefaultAzureCredential). The destination's own: the source's SAS, key and --anonymous never apply to it. A resumed listing needs it again, and may give another.
 
 - <a id="option-output-endpoint-url"></a>[`--output-endpoint-url URL`](#option-output-endpoint-url)\
   the endpoint of a bucket -o (default: the provider's)
 
-  GCS's JSON API base, an S3-compatible endpoint URL, or an Azure blob service base. GCS: as the SDK takes it (https://storage.googleapis.com/storage/v1/). S3: addressed path-style; AWS_ENDPOINT_URL and AWS_ENDPOINT_URL_S3 are never applied to the destination. Azure: the account is its first path segment, as for an emulator (http://127.0.0.1:10000 serves ENDPOINT/ACCOUNT/CONTAINER). Fixed for the run.
+  GCS's JSON API base, an S3-compatible endpoint URL, or an Azure blob service base. GCS: as the SDK takes it (https://storage.googleapis.com/storage/v1/). S3: addressed path-style; AWS_ENDPOINT_URL and AWS_ENDPOINT_URL_S3 are never applied to the destination. Azure: the account is its first path segment, as for an emulator (http://127.0.0.1:10000 serves ENDPOINT/ACCOUNT/CONTAINER). A resumed listing keeps it.
 
 ### Filters
 
@@ -108,18 +108,18 @@ and its own credentials. See
 - <a id="option-min-size"></a>[`--min-size SIZE`](#option-min-size)\
   keep objects (local: entries) of at least this size (1K, 1.5GiB)
 
-  Every SIZE: bytes, or K, M, G, T and KiB, MiB, GiB, TiB (binary) or KB, MB, GB, TB (decimal), any case.
+  Every SIZE: a number, 1.5 too, of bytes, or of K, M, G, T, P, E or KiB, MiB, ... (powers of 1024) or KB, MB, ... (powers of 1000), in any case.
 
 - <a id="option-max-size"></a>[`--max-size SIZE`](#option-max-size)\
   keep objects or entries of at most this size
 
 - <a id="option-modified-since"></a>[`--modified-since TIME`](#option-modified-since)\
-  keep objects or entries modified at or after TIME (2026-01-01, 7d)
+  keep objects or entries modified at or after TIME (2026-01-01, now-7d)
 
-  2026-01-01, 2026-01-01T12:00 or 2026-01-01 12:00:00 is local time (TZ), as the tables print it; with Z or an offset, that zone. A duration (7d, 12h) is that long before the run started. Either is recorded as the UTC time it names.
+  Every TIME: an RFC 3339 time (2026-01-01T12:00:00Z, or with an offset), a date, or now-DURATION (now-7d; 7d is the same), that long before the run started. A date is its day in UTC, whatever TZ is: since its start, until its end. What it comes to is recorded, and a resume keeps it.
 
 - <a id="option-modified-until"></a>[`--modified-until TIME`](#option-modified-until)\
-  keep objects or entries modified at or before this time
+  keep objects or entries modified at or before TIME (a date: its end)
 
 - <a id="option-storage-class"></a>[`--storage-class NAME[,NAME...]`](#option-storage-class)\
   keep objects in these storage classes (STANDARD,GLACIER; repeatable)
@@ -131,12 +131,12 @@ and its own credentials. See
 - <a id="option-anonymous"></a>[`--anonymous`](#option-anonymous)\
   send no credentials (a public bucket or container)
 
-  Ignores any configured. Without it a source with no usable credentials fails (auth) before listing.
+  Ignores any configured. Without it a source with no usable credentials fails (auth) before anything is read.
 
 - <a id="option-endpoint-url"></a>[`--endpoint-url URL`](#option-endpoint-url)\
   the service URL in place of the provider's own (emulators, MinIO)
 
-  S3: path-style addressing unless --no-s3-path-style; default AWS_ENDPOINT_URL_S3, else AWS_ENDPOINT_URL, else the profile's endpoint_url. GCS: the JSON API base URL (fake-gcs-server). Azure Blob: the blob service URL, the account then its first path segment (Azurite). User information, a query and a fragment are refused. Part of the resume identity.
+  S3: path-style addressing unless --no-s3-path-style; default AWS_ENDPOINT_URL_S3, else AWS_ENDPOINT_URL, else the profile's endpoint_url. GCS: the JSON API base URL (fake-gcs-server). Azure Blob: the blob service URL, the account then its first path segment (Azurite). User information, a query and a fragment are refused. Part of the listing's resume identity.
 
 - <a id="option-ca-bundle"></a>[`--ca-bundle FILE`](#option-ca-bundle)\
   trust the certificates in this PEM file besides the system's
@@ -146,7 +146,7 @@ and its own credentials. See
 - <a id="option-no-verify-ssl"></a>[`--no-verify-ssl`](#option-no-verify-ssl)\
   do not verify the service's TLS certificate (warns)
 
-  For a test endpoint only. A resume replays it, and warns again.
+  For a test endpoint only. A resumed listing replays it, and warns again.
 
 - <a id="option-all-versions"></a>[`--all-versions`](#option-all-versions)\
   list every version of every key, not only the current objects
@@ -186,6 +186,22 @@ and its own credentials. See
 - <a id="option-no-s3-path-style"></a>[`--no-s3-path-style`](#option-no-s3-path-style)\
   address the bucket in the host name, also with --endpoint-url
 
+- <a id="option-s3-fips"></a>[`--s3-fips`](#option-s3-fips)\
+  use the FIPS endpoint (s3-fips.REGION.amazonaws.com)
+
+  Default: AWS_USE_FIPS_ENDPOINT. Refused with --endpoint-url, where it would select nothing.
+
+- <a id="option-no-s3-fips"></a>[`--no-s3-fips`](#option-no-s3-fips)\
+  do not use FIPS, also with AWS_USE_FIPS_ENDPOINT
+
+- <a id="option-s3-dualstack"></a>[`--s3-dualstack`](#option-s3-dualstack)\
+  use the dual-stack (IPv6) endpoint
+
+  Default: AWS_USE_DUALSTACK_ENDPOINT. Refused with --endpoint-url, where it would select nothing.
+
+- <a id="option-no-s3-dualstack"></a>[`--no-s3-dualstack`](#option-no-s3-dualstack)\
+  do not use dual stack, also with AWS_USE_DUALSTACK_ENDPOINT
+
 - <a id="option-s3-bearer-token-command"></a>[`--s3-bearer-token-command COMMAND`](#option-s3-bearer-token-command)\
   a shell command printing a bearer token, sent instead of SigV4
 
@@ -194,15 +210,7 @@ and its own credentials. See
 - <a id="option-s3-bearer-token-refresh-interval"></a>[`--s3-bearer-token-refresh-interval DURATION`](#option-s3-bearer-token-refresh-interval)\
   run --s3-bearer-token-command again after this long (default `45m`)
 
-- <a id="option-s3-fips"></a>[`--s3-fips`](#option-s3-fips)\
-  use the FIPS endpoint (s3-fips.REGION.amazonaws.com)
-
-  Default: AWS_USE_FIPS_ENDPOINT. Refused with --endpoint-url, where it would select nothing.
-
-- <a id="option-s3-dualstack"></a>[`--s3-dualstack`](#option-s3-dualstack)\
-  use the dual-stack (IPv6) endpoint
-
-  Default: AWS_USE_DUALSTACK_ENDPOINT. Refused with --endpoint-url, where it would select nothing.
+  Units: w, d, h, m, s, ms, us and ns.
 
 - <a id="option-s3-compat"></a>[`--s3-compat auto|s3|r2|b2`](#option-s3-compat)\
   the S3-compatible store the bucket is on (default `auto`)
@@ -305,12 +313,12 @@ and its own credentials. See
 - <a id="option-part-size"></a>[`--part-size SIZE`](#option-part-size)\
   target size of a Parquet part (default `64MiB`)
 
-  Smaller parts for readers that load whole parts, larger for fewer files on a very large listing.
+  Smaller parts for readers that load whole parts, larger for fewer files on a very large dataset.
 
 - <a id="option-part-interval"></a>[`--part-interval DURATION`](#option-part-interval)\
   close a part with rows after this long, full or not (default `30s`)
 
-  0: by size only. Lower it to close parts sooner on a slow listing (it bounds how long rows wait in an open part, not how much a resume repeats: a closed part still publishes in order); 0 for part boundaries independent of timing.
+  0: by size only. Lower it to close parts sooner on a slow listing (it bounds how long rows wait in an open part, not how much a resume repeats: a closed part still publishes in order); 0 for part boundaries independent of timing. Units: w, d, h, m, s, ms, us and ns. A bare 0, and no other zero, turns it off.
 
 - <a id="option-part-max-rows"></a>[`--part-max-rows N`](#option-part-max-rows)\
   also close a part at N rows (0: by size and --part-interval only)
@@ -327,22 +335,22 @@ and its own credentials. See
 - <a id="option-max-duration"></a>[`--max-duration DURATION`](#option-max-duration)\
   stop the run after this long (exit 124); 0: no limit
 
-  Give every unattended run one. Only a dataset run of an object store (one with a journal) resumes where it stopped; text output and swath du run again.
+  Give every unattended run one. Only a dataset run of an object store (one with a journal) resumes where it stopped; text output and swath du run again. Units: w, d, h, m, s, ms, us and ns. A bare 0, and no other zero, turns it off.
 
 - <a id="option-stall-timeout"></a>[`--stall-timeout DURATION`](#option-stall-timeout)\
   stop as stuck after this long without progress (exit 75) (default `10m`)
 
-  0: never. Raise it for a service that is slow to answer for minutes at a time. Only a dataset run of an object store (one with a journal) resumes where it stopped.
+  0: never. Raise it for a service that is slow to answer for minutes at a time. Only a dataset run of an object store (one with a journal) resumes where it stopped. Units: w, d, h, m, s, ms, us and ns. A bare 0, and no other zero, turns it off.
 
 - <a id="option-spill-wait-timeout"></a>[`--spill-wait-timeout DURATION`](#option-spill-wait-timeout)\
   stop after waiting this long on a full spill cap (exit 74); 0: wait
 
-  Listing waits on the output while spill is refused, which on a large bucket can be close to a stall; after 2 minutes swath says so. Set it on an unattended run to stop instead (cause spill_budget), then resume with more disk or a larger --spill-budget. Only a dataset run of an object store (one with a journal) resumes where it stopped.
+  Listing waits on the output while spill is refused, which on a large bucket can be close to a stall; after 2 minutes swath says so. Set it on an unattended run to stop instead (cause spill_budget), then resume with more disk or a larger --spill-budget. Only a dataset run of an object store (one with a journal) resumes where it stopped. Units: w, d, h, m, s, ms, us and ns. A bare 0, and no other zero, turns it off.
 
 - <a id="option-request-timeout"></a>[`--request-timeout DURATION`](#option-request-timeout)\
   per-request timeout; a request over it is retried (default `30s`)
 
-  Raise it for a slow endpoint or emulator whose pages take longer to answer.
+  Raise it for a slow endpoint or emulator whose pages take longer to answer. Units: w, d, h, m, s, ms, us and ns.
 
 - <a id="option-request-rate"></a>[`--request-rate N`](#option-request-rate)\
   cap every HTTP attempt at N per second (0: no cap)
@@ -382,7 +390,7 @@ and its own credentials. See
 - <a id="option-progress-interval"></a>[`--progress-interval DURATION`](#option-progress-interval)\
   how often progress is printed (at least 1s); implies --progress
 
-  Default 1s while the line redraws on a terminal, 30s for appended records.
+  Default 1s while the line redraws on a terminal, 30s for appended records. Units: w, d, h, m, s, ms, us and ns.
 
 - <a id="option-stats"></a>[`--stats`](#option-stats)\
   print the closing lines on stderr, with the run's statistics

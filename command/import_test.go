@@ -9,6 +9,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -25,6 +26,7 @@ import (
 	"github.com/varveio/swath/reader"
 	"github.com/varveio/swath/reader/listing"
 	"github.com/varveio/swath/report"
+	"github.com/varveio/swath/source"
 )
 
 type failingWriter struct{ err error }
@@ -468,14 +470,14 @@ func TestImportSecretRedactionBoundary(t *testing.T) {
 			secret:    "SNAPSECRET",
 		},
 		{
-			name: "credential-bearing billing_project",
+			name: "credential-bearing bigquery_billing_project",
 			opts: ImportOptions{
 				Format:  reader.OriginGCSInsights,
 				Source:  "bq://my-project.my_ds",
 				Output:  filepath.Join(t.TempDir(), "o"),
-				Options: map[string]string{"bucket": "logs", "billing_project": "https://user:BILLSECRET@example.org"},
+				Options: map[string]string{"bucket": "logs", "bigquery_billing_project": "https://user:BILLSECRET@example.org"},
 			},
-			wantOpt:   "billing_project",
+			wantOpt:   "bigquery_billing_project",
 			wantIsOpt: true,
 			secret:    "BILLSECRET",
 		},
@@ -738,8 +740,84 @@ func TestImportPreservesCommittedDatasetWhenReportWriteFails(t *testing.T) {
 		t.Errorf("ImportError.Result missing committed fields: %+v", ie)
 	}
 
+	if !errors.Is(err, ErrIncomplete) || res.Class != "incomplete" || res.ExitCode != 3 {
+		t.Errorf("a partial import whose report failed: %+v, %v, want ErrIncomplete too", res, err)
+	}
+
 	// Verify the dataset on disk is genuinely committed and readable.
 	openAndCountDataset(t, out, reader.ExternalV1, reader.OriginListing, 3)
+}
+
+// TestImportStoreOptionsOfLocalSource: report.Validate, Import and the command
+// line hold a local source to one rule on every yes-or-no option of a store:
+// false asks nothing of one and is taken, true is refused.
+func TestImportStoreOptionsOfLocalSource(t *testing.T) {
+	src := t.TempDir() // no report: an import whose options pass fails on it
+	policy := report.ValidationPolicy{AllowLocal: true, AllowEndpointOverride: true, AllowCredentialRef: true}
+	checked := 0
+	for _, name := range []string{reader.OriginS3Inventory, reader.OriginS3Metadata, reader.OriginGCSInventory} {
+		f, ok := report.Lookup(name)
+		if !ok {
+			t.Fatalf("no format %s", name)
+		}
+		for _, o := range f.Options {
+			if o.Type != source.OptionBool || !strings.HasPrefix(o.Name, "s3_") && o.Name != "anonymous" && o.Name != "no_verify_ssl" {
+				continue
+			}
+			for _, value := range []string{"false", "true"} {
+				checked++
+				options := map[string]string{o.Name: value}
+				_, invalid := report.Validate(name, src, options, policy)
+				r, err := Import(t.Context(), ImportOptions{Format: name, Source: src, Options: options, Policy: policy, Output: filepath.Join(t.TempDir(), "ds")})
+				code := Main(t.Context(), "swath", []string{"import", name, "--" + o.Flag() + "=" + value, "-o", filepath.Join(t.TempDir(), "ds"), src}, io.Discard, io.Discard)
+				if refused := value == "true"; (invalid != nil) != refused || (r.Class == "usage") != refused || (code == 2) != refused {
+					t.Errorf("%s %s=%s: Validate %v; Import %s, %v; the command exits %d", name, o.Name, value, invalid, r.Class, err, code)
+				}
+			}
+		}
+	}
+	if checked < 10 {
+		t.Errorf("%d cases", checked)
+	}
+}
+
+// TestImportIncomplete: the errors a committed import may have are told apart
+// as ImportResult.Committed's documentation says: none, ErrIncomplete for a
+// dataset that lacks entries, and another for a report not written beside a
+// complete one. An import that failed matches none of it.
+func TestImportIncomplete(t *testing.T) {
+	src := writeListingFixture(t, filepath.Join(t.TempDir(), "listing.parquet"))
+	boom := errors.New("stdout broken pipe")
+	for _, c := range []struct {
+		name                         string
+		partial, noReport, noSource  bool
+		committed, complete, lacking bool
+	}{
+		{name: "complete", committed: true, complete: true},
+		{name: "partial", partial: true, committed: true, lacking: true},
+		{name: "report not written", noReport: true, committed: true, complete: true},
+		{name: "failed", partial: true, noSource: true},
+	} {
+		out := filepath.Join(t.TempDir(), "ds")
+		opts := ImportOptions{Format: reader.OriginListing, Source: src, Output: out, Policy: report.ValidationPolicy{AllowLocal: true},
+			Options: map[string]string{"source_uri": "https://example.org/pub/"}}
+		if c.partial {
+			opts.Options["partial"] = "true"
+		}
+		if c.noReport {
+			opts.Report, opts.Stdout = "-", failingWriter{err: boom}
+		}
+		if c.noSource {
+			opts.Source += ".missing"
+		}
+		res, err := Import(context.Background(), opts)
+		if res.Committed != c.committed || res.Complete != c.complete || errors.Is(err, ErrIncomplete) != c.lacking || (err == nil) != (c.name == "complete") || errors.Is(err, boom) != c.noReport {
+			t.Errorf("%s: %+v, %v", c.name, res, err)
+		}
+		if c.committed {
+			openAndCountDataset(t, out, reader.ExternalV1, reader.OriginListing, 3)
+		}
+	}
 }
 
 func TestImportCancellation(t *testing.T) {

@@ -172,6 +172,45 @@ Notable changes per release. The human summary of the current release is in the
 
 ### Changed
 
+- **A date is its day in UTC.** `--modified-since 2026-01-01` starts at 00:00 UTC, whatever `TZ` is; it started at local
+  midnight. `--modified-until 2026-01-01` includes that whole day in UTC; it ended at the day's first instant, in local
+  time. A time of day without a zone (`2026-01-01T12:00:00`) is refused with the time to type; it was read as local time.
+  `now`, `now-7d` and a minute as `2026-01-01 12:00 UTC` are accepted beside `7d`, and count from the instant the run
+  starts; `7d` counted from the second it started in. A run in progress keeps the bounds it recorded.
+- One grammar for sizes, durations and times, on every option of every command
+  ([sizes](docs/commands/swath.md#sizes-and-durations), [times](docs/commands/swath.md#times)). Sizes take `P` and `E`
+  units, and a fraction of a byte (`1.1K`) is cut to whole bytes, or rounded up for `--min-size`, where it was refused.
+  The parts of a duration may have a space between them (`1h 30m`). A refusal shows values that are accepted.
+- Refused now, and read before: a size, duration or time with a space or a line break around it, or more than one space
+  before a unit; a number that starts or ends with its point (`.5G`, `5.G`, `.5h`); a duration with a sign (`+5m`), of
+  zero with a unit (`0s`) or of less than a nanosecond (`--max-duration 0.4ns` set no limit), where a bare `0` still
+  turns off `--max-duration`, `--stall-timeout`, `--spill-wait-timeout` and `--part-interval`; `0` for
+  `--request-timeout`, `--progress-interval` and a time; for `--modified-since` and `--modified-until`, `ms`, `us` and
+  `ns`, a space for the `T` of a time with seconds, an offset past `+23:59`, more than nine digits of a second and the year
+  0000. A run that an earlier version recorded with any of these values resumes with them, as that version read them.
+- `swath import` takes the options of `swath list` under the same names, with the same help and meaning. `s3-inventory` and
+  `gcs-inventory` read a report in a bucket with every connection option of a listing (`--ca-bundle`, `--no-verify-ssl`,
+  `--anonymous`, `--endpoint-url`, and the store's own). The options of BigQuery are `--bigquery-billing-project` and
+  `--bigquery-endpoint-url`. `--output-*` names the destination's credentials and endpoint for every kind.
+- `--no-s3-fips` and `--no-s3-dualstack` turn off what `AWS_USE_FIPS_ENDPOINT` and `AWS_USE_DUALSTACK_ENDPOINT` turned on.
+  An option of a store that is set to false (`--s3-fips=false`) is accepted with a local report, as `report.Validate` has it.
+- `--work-dir` is where a run's working files go, on `swath list` and `swath import` alike.
+  It, `--report`, `--seed-from` and every other option that takes a file refuse a URL, and a URL typed without its two
+  slashes (`s3:/b/p`, `s3:b/p`, `https:/…`), as SOURCE and `-o` do. `./` before such a name gives the local path.
+- The address of a bucket is read one way by `swath list` and `swath import`. A port, credentials or a character no bucket
+  name has is refused before any request, with the address hidden where it may hold a secret; `swath list s3://b:9/x` asked
+  a store for a bucket of that name. `s3://TENANT:BUCKET`, a bucket of a Ceph RGW's tenant, needs `--endpoint-url` or a
+  configured endpoint, and [the names Ceph allows](docs/sources/s3.md#tenants): any other `s3://NAME:SECRET` is refused with
+  the secret hidden. `swath import` takes `S3://` and `GS://` and a bucket with uppercase letters.
+- `swath list` refuses the query of a signed URL in an address (`s3://b/p?X-Amz-Signature=…`, or after `#`, or
+  percent-encoded), which it took for part of the prefix, sent to the store and recorded. Any other `?` or `#` is still a
+  character of the prefix; an import, which reads one object, still refuses both. `refresh` refuses such a prefix too, as
+  the manifest records it.
+- A run interrupted on an earlier version resumes, unless its recorded address is one refused now: a signed URL's query,
+  a port or credentials.
+- A `swath import listing --partial` that commits exits 3, class `incomplete`, as a partial listing does. The error of
+  `command.Import`, `List` and `Resume` then matches the new `command.ErrIncomplete` (experimental).
+- `objfile/remote.Options` gains `TLS` and `UserProject`.
 - `source.Options` (experimental) groups what one provider alone reads: `Region`, `PathStyle`, `Profile`, S3's
   `CredentialsFile` and `S3Compat` are now `S3.Region`, `S3.PathStyle`, `S3.Profile`, `S3.CredentialsFile` and
   `S3.Compat`; GCS's `CredentialsFile` and `UserProject` are in `GCS`; `AzureRefuseHNS` is `Azure.RefuseHNS`.
@@ -196,6 +235,20 @@ Notable changes per release. The human summary of the current release is in the
 ### Fixed
 
 - `reader.OpenDirSnapshot` reads 64 KiB of a part's end to check it, as `OpenDir` does, not 2 MiB.
+- A secret typed in an address (the signature of a signed URL, or user information) is `[redacted]` in every message and
+  record, also where the address is refused and where it is percent-encoded: `swath show`, an address typed without its two
+  slashes (`s3:/b?X-Amz-Signature=…`), `-o`, and every option that takes a file, a directory or a URL.
+- `--min-size` and `--max-size` read a unit written with the Kelvin sign (U+212A) as `K`; it is refused.
+- A partial HDFS listing names up to five directories the user may not list, with the cause, and the report has them in
+  `source.stats.error_samples`. `swath show -v` names the first places a dataset's listing could not read, of any source.
+- `swath show` says that a listing still runs. It called it interrupted and said to resume it.
+- A listing of a bucket in another region that saved nothing removes its files, so the command with the right
+  `--s3-region` runs on the same `-o`. It was refused for the interrupted run there.
+- `swath resume DIR --report FILE` exits 1 where it would exit 0 and could not replace an existing FILE
+  (`report_unwritten`): the file there may be an earlier attempt's report.
+- `swath import listing DIR` passes over a dataset below DIR, such as an earlier import's, and names it as left out. It
+  refused DIR for the dataset's own files.
+
 - Parquet parts are byte-identical on every platform for one build. On amd64 with AVX2, parquet-go encoded some
   repeated values in dictionary columns differently from other machines; v0.34.1 fixes that. The rows were and are the
   same. Resuming a run an earlier version left can, after a crash at the wrong moment, refuse with `the journal's last

@@ -16,6 +16,7 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -499,15 +500,22 @@ func Register(f Factory) {
 // service without its flags.
 func Redact(root string) string {
 	if _, _, ok := Alias(root); ok {
-		return RedactPlace(root)
+		return redact(root)
 	}
-	return RedactPlace(Canonical(root))
+	return redact(Canonical(root))
 }
 
 // RedactPlace is the value of a flag that takes a local path or a URL
 // (cli.ShownPlace) as it may be shown or recorded: redacted as Redact
-// redacts a root, in the form given.
-func RedactPlace(root string) string {
+// redacts a root, in the form given, and without the query a bucket's address
+// may have been pasted with (source.RedactObject): it is no root, whose prefix
+// can hold any character.
+func RedactPlace(place string) string { return source.RedactObject(redact(place)) }
+
+func redact(root string) string {
+	if u, ok := MistypedURL(root); ok && RedactPlace(u) != u {
+		return root[:strings.Index(root, ":")] + ":/" + redactedValue
+	}
 	if rootCredentials(root) {
 		return source.RedactRoot(root)
 	}
@@ -520,8 +528,35 @@ func RedactPlace(root string) string {
 			return root[:strings.Index(root, "://")+3] + redactedValue
 		}
 	}
+	if err == nil && f.Scheme == "" {
+		return source.RedactSigned(root)
+	}
 	return root
 }
+
+// MistypedURL is the URL that a path which starts with a URL's scheme and a
+// colon, without the two slashes, must have meant: s3://b/p for s3:/b/p and for
+// s3:b/p, which read as a local path. The schemes are the providers', their
+// aliases' and those of urlSchemes.
+func MistypedURL(path string) (u string, ok bool) {
+	scheme, rest, ok := strings.Cut(filepath.ToSlash(path), ":")
+	if !ok || strings.HasPrefix(rest, "//") {
+		return "", false
+	}
+	scheme = strings.ToLower(scheme)
+	known := slices.Contains(urlSchemes, scheme)
+	for _, f := range Factories() {
+		known = known || f.Scheme != "" && scheme == f.Scheme || slices.Contains(f.Aliases, scheme)
+	}
+	if !known {
+		return "", false
+	}
+	return scheme + "://" + strings.TrimPrefix(rest, "/"), true
+}
+
+// urlSchemes are the schemes of addresses that other tools take, or that a
+// browser shows, for what a provider reads.
+var urlSchemes = []string{"http", "https", "s3a", "s3n", "gcs", "abfs", "abfss", "wasb", "wasbs", "webhdfs", "swebhdfs", "bq"}
 
 // redactedValue replaces a credential in a recorded or shown argument.
 const redactedValue = "[redacted]"
@@ -540,7 +575,8 @@ func urlScheme(s string) bool {
 	return true
 }
 
-// rootCredentials checks the authority only: a listing prefix is a literal key.
+// rootCredentials checks the authority, and the path for a signed URL's query
+// alone: a listing prefix is a literal key.
 func rootCredentials(root string) bool {
 	return source.RedactRoot(root) != root
 }
@@ -691,10 +727,23 @@ func Lookup(root string) (Factory, error) {
 			}
 		}
 		return f, fmt.Errorf("unsupported source %s://; SOURCE is %s", scheme, SourceForms())
+	case scheme == "s3" && colonAlone(root):
+		return Factory{}, fmt.Errorf("root %q: %w", source.RedactRoot(root), source.ErrTenant)
+	case rootCredentials(root) && !strings.HasSuffix(source.RedactRoot(root), "://"+redactedValue):
+		return Factory{}, fmt.Errorf("root %q: %w", source.RedactRoot(root), source.ErrSigned)
 	case rootCredentials(root):
-		return Factory{}, fmt.Errorf("root %q: user information, a query or a fragment in the authority is refused; use the provider's credential settings", source.RedactRoot(root))
+		return Factory{}, fmt.Errorf("root %q: user information, a query, a fragment or a bucket's port in the authority is refused; use the provider's credential settings", source.RedactRoot(root))
 	}
 	return f, nil
+}
+
+// colonAlone reports whether root is redacted for the colon of its authority: it
+// is NAME:SECRET or TENANT:BUCKET, not a port.
+func colonAlone(root string) bool {
+	_, rest, _ := strings.Cut(root, "://")
+	authority, _, _ := strings.Cut(rest, "/")
+	_, bucket, ok := strings.Cut(authority, ":")
+	return ok && rootCredentials(root) && !strings.ContainsAny(authority, "@?#%") && strings.Trim(bucket, "0123456789") != ""
 }
 
 // SourceForms names the forms SOURCE takes: the registered providers' root

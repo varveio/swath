@@ -6,10 +6,12 @@ package filter
 import (
 	"encoding/json"
 	"fmt"
+	"math"
 	"math/rand/v2"
 	"os"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -31,7 +33,7 @@ var sch = &schema.Schema[obj]{Info: schema.Info{ID: "t", Key: schema.String, Sto
 }}
 
 func us(t *testing.T, s string) int64 {
-	v, err := ParseTime(s)
+	v, err := (&Spec{}).bound(s, first)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -86,7 +88,9 @@ func TestEachFilter(t *testing.T) {
 		{Spec{MinSize: "2K"}, []string{"logs/b.tmp", "data/c.parquet"}},
 		{Spec{MaxSize: "2048"}, []string{"logs/a.parquet", "logs/b.tmp", "data/d"}},     // inclusive
 		{Spec{Since: "2026-02-01"}, []string{"logs/b.tmp", "data/c.parquet", "data/d"}}, // no time: kept
-		{Spec{Until: "2026-01-01T00:00:00"}, []string{"logs/a.parquet", "data/d"}},
+		{Spec{Until: "2026-01-01T00:00:00Z"}, []string{"logs/a.parquet", "data/d"}},
+		{Spec{Until: "2026-01-31"}, []string{"logs/a.parquet", "data/d"}},
+		{Spec{Until: "2026-02-01"}, []string{"logs/a.parquet", "logs/b.tmp", "data/c.parquet", "data/d"}}, // the whole day
 		{Spec{StorageClasses: []string{"standard"}}, []string{"logs/a.parquet", "data/c.parquet"}},
 		{Spec{IncludeRegex: []string{`^data/`}, MinSize: "1", StorageClasses: []string{"STANDARD", "GLACIER"}}, []string{"data/c.parquet"}},
 	} {
@@ -335,7 +339,7 @@ func TestDescriptions(t *testing.T) {
 	s := Spec{Include: []string{"b", "a"}, IncludeRegex: []string{"r"}, Exclude: []string{"x"}, ExcludeRegex: []string{"y"}, MinSize: "1K", MaxSize: "2K",
 		Since: "2026-01-01", Until: "2026-02-01", StorageClasses: []string{"STANDARD", "GLACIER"}}
 	want := "[include=a include=b include_regex=r exclude=x exclude_regex=y min_size=1K max_size=2K modified_since=2026-01-01T00:00:00.000000Z " +
-		"modified_until=2026-02-01T00:00:00.000000Z storage_class=GLACIER storage_class=STANDARD]"
+		"modified_until=2026-02-01T23:59:59.999999Z storage_class=GLACIER storage_class=STANDARD]"
 	if got := fmt.Sprint(s.Descriptions()); got != want {
 		t.Errorf("descriptions %q", got)
 	}
@@ -500,29 +504,127 @@ func TestNarrowCoversKept(t *testing.T) {
 	}
 }
 
-// TestSize: one size syntax; K, M, G, T and KiB... binary, KB... decimal.
-func TestSize(t *testing.T) {
-	for in, want := range map[string]int64{"1k": 1 << 10, "1K": 1 << 10, "1KiB": 1 << 10, "1kib": 1 << 10, "1KB": 1000, "1kb": 1000, "256MB": 256e6, "256M": 256 << 20,
-		"256MiB": 256 << 20, "1.5GiB": 3 << 29, "1.5GB": 15e8, "2G": 2 << 30, "2T": 2 << 40, "2TiB": 2 << 40, "2TB": 2e12, "0": 0, "7 B": 7, "7b": 7, "7": 7, "0.5K": 512, "1.5KB": 1500} {
-		if got, err := ParseSize(in); err != nil || got != want {
-			t.Errorf("%s: %d %v", in, got, err)
+// TestSizeBounds: the size filters read units.ParseSize's sizes. A bound
+// that comes to a fraction of a byte keeps what is really within it: at least
+// 1.1K, 1126.4 bytes, is 1127 and more, at most 1.1K is 1126 and less.
+func TestSizeBounds(t *testing.T) {
+	for in, want := range map[string][2]int64{"64MB": {64e6, 64e6}, "1.5K": {1536, 1536}, "1.1K": {1127, 1126}, "1.5": {2, 1}} {
+		if s := (&Spec{MinSize: in, MaxSize: "7E"}); s.Validate() != nil || s.minSize != want[0] {
+			t.Errorf("--min-size %s: %d, want %d", in, s.minSize, want[0])
+		}
+		if s := (&Spec{MaxSize: in}); s.Validate() != nil || s.maxSize != want[1] {
+			t.Errorf("--max-size %s: %d, want %d", in, s.maxSize, want[1])
 		}
 	}
-	for _, bad := range []string{"", "k", "1.1b", "-1", "3x", "99999999999T", "1.0001KB", "1P", "1PB", "1kibb"} {
-		if _, err := ParseSize(bad); err == nil {
-			t.Errorf("%q accepted", bad)
-		}
-	}
-	if err := (&Spec{MinSize: "64MB", MaxSize: "64000000"}).Validate(); err != nil {
-		t.Errorf("64MB is 64000000 bytes: %v", err)
-	}
-	// The refusal is the value's: --flag "VALUE": want ..., naming the
-	// units, or a unit for a fraction of a byte.
-	for in, want := range map[string]string{"1e3": `--min-size "1e3": want a size such as 1K, 1.5GiB or 256MB: bytes, or K, M, G, T, KiB, MiB, GiB, TiB (binary) or KB, MB, GB, TB (decimal)`,
-		"10QB": `--min-size "10QB": want a size such as`, "1.5": `--min-size "1.5": want a whole number of bytes: give a unit for a fraction (1.5K)`} {
+	// The refusal is the value's: --flag "VALUE": want ..., naming the units.
+	for in, want := range map[string]string{"1e3": `--min-size "1e3": want a size such as 1K, 1.5GiB or 256MB`,
+		"8EiB": `--min-size "8EiB": too large: want a size below 8EiB`} {
 		if err := (&Spec{MinSize: in}).Validate(); err == nil || !strings.HasPrefix(err.Error(), want) {
 			t.Errorf("%q: %v, want %q", in, err, want)
 		}
+	}
+}
+
+// TestSharedComparisons: --min-size and --max-size, and --modified-since and
+// --modified-until, alone and together, are the bounds >=, <= and LOW..HIGH of
+// the grammar's shared table. Swath has no flag for its others.
+func TestSharedComparisons(t *testing.T) {
+	text, err := os.ReadFile("../units/testdata/quantities.golden.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var table struct {
+		Comparisons []struct {
+			Size, Time, GTE, LT string
+			None                bool
+		}
+	}
+	if err := json.Unmarshal(text, &table); err != nil {
+		t.Fatal(err)
+	}
+	last := func(row, lt string, size bool) int64 { // the last whole byte or microsecond below lt
+		if size {
+			n, err := strconv.ParseInt(lt, 10, 64)
+			if err != nil {
+				t.Fatalf("%q: %v", row, err)
+			}
+			return n - 1
+		}
+		at, err := time.Parse(time.RFC3339Nano, lt)
+		if err != nil {
+			t.Fatalf("%q: %v", row, err)
+		}
+		return at.Add(-time.Nanosecond).UnixMicro()
+	}
+	checked := 0
+	for _, c := range table.Comparisons {
+		row, size := c.Size+c.Time, c.Size != ""
+		low, high, both := strings.Cut(row, "..")
+		switch {
+		case both:
+		case strings.HasPrefix(row, ">="):
+			low, high = row[2:], ""
+		case strings.HasPrefix(row, "<="):
+			low, high = "", row[2:]
+		default:
+			continue
+		}
+		checked++
+		s := Spec{Since: low, Until: high}
+		if size {
+			s = Spec{MinSize: low, MaxSize: high}
+		}
+		s.Resolve(time.Time{})
+		if err := s.Validate(); err != nil || c.None {
+			if !c.None || !strings.Contains(err.Error(), "must be <=") {
+				t.Errorf("%q: %v, want none %v", row, err, c.None)
+			}
+			continue
+		}
+		from, to := s.since, s.until
+		wantFrom, wantTo := int64(math.MinInt64), int64(math.MaxInt64)
+		if size {
+			from, to, wantFrom = s.minSize, s.maxSize, 0
+		}
+		if c.GTE != "" {
+			wantFrom = last(row, c.GTE, size)
+			if size {
+				wantFrom++
+			} else {
+				at, _ := time.Parse(time.RFC3339Nano, c.GTE)
+				wantFrom = at.UnixMicro()
+			}
+		}
+		if c.LT != "" {
+			wantTo = last(row, c.LT, size)
+		} else if !size && high != "" {
+			wantTo = time.Date(9999, 12, 31, 23, 59, 59, 999999000, time.UTC).UnixMicro() // the last a row can hold
+		}
+		if from != wantFrom || to != wantTo {
+			t.Errorf("%q: %d to %d, want %d to %d", row, from, to, wantFrom, wantTo)
+		}
+	}
+	if checked == 0 {
+		t.Fatal("no bound checked")
+	}
+}
+
+// TestModifiedUntilNow: a file made in the second the run starts in, before
+// it, is modified until now.
+func TestModifiedUntilNow(t *testing.T) {
+	now := time.Date(2026, 12, 7, 12, 0, 0, 900_000_000, time.UTC)
+	rows := []schema.Row[obj]{
+		{Key: "before", Data: obj{mtime: now.Add(-time.Millisecond).UnixMicro()}},
+		{Key: "after", Data: obj{mtime: now.Add(time.Millisecond).UnixMicro()}},
+	}
+	s := Spec{Until: "now"}
+	s.Resolve(now)
+	if got := kept(t, s, rows); !slices.Equal(got, []string{"before"}) {
+		t.Errorf("--modified-until now kept %q", got)
+	}
+	s = Spec{Since: "now-1ms"}
+	if s.Resolve(now); s.Validate() == nil {
+		t.Error("now-1ms accepted")
 	}
 }
 
@@ -542,47 +644,47 @@ func TestRegexBelowSource(t *testing.T) {
 	}
 }
 
-// TestTimes: the absolute forms, and a duration before the run's start
-// resolved once to the time it names.
+// TestTimes: Resolve records each bound as the instant it means: a date the
+// first of its day in UTC, for since, and the last, for until, and a time that
+// counts back from now, both whatever the local zone; a time with its zone
+// stays as given.
 func TestTimes(t *testing.T) {
-	// A time without an offset is local: read here in a zone 5 hours
-	// west of UTC, as TZ=America/New_York in winter.
-	local := time.FixedZone("EST", -5*3600)
-	inZone(t, local)
-	if a, b := us(t, "2026-01-01T12:00:00-05:00"), us(t, "2026-01-01T12:00"); a != b {
-		t.Errorf("offset %d, local %d", a, b)
-	}
-	// A space may stand for the T; Z or an offset is honored as given.
-	for _, in := range []string{"2026-01-01 10:00", "2026-01-01 10:00:00", "2026-01-01  10:00:00.000", "2026-01-01 15:00:00Z", "2026-01-01T15:00:00Z", "2026-01-01 16:00:00+01:00"} {
-		if got := us(t, in); got != us(t, "2026-01-01T10:00") {
-			t.Errorf("%q: %d", in, got)
-		}
-	}
-	if err := (&Spec{Since: "yesterday"}).Validate(); err == nil || !strings.HasPrefix(err.Error(), `--modified-since "yesterday": want a time such as 2026-01-01`) {
-		t.Errorf("yesterday: %v", err)
-	}
-	// Resolve records each time as the UTC instant it names: a duration
-	// before now, a local time in now's zone; a time with its zone stays as
-	// given.
-	now := time.Date(2026, 11, 10, 12, 30, 15, 500, time.UTC).In(local)
-	for in, want := range map[string]string{"7d": "2026-11-03T12:30:15Z", "1w": "2026-11-03T12:30:15Z", "1d12h": "2026-11-09T00:30:15Z", "90m": "2026-11-10T11:00:15Z",
-		"0s": "2026-11-10T12:30:15Z", "2026-01-01": "2026-01-01T05:00:00Z", " 2026-01-01T10:00 ": "2026-01-01T15:00:00Z", "2026-11-15 07:45": "2026-11-15T12:45:00Z",
-		"2026-11-15 07:45:30.25": "2026-11-15T12:45:30.25Z", "2026-01-01T10:00:00+02:00": "2026-01-01T10:00:00+02:00", "2026-01-01T10:00:00Z": "2026-01-01T10:00:00Z"} {
+	was := time.Local
+	time.Local = time.FixedZone("EST", -5*3600) // as TZ=America/New_York in winter
+	t.Cleanup(func() { time.Local = was })
+	now := time.Date(2026, 11, 10, 12, 30, 15, 500, time.UTC).In(time.Local)
+	for in, want := range map[string][2]string{
+		"2026-01-01":                {"2026-01-01T00:00:00Z", "2026-01-01T23:59:59.999999Z"},
+		"2026-01-01 09:30 UTC":      {"2026-01-01T09:30:00Z", "2026-01-01T09:30:59.999999Z"},
+		"2026-01-01T10:00:00Z":      {"2026-01-01T10:00:00Z", "2026-01-01T10:00:00Z"},
+		"2026-01-01T10:00:00+02:00": {"2026-01-01T10:00:00+02:00", "2026-01-01T10:00:00+02:00"},
+		"now-7d":                    {"2026-11-03T12:30:15.0000005Z", "2026-11-03T12:30:15.0000005Z"},
+		"1d12h":                     {"2026-11-09T00:30:15.0000005Z", "2026-11-09T00:30:15.0000005Z"},
+		"now":                       {"2026-11-10T12:30:15.0000005Z", "2026-11-10T12:30:15.0000005Z"},
+	} {
 		s := Spec{Since: in, Until: in}
 		s.Resolve(now)
-		if s.Since != want || s.Until != want {
+		if s.Since != want[0] || s.Until != want[1] {
 			t.Errorf("%q: since %q until %q, want %q", in, s.Since, s.Until, want)
 		}
 		if err := s.Validate(); err != nil {
 			t.Errorf("%q resolved to %q: %v", in, s.Since, err)
 		}
+		// Reading what is recorded, as a resume does, changes nothing.
+		again := s
+		again.Resolve(now.Add(48 * time.Hour))
+		if again.Since != s.Since || again.Until != s.Until {
+			t.Errorf("%q: recorded %q and %q, then read as %q and %q", in, s.Since, s.Until, again.Since, again.Until)
+		}
 	}
-	// The recorded time reads the same in another zone (a resume elsewhere).
-	s := Spec{Since: "2026-11-15 07:45"}
-	s.Resolve(now)
-	inZone(t, time.FixedZone("JST", 9*3600))
-	if err := s.Validate(); err != nil || s.since != time.Date(2026, 11, 15, 12, 45, 0, 0, time.UTC).UnixMicro() {
-		t.Errorf("recorded %q reads %d, %v in another zone", s.Since, s.since, err)
+	if err := (&Spec{Since: "yesterday"}).Validate(); err == nil || !strings.HasPrefix(err.Error(), `--modified-since "yesterday": want a time such as 2026-01-01`) {
+		t.Errorf("yesterday: %v", err)
+	}
+	if err := (&Spec{Until: "2026-01-01 10:00"}).Validate(); err == nil || !strings.HasPrefix(err.Error(), `--modified-until "2026-01-01 10:00": a time of day needs its zone: 2026-01-01T10:00:00Z for UTC`) {
+		t.Errorf("no zone: %v", err)
+	}
+	if err := (&Spec{Since: "now-7d"}).Validate(); err == nil {
+		t.Error("a time that counts back from now accepted unresolved")
 	}
 	for _, s := range []Spec{{MinSize: "2k", MaxSize: "1k"}, {Since: "2026-02-01", Until: "2026-01-01"}, {Since: "yesterday"}, {Since: "-7d"}, {Since: "7"},
 		{Until: "7x"}, {StorageClasses: []string{" "}}} {
@@ -591,26 +693,6 @@ func TestTimes(t *testing.T) {
 			t.Errorf("%+v accepted", s)
 		}
 	}
-	s = Spec{Since: "7d"}
-	s.Resolve(now)
-	if err := s.Validate(); err != nil || s.since != now.Add(-7*24*time.Hour).Truncate(time.Second).UnixMicro() {
-		t.Errorf("7d: %v %d", err, s.since)
-	}
-}
-
-// inZone makes loc the local zone (time.Local, which TZ sets at start)
-// for the rest of the test.
-func inZone(t *testing.T, loc *time.Location) {
-	was := time.Local
-	time.Local = loc
-	t.Cleanup(func() { time.Local = was })
-}
-
-// TestMain reads the package's times without an offset in UTC, whatever
-// the runner's TZ, unless a test sets another zone (inZone).
-func TestMain(m *testing.M) {
-	time.Local = time.UTC
-	os.Exit(m.Run())
 }
 
 func TestMissingColumn(t *testing.T) {
