@@ -73,10 +73,12 @@ type Options struct {
 	// may take longer: bound a read's or an upload's whole transfer, and
 	// all its retries, with the operation's context. S3 multipart
 	// initiation and abort cleanup use S3Write.AbortTimeout independently.
-	// The headers of the S3 credential chain's requests (STS, SSO, container
-	// roles) are bounded the same way; the instance metadata service's have
-	// the SDK's own, shorter bound. It also bounds each whole token request
-	// (headers and body) of a GCS CredentialsFile, and of Azure's
+	// The headers of the S3 credential chain's requests to STS and SSO are
+	// bounded the same way; the instance metadata service's have the SDK's
+	// own, shorter bound, and a container role's endpoint is asked with the
+	// SDK's own client, bounded by the operation's context alone.
+	// RequestTimeout also bounds each whole token request (headers and
+	// body) of a GCS CredentialsFile, and of Azure's
 	// DefaultAzureCredential where it requests tokens over HTTP (not the
 	// developer tools it may run). It does not bound GCS Application Default
 	// Credentials, which keep the auth library's clients: 30 seconds per
@@ -92,8 +94,9 @@ type Options struct {
 	// chain (environment, AWS_PROFILE or default, SSO, web identity,
 	// container and instance roles). OpenDestination always signs. Both honor
 	// AWS_CA_BUNDLE and the profile's ca_bundle, for the credential chain's
-	// requests too: as in the AWS SDK, the bundle is trusted instead of the
-	// system's certificates.
+	// requests too, but for a container role's endpoint, which the SDK asks
+	// with a client of its own. As in the AWS SDK, the bundle is trusted
+	// instead of the system's certificates.
 	Profile string
 	// SAS (az://) is a shared access signature (a query string, with or
 	// without a leading '?') appended to every request; "" uses Entra ID

@@ -18,6 +18,7 @@ package remote
 
 import (
 	"context"
+	"crypto/tls"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -119,7 +120,15 @@ func OpenWith(ctx context.Context, location string, o Options) (*Store, error) {
 			return nil, err
 		}
 		if bc, ok := cfg.HTTPClient.(*awshttp.BuildableClient); ok {
-			pool.TLSClientConfig = bc.GetTransport().TLSClientConfig // with the CA bundle, if one is configured
+			// The CA bundle, if one is configured, and nothing else: the
+			// SDK's own TLS configuration offers HTTP/2, which pool may not
+			// speak.
+			if tc := bc.GetTransport().TLSClientConfig; tc != nil && tc.RootCAs != nil {
+				if pool.TLSClientConfig == nil {
+					pool.TLSClientConfig = &tls.Config{MinVersion: tls.VersionTLS12}
+				}
+				pool.TLSClientConfig.RootCAs = tc.RootCAs
+			}
 		}
 		// As the SDK's own client: a redirect is the answer.
 		hc := &http.Client{Transport: observed, CheckRedirect: noRedirect}
@@ -167,10 +176,12 @@ func OpenWith(ctx context.Context, location string, o Options) (*Store, error) {
 // its credential chain keeps: the SDK's buildable one, the only kind it adds
 // a CA bundle to (AWS_CA_BUNDLE, a profile's ca_bundle; any other client
 // fails the load). It has pool's proxy, header timeout and trust, the trust
-// a copy, as the SDK adds the bundle's certificates in place.
+// a copy, as the SDK adds the bundle's certificates in place. It keeps no
+// connection, since Store.Close cannot reach the SDK's copies of it.
 func chainClient(pool *http.Transport) *awshttp.BuildableClient {
 	return awshttp.NewBuildableClient().WithTransportOptions(func(t *http.Transport) {
 		t.Proxy, t.ResponseHeaderTimeout = pool.Proxy, pool.ResponseHeaderTimeout
+		t.DisableKeepAlives = true
 		if pool.TLSClientConfig != nil {
 			t.TLSClientConfig = pool.TLSClientConfig.Clone()
 			if roots := t.TLSClientConfig.RootCAs; roots != nil {

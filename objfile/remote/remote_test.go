@@ -335,13 +335,43 @@ func TestOpenWithS3CABundle(t *testing.T) {
 		})
 	}
 
+	// A program that turned HTTP/2 off for its default transport reads
+	// without it, bundle or not, also where the endpoint offers it.
+	for _, with := range []bool{false, true} {
+		t.Run(fmt.Sprintf("http2 off, bundle %t", with), func(t *testing.T) {
+			srv := unstarted(&store{})
+			srv.EnableHTTP2 = true
+			srv.StartTLS()
+			t.Cleanup(srv.Close)
+			cert := &pem.Block{Type: "CERTIFICATE", Bytes: srv.Certificate().Raw}
+			tr := &http.Transport{TLSNextProto: map[string]func(string, *tls.Conn) http.RoundTripper{}}
+			if with {
+				bundle := filepath.Join(t.TempDir(), "ca.pem")
+				if err := os.WriteFile(bundle, pem.EncodeToMemory(cert), 0o600); err != nil {
+					t.Fatal(err)
+				}
+				t.Setenv("AWS_CA_BUNDLE", bundle)
+			} else {
+				roots := x509.NewCertPool()
+				roots.AddCert(srv.Certificate())
+				tr.TLSClientConfig = &tls.Config{RootCAs: roots}
+			}
+			defer func(d http.RoundTripper) { http.DefaultTransport = d }(http.DefaultTransport)
+			http.DefaultTransport = tr
+			check(t, srv, "s3://bkt/ds", &Options{Endpoint: srv.URL})
+		})
+	}
+
 	// The profile's bundle, and credentials the chain asks a token service
-	// for that only the bundle trusts.
+	// for that only the bundle trusts, over a connection it does not keep.
 	t.Run("profile", func(t *testing.T) {
 		srv, bundle := serveTLS(t, &store{})
 		var asked atomic.Int32
 		sts := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			asked.Add(1)
+			if !r.Close {
+				t.Error("the token service's connection is kept, and Store.Close does not close it")
+			}
 			fmt.Fprintf(w, `<AssumeRoleWithWebIdentityResponse><AssumeRoleWithWebIdentityResult><Credentials>
 <AccessKeyId>AKWEB</AccessKeyId><SecretAccessKey>s</SecretAccessKey><SessionToken>t</SessionToken><Expiration>%s</Expiration>
 </Credentials></AssumeRoleWithWebIdentityResult></AssumeRoleWithWebIdentityResponse>`, time.Now().Add(time.Hour).UTC().Format(time.RFC3339))
