@@ -81,26 +81,19 @@ the cost: SHA-256 hashes the encoded bytes, about 1 % of the profile. The shape 
 
 ## Byte identity
 
-A build writes byte-identical parts for the same rows on machines that take the same encoder path (the
-exception for parts closed by time is in [contracts.md](contracts.md#execution-and-recovery)). There are two
-such paths, and the architecture alone does not decide which one a machine takes:
+A build writes byte-identical parts for the same rows on every platform (the exception for parts closed by time
+is in [contracts.md](contracts.md#execution-and-recovery)). `TestFooterOnlyChange` holds every platform CI runs to
+one golden. zstd adds no difference: klauspost/compress's encoder has assembly only for match lengths, which
+return the same values, and the `noasm` tag leaves the bytes unchanged.
 
-- **amd64 with AVX2**: parquet-go v0.32.0 encodes dictionary indexes (the RLE/bit-packed hybrid) with AVX2
-  kernels. The one that decides where a bit-packed run ends (`encodeInt32IndexEqual8ContiguousAVX2`)
-  broadcasts the first index of each 128-bit lane (`VPSHUFD` on a YMM register). So it also stops at a group
-  of eight indexes whose halves are each uniform, such as four 3s followed by four 5s.
-- **Every other platform** (arm64, amd64 without AVX2, a build with the `purego` tag) uses parquet-go's
-  generic code, or on amd64 its SSE kernel. These stop only at a group of eight equal indexes.
-
-Both encodings are valid and decode to the same values. Where a dictionary-encoded column meets such a group,
-its pages, and so the chunk sizes, offsets and part digest, differ between the two paths. The rows do not. In the
-golden scenarios neither do the part boundaries, row counts, statistics or the key column's index (the key is
-`DELTA_BYTE_ARRAY`), but that is not promised: the router calibrates the limit of later parts from the first
-part's encoded size (`router.go`), and a row group closes on parquet-go's encoded-size estimate (`writer.go`),
-so a size difference near either threshold moves boundaries, and with them counts, statistics and the key index. zstd adds no difference: klauspost/compress's encoder has assembly
-only for match lengths, which return the same values, and the `noasm` tag leaves the bytes unchanged.
-`TestFooterOnlyChange` pins a golden for each path (#305). Pinning the generic path everywhere would take the
-`purego` tag, which slows every parquet-go kernel, so Swath does not do it.
+Two builds can differ. Before parquet-go v0.34.1, its AVX2 kernel that decides where a bit-packed run of
+dictionary indexes ends (`encodeInt32IndexEqual8ContiguousAVX2`) also stopped at a group of eight indexes whose
+halves are each uniform, such as four 3s followed by four 5s; every other platform stopped only at eight equal
+indexes (#305). Both encodings are valid and decode to the same values. Where a dictionary-encoded column meets
+such a group, a part written on amd64 with AVX2 by an earlier build has other pages, chunk sizes, offsets and
+digest than the same rows written now. The rows are the same. Part and row-group boundaries can move too: the
+router calibrates the limit of later parts from the first part's encoded size (`router.go`), and a row group
+closes on parquet-go's encoded-size estimate (`writer.go`).
 
 What depends on it: a resume that must reproduce a claimed part byte for byte ([durability.md](durability.md))
 refuses with `ErrAmbiguousTail` if it runs on the other path and the part's pages differ, even though the

@@ -253,10 +253,10 @@ against synthetic package lists without Go.
 The heavy shards (`internal/inventory` and `command`, split by their crash, durable, remote-crash
 and kill matrices) race on `ubuntu-24.04-arm`. Its weaker memory model makes it the better race target, and
 the same suite took about 30 % less time there (`internal/inventory` 490 s against 700 s). The
-`rest*` shards stay on amd64: that gain was measured on `internal/inventory` only, and the Parquet
-encoder path differs by architecture (AVX2 on amd64, generic elsewhere; `internal/parquetout`
-`footeronly_test.go` pins the bytes of both, #308), so the `rest*` shards' amd64 run and the
-`ubuntu-24.04-arm` `go-xos` leg each exercise one of them. The nightly unsharded
+`rest*` shards stay on amd64: that gain was measured on `internal/inventory` only, and parquet-go
+encodes with other code on each architecture (AVX2 on amd64, generic elsewhere). `internal/parquetout`
+`footeronly_test.go` holds both to the same bytes, so the `rest*` shards' amd64 run and the
+`ubuntu-24.04-arm` `go-xos` leg are both needed. The nightly unsharded
 `go-race-nightly` run on amd64 covers the other side of each heavy shard on `main`, and a release
 races each heavy package whole on amd64 at the tag.
 
