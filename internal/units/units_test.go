@@ -22,7 +22,7 @@ import (
 // sharedSum is the SHA-256 of testdata/quantities.golden.json, a copy of
 // Varve's api/v1/spec/quantities.golden.json. The grammar is Varve's to
 // change: copy the file again, whole, and never edit it here.
-const sharedSum = "064eaf4bd67e0068767a99bf014122c4cb2dc427882bc196808dffed8606c338"
+const sharedSum = "1c54998949850365821b7687359ebd6d8c2047d2de6436e207a09a7bbf59850f"
 
 // cases is a table of cases: Varve's, or Swath's own (testdata/swath.json).
 type cases struct {
@@ -136,9 +136,6 @@ func TestSharedCases(t *testing.T) {
 		if !refused(t, "size", s.Text, s.Refused, err) && (n != s.Bytes || fraction != s.Fraction) {
 			t.Errorf("size %q: %d, fraction %v, want %d, %v", s.Text, n, fraction, s.Bytes, s.Fraction)
 		}
-	}
-	for i := range c.Times { // the table's next version refuses the year 0
-		c.Times[i].Refused = c.Times[i].Refused || strings.HasPrefix(c.Times[i].Text, "0000-")
 	}
 	checkDurations(t, "duration", c.Durations, ParseDuration)
 	checkTimes(t, "time", c.Now, c.Times, ParseTime)

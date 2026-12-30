@@ -15,7 +15,9 @@
 // fs.ErrNotExist and a 412 (no condition was sent) is the store's error; a
 // first sized read (OpenSized) that finds another size is an
 // objfile.SizeMismatchError. A whole-object read has no size to expect: one
-// over its limit is objfile.ErrTooLarge.
+// over its limit is objfile.ErrTooLarge. A store's or a transport's error
+// is redacted as objfile.RedactError does, which drops a URL's query, where a
+// shared access signature goes.
 // First reads made together carry no condition; see objfile.Object.
 //
 // Reads use the current blob's ETag; Azure snapshots and version-id reads are
@@ -37,6 +39,7 @@ import (
 
 	"github.com/varveio/swath/objfile"
 	"github.com/varveio/swath/objfile/internal/ranged"
+	"github.com/varveio/swath/objfile/internal/redact"
 )
 
 // New returns an Opener of the blobs of containerName through client, which
@@ -89,7 +92,7 @@ func stat(ctx context.Context, b *blob.Client) (int64, ranged.Pin, error) {
 		if status(err) == http.StatusNotFound {
 			err = fmt.Errorf("%w: %w", fs.ErrNotExist, err)
 		}
-		return 0, ranged.Pin{}, err
+		return 0, ranged.Pin{}, redact.URLs(err)
 	}
 	pin := ranged.Pin{ETag: string(deref(props.ETag))}
 	if pin.ETag == "" {
@@ -128,7 +131,7 @@ func getter(b *blob.Client) ranged.Getter {
 			case s == http.StatusRequestedRangeNotSatisfiable:
 				err = fmt.Errorf("%w: %w", ranged.ErrUnsatisfiable, err)
 			}
-			return ranged.Response{}, err
+			return ranged.Response{}, redact.URLs(err)
 		}
 		res := ranged.Response{Body: out.Body, Pin: ranged.Pin{ETag: string(deref(out.ETag))}, Length: -1}
 		res.Start, res.Total = ranged.Stated(deref(out.ContentRange))
