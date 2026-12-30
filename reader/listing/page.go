@@ -39,7 +39,8 @@ type PageRequest struct {
 type Page struct {
 	// Entries are the children, at most the request's Limit. A child
 	// object-store prefix is a KindPrefix entry; an object at exactly a
-	// child's key comes back inside that child's own level, as its Self.
+	// child's key comes back inside that child's own level, as its Self,
+	// and on an inventory as the child's Entry.Self too.
 	Entries []Entry
 	// Self is the entry whose key is exactly the request's Prefix, such as
 	// an object "a/" in the level of "a/", on the one page of the level

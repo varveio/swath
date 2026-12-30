@@ -89,6 +89,17 @@ func (inv *Inventory) fold(ctx context.Context, spans []seekparquet.RowSpan, sel
 	return out, nil
 }
 
+// checked reports whether an earlier read has checked every part that holds a
+// row of spans, so that their positions count them. It reads nothing.
+func (inv *Inventory) checked(ctx context.Context, spans []seekparquet.RowSpan) (bool, error) {
+	plan, err := inv.sp.PlanRows(ctx, spans, nil, nil)
+	if err != nil {
+		return false, err
+	}
+	_, exact := plan.Count()
+	return exact, nil
+}
+
 // objectFold counts an object inventory's rows, checking every row as the
 // view checks an entry. Its rows have no space on disk. It projects size,
 // last_modified and storage_class when the schema has them and the

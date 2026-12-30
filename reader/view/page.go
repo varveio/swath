@@ -68,11 +68,16 @@ func (inv *Inventory) Page(ctx context.Context, req listing.PageRequest) (listin
 		}
 	}
 	page.Entries = make([]listing.Entry, len(entries))
+	counts, err := inv.subtreeEntries(ctx, entries)
+	if err != nil {
+		return listing.Page{}, failed(ctx, err)
+	}
 	for i := range entries {
 		e, err := inv.listedEntry(entries[i])
 		if err != nil {
 			return listing.Page{}, failed(ctx, err)
 		}
+		e.SubtreeEntries = counts[i]
 		page.Entries[i] = *e
 	}
 
@@ -117,7 +122,8 @@ func (inv *Inventory) checkPage(req listing.PageRequest) error {
 }
 
 // listedEntry is one entry of a delimited listing, the caller's to keep.
-// An object store's common prefix is a KindPrefix entry; a local or tree
+// An object store's common prefix is a KindPrefix entry, whose Self is the
+// object at its key when the listing paired it; a local or tree
 // inventory's is its directory, from the directory's own row when the
 // listing paired it (ListEntry.Exact), else its key alone.
 func (inv *Inventory) listedEntry(le seekparquet.ListEntry) (*listing.Entry, error) {
@@ -127,12 +133,63 @@ func (inv *Inventory) listedEntry(le seekparquet.ListEntry) (*listing.Entry, err
 		e, err := d.entry(ownedRow(le.Row))
 		return &e, err
 	case !inv.rows.hierarchical():
-		return prefixEntry(le.CommonPrefix, listing.KindPrefix)
+		e, err := prefixEntry(le.CommonPrefix, listing.KindPrefix)
+		if err != nil || le.Exact == nil {
+			return e, err
+		}
+		self, err := d.entry(ownedRow(le.Exact))
+		e.Self = &self
+		return e, err
 	case le.Exact != nil:
 		e, err := d.entry(ownedRow(le.Exact))
 		return &e, err
 	}
 	return prefixEntry(le.CommonPrefix, listing.KindDir)
+}
+
+// subtreeEntries returns Entry.SubtreeEntries of each of a page's entries: nil
+// for one that is no common prefix, and for one whose rows the listing did
+// not find both ends of, or that a part no read has checked holds rows of.
+// It reads nothing.
+func (inv *Inventory) subtreeEntries(ctx context.Context, entries []seekparquet.ListEntry) ([]*int64, error) {
+	counts := make([]*int64, len(entries))
+	var at []int
+	for i, le := range entries {
+		if le.Row == nil && established(le.Rows) {
+			at = append(at, i)
+		}
+	}
+	if len(at) == 0 {
+		return counts, nil
+	}
+	// Each question looks at every part. One answers for them all when their
+	// parts are checked, as they mostly are; else ask of each half.
+	var count func(at []int) error
+	count = func(at []int) error {
+		spans := make([]seekparquet.RowSpan, len(at))
+		for j, i := range at {
+			spans[j] = entries[i].Rows
+		}
+		checked, err := inv.checked(ctx, spans)
+		switch {
+		case err != nil:
+			return err
+		case checked:
+			for j, i := range at {
+				start, _ := spans[j].Start.Ordinal()
+				end, _ := spans[j].End.Ordinal()
+				n := end - start
+				counts[i] = &n
+			}
+		case len(at) > 1:
+			if err := count(at[:len(at)/2]); err != nil {
+				return err
+			}
+			return count(at[len(at)/2:])
+		}
+		return nil
+	}
+	return counts, count(at)
 }
 
 // prefixEntry is the entry of a common prefix with no row of its own, a
