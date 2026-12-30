@@ -33,7 +33,7 @@ func (inv *Inventory) Page(ctx context.Context, req listing.PageRequest) (listin
 		return listing.Page{}, errOutOfScope
 	}
 	bind := inv.binding(req.Prefix)
-	cursor, err := inv.decodeToken(req.Prefix, bind, req.Token)
+	cursor, err := decodeToken(req.Prefix, bind, req.Token)
 	if err != nil {
 		return listing.Page{}, err
 	}

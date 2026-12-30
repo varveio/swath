@@ -47,8 +47,9 @@ func encodeToken(bind string, c *seekparquet.Cursor) (string, error) {
 // decodeToken returns the cursor a token of prefix's level, bound as bind,
 // carries: nil for the empty token, which starts the level. A token of
 // another version or binding, or whose cursor is not after an entry of
-// the level, is ErrInvalidToken.
-func (inv *Inventory) decodeToken(prefix []byte, bind, token string) (*seekparquet.Cursor, error) {
+// the level, is ErrInvalidToken. It does not judge the keys' form further: a
+// page of a malformed inventory issues tokens for the keys that it lists.
+func decodeToken(prefix []byte, bind, token string) (*seekparquet.Cursor, error) {
 	if token == "" {
 		return nil, nil
 	}
@@ -63,31 +64,34 @@ func (inv *Inventory) decodeToken(prefix []byte, bind, token string) (*seekparqu
 	if err != nil {
 		return nil, badToken("its cursor does not parse")
 	}
-	row := c.Key != nil && c.Offset == 0 && (bytes.Equal(c.Key, prefix) || inv.isChild(prefix, c.Key) && !isDir(c.Key))
-	if !row && !(inv.isChild(prefix, c.Prefix) && isDir(c.Prefix)) {
+	row := c.Key != nil && c.Offset == 0 && (bytes.Equal(c.Key, prefix) || isChild(prefix, c.Key) && !isDir(c.Key))
+	if !row && !(isChild(prefix, c.Prefix) && isDir(c.Prefix)) {
 		return nil, badToken("its cursor is after no entry of the level")
 	}
 	return c, nil
 }
 
-// isChild reports whether a page of prefix can list key as a child: one name
-// after prefix, which a "/" may end, with no NUL and, on an object store, in
-// UTF-8. The name before the "/" may be empty ("a//" in "a/"): an object store
-// allows it, and a page of a malformed tree inventory lists it.
-func (inv *Inventory) isChild(prefix, key []byte) bool {
+// isChild reports whether key is one name after prefix, which a "/" may end
+// and which may be empty before it ("a//" in "a/").
+func isChild(prefix, key []byte) bool {
 	name, ok := bytes.CutPrefix(key, prefix)
-	return ok && len(name) > 0 && bytes.IndexByte(name[:len(name)-1], '/') < 0 &&
-		bytes.IndexByte(key, 0) < 0 && (inv.rows.hierarchical() || utf8.Valid(key))
+	return ok && len(name) > 0 && bytes.IndexByte(name[:len(name)-1], '/') < 0
 }
 
 // isDir reports whether a child's key is a common prefix's or a directory's.
 func isDir(key []byte) bool { return key[len(key)-1] == '/' }
 
-// checkAfter refuses a PageRequest.After that is not the key of a child of
-// prefix, or that has an empty name in a tree.
+// checkAfter refuses a PageRequest.After that no child of prefix can have as
+// its key: with a NUL, with an empty name in a tree, or, on an object store,
+// not UTF-8.
 func (inv *Inventory) checkAfter(prefix, key []byte) error {
-	empty := bytes.HasPrefix(key, []byte("/")) || bytes.HasSuffix(key, []byte("//"))
-	if !inv.isChild(prefix, key) || inv.rows.hierarchical() && empty {
+	valid := isChild(prefix, key) && bytes.IndexByte(key, 0) < 0
+	if inv.rows.hierarchical() {
+		valid = valid && key[0] != '/' && !bytes.HasSuffix(key, []byte("//"))
+	} else {
+		valid = valid && utf8.Valid(key)
+	}
+	if !valid {
 		return invalid("a page's After is not the key of a child of its Prefix")
 	}
 	return nil

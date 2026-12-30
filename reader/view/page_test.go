@@ -6,6 +6,7 @@ package view
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"errors"
 	"math"
 	"slices"
@@ -191,44 +192,68 @@ func TestPageTokens(t *testing.T) {
 	// A cursor outside the level or below a child of it, whose rest it would
 	// list, bound as a real token is: refused.
 	bind := inv.binding([]byte("a/"))
-	for _, c := range []*seekparquet.Cursor{seekparquet.RowCursor([]byte("b"), 0), seekparquet.RowCursor([]byte("a/c/d"), 0), seekparquet.PrefixCursor([]byte("a/c/e/")),
-		seekparquet.RowCursor([]byte("a/\x00x"), 0), seekparquet.RowCursor([]byte("a/\xff"), 0)} {
+	for _, c := range []*seekparquet.Cursor{seekparquet.RowCursor([]byte("b"), 0), seekparquet.RowCursor([]byte("a/c/d"), 0), seekparquet.PrefixCursor([]byte("a/c/e/"))} {
 		token, err := encodeToken(bind, c)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if _, err := inv.decodeToken([]byte("a/"), bind, token); !errors.Is(err, listing.ErrInvalidToken) {
+		if _, err := decodeToken([]byte("a/"), bind, token); !errors.Is(err, listing.ErrInvalidToken) {
 			t.Errorf("cursor %+v: %v, want ErrInvalidToken", c, err)
 		}
 	}
 }
 
-// TestPageTokensIssued: every token form an earlier version issued continues
-// its level, that after an empty name of a malformed tree inventory included.
+// TestPageTokensIssued: the tokens earlier versions issued, whole as they
+// were for a manifest of a fixed digest, each continue their level.
 func TestPageTokensIssued(t *testing.T) {
 	for _, c := range []struct {
 		id     reader.SchemaID
 		prefix string
 		keys   []string
-		cursor string // as SeekParquet encodes it
-		want   string
+		token  string
 	}{
-		{reader.S3ObjectsV1, "a/", []string{"a/b", "a/c"}, "spc1.r.YS9i.0", "a/c"},
-		{reader.S3ObjectsV1, "a/", []string{"a/", "a/c"}, "spc1.r.YS8.0", "a/c"},
-		{reader.S3ObjectsV1, "a/", []string{"a/b/c", "a/c"}, "spc1.p.YS9iLw", "a/c"},
-		{reader.S3ObjectsV1, "a/", []string{"a//c", "a/c"}, "spc1.p.YS8v", "a/c"},
-		{reader.LocalV1, "a/", []string{"a//c", "a/c"}, "spc1.p.YS8v", "a/c"},
-		{reader.LocalV1, "", []string{"\xff", "\xff\xff"}, "spc1.r._w.0", "\xff\xff"},
+		{reader.S3ObjectsV1, "a/", []string{"a/b", "a/c"}, "inv1.Y3_N6-YozKdbJe_gG-794g.spc1.r.YS9i.0"},
+		{reader.S3ObjectsV1, "a/", []string{"a/", "a/c"}, "inv1.Y3_N6-YozKdbJe_gG-794g.spc1.r.YS8.0"},
+		{reader.S3ObjectsV1, "a/", []string{"a/b/c", "a/c"}, "inv1.Y3_N6-YozKdbJe_gG-794g.spc1.p.YS9iLw"},
+		{reader.S3ObjectsV1, "a/", []string{"a//c", "a/c"}, "inv1.Y3_N6-YozKdbJe_gG-794g.spc1.p.YS8v"},
+		{reader.LocalV1, "a/", []string{"a//c", "a/c"}, "inv1.Y3_N6-YozKdbJe_gG-794g.spc1.p.YS8v"},
+		{reader.LocalV1, "", []string{"\xff", "\xff\xff"}, "inv1.KYyQLrtW4O7630gmwdpXdg.spc1.r._w.0"},
 	} {
-		var rows []rec
-		for _, k := range c.keys {
-			rows = append(rows, rec{key: k, kind: "file"})
+		inv, _ := cold(t, write(t, fixture{id: c.id, rows: files(c.keys)}))
+		inv.digest = sha256.Sum256([]byte("manifest"))
+		p, err := inv.Page(t.Context(), listing.PageRequest{Prefix: []byte(c.prefix), Token: c.token, Limit: 1})
+		if err != nil || len(p.Entries) != 1 || string(p.Entries[0].Key) != c.keys[1] {
+			t.Errorf("%s %q from %s: %+v, %v; want %q", c.id, c.keys, c.token, p.Entries, err, c.keys[1])
 		}
-		inv, _ := cold(t, write(t, fixture{id: c.id, rows: rows}))
-		token := "inv1." + inv.binding([]byte(c.prefix)) + "." + c.cursor
-		p, err := inv.Page(t.Context(), listing.PageRequest{Prefix: []byte(c.prefix), Token: token, Limit: 1})
-		if err != nil || len(p.Entries) != 1 || string(p.Entries[0].Key) != c.want {
-			t.Errorf("%s %q from %s: %+v, %v; want %q", c.id, c.keys, c.cursor, p.Entries, err, c.want)
+	}
+}
+
+func files(keys []string) []rec {
+	rows := make([]rec, len(keys))
+	for i, k := range keys {
+		rows[i] = rec{key: k, kind: "file"}
+	}
+	return rows
+}
+
+// TestPageTokensOfMalformedKeys: a page never issues a token that the next
+// refuses, whatever keys an inventory no one checked holds.
+func TestPageTokensOfMalformedKeys(t *testing.T) {
+	for _, c := range []struct {
+		fixture
+		prefixes []string
+	}{
+		{fixture{id: reader.S3ObjectsV1, binaryKey: true, rows: files([]string{"b\xff", "b\xff/", "b\xff/\xfe", "b\xff/\xff/x", "c", "\xc3"})},
+			[]string{"", "b", "b\xff", "b\xff/", "\xc3"}},
+		{fixture{id: reader.LocalV1, rows: files([]string{"/x", "d//x", "d/y", "d/\xff/x", "e"})},
+			[]string{"", "d/", "d//"}},
+	} {
+		inv, _ := cold(t, write(t, c.fixture))
+		for _, prefix := range c.prefixes {
+			_, whole := level(t, inv, prefix, 1000)
+			if _, byOne := level(t, inv, prefix, 1); len(byOne) != len(whole) {
+				t.Errorf("%s %q: %d children by one, want %d", c.id, prefix, len(byOne), len(whole))
+			}
 		}
 	}
 }
