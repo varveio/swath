@@ -183,6 +183,9 @@ Notable changes per release. The human summary of the current release is in the
 - An S3 listing sends its `prefix` parameter also when it is empty, for current objects and versions alike. A bucket
   whose policy allows listing by a condition on `s3:prefix` refuses a request without the parameter, so listing such a
   bucket from its root failed with `AccessDenied` although the caller was allowed to.
+- `objfile/remote.Open` and `OpenWith` read an `s3://` dataset with `AWS_CA_BUNDLE` or the profile's `ca_bundle` set, signed
+  or anonymous. Every such open failed with `unable to add custom RootCAs HTTPClient`. The bundle is trusted instead of the
+  system's certificates, as in the AWS SDK and as `OpenDestination` does.
 - A listing ends when a store's answers to one request do not parse, as when a proxy sends its error page with a 200: once
   that page has spent its 9 attempts five times (about a minute), with exit 1, cause `parse` and the parse error.
   A listing of S3, GCS or Azure Blob asked again until `--stall-timeout` ended it as `stuck` (exit 75), or for as long as
