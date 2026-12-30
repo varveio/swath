@@ -176,6 +176,10 @@ Notable changes per release. The human summary of the current release is in the
 
 ### Fixed
 
+- Parquet parts are byte-identical on every platform for one build. On amd64 with AVX2, parquet-go encoded some
+  repeated values in dictionary columns differently from other machines; v0.34.1 fixes that. The rows were and are the
+  same. Resuming a run an earlier version left can, after a crash at the wrong moment, refuse with `the journal's last
+  record is damaged or torn`: resume it with the version that started it.
 - `swath resume DIR --report FILE` after an interrupted listing of a local directory no longer replaces a file of that
   directory: it is refused (exit 2), as for a finished one. `.swath/progress.json` now names what the run lists
   (`source`, `source_resolved`), from before the listing starts. Where a resume cannot tell what the run listed (a text

@@ -17,7 +17,7 @@ require (
 	github.com/aws/smithy-go v1.31.2
 	github.com/johannesboyne/gofakes3 v1.4.0
 	github.com/klauspost/compress v1.21.0
-	github.com/parquet-go/parquet-go v0.34.0
+	github.com/parquet-go/parquet-go v0.34.1
 	github.com/spf13/pflag v1.1.0
 	github.com/varveio/seekparquet/go v0.5.0
 	golang.org/x/oauth2 v0.38.0
