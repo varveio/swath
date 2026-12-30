@@ -208,6 +208,7 @@ Notable changes per release. The human summary of the current release is in the
 - `--work-dir` is where a run's working files go, on `swath list` and `swath import` alike.
   It, `--report`, `--seed-from` and every other option that takes a file refuse a URL, and a URL typed without its two
   slashes (`s3:/b/p`, `s3:b/p`, `https:/…`), as SOURCE and `-o` do. `./` before such a name gives the local path.
+  `--output-endpoint-url` takes only an `http` or `https` URL.
 - The address of a bucket is read one way by `swath list` and `swath import`. A port, credentials or a character no bucket
   name has is refused before any request, with the address hidden where it may hold a secret; `swath list s3://b:9/x` asked
   a store for a bucket of that name. `s3://TENANT:BUCKET`, a bucket of a Ceph RGW's tenant, needs `--endpoint-url` or a
@@ -236,7 +237,7 @@ Notable changes per release. The human summary of the current release is in the
   `--anonymous=false`, `--no-anonymous` and `--endpoint-url=` for `vercel://`, and `--seed-from=` for a local source, were
   let through. An interrupted run recorded with one of them cannot be resumed by this version: finish it with the one that
   started it, or start over with `--overwrite`. A resume refused for such an option leaves the run's `error.json` as it was.
-- parquet-go moves from 0.33.0 to 0.34.0, so parts are not byte for byte those 0.6.0 wrote for the same rows. The rows are
+- parquet-go moves from 0.33.0 to 0.34.1, so parts are not byte for byte those 0.6.0 wrote for the same rows. The rows are
   the same. Where a run was killed while it recorded a part, a resume must write that part again byte for byte, and can
   refuse a run 0.6.0 started: finish it with 0.6.0. The other Go dependencies move to current versions.
 - `swath-replay` fails the request in which reading its fixture fails (500 `InternalError`), also when the error does not
@@ -257,7 +258,6 @@ Notable changes per release. The human summary of the current release is in the
   (`report_unwritten`): the file there may be an earlier attempt's report.
 - `swath import listing DIR` passes over a dataset below DIR, such as an earlier import's, and names it as left out. It
   refused DIR for the dataset's own files.
-
 - Parquet parts are byte-identical on every platform for one build. On amd64 with AVX2, parquet-go encoded some
   repeated values in dictionary columns differently from other machines; v0.34.1 fixes that. The rows were and are the
   same. Resuming a run an earlier version left can, after a crash at the wrong moment, refuse with `the journal's last

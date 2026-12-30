@@ -8,6 +8,7 @@ Swath lists object stores and filesystems in parallel: it shows where the space 
 Parquet inventory you can query without listing again. 0.7.0-rc.1 continues 0.6.0: the same commands and the
 same dataset format, a 0.6.0 dataset reads as before, and the changes below. The largest are `swath import`,
 which makes a dataset from a store's own report, a live listing of HDFS, and more S3-compatible stores.
+Some dates, values and addresses are now read differently or refused: see [Moving from 0.6.0](#moving-from-060).
 [Start here](https://github.com/varveio/swath/blob/v0.7.0-rc.1/docs/start-here.md); the documentation is also
 at [varve.io/swath](https://varve.io/swath/).
 
@@ -23,13 +24,20 @@ binaries report `0.7.0-rc.1`; it is published as a GitHub pre-release, and its i
   from and that it can lag the store, so the Go inventory view never says from it that a key is absent. Some
   kinds, and reports that are out of order, need the `duckdb` command line
   ([swath import](https://github.com/varveio/swath/blob/v0.7.0-rc.1/docs/commands/swath-import.md)).
+  It takes the connection and `--output-*` options of `swath list` under the same names. BigQuery's options are
+  `--bigquery-billing-project` and `--bigquery-endpoint-url`, and the working directory is `--work-dir`
+  (`--scratch` in builds from `main`). `swath import listing --partial` exits 3 when it commits a partial dataset,
+  as a partial listing does; in Go the error matches `command.ErrIncomplete`. A local S3 Inventory report's files
+  are checked against the size and MD5 in its manifest, and `swath import listing DIR` refuses a directory with
+  `.parquet` files in subdirectories.
 - **`swath list` and `swath du` read a live HDFS namespace** (experimental) over WebHDFS: `hdfs://NAMESERVICE/path`
   with `--hdfs-namenode URL`. An interrupted dataset run resumes
   ([HDFS](https://github.com/varveio/swath/blob/v0.7.0-rc.1/docs/sources/hdfs.md)).
 - **S3-compatible stores.** `b2://`, `r2://` and `t3://` (or `tigris://`) name a bucket on Backblaze B2, Cloudflare
   R2 or Tigris without an endpoint URL. The `endpoint_url` of the AWS profile in use is now the S3 endpoint, as in
-  the AWS CLI. `--s3-credentials-file` reads another credentials file. DigitalOcean Spaces, Backblaze B2, Wasabi,
-  TrueNAS and Apache Ozone were listed and checked, and the faults that turned up in Swath are fixed
+  the AWS CLI. `--s3-credentials-file` reads another credentials file, and refuses one it cannot read.
+  DigitalOcean Spaces, Backblaze B2, Wasabi, TrueNAS and Apache Ozone were listed and checked, and the faults that
+  turned up in Swath are fixed
   ([S3-compatible endpoints](https://github.com/varveio/swath/blob/v0.7.0-rc.1/docs/sources/s3-endpoints.md)).
 - **Buckets that let you list only some folders.** `--include 'raw/2025/**' --include 'raw/2026/**'` works where the
   store refuses their shared prefix `raw/` but allows the folders: Swath lists each on its own, into one dataset.
@@ -38,19 +46,27 @@ binaries report `0.7.0-rc.1`; it is published as a GitHub pre-release, and its i
 - **`swath list --no-sort`** writes text rows as they are listed, in no order. Nothing spills, and memory does not
   grow with the listing
   ([swath list](https://github.com/varveio/swath/blob/v0.7.0-rc.1/docs/commands/swath-list.md)).
+- **One way to write sizes, durations and times**, on every option of every command. Sizes take `P` and `E`
+  and fractions of a byte (`1.1K`), durations may have spaces (`1h 30m`), and a time may be `now`, `now-7d` or
+  `2026-01-01 12:00 UTC`
+  ([sizes](https://github.com/varveio/swath/blob/v0.7.0-rc.1/docs/commands/swath.md#sizes-and-durations),
+  [times](https://github.com/varveio/swath/blob/v0.7.0-rc.1/docs/commands/swath.md#times)).
 - **Fewer ways to lose a file.** `--overwrite` refuses to replace a dataset of another schema. A `--report` of
   `swath resume` or `swath import` no longer replaces a file the run reads. A text output file is installed only
   when the run's rows reconcile and it was not stopped.
 - **A listing ends** after about a minute when a store's answer never parses, as when a proxy sends its own error
   page. It asked again until `--stall-timeout`, or without end while other requests progressed.
-- **Secrets.** Errors no longer show a GCS or Azure page token, or the stderr of `--s3-bearer-token-command`, and an
-  Azure read or write of a dataset no longer follows a redirect to another host.
+  On Linux without a route to the name server, a bucket command now stops as `unreachable` after 30 seconds, as
+  documented, not at `--stall-timeout`.
+- **Secrets.** A secret typed in an address is `[redacted]` in every message and record. Errors no longer show a
+  GCS or Azure page token, or the stderr of `--s3-bearer-token-command`, and an Azure read or write of a dataset no
+  longer follows a redirect to another host.
 - **The Go library** (experimental). `source.Protocols`, `DecodeOptions` and `ExpandAlias` let a program offer every
   store Swath reads without code for each; `command.ListOptions.Connection` gives a listing the options of a live
   read; `command.Import` runs an import, and the new package `report` checks an import request from someone else.
   `refresh.ReadPatch` and `refresh.ApplyPatch` refresh a dataset from a source read on another machine.
-  `objfile/remote` reads a dataset in a public bucket without credentials. `reader/view` reads HDFS and external
-  listings as trees
+  `objfile/remote` reads a dataset in a public bucket without credentials, and reads `s3://` with `AWS_CA_BUNDLE` or
+  the profile's `ca_bundle` set, which failed. `reader/view` reads HDFS and external listings as trees
   ([Use Swath from Go](https://github.com/varveio/swath/blob/v0.7.0-rc.1/docs/library.md)).
 - **Install.** Two archives per target (`linux_amd64`, `linux_arm64`, `darwin_amd64`, `darwin_arm64`,
   `windows_amd64` and `windows_arm64`), named and laid out as in 0.6.0, with signed darwin and Windows binaries,
@@ -65,16 +81,57 @@ Every change is in the
 
 ### Moving from 0.6.0
 
+Most disruptive first.
+
 - **An AWS profile with an `endpoint_url` is now followed.** With such a profile in use, an `s3://` listing went to
   Amazon S3 and now goes to that endpoint. `AWS_IGNORE_CONFIGURED_ENDPOINT_URLS=true` turns this off.
+- **A bare date is now that day in UTC**, whatever `TZ` is. It was local midnight. `--modified-since 2026-01-01`
+  starts at 00:00 UTC, and `--modified-until 2026-01-01` includes the whole day, where it ended at the day's first
+  instant. The same command can select other objects.
+- **A time of day needs a zone.** `2026-01-01T12:00:00` was read as local time and is now refused; the message shows
+  what to type, with `Z` or an offset.
+- **Some sizes, durations and times that 0.6.0 read are refused:**
+  - a space or line break around a value, or more than one space before its unit;
+  - `.5G`, `5.G`, `.5h`, `1.h`, and the Kelvin sign as `K`;
+  - a signed duration (`+5m`), `0s`, and less than a nanosecond. A bare `0` still turns off `--max-duration`,
+    `--stall-timeout`, `--spill-wait-timeout` and `--part-interval`;
+  - `0` for `--request-timeout`, `--progress-interval`, `--modified-since` and `--modified-until`;
+  - in `--modified-since` and `--modified-until`: `ms`, `us` and `ns`, a space in place of the `T` of a time with
+    seconds, an offset past `+23:59`, more than nine digits of a second, and the year 0000.
+- **Some bucket addresses are refused before any request.** `s3://BUCKET:PORT` and `s3://NAME:SECRET` are refused.
+  `s3://TENANT:BUCKET`, a tenant's bucket on Ceph RGW, needs `--endpoint-url` or a configured endpoint, and
+  [names Ceph allows](https://github.com/varveio/swath/blob/v0.7.0-rc.1/docs/sources/s3.md#tenants).
+- **An address with a signed URL's query is refused**, after `?` or `#`, percent-encoded or not; 0.6.0 took it for
+  part of the prefix. `refresh.Prepare` refuses such a prefix too.
+- **A URL is no longer taken for a local path.** Every option that takes a local path refuses a URL, also one typed
+  without its two slashes (`s3:/b/p`, `s3:b/p`, `https:/…`), and so do SOURCE and `-o` for the latter. Write `./`
+  before the name to mean the local path. `--output-endpoint-url` takes only an `http` or `https` URL.
+- **Amazon's keys are refused at Backblaze B2 and Cloudflare R2 host names** (`AKIA…`, `ASIA…`), before a request
+  carries their ID there. Give that store's own keys.
 - **Finish interrupted runs with 0.6.0 where you can.** This version builds with a newer Parquet encoder, whose parts
   differ in bytes, not in rows. A resume that must write a part again byte for byte can refuse a run 0.6.0
   started. A run recorded with an option its source does not take is refused too: `--anonymous`,
   `--endpoint-url` or `--all-versions` in any form with `vercel://`, or `--seed-from` with a local source.
-- **Listings with `U+FFFD` in an `--include`** record a shorter prefix than before, so an interrupted run or a dataset of
-  an older version with such an include starts afresh.
+  A run 0.6.0 interrupted does resume with a size, duration or time that is refused now, read as 0.6.0 read it, and
+  keeps the time bounds it recorded. It does not resume when its recorded address is refused now.
+- **`swath resume --report FILE` exits 1**, not 0, when it has to leave an existing FILE as it was: that file may be
+  an earlier attempt's report.
 - **Scripts that read the report's class.** An option that a Vercel Blob or local source does not take is now of class
   `usage`, not `refused`. The exit code is still 2.
+- **Listings with `U+FFFD` in an `--include`** record a shorter prefix than before, so an interrupted run or a dataset of
+  an older version with such an include starts afresh.
+- **Secrets in addresses are hidden** in every message and record, those of `swath show` included, which show
+  `[redacted]` in their place.
+- **`swath show`** says that a run is still writing, where it called it interrupted, and `show -v` names places the
+  listing could not read.
+- **A listing of a bucket in another region that saved nothing leaves nothing behind**, so the corrected command
+  runs on the same `-o`.
+- **`--no-s3-fips` and `--no-s3-dualstack` are new**, to turn off what `AWS_USE_FIPS_ENDPOINT` and
+  `AWS_USE_DUALSTACK_ENDPOINT` turn on.
+- **More is accepted.** Sizes take `P` and `E`, and a fraction of a byte (`1.1K`) is cut to whole bytes, or
+  rounded up for `--min-size`, where it was refused. A duration may have spaces between its parts (`1h 30m`).
+  A time may be `now`, `now-7d`, `2026-01-01 12:00 UTC`, or have a lower-case `t` or `z`. A time that counts back
+  (`7d`, `now-7d`) counts from the instant the run starts, not from its second.
 - **Go programs.** What one provider alone reads in `source.Options` moved into a group: `Region`, `PathStyle`,
   `Profile`, S3's `CredentialsFile` and `S3Compat` are now `S3.Region`, `S3.PathStyle`, `S3.Profile`,
   `S3.CredentialsFile` and `S3.Compat`; GCS's `CredentialsFile` and `UserProject` are in `GCS`; `AzureRefuseHNS` is
