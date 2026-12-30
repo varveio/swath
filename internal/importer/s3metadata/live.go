@@ -17,6 +17,7 @@ import (
 	"github.com/aws/aws-sdk-go-v2/service/s3/types"
 	"github.com/aws/smithy-go"
 
+	"github.com/varveio/swath/internal/cli"
 	"github.com/varveio/swath/internal/importer"
 	"github.com/varveio/swath/internal/source/s3/client"
 )
@@ -28,8 +29,8 @@ import (
 // find every profile the SDK does (one whose keys are in the config file,
 // a credential process or SSO without being told). The table is in the
 // bucket's own region.
-func openLive(ctx context.Context, bucket, region, profile string) (*table, error) {
-	cfg, err := client.SDKConfig(ctx, client.Config{Region: region, Profile: profile})
+func openLive(ctx context.Context, bucket string, a cli.S3Access) (*table, error) {
+	cfg, err := client.SDKConfig(ctx, client.Config{Region: a.Region, Profile: a.Profile, CredentialsFile: a.CredentialsFile})
 	if err != nil {
 		return nil, fmt.Errorf("S3 configuration: %w", err)
 	}

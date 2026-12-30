@@ -23,6 +23,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/varveio/swath/internal/cli"
 	"github.com/varveio/swath/internal/dataset"
 	"github.com/varveio/swath/internal/importer"
 	"github.com/varveio/swath/internal/importer/sorted"
@@ -39,11 +40,10 @@ type Options struct {
 	importer.Common
 	Source      string // s3://BUCKET, or a local copy of the table's directory
 	AllVersions bool
-	Snapshot    string // the snapshot's ID in decimal; "" is the current one
-	Region      string
-	Profile     string
-	SeedFrom    string // a prior dataset of the bucket, for the key ranges
-	DuckDB      string // the duckdb command (default "duckdb" on PATH)
+	Snapshot    string       // the snapshot's ID in decimal; "" is the current one
+	Read        cli.S3Access // how an s3:// Source is reached: its region and credentials
+	SeedFrom    string       // a prior dataset of the bucket, for the key ranges
+	DuckDB      string       // the duckdb command (default "duckdb" on PATH)
 }
 
 // Report is an import's account, the --report file. Places are redacted
@@ -98,18 +98,18 @@ func Run(ctx context.Context, opt Options) (*Report, error) {
 
 // openSource is the table opt.Source names.
 func openSource(ctx context.Context, opt Options) (*table, error) {
-	if !importer.IsS3(opt.Source) {
+	if !importer.HasScheme(opt.Source, "s3") {
 		if _, err := importer.Stat("SOURCE", opt.Source); err != nil {
 			return nil, err
 		}
 		t, err := openLocal(opt.Source)
 		return t, importer.WrapSource(err)
 	}
-	bucket, _, err := importer.SplitURI(opt.Source)
+	bucket, _, err := source.ParseObjectURL(opt.Source, "s3")
 	if err != nil {
 		return nil, err
 	}
-	return openLive(ctx, bucket, opt.Region, opt.Profile)
+	return openLive(ctx, bucket, opt.Read)
 }
 
 // run is Run with the table open finds.
@@ -147,18 +147,21 @@ func (opt *Options) check() (int64, error) {
 		}
 	}
 	switch {
-	case importer.IsS3(opt.Source):
-		bucket, key, err := importer.SplitURI(opt.Source)
+	case importer.HasScheme(opt.Source, "s3"):
+		bucket, key, err := source.ParseObjectURL(opt.Source, "s3")
 		if err != nil {
 			return 0, err
+		}
+		if err := source.AcceptTenant(bucket, ""); err != nil {
+			return 0, errors.New("a bucket of Amazon S3 has no colon: want s3://BUCKET") // it has no --endpoint-url
 		}
 		if key != "" {
 			return 0, fmt.Errorf("SOURCE %s: want s3://%s alone; --prefix keeps the keys under a prefix", registry.RedactPlace(opt.Source), bucket)
 		}
 	case strings.Contains(opt.Source, "://"):
 		return 0, fmt.Errorf("SOURCE %s: want s3://BUCKET or a local copy of the table's directory", registry.RedactPlace(opt.Source))
-	case opt.Region != "" || opt.Profile != "":
-		return 0, errors.New("--s3-region and --s3-profile are for an s3:// SOURCE")
+	case opt.Read.Asks():
+		return 0, errors.New("--s3-region, --s3-profile and --s3-credentials-file are for an s3:// SOURCE")
 	}
 	return id, nil
 }

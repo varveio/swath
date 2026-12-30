@@ -166,8 +166,8 @@ name another directory by the time of the resume. Resume protects both. A replac
 source in its own directory too. A path that is not UTF-8 is left out, since JSON would change it.
 
 Where nothing tells a resume what the last run in DIR listed, its report replaces no existing file, and truncates
-none through a descriptor: it warns (`report_unwritten`) and otherwise prints and exits as ever; a report under a
-new name is written. That is so for a text run, an interrupted 0.3 run, a run an earlier version interrupted, a
+none through a descriptor: it warns (`report_unwritten`) and otherwise prints and exits as ever, but that exit 0 becomes 1; a
+report under a new name is written. That is so for a text run, an interrupted 0.3 run, a run an earlier version interrupted, a
 damaged progress file, and a dataset whose replacement stopped before it named its source, which resume reports
 complete once it has removed that replacement. A run with a journal is never local. Such a resume opens no trace
 or profile. The guard is against naming a file by mistake, not against a file that appears or changes while the

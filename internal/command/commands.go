@@ -28,6 +28,7 @@ import (
 	"github.com/varveio/swath/internal/registry"
 	"github.com/varveio/swath/internal/shellword"
 	"github.com/varveio/swath/internal/textout"
+	"github.com/varveio/swath/internal/units"
 	"github.com/varveio/swath/reader"
 )
 
@@ -81,13 +82,19 @@ func resumeWith(ctx context.Context, args []string, stdout io.Writer, embed *emb
 	seen := journal.Witness(dir)
 	att := newAttempt()
 	setLog(o.term, att.ID)
-	if !sourced && replacesFile(o.report) {
+	unwritten := !sourced && replacesFile(o.report)
+	if unwritten {
 		// The run may have listed the very file --report names.
 		elog().warn(warnReport, "--report "+given+" is not written: it exists, and this run's source is not known")
 		o.report = ""
 	}
 	stop := func(err error) error {
-		return refuse(stdout, dir, seen, err, att, o.report, commandLine("resume", p, p.operands...), o.term.verbose > 0)
+		err = refuse(stdout, dir, seen, err, att, o.report, commandLine("resume", p, p.operands...), o.term.verbose > 0)
+		if err == nil && unwritten {
+			// No exit 0 beside the file: it may be an earlier attempt's report.
+			return reportFailed(nil, errors.New("the report is not written: give --report a new name"))
+		}
+		return err
 	}
 	if err := checkDatasetName(dir); err != nil {
 		return stop(usageError{fmt.Errorf("resume %w", err)})
@@ -133,6 +140,9 @@ func resumeWith(ctx context.Context, args []string, stdout io.Writer, embed *emb
 	if err == nil {
 		err = st.Resumable()
 	}
+	if pe := (*os.PathError)(nil); errors.As(err, &pe) && registry.RedactPlace(dir) != dir {
+		err = fmt.Errorf("journal: %s: %w", registry.RedactPlace(dir), pe.Err) // a URL, no name of a file on Windows
+	}
 	if err != nil {
 		return stop(err)
 	}
@@ -154,7 +164,7 @@ func resumeWith(ctx context.Context, args []string, stdout io.Writer, embed *emb
 	if i := slices.IndexFunc(base, func(a string) bool { return a == "--" || !strings.HasPrefix(a, "--") }); i >= 0 {
 		flags, operand = base[:i], base[i:]
 	}
-	flags = renameRecorded(flags)
+	flags = readRecorded(f, flags)
 	if name := unknownFlag(f, flags); name != "" {
 		return stop(usageError{fmt.Errorf("resume: the run in %s was recorded with --%s, which this build does not take (renamed or removed): finish it with the build that started it, or start over with swath list --overwrite", dir, name)})
 	}
@@ -211,7 +221,7 @@ func resumeWith(ctx context.Context, args []string, stdout io.Writer, embed *emb
 	// (registry.Request.Diag) and allows what swath diag does, so a run on
 	// Cloudflare R2 by key ranges continues, also one an earlier build
 	// started with swath list, as the changelog says.
-	return runWith(ctx, command{diag: true, embed: embed}, cmd, stdout, argv, true, att)
+	return runWith(ctx, command{diag: true, resumed: true, embed: embed}, cmd, stdout, argv, true, att)
 }
 
 // renamedFlags are the flags renamed since a journal could record them,
@@ -221,20 +231,48 @@ func resumeWith(ctx context.Context, args []string, stdout io.Writer, embed *emb
 // journal is refused.
 var renamedFlags = map[string]string{"row-budget": "sort-buffer"}
 
-// renameRecorded is the canonical recorded flags (--name=value, --name)
-// with each renamed flag under its new name (renamedFlags). The journal
-// keeps the command as it was recorded.
-func renameRecorded(flags []string) []string {
-	out := make([]string, len(flags))
-	for i, a := range flags {
+// offFlags are the flags a bare 0 turns off.
+var offFlags = []string{"part-interval", "max-duration", "stall-timeout", "spill-wait-timeout"}
+
+// readRecorded is the canonical recorded flags (--name=value, --name) as this
+// build reads them: each renamed flag under its new name (renamedFlags), and
+// each size and duration in bytes and in today's units, by the reader of the
+// version that recorded it (units.RecordedSize, units.RecordedDuration). The
+// filters keep their text, which the run's identity has (filter.Spec.Recorded).
+// The journal keeps the command as it was recorded.
+func readRecorded(f *pflag.FlagSet, flags []string) []string {
+	out := make([]string, 0, len(flags))
+	for _, a := range flags {
 		name, v, eq := strings.Cut(strings.TrimPrefix(a, "--"), "=")
 		if to, ok := renamedFlags[name]; ok {
-			a = "--" + to
-			if eq {
-				a += "=" + v
+			name = to
+		}
+		typ := ""
+		if fl := f.Lookup(name); fl != nil {
+			typ = fl.Value.Type()
+		}
+		switch {
+		case !eq:
+		case typ == "size":
+			if n, _, err := units.RecordedSize(v); err == nil {
+				v = strconv.FormatInt(n, 10)
+			}
+		case typ == "duration":
+			switch d, err := units.RecordedDuration(v); {
+			case v == "0" && slices.Contains(offFlags, name), err != nil:
+			case d > 0:
+				v = d.String()
+			case slices.Contains(offFlags, name):
+				v = "0"
+			default:
+				continue // zero was the default
 			}
 		}
-		out[i] = a
+		a = "--" + name
+		if eq {
+			a += "=" + v
+		}
+		out = append(out, a)
 	}
 	return out
 }
@@ -427,8 +465,11 @@ func show(args []string, stdout io.Writer) error {
 		return usageError{err}
 	}
 	dir := p.operands[0]
-	if _, err := os.Stat(dir); errors.Is(err, os.ErrNotExist) {
-		return fmt.Errorf("%s: no such file or directory", dir)
+	if _, err := os.Stat(dir); errors.Is(err, os.ErrNotExist) || err != nil && registry.RedactPlace(dir) != dir {
+		if err := schemeTypo(dir); err != nil {
+			return err
+		}
+		return fmt.Errorf("%s: no such file or directory", registry.RedactPlace(dir)) // a URL, say, which Windows calls no name of a file
 	}
 	if fi, err := os.Stat(dir); err == nil && !fi.IsDir() {
 		return fmt.Errorf("%s holds neither a dataset nor an interrupted run", dir) // a file (a text listing, say)
@@ -499,7 +540,9 @@ func show(args []string, stdout io.Writer) error {
 		if commit != "" {
 			fmt.Fprintln(stdout, commit)
 		}
-		if dataset.Staged(dir) {
+		if dataset.Staged(dir) && journal.Locked(dir) {
+			fmt.Fprintln(stdout, "a run that replaces it (--overwrite) is writing now; this dataset stays until it commits")
+		} else if dataset.Staged(dir) {
 			fmt.Fprintf(stdout, "a run that replaces it (--overwrite) was interrupted: swath resume %s continues it, and this dataset stays until it commits\n", shellOperand(dir))
 		}
 		return nil
@@ -521,6 +564,10 @@ func show(args []string, stdout io.Writer) error {
 		label(stdout, "next", "swath import KIND SOURCE -o "+shellOperand(dir)+" --overwrite imports it again from the start")
 		return nil
 	case errors.Is(err, journal.ErrNoJournal) && isDir(filepath.Join(dir, dataset.DataDir)):
+		if journal.Locked(dir) {
+			fmt.Fprintf(stdout, "%s: a run is writing it now\n", dir)
+			return nil
+		}
 		return showUnjournaled(stdout, dir)
 	case errors.Is(err, journal.ErrNoJournal):
 		return fmt.Errorf("%s holds neither a dataset nor an interrupted run", dir)
@@ -528,7 +575,12 @@ func show(args []string, stdout io.Writer) error {
 		return err
 	}
 	h := st.Header
-	fmt.Fprintf(stdout, "%s: interrupted run\n", dir)
+	running := journal.Locked(dir)
+	if running {
+		fmt.Fprintf(stdout, "%s: a run is writing it now\n", dir)
+	} else {
+		fmt.Fprintf(stdout, "%s: interrupted run\n", dir)
+	}
 	started := localTime(h.Created.Time)
 	if t.verbose > 0 {
 		started += " (journal version " + strconv.Itoa(h.Version) + ")"
@@ -542,14 +594,22 @@ func show(args []string, stdout io.Writer) error {
 		label(stdout, "refused", fmt.Sprintf("marked unresumable (%s) at %s: %s; swath resume refuses it, swath list --overwrite starts over", u.Cause, localTime(u.At.Time), u.Reason))
 	}
 	if last := st.Last(); last != nil {
-		saved := fmt.Sprintf("%s %s, %s %s; swath resume lists after %q", count(int64(len(st.Records))), plural(len(st.Records), "part", "parts"),
-			count(last.RowsTotal), plural(last.RowsTotal, "row", "rows"), string(last.Part.MaxKey))
-		if last.Final {
+		saved := fmt.Sprintf("%s %s, %s %s", count(int64(len(st.Records))), plural(len(st.Records), "part", "parts"),
+			count(last.RowsTotal), plural(last.RowsTotal, "row", "rows"))
+		if !running {
+			saved += fmt.Sprintf("; swath resume lists after %q", string(last.Part.MaxKey))
+		}
+		if last.Final && !running {
 			saved += " (the final part is durable: resume only publishes)"
 		}
 		label(stdout, "saved", saved)
+	} else if running {
+		label(stdout, "saved", "no part yet")
 	} else {
 		label(stdout, "saved", "no part; swath resume lists from the start")
+	}
+	if running {
+		return nil // what looks torn is being written
 	}
 	if st.TornBytes > 0 {
 		fmt.Fprintf(stdout, "torn tail: %s bytes (dropped by swath resume; its part, if written, must be reproduced exactly)\n", count(st.TornBytes))
@@ -678,6 +738,15 @@ func writeSummary(w io.Writer, name string, m *dataset.Manifest, width int, verb
 		cov = append(cov, "no exclusions")
 	}
 	label(w, "coverage", escapeControl(strings.Join(cov, "; ")))
+	if verbose {
+		for i, u := range c.Unread {
+			if i == unreadableShown {
+				label(w, "", "... and "+count(int64(len(c.Unread)-i))+" more, all in the manifest")
+				break
+			}
+			label(w, "unread", escapeControl(string(u.Key))+" ("+escapeControl(string(u.Reason))+")")
+		}
+	}
 	format := ""
 	if verbose {
 		format = "SeekParquet format " + strconv.Itoa(m.FormatVersion)

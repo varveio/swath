@@ -262,6 +262,8 @@ var notOptions = map[string]map[string]string{
 		"s3-fetch-owner":                   "a column",
 		"s3-listing":                       "which list API a listing uses",
 		"no-s3-path-style":                 "path_style=false",
+		"no-s3-fips":                       "fips=false",
+		"no-s3-dualstack":                  "dualstack=false",
 	},
 }
 

@@ -57,8 +57,9 @@ func origin(raw json.RawMessage) (string, time.Time) {
 
 func define(f *pflag.FlagSet) importer.RunFunc {
 	var o Options
-	cli.Define(f, cli.Flag{Name: "gcs-credentials-file", Familiar: []string{"gcs-credentials"}, Value: cli.Text(&o.CredentialsFile), Metavar: "FILE",
-		Usage: "a service-account or authorized-user JSON file (default: ADC)", Long: "For a gs:// MANIFEST. Without it, Application Default Credentials."})
+	cli.DefineAll(f, nil, cli.StoreFlags(&o.Read.Store)...)
+	cli.DefineAll(f, nil, cli.TrustFlags(&o.Read.Trust)...)
+	cli.DefineAll(f, nil, o.Read.Flags()...)
 	sorted.DefineMode(f, &o.Mode, "")
 	sorted.DefineSeedFrom(f, &o.SeedFrom)
 	sorted.DefineDuckDB(f, &o.DuckDB, "")

@@ -6,12 +6,17 @@ package command
 import (
 	"os"
 	"os/signal"
+	"sync"
 	"sync/atomic"
 )
 
 // statusNow prints the running list command's progress record (nil: no
 // run is going).
 var statusNow atomic.Pointer[func()]
+
+// statusOnce installs statusOnSignal once in a process, however often it calls
+// Main: each handler would print its own record.
+var statusOnce sync.Once
 
 // statusOnSignal prints a progress record on stderr, in the log's format,
 // at each status signal (statusSignals: SIGUSR1, and SIGINFO, Ctrl-T,

@@ -60,7 +60,7 @@ func insightsServer(t *testing.T, names ...string) *bigquerytest.Server {
 
 // insightsArgs is the command line, after the kind, that reads s's bucket.
 func insightsArgs(s *bigquerytest.Server) []string {
-	return []string{bigquerytest.Source, "--bucket", "logs", "--endpoint-url", s.Endpoint(), "--gcs-credentials-file", s.CredentialsFile()}
+	return []string{bigquerytest.Source, "--bucket", "logs", "--bigquery-endpoint-url", s.Endpoint(), "--gcs-credentials-file", s.CredentialsFile()}
 }
 
 // parityNames are the names of a bucket's objects, in the order of their

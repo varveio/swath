@@ -18,6 +18,7 @@ import (
 	"github.com/varveio/swath/internal/dataset"
 	"github.com/varveio/swath/internal/inventory"
 	"github.com/varveio/swath/internal/journal"
+	"github.com/varveio/swath/internal/registry"
 	"github.com/varveio/swath/internal/schema"
 	"github.com/varveio/swath/internal/source"
 )
@@ -27,7 +28,7 @@ type Destination struct {
 	Out       string                  // a local dataset directory, or a bucket URI (Remote)
 	Overwrite bool                    // replace a dataset of the same schema in a local Out
 	Remote    *inventory.RemoteOutput // set when Out is a bucket: its credentials and endpoint (its Location is Out)
-	Scratch   string                  // where the scratch directory goes (default: in the output's workspace, or the system's temporary directory)
+	WorkDir   string                  // where the scratch directory goes (default: in the output's workspace, or the system's temporary directory)
 }
 
 // Output is where an import encodes its parts, in runs it names.
@@ -145,7 +146,7 @@ func usable(d Destination, schemaID string) error {
 func openEmpty(ctx context.Context, d Destination) (*dataset.Remote, *dataset.UploadStats, func() error, error) {
 	rem, stats, closeFn, err := inventory.OpenRemote(ctx, d.Remote)
 	if err != nil {
-		return nil, nil, nil, fmt.Errorf("-o %s: %w", source.RedactURI(d.Out), err)
+		return nil, nil, nil, fmt.Errorf("-o %s: %w", registry.RedactPlace(d.Out), err)
 	}
 	switch state, _, _, rerr := dataset.ResolveManifest(ctx, rem, nil); {
 	case rerr != nil:
@@ -173,10 +174,10 @@ func checkParts(parts []dataset.Part) error {
 	return nil
 }
 
-// scratchDir makes the import's scratch directory: under d.Scratch when
+// scratchDir makes the import's scratch directory: under d.WorkDir when
 // given, else under def.
 func scratchDir(d Destination, def string) (string, error) {
-	parent := cmp.Or(d.Scratch, def)
+	parent := cmp.Or(d.WorkDir, def)
 	if err := os.MkdirAll(parent, 0o755); err != nil {
 		return "", err
 	}

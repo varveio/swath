@@ -7,7 +7,9 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"io"
 	"net/http"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -62,6 +64,42 @@ func TestHDFSResume(t *testing.T) {
 	}
 	if keys, err := shaperun.DatasetKeys(dir); err != nil || !slices.Equal(keys, []string{"a/", "b", "c/", "c/y", "d"}) {
 		t.Errorf("%q, %v", keys, err)
+	}
+}
+
+// TestHDFSNamesUnreadable: a listing names the directories the user may not
+// list, up to five, on stderr, and in its report; swath show -v names them from
+// the dataset.
+func TestHDFSNamesUnreadable(t *testing.T) {
+	t.Setenv(hdfs.TokenEnv, "")
+	t.Setenv(hdfs.UserEnv, "bob")
+	ns := hdfstest.New()
+	ns.Add("/a/", "/a/x", "/no1/", "/no2/", "/no3/", "/no4/", "/no5/", "/no6/")
+	ns.Fault = func(w http.ResponseWriter, r hdfstest.Request) bool {
+		if !strings.HasPrefix(r.Path, "/no") {
+			return false
+		}
+		hdfstest.Exception(w, http.StatusForbidden, "AccessControlException", "")
+		return true
+	}
+	stderr := captureStderr(t)
+	dir, report := filepath.Join(t.TempDir(), "ds"), filepath.Join(t.TempDir(), "report.json")
+	err := run(context.Background(), []string{"hdfs://ns1/", "--hdfs-namenode", ns.NameNode(t, 0).URL, "-o", dir, "--report", report, "--no-progress"}, io.Discard, false)
+	if exitOf(err) != exitIncomplete {
+		t.Fatalf("exit %d: %v", exitOf(err), err)
+	}
+	if got := stderr.String(); !strings.Contains(got, "/no1: the user may not list it (AccessControlException)\n") || strings.Count(got, "the user may not list it") != unreadableShown {
+		t.Errorf("stderr:\n%s", got)
+	}
+	if b, err := os.ReadFile(report); err != nil || !strings.Contains(string(b), `"/no6: the user may not list it (AccessControlException)"`) {
+		t.Errorf("the report does not name them (%v)", err)
+	}
+	var out bytes.Buffer
+	if err := show([]string{dir, "-v"}, &out); err != nil {
+		t.Fatal(err)
+	}
+	if got := out.String(); !strings.Contains(got, "unread    no1/ (") || !strings.Contains(got, "... and 1 more, all in the manifest\n") || strings.Contains(got, "no6/ (") {
+		t.Errorf("show -v:\n%s", got)
 	}
 }
 

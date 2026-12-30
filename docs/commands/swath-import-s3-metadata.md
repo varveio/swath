@@ -55,7 +55,8 @@ duckdb -c "INSTALL iceberg; INSTALL httpfs; INSTALL aws"
 ```
 <!-- import-extensions:end -->
 
-For `s3://BUCKET` the credentials are those of `--s3-profile` or the AWS SDK's chain, as `swath list` takes them. `duckdb` is
+For `s3://BUCKET` the credentials are those of `--s3-profile`, `--s3-credentials-file` or the AWS SDK's chain, as `swath list` takes them. The
+options of an endpoint and of certificates are not here: `duckdb` makes connections of its own, which they would not reach. `duckdb` is
 given them in its environment, never on its command line, afresh for each of its runs; one run cannot outlast
 the credentials it began with. They need `s3:GetBucketMetadataTableConfiguration` on the bucket, and read access
 to the table in S3 Tables.
@@ -92,6 +93,31 @@ is no `--mode`.
 - <a id="option-output"></a>[`-o, --output PATH`](#option-output)\
   the dataset: a local DIR, or a bucket prefix (s3://, gs://, az://)
 
+- <a id="option-output-azure-sas-token"></a>[`--output-azure-sas-token TOKEN`](#option-output-azure-sas-token)\
+  a shared access signature for an Azure -o; never recorded
+
+  Default: Entra ID (DefaultAzureCredential). The destination's own: the source's SAS, key and --anonymous never apply to it.
+
+- <a id="option-output-endpoint-url"></a>[`--output-endpoint-url URL`](#option-output-endpoint-url)\
+  the endpoint of a bucket -o (default: the provider's)
+
+  GCS's JSON API base, an S3-compatible endpoint URL, or an Azure blob service base. GCS: as the SDK takes it (https://storage.googleapis.com/storage/v1/). S3: addressed path-style; AWS_ENDPOINT_URL and AWS_ENDPOINT_URL_S3 are never applied to the destination. Azure: the account is its first path segment, as for an emulator (http://127.0.0.1:10000 serves ENDPOINT/ACCOUNT/CONTAINER).
+
+- <a id="option-output-gcs-credentials-file"></a>[`--output-gcs-credentials-file FILE`](#option-output-gcs-credentials-file)\
+  credentials for a GCS -o (default: Application Default Credentials)
+
+  A service account key or authorized-user JSON, with the read-write scope. The destination's own: the source's credentials and --anonymous never apply to it.
+
+- <a id="option-output-s3-profile"></a>[`--output-s3-profile NAME`](#option-output-s3-profile)\
+  the shared config profile an S3 -o takes credentials (and region) from
+
+  Default: the AWS SDK chain (environment, AWS_PROFILE or default, SSO, web identity, IMDS). The destination's own: the source's credentials and --anonymous never apply to it, and its requests are always signed.
+
+- <a id="option-output-s3-region"></a>[`--output-s3-region NAME`](#option-output-s3-region)\
+  the region of an S3 -o
+
+  Default: AWS_REGION, AWS_DEFAULT_REGION, the --output-s3-profile's, else us-east-1.
+
 - <a id="option-overwrite"></a>[`--overwrite`](#option-overwrite)\
   replace a previous dataset in a local -o
 
@@ -100,6 +126,11 @@ is no `--mode`.
 
   A key prefix (logs/): the dataset holds the table's keys that start with it, and the manifest records it as the scope. The rows of other keys are not checked.
 
+- <a id="option-work-dir"></a>[`--work-dir DIR`](#option-work-dir)\
+  the local directory for a run's working files, never the dataset
+
+  A listing's lock, journal and spill, or an import's copies of files and spill. A dataset directory holds its own, where swath resume looks for them, so swath list takes this with a bucket -o (GCS, S3 or Azure Blob) alone, and needs it there: swath resume DIR continues the run. swath import, which is not resumed, takes it with any -o, makes a directory of its own there and removes it at the end; its default is the output's workspace, or for a bucket -o the system's temporary directory (TMPDIR). Size it for the spill budget and a reserve.
+
 ### S3 Metadata
 
 - <a id="option-all-versions"></a>[`--all-versions`](#option-all-versions)\
@@ -107,13 +138,18 @@ is no `--mode`.
 
   Without it, a key's most recent version is its row, and a key whose most recent version is a delete marker has none.
 
+- <a id="option-s3-credentials-file"></a>[`--s3-credentials-file FILE`](#option-s3-credentials-file)\
+  read this shared credentials file in place of \~/.aws/credentials
+
+  Default: AWS_SHARED_CREDENTIALS_FILE, else \~/.aws/credentials. A file that cannot be opened is refused. Credentials in the environment still come first, unless --s3-profile names a profile.
+
 - <a id="option-s3-profile"></a>[`--s3-profile NAME`](#option-s3-profile)\
   the shared config profile: its credentials, region and endpoint
 
   Default: the AWS SDK chain (environment, AWS_PROFILE or default, SSO, web identity, IMDS).
 
 - <a id="option-s3-region"></a>[`--s3-region NAME`](#option-s3-region)\
-  the region of an s3:// SOURCE's bucket
+  the bucket's region
 
   Default: AWS_REGION, AWS_DEFAULT_REGION, the profile's, else us-east-1.
 
@@ -121,23 +157,6 @@ is no `--mode`.
   the table's snapshot to read (default: the current one)
 
   The current one or one it was made from: another is refused, as AWS stages unfinished work beside the table's main branch. AWS expires a table's snapshots, so an ID an earlier import recorded may be gone; the import then fails.
-
-### Output store
-
-- <a id="option-output-azure-sas-token"></a>[`--output-azure-sas-token TOKEN`](#option-output-azure-sas-token)\
-  a shared access signature for an Azure -o
-
-- <a id="option-output-endpoint-url"></a>[`--output-endpoint-url URL`](#option-output-endpoint-url)\
-  the endpoint of a bucket -o (default: the provider's)
-
-- <a id="option-output-gcs-credentials-file"></a>[`--output-gcs-credentials-file FILE`](#option-output-gcs-credentials-file)\
-  credentials for a GCS -o (default: Application Default Credentials)
-
-- <a id="option-output-s3-profile"></a>[`--output-s3-profile NAME`](#option-output-s3-profile)\
-  the shared config profile an S3 -o takes credentials (and region) from
-
-- <a id="option-output-s3-region"></a>[`--output-s3-region NAME`](#option-output-s3-region)\
-  the region of an S3 -o
 
 ### Performance
 
@@ -147,10 +166,9 @@ is no `--mode`.
   It also reads the table, with its iceberg extension; s3://BUCKET needs 2.0 or later, with httpfs and aws too.
 
 - <a id="option-part-size"></a>[`--part-size SIZE`](#option-part-size)\
-  the encoded size a part is cut at (default `64MiB`)
+  target size of a Parquet part (default `64MiB`)
 
-- <a id="option-scratch"></a>[`--scratch DIR`](#option-scratch)\
-  where temporary files go (default: in the output's workspace, or the system's for a bucket -o)
+  Smaller parts for readers that load whole parts, larger for fewer files on a very large dataset.
 
 - <a id="option-seed-from"></a>[`--seed-from PATH`](#option-seed-from)\
   a previous dataset of the bucket, a local directory, whose key distribution sets the range sort's key ranges
@@ -163,7 +181,9 @@ is no `--mode`.
 ### Reporting
 
 - <a id="option-report"></a>[`--report FILE`](#option-report)\
-  write the import's JSON report to FILE (- for stdout)
+  write the run report (JSON) to FILE, or - for stdout, at the end
+
+  Written on success or failure, not when the command line does not parse. Refused before the import (exit 2) where swath list refuses it: a directory, a missing parent, a file of the SOURCE or of the output.
 
 <!-- flags:end -->
 

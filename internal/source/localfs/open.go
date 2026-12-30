@@ -85,7 +85,7 @@ func Open(root string, opt Options, warn func(code, msg string)) (*Opened, error
 	switch {
 	case errors.As(err, &pe):
 		// Named as given: nosuchdir: no such file or directory.
-		return nil, fmt.Errorf("%s: %w", root, pe.Err)
+		return nil, fmt.Errorf("%s: %w", source.RedactSigned(root), pe.Err)
 	case err != nil:
 		return nil, err
 	}

@@ -84,6 +84,9 @@ address, so two groups never alias by name; a provider reads it with `registry.S
 it did not name or a value of another type: a programming error, not a dropped flag), and records each of its flags as
 owned by those providers. A flag given for a root whose provider does not own it is a usage error, whatever its
 value, so a provider names exactly the groups whose flags it takes and refuses no other's by hand.
+`swath import` takes the same flags from the same definitions: a provider's own and the shared ones that reach it are one
+value in `internal/cli/access.go` (`S3Access`, `GCSAccess`), and the output's are in `output.go`; `TestImportFlagsAreLists`
+holds the two commands to one name, help and default.
 A group declares its own `Operational` flags and `URLs` (flags whose value a recorded command line
 redacts when it carries user information, `registry.RedactArgv`) once, not per provider. The groups
 (`internal/cli/groups.go`):

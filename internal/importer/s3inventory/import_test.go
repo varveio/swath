@@ -30,6 +30,7 @@ import (
 	"github.com/parquet-go/parquet-go"
 	seekparquet "github.com/varveio/seekparquet/go"
 
+	"github.com/varveio/swath/internal/cli"
 	"github.com/varveio/swath/internal/dataset"
 	"github.com/varveio/swath/internal/faults"
 	"github.com/varveio/swath/internal/importer"
@@ -37,6 +38,7 @@ import (
 	"github.com/varveio/swath/internal/importer/sorted"
 	"github.com/varveio/swath/internal/inventory"
 	"github.com/varveio/swath/internal/schema"
+	"github.com/varveio/swath/internal/source"
 	"github.com/varveio/swath/internal/source/s3/client"
 	"github.com/varveio/swath/internal/source/s3/s3test"
 	"github.com/varveio/swath/objfile/s3/s3fake"
@@ -807,7 +809,7 @@ func TestSortOverlapsEncoding(t *testing.T) {
 		}
 		return nil
 	})()
-	out, rep, err := importInto(t, src, Options{Mode: sorted.ModeRange, DuckDB: bin, Common: importer.Common{Destination: importer.Destination{Scratch: scratch}, Workers: 2}})
+	out, rep, err := importInto(t, src, Options{Mode: sorted.ModeRange, DuckDB: bin, Common: importer.Common{Destination: importer.Destination{WorkDir: scratch}, Workers: 2}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1215,14 +1217,14 @@ func testS3(t *testing.T, local string, o Options) {
 	dsrv := httptest.NewServer(dst)
 	defer dsrv.Close()
 	o.Source = "s3://inv/inv/" + testBucket + "/cfg/2026-12-01T01-00Z/"
-	o.Read = SourceOptions{Endpoint: isrv.URL, Region: "us-east-1", Anonymous: true}
-	o.Common = importertest.Completed(t, importer.Common{Workers: 2, Destination: importer.Destination{Out: "s3://out/ds", Scratch: filepath.Join(t.TempDir(), "scratch[1]"),
+	o.Read = cli.S3Access{Store: source.Store{Endpoint: isrv.URL, Anonymous: true}, Region: "us-east-1"}
+	o.Common = importertest.Completed(t, importer.Common{Workers: 2, Destination: importer.Destination{Out: "s3://out/ds", WorkDir: filepath.Join(t.TempDir(), "scratch[1]"),
 		Remote: &inventory.RemoteOutput{Location: "s3://out/ds", Endpoint: dsrv.URL, Region: "us-east-1"}}})
 	if strings.HasSuffix(m.Files[0].Key, ".orc") { // read_orc finds no file there
-		if _, err := Run(context.Background(), o); err == nil || !strings.Contains(err.Error(), "as a pattern") || !strings.Contains(err.Error(), "--scratch DIR") {
-			t.Fatalf("copies in %s: %v, want it refused, for another --scratch", o.Scratch, err)
+		if _, err := Run(context.Background(), o); err == nil || !strings.Contains(err.Error(), "as a pattern") || !strings.Contains(err.Error(), "--work-dir DIR") {
+			t.Fatalf("copies in %s: %v, want it refused, for another --work-dir", o.WorkDir, err)
 		}
-		o.Scratch = t.TempDir()
+		o.WorkDir = t.TempDir()
 	}
 	rep, err := Run(context.Background(), o)
 	if err != nil {
@@ -1271,7 +1273,7 @@ func TestS3ColumnType(t *testing.T) {
 	}
 	for _, mode := range sortModes {
 		t.Run(mode, func(t *testing.T) {
-			_, _, err := importInto(t, "s3://inv/m/", Options{Mode: mode, DuckDB: duckdbFor(t, mode), Read: SourceOptions{Endpoint: srv.URL, Region: "us-east-1", Anonymous: true}})
+			_, _, err := importInto(t, "s3://inv/m/", Options{Mode: mode, DuckDB: duckdbFor(t, mode), Read: cli.S3Access{Store: source.Store{Endpoint: srv.URL, Anonymous: true}, Region: "us-east-1"}})
 			if err == nil || !strings.HasPrefix(err.Error(), "inv/data/f.parquet: ") || !strings.Contains(err.Error(), "column size: type STRING is not an integer") {
 				t.Errorf("%v, want inv/data/f.parquet's size refused", err)
 			}
@@ -1290,8 +1292,8 @@ func TestS3EmptyORC(t *testing.T) {
 		t.Fatal(err)
 	}
 	inv.Put("m/manifest.json", bytes.Replace(b, []byte(`"files":null`), []byte(`"files":[]`), 1))
-	o := Options{Read: SourceOptions{Endpoint: srv.URL, Region: "us-east-1", Anonymous: true}}
-	o.Scratch = filepath.Join(t.TempDir(), "scratch[1]")
+	o := Options{Read: cli.S3Access{Store: source.Store{Endpoint: srv.URL, Anonymous: true}, Region: "us-east-1"}}
+	o.WorkDir = filepath.Join(t.TempDir(), "scratch[1]")
 	if out, rep, err := importInto(t, "s3://inv/m/", o); err != nil || rep.Rows != 0 || !dataset.Committed(out) {
 		t.Errorf("%v, report %+v; want an empty dataset", err, rep)
 	}
@@ -1323,16 +1325,16 @@ func TestS3Endpoint(t *testing.T) {
 	for _, c := range []struct {
 		name string
 		env  string // AWS_ENDPOINT_URL
-		o    SourceOptions
+		o    cli.S3Access
 		path string // asked of the server
 		err  string
 	}{
-		{name: "the flag", env: srv.URL + "/env", o: SourceOptions{Endpoint: srv.URL + "/flag", Profile: "at"}, path: "/flag/inv/m/manifest.json"},
-		{name: "the variable", env: srv.URL + "/env", o: SourceOptions{Profile: "at"}, path: "/env/inv/m/manifest.json"},
-		{name: "the profile's", o: SourceOptions{Profile: "at"}, path: "/profile/inv/m/manifest.json"},
-		{name: "a credential in it", o: SourceOptions{Profile: "secret"}, err: "endpoint"},
-		{name: "a credential in the flag's", o: SourceOptions{Endpoint: "https://user:hunter2@store.example"}, err: "endpoint"},
-		{name: "Amazon's keys at Tigris", o: SourceOptions{Profile: "tigris"}, err: "Amazon's keys, so they were not sent to Tigris"},
+		{name: "the flag", env: srv.URL + "/env", o: cli.S3Access{Store: source.Store{Endpoint: srv.URL + "/flag"}, Profile: "at"}, path: "/flag/inv/m/manifest.json"},
+		{name: "the variable", env: srv.URL + "/env", o: cli.S3Access{Profile: "at"}, path: "/env/inv/m/manifest.json"},
+		{name: "the profile's", o: cli.S3Access{Profile: "at"}, path: "/profile/inv/m/manifest.json"},
+		{name: "a credential in it", o: cli.S3Access{Profile: "secret"}, err: "endpoint"},
+		{name: "a credential in the flag's", o: cli.S3Access{Store: source.Store{Endpoint: "https://user:hunter2@store.example"}}, err: "endpoint"},
+		{name: "Amazon's keys at Tigris", o: cli.S3Access{Profile: "tigris"}, err: "Amazon's keys, so they were not sent to Tigris"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			t.Setenv("AWS_ENDPOINT_URL", c.env)

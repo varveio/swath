@@ -4,12 +4,14 @@
 package source
 
 import (
+	"encoding/hex"
 	"errors"
 	"fmt"
-	"math/big"
 	"net/url"
 	"regexp"
 	"strings"
+	"sync"
+	"unicode"
 )
 
 // Shared format and identifier patterns for native report validation and
@@ -18,7 +20,7 @@ import (
 const (
 	BQProjectPattern     = `^([a-z0-9.-]+:)?[a-z][a-z0-9-]*[a-z0-9]$`
 	BQDatasetPattern     = `^[A-Za-z0-9_]+$`
-	GCSBucketNamePattern = `^[a-z0-9][a-z0-9._-]*[a-z0-9]$`
+	GCSBucketNamePattern = `^[a-z0-9]([a-z0-9._-]*[a-z0-9])?$`
 	BQLocationPattern    = `^[A-Za-z0-9-]+$`
 	S3RegionPattern      = `^[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?$`
 )
@@ -29,6 +31,12 @@ var (
 	gcsBucketNameRe = regexp.MustCompile(GCSBucketNamePattern)
 	bqLocationRe    = regexp.MustCompile(BQLocationPattern)
 	s3RegionRe      = regexp.MustCompile(S3RegionPattern)
+	portRe          = regexp.MustCompile(`^[0-9]{1,5}$`)
+	accessKeyRe     = regexp.MustCompile(`^[0-9A-Z]{20}$`)
+	tenantRe        = regexp.MustCompile(`^[A-Za-z0-9_]{1,64}$`)
+	tenantBucketRe  = regexp.MustCompile(`^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$`)
+	s3ARNRe         = regexp.MustCompile(`^arn:[a-z0-9-]+:[a-z0-9-]+:[a-z0-9-]*:[0-9]*:[A-Za-z0-9:._-]+$`)
+	amazonRe        = regexp.MustCompile(`(?i)(^|\.)amazonaws\.com(\.cn)?\.?$`)
 )
 
 // ValidBQProject reports whether s is a valid BigQuery project ID (including
@@ -41,19 +49,58 @@ func ValidBQDataset(s string) bool { return bqDatasetRe.MatchString(s) }
 // ValidGCSBucketName reports whether s is a bare GCS bucket name.
 func ValidGCSBucketName(s string) bool { return gcsBucketNameRe.MatchString(s) }
 
-// ValidS3BucketName reports whether s uses only valid S3/objfile bucket
-// characters (lowercase ASCII letters, digits, '.', '-', '_') and is not empty,
-// "." or "..".
+// ValidS3BucketName reports whether s can name a bucket of S3 or of a store
+// that speaks its API: ASCII letters, digits, '.', '-' and '_', not "." or
+// "..". Uppercase letters and '_' are in names Amazon gave before 2018. The ARN
+// of an access point stands for a bucket, and holds colons. TENANT:BUCKET
+// (TenantBucket) is a bucket of another tenant of a Ceph RGW.
 func ValidS3BucketName(s string) bool {
+	if strings.Contains(s, ":") {
+		return s3ARNRe.MatchString(s) || TenantBucket(s)
+	}
 	if s == "" || s == "." || s == ".." {
 		return false
 	}
 	for _, r := range s {
-		if !('a' <= r && r <= 'z' || '0' <= r && r <= '9' || r == '.' || r == '-' || r == '_') {
+		if !('a' <= r && r <= 'z' || 'A' <= r && r <= 'Z' || '0' <= r && r <= '9' || r == '.' || r == '-' || r == '_') {
 			return false
 		}
 	}
 	return true
+}
+
+// TenantBucket reports whether s has the form TENANT:BUCKET, as narrowly as the
+// two are named, since NAME:SECRET has a colon too. TENANT is what Ceph takes
+// for one, letters, digits and _, of 1 to 64 characters, but not 20 capitals
+// and digits, an access key's ID. BUCKET is a name S3 gives today: 3 to 63
+// lowercase letters, digits, '.' and '-', a letter or digit at each end, and
+// not 3 to 5 digits, which read as a port.
+func TenantBucket(s string) bool {
+	tenant, bucket, _ := strings.Cut(s, ":")
+	return tenantRe.MatchString(tenant) && !accessKeyRe.MatchString(tenant) && tenantBucketRe.MatchString(bucket) && !portRe.MatchString(bucket)
+}
+
+// tenants are the TENANT:BUCKET that AcceptTenant took in this process.
+var tenants sync.Map
+
+// AcceptTenant refuses a bucket TENANT:BUCKET without the endpoint of a store
+// that has tenants: Amazon's has none, and what was typed may be a credential.
+// One it accepts is a bucket's name from then on, which RedactRoot shows; any
+// other bucket is accepted as it is.
+func AcceptTenant(bucket, endpoint string) error {
+	if !strings.Contains(bucket, ":") || s3ARNRe.MatchString(bucket) {
+		return nil
+	}
+	host := endpoint
+	if u, err := url.Parse(endpoint); err == nil && u.Host != "" {
+		host = u.Hostname()
+	}
+	if host == "" || amazonRe.MatchString(host) || !TenantBucket(bucket) {
+		tenants.Delete(bucket)
+		return ErrTenant
+	}
+	tenants.Store(bucket, true)
+	return nil
 }
 
 // ValidBQLocation reports whether s is a valid BigQuery location identifier.
@@ -82,58 +129,17 @@ func ValidURIScheme(s string) bool {
 	return true
 }
 
-func hasControl(s string) bool {
-	return strings.ContainsFunc(s, func(r rune) bool {
-		return r < 0x20 || r == 0x7f
-	})
-}
-
 func hasControlOrSpace(s string) bool {
 	return strings.ContainsFunc(s, func(r rune) bool {
 		return r <= 0x20 || r == 0x7f
 	})
 }
 
-func hasUnsafeDecodedPath(p string) bool {
-	return strings.ContainsFunc(p, func(r rune) bool {
-		return r == '?' || r == '#' || r == '%' || r < 0x20 || r == 0x7f
-	})
-}
-
-// RedactURI redacts any remote URI that may carry credentials, userinfo,
-// explicit ports, queries, fragments, or malformed/unsafe escapes, while
-// leaving local filesystem paths and clean remote URIs (including literal '%'
-// in S3/GCS/Azure object keys) unchanged.
-func RedactURI(raw string) string {
-	scheme, rest, ok := strings.Cut(raw, "://")
-	if !ok {
-		return raw
-	}
-	if !ValidURIScheme(scheme) {
-		return "[redacted]"
-	}
-	authority, key, _ := strings.Cut(rest, "/")
-	if strings.ContainsAny(raw, "?#") || strings.ContainsAny(authority, "@:") || hasControlOrSpace(authority) {
-		return scheme + "://[redacted]"
-	}
-	if scheme == "s3" || scheme == "gs" || scheme == "az" {
-		if hasControl(key) {
-			return scheme + "://[redacted]"
-		}
-		return raw
-	}
-	u, err := url.Parse(raw)
-	if err != nil || u.User != nil || hasUnsafeDecodedPath(u.Path) || hasControlOrSpace(u.Host) {
-		return scheme + "://[redacted]"
-	}
-	return raw
-}
-
 // ParseBQSource validates a bq://PROJECT.DATASET BigQuery dataset URI
 // (including domain-scoped project IDs) without echoing credentials.
 func ParseBQSource(src string) (project, dataset string, err error) {
-	rest, ok := strings.CutPrefix(src, "bq://")
-	if !ok || strings.ContainsAny(rest, "?#@/%") || hasControlOrSpace(rest) {
+	scheme, rest, ok := strings.Cut(src, "://")
+	if !ok || !strings.EqualFold(scheme, "bq") || strings.ContainsAny(rest, "?#@/%") || hasControlOrSpace(rest) {
 		return "", "", errors.New("want bq://PROJECT.DATASET, the linked BigQuery dataset")
 	}
 	i := strings.LastIndexByte(rest, '.')
@@ -143,73 +149,136 @@ func ParseBQSource(src string) (project, dataset string, err error) {
 	return rest[:i], rest[i+1:], nil
 }
 
-// ParseBucketURI validates an s3:// or gs:// bucket URI, rejecting empty
-// authorities, userinfo, explicit ports, queries, fragments, whitespace, and
-// control characters without echoing raw secrets. Literal '%' characters in
-// object keys (such as s3://reports/100%/manifest.json) are preserved.
-func ParseBucketURI(src, wantScheme string) (bucket, key string, err error) {
-	scheme, rest, ok := strings.Cut(src, "://")
-	if !ok || scheme != wantScheme {
-		return "", "", fmt.Errorf("want %s://BUCKET[/PATH]", wantScheme)
+var (
+	errNoBucket  = errors.New("no bucket")
+	errNotBucket = errors.New("not a bucket name: want letters, digits, '.', '-' and '_', with no credentials, port, query or fragment")
+	// A GCS name has no capital, and a letter or digit at each end.
+	errNotGCSBucket = errors.New("not a bucket name: want lowercase letters, digits, '.', '-' and '_', a letter or digit at each end, with no credentials, port, query or fragment")
+
+	// ErrSigned refuses an address with a signed URL's query (SignedQuery).
+	ErrSigned = errors.New("its path has a signed URL's query: give the address without it, and credentials by their own options (to list keys with such a name, list the prefix before it, with --include)")
+
+	// ErrTenant refuses NAME:SECRET, and TENANT:BUCKET where it is no bucket
+	// (AcceptTenant).
+	ErrTenant = errors.New("a colon in a bucket's name is refused, as it may be a credential: s3://TENANT:BUCKET, a bucket of a Ceph RGW's tenant, needs that store's endpoint (--endpoint-url), a tenant of letters, digits and _, and a bucket of 3 to 63 lowercase letters, digits, . and -")
+)
+
+// ParseBucketURI splits SCHEME://BUCKET[/KEY], SCHEME in any case, for the
+// scheme given, s3 or gs. It is the one reading of a bucket's address, for a
+// listing's SOURCE and an import's. The key is the store's, as it is: ?, # and
+// % are characters of it, and no escape is decoded. A program builds such an
+// address from a key's own bytes, so the query of a signed URL is refused where
+// a person types one: by registry.Lookup, and by ParseObjectURI. No error
+// quotes src.
+func ParseBucketURI(src, scheme string) (bucket, key string, err error) {
+	got, rest, ok := strings.Cut(src, "://")
+	if !ok || !strings.EqualFold(got, scheme) {
+		return "", "", fmt.Errorf("want %s://BUCKET[/PATH]", scheme)
 	}
-	authority, key, _ := strings.Cut(rest, "/")
+	bucket, key, _ = strings.Cut(rest, "/")
+	valid := ValidS3BucketName
+	if scheme == "gs" {
+		valid = ValidGCSBucketName
+	}
 	switch {
-	case authority == "":
-		return "", "", errors.New("no bucket")
-	case strings.ContainsAny(authority, "@?#:"):
-		return "", "", fmt.Errorf("not a bucket name; the %s:// URI takes no credentials, port, query or fragment", scheme)
-	case hasControlOrSpace(authority):
-		return "", "", errors.New("not a bucket name")
-	case strings.ContainsAny(src, "?#"):
-		return "", "", fmt.Errorf("the %s:// URI takes no query or fragment", scheme)
-	case hasControl(key):
-		return "", "", fmt.Errorf("the %s:// URI contains control characters", scheme)
+	case bucket == "":
+		return "", "", errNoBucket
+	case !valid(bucket) && scheme == "gs":
+		return "", "", errNotGCSBucket
+	case !valid(bucket):
+		return "", "", errNotBucket
 	}
-	switch scheme {
-	case "gs":
-		if !ValidGCSBucketName(authority) {
-			return "", "", errors.New("not a bucket name")
-		}
-	case "s3":
-		if !ValidS3BucketName(authority) {
-			return "", "", errors.New("not a bucket name")
-		}
-	}
-	return authority, key, nil
+	return bucket, key, nil
 }
 
-// errSize refuses a size ParseSize cannot read, naming its units.
-var errSize = errors.New("want a size such as 1K, 1.5GiB or 256MB: bytes, or K, M, G, T, KiB, MiB, GiB, TiB (binary) or KB, MB, GB, TB (decimal)")
+// separator is a ? or # of an address, or one that was percent-encoded, once or
+// more.
+var separator = regexp.MustCompile(`[?#]|%(?:25)*(?:3[Ff]|23)`)
 
-// ParseSize is swath's one size syntax (filters, part sizes, and query byte
-// limits): a non-negative decimal number and an optional unit, in any case:
-// B or none bytes; K, M, G, T and KiB, MiB, GiB, TiB binary; KB, MB, GB, TB
-// decimal. It must come to a whole number of bytes below 8EiB.
-func ParseSize(text string) (int64, error) {
-	s := strings.ToLower(strings.TrimSpace(text))
-	i := 0
-	for i < len(s) && (s[i] >= '0' && s[i] <= '9' || s[i] == '.') {
-		i++
+// signedParam is a parameter, given a value, that is or goes with the credential
+// of a signed URL: AWS's signature versions 4 (x-amz-*) and 2, GCS's
+// (x-goog-*), CloudFront's, those of Azure's shared access signature, and a
+// token.
+var signedParam = regexp.MustCompile(`(?i)(?:^|[?#&;])\s*(?:x-amz-[a-z0-9-]+|x-goog-[a-z0-9-]+|awsaccesskeyid|googleaccessid|key-pair-id|signature|sig|se|sp|sv|sr|token|access_token|delegation)\s*=`)
+
+// SignedQuery is where the query (or fragment) of a signed URL starts in
+// address, or -1: a separator, after which signedParam is found. Both are found
+// as they are and percent-encoded. A key may hold a ? of its own, which is
+// none.
+func SignedQuery(address string) int {
+	for _, at := range separator.FindAllStringIndex(address, -1) {
+		if signedParam.MatchString(unescape(address[at[1]:])) {
+			return at[0]
+		}
 	}
-	num, unit := s[:i], strings.TrimSpace(s[i:])
-	mult := map[string]int64{
-		"": 1, "b": 1,
-		"k": 1 << 10, "kib": 1 << 10, "kb": 1e3,
-		"m": 1 << 20, "mib": 1 << 20, "mb": 1e6,
-		"g": 1 << 30, "gib": 1 << 30, "gb": 1e9,
-		"t": 1 << 40, "tib": 1 << 40, "tb": 1e12,
+	return -1
+}
+
+// unescape is s with its percent-encoding undone, however often it was applied.
+// What is no escape stays.
+func unescape(s string) string {
+	for range 8 {
+		next := escaped.ReplaceAllStringFunc(s, func(e string) string {
+			b, _ := hex.DecodeString(e[1:])
+			return string(b)
+		})
+		if next == s {
+			break
+		}
+		s = next
 	}
-	m, ok := mult[unit]
-	r, parsed := new(big.Rat).SetString(num)
-	if num == "" || !ok || !parsed {
-		return 0, errSize
-	}
-	r.Mul(r, new(big.Rat).SetInt64(m))
+	return s
+}
+
+var escaped = regexp.MustCompile(`%[0-9A-Fa-f]{2}`)
+
+// ParseObjectURI is ParseBucketURI for the address of one object, which a
+// person may paste from a signed URL: a key with ? or # is refused, as its
+// signature would go on into a request and its errors, and so is one with a
+// control character.
+func ParseObjectURI(src, scheme string) (bucket, key string, err error) {
+	bucket, key, err = ParseBucketURI(src, scheme)
 	switch {
-	case !r.IsInt():
-		return 0, errors.New("want a whole number of bytes: give a unit for a fraction (1.5K)")
-	case !r.Num().IsInt64():
-		return 0, errors.New("want a size below 8EiB")
+	case err != nil:
+		return "", "", err
+	case strings.Contains(bucket, ":") && strings.Contains(unescape(key), "@"):
+		return "", "", ErrTenant // NAME:SECRET@, its secret with a /
+	case strings.ContainsFunc(key, unicode.IsControl):
+		return "", "", errors.New("its path holds a control character")
+	case SignedQuery(key) >= 0 && !strings.ContainsAny(key, "?#"): // percent-encoded
+		return "", "", ErrSigned
+	case strings.ContainsAny(key, "?#"):
+		return "", "", fmt.Errorf("its path holds ? or #, as a signed URL does: want %s://BUCKET/PATH alone, and credentials by their own options", scheme)
 	}
-	return r.Num().Int64(), nil
+	return bucket, key, nil
+}
+
+// ParseBucketURL is ParseBucketURI, its errors naming u, redacted.
+func ParseBucketURL(u, scheme string) (bucket, prefix string, err error) {
+	bucket, prefix, err = ParseBucketURI(u, scheme)
+	return bucket, prefix, addressError(u, scheme, RedactRoot(u), err)
+}
+
+// ParseObjectURL is ParseObjectURI, its errors naming u, redacted.
+func ParseObjectURL(u, scheme string) (bucket, key string, err error) {
+	bucket, key, err = ParseObjectURI(u, scheme)
+	return bucket, key, addressError(u, scheme, RedactObject(u), err)
+}
+
+// addressError is err, the refusal of the address u, naming it as shown.
+func addressError(u, scheme, shown string, err error) error {
+	got, rest, ok := strings.Cut(u, "://")
+	switch {
+	case err == nil:
+		return nil
+	case !ok || !strings.EqualFold(got, scheme) || rest == "":
+		article := "a"
+		if scheme == "s3" {
+			article = "an"
+		}
+		return fmt.Errorf("not %s %s://bucket[/prefix] URL: %q", article, scheme, shown)
+	case errors.Is(err, errNoBucket):
+		return fmt.Errorf("no bucket in %q", shown)
+	}
+	return fmt.Errorf("%q: %w", shown, err)
 }

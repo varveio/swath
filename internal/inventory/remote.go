@@ -148,9 +148,14 @@ var ErrDestinationExists = errors.New("the destination already holds a dataset (
 var ErrOverlap = errors.New("the destination overlaps the listed source")
 
 // ParseDestination parses a dataset destination URI (objfile.ParseLocation):
-// gs://, s3:// or az://, each of which this build writes.
+// gs://, s3:// or az://, each of which this build writes. The query of a signed
+// URL is no part of a prefix.
 func ParseDestination(raw string) (objfile.Location, error) {
-	return objfile.ParseLocation(raw)
+	l, err := objfile.ParseLocation(raw)
+	if err == nil && source.SignedQuery(raw) >= 0 {
+		return objfile.Location{}, source.ErrSigned // percent-encoded: ParseLocation takes no ? or #
+	}
+	return l, err
 }
 
 // Check refuses a destination this build does not write
@@ -159,9 +164,11 @@ func ParseDestination(raw string) (objfile.Location, error) {
 // S3's, a SAS Azure's.
 func (r *RemoteOutput) Check() error {
 	l, err := ParseDestination(r.Location)
-	switch {
+	switch _, ok := source.HTTPURL(r.Endpoint); {
 	case err != nil:
 		return err
+	case r.Endpoint != "" && !ok:
+		return errors.New("an endpoint (--output-endpoint-url) is an http or https URL, without user information, a query or a fragment")
 	case l.Scheme != "gs" && r.CredentialsFile != "":
 		return errors.New("a credentials file (--output-gcs-credentials-file) is for a GCS destination")
 	case l.Scheme != "s3" && (r.Profile != "" || r.Region != ""):

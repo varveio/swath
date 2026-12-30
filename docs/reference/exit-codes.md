@@ -41,7 +41,7 @@ The ordinary closing line explains the partial verdict. With `-q` the error line
 | Cause or symptom | How to proceed |
 |---|---|
 | `auth`, `access_denied`, disk error or read-only filesystem | Restore credentials, list permission or a writable disk. A journaled run can then resume. |
-| `not_found`, `region_redirect` | Correct the missing bucket or container, endpoint or S3 region and start a new run. |
+| `not_found`, `region_redirect` | Correct the missing bucket or container, endpoint or S3 region and start a new run. After `region_redirect` with nothing saved, the corrected command takes the same `-o`. |
 | Another process owns the output | Let the owner finish. This attempt cannot take over its lock. |
 | `protocol` | The journal cannot resume after an invalid service page, two latest versions of one key, or an R2 folder that could contain keys of the scope under another spelling. Correct the source or mode and start over. |
 | `parse` | The store, or a proxy before it, kept answering one listing request with success and a body that is no listing: five times over, the client's retries each time. The message says what was wrong with it. Check the endpoint, then resume a journaled run. |

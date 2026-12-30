@@ -63,15 +63,10 @@ func define(f *pflag.FlagSet) importer.RunFunc {
 	cli.Define(f, cli.Flag{Name: "all-versions", Familiar: []string{"versions"}, Value: cli.Switch(&o.AllVersions),
 		Usage: "every version and delete marker (s3-versions/v1), not the current objects",
 		Long:  "Needs a report of all versions (its VersionId, IsLatest and IsDeleteMarker fields). Without it, a key's latest version that is not a delete marker is its row."})
-	cli.Define(f, cli.Flag{Name: "anonymous", Familiar: []string{"no-sign-request"}, Value: cli.Switch(&o.Read.Anonymous),
-		Usage: "read an s3:// SOURCE unsigned (a public bucket)"})
-	cli.Define(f, cli.Flag{Name: "s3-region", Familiar: []string{"region"}, Value: cli.Text(&o.Read.Region), Metavar: "NAME",
-		Usage: "the region of an s3:// SOURCE's bucket", Long: cli.S3RegionLong})
-	cli.Define(f, cli.Flag{Name: "s3-profile", Familiar: []string{"profile"}, Value: cli.Text(&o.Read.Profile), Metavar: "NAME",
-		Usage: cli.S3ProfileUsage, Long: cli.S3ProfileLong})
-	cli.Define(f, cli.Flag{Name: "endpoint-url", Shown: cli.ShownURL, Value: cli.Text(&o.Read.Endpoint), Metavar: "URL",
-		Usage: "an S3-compatible endpoint for an s3:// SOURCE (path-style)",
-		Long:  "Default: AWS_ENDPOINT_URL_S3, AWS_ENDPOINT_URL or the profile's endpoint_url, as swath list reads them."})
+	cli.DefineAll(f, nil, cli.StoreFlags(&o.Read.Store)...)
+	cli.DefineAll(f, nil, cli.TrustFlags(&o.Read.Trust)...)
+	cli.DefineAll(f, nil, o.Read.IdentityFlags()...)
+	cli.DefineAll(f, nil, o.Read.ServiceFlags()...)
 	sorted.DefineMode(f, &o.Mode, "ORC is read through duckdb in every mode.")
 	sorted.DefineSeedFrom(f, &o.SeedFrom)
 	sorted.DefineDuckDB(f, &o.DuckDB, "It also reads ORC, with its orc extension.")

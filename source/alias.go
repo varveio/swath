@@ -304,7 +304,7 @@ func ExpandAlias(address string, values map[string]string) (ExpandedAlias, error
 		if strings.ContainsRune(authority, '\x00') && redacted == address {
 			redacted = scheme + "://[redacted]"
 		}
-		return ExpandedAlias{}, fmt.Errorf("%w: root %q: user information, a query or a fragment in the authority is refused; use the provider's credential settings", listing.ErrInvalidRequest, redacted)
+		return ExpandedAlias{}, fmt.Errorf("%w: root %q: user information, a query, a fragment or a bucket's port in the authority is refused; use the provider's credential settings", listing.ErrInvalidRequest, redacted)
 	}
 	if authority == "" {
 		return ExpandedAlias{}, fmt.Errorf("%w: not an %s://bucket[/prefix] URL: %q", listing.ErrInvalidRequest, p.Scheme, storesource.RedactRoot(address))

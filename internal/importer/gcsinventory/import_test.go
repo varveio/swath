@@ -191,7 +191,7 @@ func TestImportRemote(t *testing.T) {
 	for _, mode := range []string{sorted.ModeStream, sorted.ModeRange} {
 		t.Run(mode, func(t *testing.T) {
 			scratch := t.TempDir()
-			dir, rep, err := run(t, source, Options{Common: importer.Common{Destination: importer.Destination{Scratch: scratch}}, Mode: mode})
+			dir, rep, err := run(t, source, Options{Common: importer.Common{Destination: importer.Destination{WorkDir: scratch}}, Mode: mode})
 			if err != nil {
 				t.Fatal(err)
 			}

@@ -37,14 +37,14 @@ func TestCheckParts(t *testing.T) {
 	}
 }
 
-// TestScratchDir: the scratch directory goes under Scratch when given,
+// TestScratchDir: the scratch directory goes under WorkDir when given,
 // else under the default.
 func TestScratchDir(t *testing.T) {
 	def, given := t.TempDir(), filepath.Join(t.TempDir(), "new")
 	for _, c := range []struct{ scratch, parent string }{{"", def}, {given, given}} {
-		dir, err := scratchDir(Destination{Scratch: c.scratch}, def)
+		dir, err := scratchDir(Destination{WorkDir: c.scratch}, def)
 		if err != nil || filepath.Dir(dir) != c.parent {
-			t.Errorf("Scratch %q: %s, %v; want a directory in %s", c.scratch, dir, err, c.parent)
+			t.Errorf("WorkDir %q: %s, %v; want a directory in %s", c.scratch, dir, err, c.parent)
 		}
 	}
 }

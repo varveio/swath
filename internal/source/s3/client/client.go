@@ -148,19 +148,47 @@ func BaseEndpoint(endpoint string) (*string, error) {
 	return aws.String(endpoint), nil
 }
 
+// SDK is an SDK client that reads S3 objects where a Client of cfg would list
+// them: at its endpoint, addressed as cfg says, with its credentials, trust
+// and region (SDKConfig), the requester paying where cfg accepts it.
+func SDK(ctx context.Context, cfg Config) (*awss3.Client, error) {
+	base, err := BaseEndpoint(cfg.Endpoint)
+	if err != nil {
+		return nil, err
+	}
+	ac, err := SDKConfig(ctx, cfg)
+	if err != nil {
+		return nil, fmt.Errorf("S3 configuration: %w", err)
+	}
+	return awss3.NewFromConfig(ac, func(o *awss3.Options) {
+		// What a caller checks of an object, it checks itself.
+		o.ResponseChecksumValidation = aws.ResponseChecksumValidationWhenRequired
+		o.RequestChecksumCalculation = aws.RequestChecksumCalculationWhenRequired
+		o.BaseEndpoint, o.UsePathStyle = base, cfg.PathStyle
+		o.EndpointOptions = cfg.endpointOptions(base)
+		if cfg.RequestPayer {
+			o.APIOptions = append(o.APIOptions, smithyhttp.AddHeaderValue("x-amz-request-payer", "requester"))
+		}
+	}), nil
+}
+
+// endpointOptions choose among AWS's own endpoints, so not with a base.
+func (cfg *Config) endpointOptions(base *string) awss3.EndpointResolverOptions {
+	return awss3.EndpointResolverOptions{
+		UseFIPSEndpoint:      endpointState[aws.FIPSEndpointState](cfg.FIPS && base == nil, aws.FIPSEndpointStateEnabled, aws.FIPSEndpointStateDisabled),
+		UseDualStackEndpoint: endpointState[aws.DualStackEndpointState](cfg.DualStack && base == nil, aws.DualStackEndpointStateEnabled, aws.DualStackEndpointStateDisabled),
+	}
+}
+
 func newSDK(cfg Config, region string, base *string, httpClient awss3.HTTPClient) *awss3.Client {
-	fips, dualStack := cfg.FIPS && base == nil, cfg.DualStack && base == nil
 	return awss3.New(awss3.Options{
-		Region:       region,
-		Credentials:  aws.AnonymousCredentials{}, // a signed attempt supplies its own (attempt)
-		HTTPClient:   httpClient,
-		Retryer:      aws.NopRetryer{},
-		BaseEndpoint: base,
-		UsePathStyle: cfg.PathStyle,
-		EndpointOptions: awss3.EndpointResolverOptions{
-			UseFIPSEndpoint:      endpointState[aws.FIPSEndpointState](fips, aws.FIPSEndpointStateEnabled, aws.FIPSEndpointStateDisabled),
-			UseDualStackEndpoint: endpointState[aws.DualStackEndpointState](dualStack, aws.DualStackEndpointStateEnabled, aws.DualStackEndpointStateDisabled),
-		},
+		Region:                      region,
+		Credentials:                 aws.AnonymousCredentials{}, // a signed attempt supplies its own (attempt)
+		HTTPClient:                  httpClient,
+		Retryer:                     aws.NopRetryer{},
+		BaseEndpoint:                base,
+		UsePathStyle:                cfg.PathStyle,
+		EndpointOptions:             cfg.endpointOptions(base),
 		Logger:                      logging.Nop{},
 		DisableS3ExpressSessionAuth: aws.Bool(true), // directory buckets are refused before any request
 		RequestChecksumCalculation:  aws.RequestChecksumCalculationWhenRequired,

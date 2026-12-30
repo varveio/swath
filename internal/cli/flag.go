@@ -24,7 +24,7 @@ import (
 
 	"github.com/spf13/pflag"
 
-	"github.com/varveio/swath/internal/source"
+	"github.com/varveio/swath/internal/units"
 )
 
 // The help groups a flag is shown under (Flag.Group), in the help's order
@@ -32,7 +32,6 @@ import (
 const (
 	GroupTotals      = "Totals"
 	GroupOutput      = "Output"
-	GroupOutputStore = "Output store" // swath import's options of a bucket -o
 	GroupFilters     = "Filters"
 	GroupStores      = "Object stores"
 	GroupPerformance = "Performance"
@@ -55,6 +54,9 @@ type Flag struct {
 	Metavar string
 	Usage   string // one line
 	Long    string // what --help adds under the line: when to change it, its constraints
+	// Resumed is what swath resume does with the flag, which ForListing adds
+	// to Long: no import is resumed.
+	Resumed string
 	Default string // the default as a user would type it; "" shows none
 	// Group is the help group (GroupOutput, ...); "" is the registering
 	// provider's own group, or GroupStores for a shared group's flag.
@@ -186,28 +188,82 @@ func (t *textValue) Set(v string) error { *t = textValue(v); return nil }
 func (t *textValue) String() string     { return string(*t) }
 func (t *textValue) Type() string       { return "string" }
 
-// Duration is a duration flag value (source.ParseDuration), never
-// negative (zero keeps each flag's documented meaning).
-func Duration(p *time.Duration) pflag.Value { return (*durationValue)(p) }
+// File is the flag value of a local file or directory that a run opens as it
+// is typed: a URL, or what was meant for one, is refused, as CheckLocal does,
+// with whatever secret it holds. Its flag is ShownPlace.
+func File(p *string) pflag.Value { return (*fileValue)(p) }
 
-type durationValue time.Duration
+type fileValue string
 
-// errDuration is a duration flag's refusal of a value it cannot read.
-var errDuration = errors.New("want a duration such as 90s, 1h30m, 2d")
-
-func (d *durationValue) Set(v string) error {
-	x, err := source.ParseDuration(v)
-	switch {
-	case err != nil:
-		return errDuration
-	case x < 0:
-		return errors.New("negative")
+func (t *fileValue) Set(v string) error {
+	if urlForPath(v) {
+		return errors.New("want a local path")
 	}
-	*d = durationValue(x)
+	*t = fileValue(v)
 	return nil
 }
-func (d *durationValue) String() string { return source.FormatDuration(time.Duration(*d)) }
+func (t *fileValue) String() string { return string(*t) }
+func (t *fileValue) Type() string   { return "string" }
+
+// What the help of every flag with a Duration or a DurationOrOff value says of it.
+const (
+	DurationUnits      = " Units: w, d, h, m, s, ms, us and ns."
+	DurationOrOffUnits = DurationUnits + " A bare 0, and no other zero, turns it off."
+)
+
+// Duration is a duration flag value (units.ParseTimeout), above zero.
+func Duration(p *time.Duration) pflag.Value { return &durationValue{p, false} }
+
+// DurationOrOff is Duration for a flag whose help says what 0 does, which
+// turns it off: a bare 0 is taken too.
+func DurationOrOff(p *time.Duration) pflag.Value { return &durationValue{p, true} }
+
+type durationValue struct {
+	p   *time.Duration
+	off bool // 0 is taken
+}
+
+func (d *durationValue) Set(v string) error {
+	if d.off && v == "0" {
+		*d.p = 0
+		return nil
+	}
+	x, err := units.ParseTimeout(v)
+	switch {
+	case err != nil && d.off:
+		return fmt.Errorf("%w; 0 turns it off", err)
+	case err != nil:
+		return err
+	}
+	*d.p = x
+	return nil
+}
+func (d *durationValue) String() string { return units.FormatDuration(*d.p) }
 func (d *durationValue) Type() string   { return "duration" }
+
+// Size is a flag value of a number of bytes (units.ParseSize), such as
+// 64MiB, of at least min (0 where 0 is documented, 1 for one that must be
+// positive).
+func Size(p *int64, min int64) pflag.Value { return &sizeValue{p, min} }
+
+type sizeValue struct {
+	p   *int64
+	min int64
+}
+
+func (s *sizeValue) Set(v string) error {
+	n, _, err := units.ParseSize(v)
+	if err != nil {
+		return err
+	}
+	if n < s.min {
+		return errors.New("want a size above 0, such as 64MiB")
+	}
+	*s.p = n
+	return nil
+}
+func (s *sizeValue) String() string { return strconv.FormatInt(*s.p, 10) }
+func (s *sizeValue) Type() string   { return "size" }
 
 // Count is a whole-number flag value of at least min (0 where 0 is
 // documented, 1 for a count that must be positive).

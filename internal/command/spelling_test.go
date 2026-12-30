@@ -256,7 +256,7 @@ func TestCommandNamesNoProvider(t *testing.T) {
 		parsed = append(parsed, af)
 	}
 	command := commandFlags(parsed)
-	if !slices.Contains(command, "no-spill") || !slices.Contains(command, "workers") {
+	if !slices.Contains(command, "no-spill") || !slices.Contains(command, "part-interval") {
 		t.Fatalf("the command's flags not collected (%q)", command)
 	}
 	sp := providerSpellings(command)
