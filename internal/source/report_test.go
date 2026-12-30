@@ -47,12 +47,6 @@ func TestBucketAddress(t *testing.T) {
 		{"s3://:SECRET/m.json", "s3", "s3://[redacted]"},
 		{"s3://b:/m.json", "s3", "s3://[redacted]"},
 		{"s3://b:9/m.json", "s3", "s3://[redacted]"},
-		{"s3://reports/p?X-Amz-Signature=SECRET", "s3", "s3://reports/p?[redacted]"},
-		{"S3://reports/p?list-type=2&x%2Damz-credential=SECRET", "s3", "S3://reports/p?[redacted]"},
-		{"s3://reports/a?b?AWSAccessKeyId=a&Expires=1&Signature=SECRET", "s3", "s3://reports/a?[redacted]"},
-		{"gs://b/p?GoogleAccessId=a&Expires=1&Signature=SECRET", "gs", "gs://b/p?[redacted]"},
-		{"gs://b/p?X-Goog-Algorithm=a&X-Goog-Signature=SECRET", "gs", "gs://b/p?[redacted]"},
-		{"s3://b/p?sig=SECRET", "s3", "s3://b/p?[redacted]"},
 		{"s3://reports:443/m.json", "s3", "s3://[redacted]"},
 		{"S3://reports:443/m.json", "s3", "S3://[redacted]"},
 		{"s3://reports?sig=SECRET/x", "s3", "s3://[redacted]"},
@@ -71,6 +65,26 @@ func TestBucketAddress(t *testing.T) {
 		}
 		if _, _, err := ParseBucketURL(c.uri, c.scheme); err == nil || !strings.Contains(err.Error(), strconv.Quote(c.shown)) {
 			t.Errorf("%q: %v, want it refused as %q", c.uri, err, c.shown)
+		}
+	}
+	// A signed URL's query is of the key for a program, which has the key's own
+	// bytes, is shown by none, and is refused for one object.
+	for _, c := range []struct{ uri, scheme, shown string }{
+		{"s3://reports/p?X-Amz-Signature=SECRET", "s3", "s3://reports/p?[redacted]"},
+		{"S3://reports/p?list-type=2&x%2Damz-credential=SECRET", "s3", "S3://reports/p?[redacted]"},
+		{"s3://reports/a?b?AWSAccessKeyId=a&Expires=1&Signature=SECRET", "s3", "s3://reports/a?[redacted]"},
+		{"gs://b/p?GoogleAccessId=a&Expires=1&Signature=SECRET", "gs", "gs://b/p?[redacted]"},
+		{"gs://b/p?X-Goog-Algorithm=a&X-Goog-Signature=SECRET", "gs", "gs://b/p?[redacted]"},
+		{"s3://b/p?sig=SECRET", "s3", "s3://b/p?[redacted]"},
+	} {
+		if _, key, err := ParseBucketURI(c.uri, c.scheme); err != nil || !strings.HasSuffix(c.uri, "/"+key) {
+			t.Errorf("%q: %q, %v; want the key as it is", c.uri, key, err)
+		}
+		if got := RedactRoot(c.uri); got != c.shown {
+			t.Errorf("%q shown as %q, want %q", c.uri, got, c.shown)
+		}
+		if _, _, err := ParseObjectURL(c.uri, c.scheme); err == nil || strings.Contains(err.Error(), "SECRET") {
+			t.Errorf("%q: %v, want it refused", c.uri, err)
 		}
 	}
 	// The address of one object may be a signed URL, whose query is a secret.

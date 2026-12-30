@@ -132,8 +132,10 @@ var (
 // ParseBucketURI splits SCHEME://BUCKET[/KEY], SCHEME in any case, for the
 // scheme given, s3 or gs. It is the one reading of a bucket's address, for a
 // listing's SOURCE and an import's. The key is the store's, as it is: ?, # and
-// % are characters of it, and no escape is decoded; only the query of a signed
-// URL is refused (SignedQuery). No error quotes src.
+// % are characters of it, and no escape is decoded. A program builds such an
+// address from a key's own bytes, so the query of a signed URL is refused where
+// a person types one: by registry.Lookup, and by ParseObjectURI. No error
+// quotes src.
 func ParseBucketURI(src, scheme string) (bucket, key string, err error) {
 	got, rest, ok := strings.Cut(src, "://")
 	if !ok || !strings.EqualFold(got, scheme) {
@@ -149,8 +151,6 @@ func ParseBucketURI(src, scheme string) (bucket, key string, err error) {
 		return "", "", errNoBucket
 	case !valid(bucket):
 		return "", "", errNotBucket
-	case SignedQuery(key) >= 0:
-		return "", "", ErrSigned
 	}
 	return bucket, key, nil
 }

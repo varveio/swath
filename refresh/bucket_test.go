@@ -983,7 +983,7 @@ func TestPrepareBucketOnePage(t *testing.T) {
 // store as they are, and only that prefix's rows are replaced.
 func TestPrepareBucketLiteralPrefix(t *testing.T) {
 	for _, p := range providers {
-		for _, prefix := range []string{"esc/a?sig=1/", "esc/a?sv=1/", "esc/a?sv=1&sig=[redacted]/", "esc/a?b/", "esc/a#b/", "esc/a%2Fb/", "esc/a+b/", "/esc//"} {
+		for _, prefix := range []string{"esc/a?sig=1/", "esc/a?sv=1/", "esc/a?sv=1&sig=[redacted]/", "esc/a?X-Amz-Signature=1/", "esc/a?b/", "esc/a#b/", "esc/a%2Fb/", "esc/a+b/", "/esc//"} {
 			t.Run(p.name+" "+prefix, func(t *testing.T) {
 				noCredentials(t)
 				s := state{}
