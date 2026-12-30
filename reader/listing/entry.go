@@ -104,11 +104,11 @@ type Entry struct {
 	// inventory lists none. Everywhere else it is nil and says nothing;
 	// a KindDir entry holds its directory's own values itself.
 	Self *Entry
-	// Rows, of a KindPrefix or KindDir entry on an inventory's Page, is how
+	// Entries, of a KindPrefix or KindDir entry on an inventory's Page, is how
 	// many entries the inventory lists under Key, at any depth, the one at
 	// Key itself included: what Summarize counts under it with every kind.
 	// Nil is unknown, never zero: the page sets it only where the reads
 	// that listed it established the count, and reads nothing more for
 	// it, so a child spanning a part that no read has checked has none.
-	Rows *int64
+	Entries *int64
 }

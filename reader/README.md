@@ -198,7 +198,7 @@ refuse a dataset of versions, whose keys repeat, and one whose manifest records 
 `listing.ErrUnsupported`. `Page` is SeekParquet's delimited `List`, with opaque tokens bound to the manifest
 digest (that of the dataset's `manifest.json`, `initial_manifest_sha256`, on a later snapshot, so a token continues
 by key from one snapshot to a later one) and the prefix, or, where a token cannot be kept, continued after a child's
-key (`PageRequest.After`). Each child prefix or directory carries in `Rows` how many entries the inventory lists under
+key (`PageRequest.After`). Each child prefix or directory carries in `Entries` how many entries the inventory lists under
 it, where listing the page established that (nil is unknown, never zero), and a child prefix in `Self` the object at
 exactly its key; neither costs a read. `PageRequest.OmitValues` reads keys and kinds alone, to count a level's names or
 collect its child prefixes. `Lookup` reads the key's row; `Walk` is a range scan, in parallel shards unless `Workers` is 1, handing each shard's batches to `emit` from its own worker when the request sets `ConcurrentEmit`;

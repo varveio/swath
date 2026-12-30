@@ -162,7 +162,7 @@ Notable changes per release. The human summary of the current release is in the
   default still checks.
 - `objfile.ConcurrentPinner`: an `Object` that says it can prove reads sent together before it is pinned. The S3, GCS and
   Azure objects do, and objfile's wrappers pass it on; any other object is read one request at a time until pinned.
-- `listing.Entry.Rows` and `listing.Entry.Self` (experimental): a page of an inventory gives each child prefix or
+- `listing.Entry.Entries` and `listing.Entry.Self` (experimental): a page of an inventory gives each child prefix or
   directory the count of entries listed under it, nil where the page's own reads did not establish it, and each child
   prefix the object at exactly its key. Neither costs a read, and a caller need not ask `Summarize` for them again.
 - `listing.PageRequest.OmitValues` (experimental): a page of keys and kinds alone, which reads no value of an

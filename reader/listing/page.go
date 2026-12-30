@@ -30,7 +30,7 @@ type PageRequest struct {
 	// OmitValues asks for keys and kinds alone, to count or walk a level's
 	// names: an inventory reads no other column, and so checks none, and
 	// leaves every other value of the page's entries, its Self's
-	// and their own Selfs', nil. Rows is set as without it. The entries,
+	// and their own Selfs', nil. Entries is set as without it. The entries,
 	// their order and the tokens are the same, and a level may be paged
 	// with and without it by turns. A live source's entries keep the
 	// values the store's answer holds, which cost no request.
