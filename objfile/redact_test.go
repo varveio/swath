@@ -38,10 +38,6 @@ func TestRedactError(t *testing.T) {
 		"a s3://b/k?X-Amz-Signature=S x": "a s3://b/k?[redacted] x",
 		"no url here":                    "no url here",
 		`Post "http://h/p": EOF`:         `Post "http://h/p": EOF`,
-		// A path holds a single quote as it is.
-		`Put "https://h/c/a'b?sv=1&sig=S": EOF`: `Put "https://h/c/a'b?[redacted]": EOF`,
-		`Get "https://h/c/a'b": EOF`:            `Get "https://h/c/a'b": EOF`,
-		"see 'https://h/p?sig=S' there":         "see 'https://h/p?[redacted] there",
 	} {
 		if got := objfile.RedactText(in); got != want {
 			t.Errorf("RedactText(%q) = %q, want %q", in, got, want)

@@ -22,6 +22,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -235,6 +236,7 @@ func (s *fakeStore) contents(t *testing.T) map[string]string {
 // provider is one store of the test that fills and checks each kind: the
 // requests it saw by method, and what it holds.
 type provider struct {
+	noToken  atomic.Bool // GCS: the token endpoint is down
 	site     site
 	contents func() map[string]string
 	add      func(key, body string)
@@ -319,6 +321,8 @@ func serveGCS(t *testing.T) *provider {
 	}}
 	srv := httptest.NewServer(p.count(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
+		case r.URL.Path == "/token" && p.noToken.Load():
+			w.WriteHeader(http.StatusServiceUnavailable)
 		case r.URL.Path == "/token":
 			w.Header().Set("Content-Type", "application/json")
 			io.WriteString(w, `{"access_token":"`+testSecret+`","token_type":"Bearer","expires_in":3600}`)

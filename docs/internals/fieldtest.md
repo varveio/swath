@@ -44,7 +44,7 @@ also needs `-swath BIN`.
 |---|---|
 | the source | where the corpus stands, as `swath` takes it (below). The prefix is required, holds nothing else, and is at most 256 bytes, the last `/` included, of plain names: ASCII letters, digits, `.`, `_`, `=` and `-` between single slashes. No segment ends in a `.`, and `.well-known/acme-challenge/` does not begin it: Azure and GCS refuse or change those. Keep the bucket private, or the `anonymous` case fails |
 | `-store KIND` | the kind of store the bucket is on |
-| `-endpoint-url`, `-s3-region` | the store's endpoint and an S3 bucket's region, named as `swath` names them. The endpoint has no user, query or fragment |
+| `-endpoint-url`, `-s3-region` | the store's endpoint and an S3 bucket's region, named as `swath` names them. The endpoint has no user, query, fragment or quote |
 | `-filled FROM/TO` | when the corpus was written, as `fill` prints it. Without it a check accepts any time after the epoch's first second and up to a minute from now, and reports that as the window |
 | `-out DIR` | an empty or absent directory for what the check leaves; a temporary one by default |
 
@@ -127,7 +127,7 @@ The `anonymous` case passes only for these, and never for a run that sent no req
 | Kind | Exit | Cause |
 |---|---|---|
 | `aws` | 1 | `access_denied` |
-| `r2` | 1 | none: R2 answers 400 `InvalidArgument`, which Swath does not class |
+| `r2` | 1 | none: Swath does not class R2's answer, a 400. Its code, `InvalidArgument`, must be in the error that Swath reports |
 | `gcs` | 1 | `auth` or `access_denied` |
 | `azure` | 2 | `unsupported`: Swath asks for the account's namespace first, and was refused that |
 | `azure` | 1 | `auth` or `access_denied`: the account told its namespace, and refused the listing |
@@ -156,14 +156,17 @@ the request caps).
 
 A fill is also bounded in requests and bytes. It sends one write for each object and one read for each that stands there
 already, and at most 200 retries of all of these together; an object is at most 4 KiB. The byte cap is on the corpus, not
-on what retries send again. One object's write or read is given up after at most five attempts, whatever the environment
-sets (`AWS_MAX_ATTEMPTS`). The retry past the cap ends the fill, but the count is not exact:
+on what retries send again. The retry past the cap ends the fill, but the count is not exact:
 
 - the requests in flight by then, at most one for each of the 16 workers, still go out. On Azure a write's retry is counted
   when it ends, so each of these may be one more retry;
 - Go's HTTP client may on its own send a read once more whose connection the store had closed, and that is not counted.
 
-Requests for credentials are not counted either; the time cap bounds them.
+One object's write or read is given up after five attempts at most, whatever the environment sets (`AWS_MAX_ATTEMPTS`).
+On S3 a read whose body is cut short is asked for up to twice more, each time with its own five.
+
+Requests for credentials are not counted. Where a token cannot be had, a read is given up after two minutes and anything
+else ends with the fill's ten.
 
 `swath` has no request cap, so a check counts the requests in its log as it runs and kills it at the first one past the
 cap. No run starts with nothing left of the cap. Two things can still pass it:

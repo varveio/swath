@@ -37,6 +37,7 @@ type bucket struct {
 	objfile.Opener
 	w       objfile.Writer
 	retried func(op string, err error) // of a read
+	time    time.Duration              // for a read
 	close   func()
 }
 
@@ -64,7 +65,7 @@ func (s site) open(ctx context.Context, retried func(op string, err error)) (*bu
 		d.Close()
 		return nil, err
 	}
-	return &bucket{Opener: r, w: d.Writer(), retried: retried, close: func() { r.Close(); d.Close() }}, nil
+	return &bucket{Opener: r, w: d.Writer(), retried: retried, time: s.caps.readTime, close: func() { r.Close(); d.Close() }}, nil
 }
 
 // maxReadTries bounds the attempts at one read, whatever its client would do:
@@ -113,7 +114,7 @@ func (s site) openS3(ctx context.Context, retried func(op string, err error)) (*
 		o.RetryMaxAttempts = 0 // the environment's, which would replace this one
 		o.Retryer = toldRetryer{retry.AddWithMaxAttempts(o.Retryer, maxReadTries).(aws.RetryerV2), retried}
 	})
-	return &bucket{Opener: s3.New(reads, s.at.Container), w: w, retried: retried, close: func() {
+	return &bucket{Opener: s3.New(reads, s.at.Container), w: w, retried: retried, time: s.caps.readTime, close: func() {
 		if frozen != nil {
 			frozen.CloseIdleConnections()
 		}
@@ -184,10 +185,15 @@ func (b *bucket) put(ctx context.Context, o object) (kept bool, err error) {
 	}
 	ctx, stop := context.WithCancelCause(ctx)
 	defer stop(nil)
-	got, _, err := objfile.ReadObject(objfile.WithObserver(ctx, &read{retried: b.retried, stop: stop}), b, o.key, maxSize)
+	// A read whose token cannot be had sends no request for read to count.
+	timed, cancel := context.WithTimeout(ctx, b.time)
+	defer cancel()
+	got, _, err := objfile.ReadObject(objfile.WithObserver(timed, &read{retried: b.retried, stop: stop}), b, o.key, maxSize)
 	if err != nil {
 		if ctx.Err() != nil {
 			err = context.Cause(ctx)
+		} else if timed.Err() != nil {
+			err = fmt.Errorf("given up after %v: %w", b.time, err)
 		}
 		return false, fmt.Errorf("an object stands there, and could not be read to compare it: %w", err)
 	}

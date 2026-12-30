@@ -15,8 +15,9 @@
 // fs.ErrNotExist and a 412 (no condition was sent) is the store's error; a
 // first sized read (OpenSized) that finds another size is an
 // objfile.SizeMismatchError. A whole-object read has no size to expect: one
-// over its limit is objfile.ErrTooLarge. No error's text holds a request URL's
-// query, where a shared access signature goes.
+// over its limit is objfile.ErrTooLarge. A store's or a transport's error
+// is redacted as objfile.RedactError does, which drops a URL's query, where a
+// shared access signature goes.
 //
 // Reads use the current blob's ETag; Azure snapshots and version-id reads are
 // not exposed. The service must honor If-Match and If-None-Match conditions.

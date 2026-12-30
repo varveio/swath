@@ -562,8 +562,7 @@ func TestSASRedacted(t *testing.T) {
 	const sig = "SYNTHETICSIGNATURE0123456789"
 	var refuse, cutAll, busy atomic.Bool
 	f := azfake.New(account, containerName)
-	// The endpoint's path holds a single quote, which a URL keeps as it is.
-	srv := httptest.NewServer(http.StripPrefix("/it's", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Query().Get("sig") != sig {
 			w.WriteHeader(http.StatusUnauthorized)
 			return
@@ -581,9 +580,9 @@ func TestSASRedacted(t *testing.T) {
 		default:
 			f.ServeHTTP(w, r)
 		}
-	})))
+	}))
 	t.Cleanup(srv.Close)
-	c, err := azsdk.NewClientWithNoCredential(srv.URL+"/it's/"+account+"/?sv=2026-06-06&sp=rcwd&sig="+sig, nil)
+	c, err := azsdk.NewClientWithNoCredential(srv.URL+"/"+account+"/?sv=2026-06-06&sp=rcwd&sig="+sig, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

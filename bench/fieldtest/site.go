@@ -32,10 +32,12 @@ type store struct {
 	caps     caps
 }
 
-// A refusal is swath's exit status and cause for one.
+// A refusal is swath's exit status and cause for one and, where swath has no
+// cause for the store's answer, the code in that answer.
 type refusal struct {
 	exit  int
 	cause string
+	code  string
 }
 
 // caps are the hard limits of one invocation.
@@ -44,7 +46,8 @@ type caps struct {
 	fillWorkers   int
 	fillRetries   int64 // of all writes and reads together
 	fillTime      time.Duration
-	checkRequests int64 // HTTP requests over all of a check's runs (see checker.swath)
+	readTime      time.Duration // of one read in a fill, its retries included
+	checkRequests int64         // HTTP requests over all of a check's runs (see checker.swath)
 	checkTime     time.Duration
 }
 
@@ -52,21 +55,20 @@ type caps struct {
 // check of it some room: a check lists S3 with about 650 requests, and R2,
 // which swath walks folder by folder, with about 1,550.
 var defaultCaps = caps{
-	fillBytes: 16 << 20, fillWorkers: 16, fillRetries: 200, fillTime: 10 * time.Minute,
+	fillBytes: 16 << 20, fillWorkers: 16, fillRetries: 200, fillTime: 10 * time.Minute, readTime: 2 * time.Minute,
 	checkRequests: 2000, checkTime: 20 * time.Minute,
 }
 
 // stores are the kinds that -store takes.
 var stores = []store{
-	{kind: "aws", scheme: "s3", schema: reader.S3ObjectsV1, md5: "etag", refusals: []refusal{{1, "access_denied"}}, caps: defaultCaps},
+	{kind: "aws", scheme: "s3", schema: reader.S3ObjectsV1, md5: "etag", refusals: []refusal{{1, "access_denied", ""}}, caps: defaultCaps},
 	{kind: "r2", scheme: "s3", schema: reader.S3ObjectsV1, md5: "etag", signFor: "auto", ownHost: true,
-		// It answers 400 InvalidArgument, for which swath has no cause.
-		refusals: []refusal{{1, ""}}, without: coreOnly, caps: defaultCaps},
-	{kind: "gcs", scheme: "gs", schema: reader.GCSObjectsV1, md5: "md5", refusals: []refusal{{1, "auth"}, {1, "access_denied"}}, without: coreOnly, caps: defaultCaps},
+		refusals: []refusal{{1, "", "InvalidArgument"}}, without: coreOnly, caps: defaultCaps},
+	{kind: "gcs", scheme: "gs", schema: reader.GCSObjectsV1, md5: "md5", refusals: []refusal{{1, "auth", ""}, {1, "access_denied", ""}}, without: coreOnly, caps: defaultCaps},
 	{kind: "azure", scheme: "az", schema: reader.AzureObjectsV1, md5: "md5",
 		// swath asks for the account's namespace first: refused that, it exits
 		// 2. An account may tell it all the same, and then refuses the listing.
-		refusals: []refusal{{2, "unsupported"}, {1, "auth"}, {1, "access_denied"}}, without: coreOnly, caps: defaultCaps},
+		refusals: []refusal{{2, "unsupported", ""}, {1, "auth", ""}, {1, "access_denied", ""}}, without: coreOnly, caps: defaultCaps},
 }
 
 // coreOnly leaves out every suite but core.
@@ -155,11 +157,12 @@ func (s *site) reach(endpoint, region string) error {
 	if endpoint != "" {
 		// The endpoint is printed and reported: it must hold no password
 		// and no signature. A path whose escapes decode to a query is
-		// refused too: the S3 resolver parses it decoded.
+		// refused too: the S3 resolver parses it decoded. A quote would end
+		// the URL early for the redaction of errors.
 		u, err := url.Parse(endpoint)
 		if err != nil || u.Scheme != "http" && u.Scheme != "https" || u.Host == "" || u.User != nil || strings.ContainsAny(endpoint, "?#") ||
-			strings.ContainsFunc(u.Path+u.Host, func(r rune) bool { return strings.ContainsRune("?#%", r) || r <= ' ' || r == 0x7f }) {
-			return errors.New("the endpoint is not http[s]://HOST[:PORT][/PATH], without a user, a query or a fragment")
+			strings.ContainsFunc(u.Path+u.Host, func(r rune) bool { return strings.ContainsRune(`?#%'"`, r) || r <= ' ' || r == 0x7f }) {
+			return errors.New("the endpoint is not http[s]://HOST[:PORT][/PATH], without a user, a query, a fragment or a quote")
 		}
 	}
 	if region == "" {

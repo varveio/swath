@@ -126,8 +126,9 @@ type writer struct {
 }
 
 // opts are a request's options: the attempt bound, retry accounting under
-// op's name with each error as shown redacts it, and for PutObject a 409 retried (S3's answer to a concurrent
-// conditional write; the request can be sent again whole).
+// op's name with each error as shown redacts it, and for PutObject a 409
+// retried (S3's answer to a concurrent conditional write; the request can be
+// sent again whole).
 func (w *writer) opts(shown func(error) error, op string) func(*s3.Options) {
 	return w.creating(shown, op, nil)
 }

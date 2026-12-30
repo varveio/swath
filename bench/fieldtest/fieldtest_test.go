@@ -444,7 +444,7 @@ func testPublic(t *testing.T, s *fakeStore, st site, checked checkFunc) {
 				t.Errorf("%s: %s (%s), want %s", c.Case, c.Verdict, c.Reason, want)
 			}
 		}
-		if c := runOf(t, r, "anonymous"); r.Verdict != fail || !strings.Contains(c.Reason, `exit 0, cause "": want [{1 access_denied}]`) {
+		if c := runOf(t, r, "anonymous"); r.Verdict != fail || !strings.Contains(c.Reason, `exit 0, cause "": want [{exit:1 cause:access_denied code:}]`) {
 			t.Errorf("verdict %s (%s), want the anonymous case to fail for its exit", r.Verdict, c.Reason)
 		}
 	})
@@ -823,33 +823,38 @@ func TestAnonymous(t *testing.T) {
 		kind, where string
 		exit        int
 		cause       string
+		err         string
 		requests    int
 		verdict     string
 		want        string
 	}{
-		{"aws", "s3://bkt/r1", 1, "access_denied", 1, pass, `refused with exit 1, cause "access_denied"`},
-		{"aws", "s3://bkt/r1", 1, "access_denied", 0, fail, "without a request"},
-		{"aws", "s3://bkt/r1", 1, "auth", 1, fail, "want [{1 access_denied}]"},
-		{"aws", "s3://bkt/r1", 2, "access_denied", 1, fail, "want [{1 access_denied}]"},
-		{"r2", "s3://bkt/r1", 1, "", 1, pass, `refused with exit 1, cause ""`},
-		{"r2", "s3://bkt/r1", 1, "", 0, fail, "without a request"},
-		{"r2", "s3://bkt/r1", 1, "not_found", 1, fail, "want [{1 }]"},
-		{"r2", "s3://bkt/r1", 2, "", 1, fail, "want [{1 }]"},
-		{"gcs", "gs://bkt/r1", 1, "auth", 1, pass, `refused with exit 1, cause "auth"`},
-		{"gcs", "gs://bkt/r1", 1, "access_denied", 1, pass, `refused with exit 1, cause "access_denied"`},
-		{"gcs", "gs://bkt/r1", 1, "not_found", 1, fail, "want [{1 auth} {1 access_denied}]"},
-		{"azure", "az://acct/c/r1", 1, "auth", 1, pass, `refused with exit 1, cause "auth"`},
-		{"azure", "az://acct/c/r1", 1, "access_denied", 1, pass, `refused with exit 1, cause "access_denied"`},
-		{"azure", "az://acct/c/r1", 1, "not_found", 1, fail, "want [{2 unsupported} {1 auth} {1 access_denied}]"},
-		{"azure", "az://acct/c/r1", 2, "unsupported", 1, pass, `refused with exit 2, cause "unsupported"`},
-		{"azure", "az://acct/c/r1", 2, "unsupported", 0, fail, "without a request"},
-		{"azure", "az://acct/c/r1", 2, "other", 1, fail, "want [{2 unsupported} {1 auth} {1 access_denied}]"},
-		{"azure", "az://acct/c/r1", 0, "", 1, fail, "want [{2 unsupported} {1 auth} {1 access_denied}]"},
+		{"aws", "s3://bkt/r1", 1, "access_denied", "", 1, pass, `refused with exit 1, cause "access_denied"`},
+		{"aws", "s3://bkt/r1", 1, "access_denied", "", 0, fail, "without a request"},
+		{"aws", "s3://bkt/r1", 1, "auth", "", 1, fail, "want [{exit:1 cause:access_denied code:}]"},
+		{"aws", "s3://bkt/r1", 2, "access_denied", "", 1, fail, "want [{exit:1 cause:access_denied code:}]"},
+		{"r2", "s3://bkt/r1", 1, "", "S3 400 InvalidArgument: Authorization", 1, pass, `refused with exit 1, cause ""`},
+		{"r2", "s3://bkt/r1", 1, "", "S3 400 InvalidArgument: Authorization", 0, fail, "without a request"},
+		// Failures that swath has no cause for either.
+		{"r2", "s3://bkt/r1", 1, "", "S3 500 InternalError: InvalidArgument", 1, fail, "want [{exit:1 cause: code:InvalidArgument}]"},
+		{"r2", "s3://bkt/r1", 1, "", "Get \"https://h/\": tls: failed to verify certificate", 1, fail, "want [{exit:1 cause: code:InvalidArgument}]"},
+		{"r2", "s3://bkt/r1", 1, "", "", 1, fail, "want [{exit:1 cause: code:InvalidArgument}]"},
+		{"r2", "s3://bkt/r1", 1, "not_found", "S3 400 InvalidArgument: Authorization", 1, fail, "want [{exit:1 cause: code:InvalidArgument}]"},
+		{"r2", "s3://bkt/r1", 2, "", "S3 400 InvalidArgument: Authorization", 1, fail, "want [{exit:1 cause: code:InvalidArgument}]"},
+		{"gcs", "gs://bkt/r1", 1, "auth", "", 1, pass, `refused with exit 1, cause "auth"`},
+		{"gcs", "gs://bkt/r1", 1, "access_denied", "", 1, pass, `refused with exit 1, cause "access_denied"`},
+		{"gcs", "gs://bkt/r1", 1, "not_found", "", 1, fail, "want [{exit:1 cause:auth code:} {exit:1 cause:access_denied code:}]"},
+		{"azure", "az://acct/c/r1", 1, "auth", "", 1, pass, `refused with exit 1, cause "auth"`},
+		{"azure", "az://acct/c/r1", 1, "access_denied", "", 1, pass, `refused with exit 1, cause "access_denied"`},
+		{"azure", "az://acct/c/r1", 1, "not_found", "", 1, fail, "want [{exit:2 cause:unsupported code:} {exit:1 cause:auth code:} {exit:1 cause:access_denied code:}]"},
+		{"azure", "az://acct/c/r1", 2, "unsupported", "", 1, pass, `refused with exit 2, cause "unsupported"`},
+		{"azure", "az://acct/c/r1", 2, "unsupported", "", 0, fail, "without a request"},
+		{"azure", "az://acct/c/r1", 2, "other", "", 1, fail, "want [{exit:2 cause:unsupported code:} {exit:1 cause:auth code:} {exit:1 cause:access_denied code:}]"},
+		{"azure", "az://acct/c/r1", 0, "", "", 1, fail, "want [{exit:2 cause:unsupported code:} {exit:1 cause:auth code:} {exit:1 cause:access_denied code:}]"},
 	} {
-		t.Setenv(stubReport, fmt.Sprintf(`%d {"outcome":{"cause":%q},"requests":{"http_attempts":%d}}`, tc.exit, tc.cause, tc.requests))
+		t.Setenv(stubReport, fmt.Sprintf(`%d {"outcome":{"cause":%q,"error":%q},"requests":{"http_attempts":%d}}`, tc.exit, tc.cause, tc.err, tc.requests))
 		k := &checker{site: siteOf(t, tc.kind, tc.where, "http://127.0.0.1:1", ""), bin: bin, dir: t.TempDir(), report: report{Cap: 10}}
 		if r := k.anonymous(context.Background()); r.Verdict != tc.verdict || tc.verdict == pass && r.Reason != tc.want || !strings.Contains(r.Reason, tc.want) {
-			t.Errorf("%s, exit %d, cause %q after %d requests: %s (%s), want %s: %s", tc.kind, tc.exit, tc.cause, tc.requests, r.Verdict, r.Reason, tc.verdict, tc.want)
+			t.Errorf("%s, exit %d, cause %q (%s) after %d requests: %s (%s), want %s: %s", tc.kind, tc.exit, tc.cause, tc.err, tc.requests, r.Verdict, r.Reason, tc.verdict, tc.want)
 		}
 	}
 }
@@ -894,6 +899,23 @@ func TestReadRetryStopsWithTheFill(t *testing.T) {
 	r := toldRetryer{retry.NewStandard(), func(string, error) { stop(errRetries) }}
 	if _, err := r.GetRetryToken(ctx, io.ErrUnexpectedEOF); !errors.Is(err, errRetries) {
 		t.Errorf("%v, want the retry refused with %v", err, errRetries)
+	}
+}
+
+// GCS's client tries for a token until its context ends, and no request of the
+// read is sent that could be counted: the read's time ends it.
+func TestReadWithoutAToken(t *testing.T) {
+	p := serveGCS(t)
+	first := p.site.objects()[0]
+	p.add(first.key, string(first.body()))
+	p.hook(func(_ http.ResponseWriter, r *http.Request) bool {
+		p.noToken.Store(true) // the writer has its own by now
+		return false
+	})
+	p.site.caps.fillWorkers, p.site.caps.readTime = 1, 200*time.Millisecond
+	err := fill(context.Background(), p.site, io.Discard)
+	if n := p.sent()[http.MethodGet]; err == nil || !strings.Contains(err.Error(), "could not be read to compare it: given up after 200ms: ") || n != 0 {
+		t.Errorf("%v after %d reads, want it given up in time without one", err, n)
 	}
 }
 
@@ -1319,7 +1341,7 @@ func TestStores(t *testing.T) {
 	}
 	for _, k := range stores {
 		c := k.caps
-		if c.fillBytes < 1 || c.fillWorkers < 1 || c.fillRetries < 1 || c.fillTime <= 0 || c.checkRequests < 1 || c.checkTime <= 0 {
+		if c.fillBytes < 1 || c.fillWorkers < 1 || c.fillRetries < 1 || c.fillTime <= 0 || c.readTime <= 0 || c.checkRequests < 1 || c.checkTime <= 0 {
 			t.Errorf("%s lacks a cap: %+v", k.kind, c)
 		}
 		for name := range k.without {
@@ -1387,10 +1409,11 @@ func TestReach(t *testing.T) {
 		{"r2", "", "", "a store of kind r2 needs its -endpoint-url"},
 		{"gcs", "", "eu-west-1", "-s3-region has no effect on a store of kind gcs"},
 		{"aws", "localhost:9000", "", "the endpoint is not http[s]://HOST[:PORT]"},
-		{"aws", "https://given.test/?hidden", "", "without a user, a query or a fragment"},
-		{"aws", "https://given.test/#hidden", "", "without a user, a query or a fragment"},
-		{"aws", "https://given.test/p%3Fsig=hidden", "", "without a user, a query or a fragment"},
-		{"aws", "https://u:hidden@given.test", "", "without a user, a query or a fragment"},
+		{"aws", "https://given.test/?hidden", "", "without a user, a query, a fragment or a quote"},
+		{"aws", "https://given.test/#hidden", "", "without a user, a query, a fragment or a quote"},
+		{"aws", "https://given.test/p%3Fsig=hidden", "", "without a user, a query, a fragment or a quote"},
+		{"aws", "https://given.test/it's", "", "or a quote"},
+		{"aws", "https://u:hidden@given.test", "", "without a user, a query, a fragment or a quote"},
 	} {
 		k, err := lookup(tc.kind)
 		if err != nil {
