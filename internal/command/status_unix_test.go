@@ -19,8 +19,6 @@ import (
 	"github.com/varveio/swath/internal/source/gcs/gcstest"
 )
 
-var statusOnce sync.Once
-
 // TestStatusSignal (G4): SIGUSR1 to a running list command prints one
 // progress record on stderr, without -v or --progress, in the log's
 // format: a plain record in text, a progress event in json.

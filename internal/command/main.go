@@ -190,7 +190,7 @@ func Main(ctx context.Context, hostName string, args []string, stdout, stderr io
 			exitAfterGrace(code, sig.String())
 		}
 	}()
-	statusOnSignal()
+	statusOnce.Do(statusOnSignal)
 	return conclude(dispatch(ctx, args, stdout))
 }
 
