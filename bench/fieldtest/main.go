@@ -14,8 +14,8 @@
 //
 // It exits 0 when done, or when the check passed; 1 when the fill stopped
 // after its first request or the check failed; 2 when it was refused before
-// it sent the store any or the check is incomplete, which says nothing of
-// swath.
+// it sent the store any, the check is incomplete, which says nothing of
+// swath, or a check that passed could not write its report.
 package main
 
 import (
@@ -87,7 +87,7 @@ func command(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		where, rest = append(where, fs.Arg(0)), fs.Args()[1:]
 	}
 	if len(where) != 1 {
-		return refuse(fmt.Errorf("want one s3://BUCKET/PREFIX, got %q", where))
+		return refuse(fmt.Errorf("want one s3://BUCKET/PREFIX, got %d", len(where)))
 	}
 	k, err := lookup(kind)
 	if err != nil {
@@ -111,7 +111,12 @@ func command(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		return refuse(errors.New("-expected-bucket-owner has no effect without -verify-store: swath sends none"))
 	}
 	s.endpoint, s.region, s.owner = endpoint, region, owner
+	ctx, cancel := s.timed(ctx, args[0])
+	defer cancel()
 	if err := s.resolve(ctx); err != nil {
+		if ctx.Err() != nil {
+			err = fmt.Errorf("%w: %w", context.Cause(ctx), err)
+		}
 		return refuse(err)
 	}
 	at := s.endpoint
@@ -131,7 +136,7 @@ func command(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		return 0
 	}
 	r, err := check(ctx, s, bin, record, dir, verify)
-	if err != nil {
+	if r == nil {
 		return refuse(err)
 	}
 	for _, c := range r.Runs {
@@ -143,7 +148,14 @@ func command(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		}
 	}
 	fmt.Fprintf(stdout, "%s: %s, %d of %d requests; the report is in %s\n", s.source(), r.Verdict, r.Requests, r.Cap, r.dir)
-	return map[string]int{pass: 0, fail: 1, incomplete: 2}[r.Verdict]
+	code := map[string]int{pass: 0, fail: 1, incomplete: 2}[r.Verdict]
+	if err != nil {
+		fmt.Fprintf(stderr, "fieldtest: %v\n", err)
+		if code == 0 {
+			code = 2 // a pass that nothing tells of
+		}
+	}
+	return code
 }
 
 // emptyDir is dir as an absolute path, made if absent, or a new temporary

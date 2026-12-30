@@ -46,7 +46,7 @@ type Client struct {
 	sent *counter
 }
 
-// New is a client for o. With explicit Credentials it reads nothing of the
+// New is a client for o, which follows no redirect. With explicit Credentials it reads nothing of the
 // host's AWS configuration.
 func New(ctx context.Context, o Options) (*Client, error) {
 	cfg := aws.Config{Region: o.Region, Credentials: o.Credentials}
@@ -65,7 +65,9 @@ func New(ctx context.Context, o Options) (*Client, error) {
 		if o.Endpoint != "" {
 			so.BaseEndpoint, so.UsePathStyle = aws.String(o.Endpoint), true
 		}
-		so.HTTPClient = &http.Client{Transport: c.sent}
+		// A redirect is an answer, and an error to the SDK: followed, a PUT
+		// would become a GET whose success passes for the write's.
+		so.HTTPClient = &http.Client{Transport: c.sent, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 		if o.NoRetries {
 			so.Retryer = aws.NopRetryer{}
 		}

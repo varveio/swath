@@ -100,27 +100,31 @@ const maxPrefix = 256
 
 var (
 	bucketName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*$`)
-	segment    = regexp.MustCompile(`^[A-Za-z0-9._=-]+$`)
+	notPlain   = regexp.MustCompile(`[^A-Za-z0-9._=/-]`)
 )
 
 // siteAt is the site s3://BUCKET/PREFIX on a store of kind k. The prefix is
 // held to plain names: a store that treats a character or an empty or dot
 // segment apart would do so to every key of the corpus, not to one suite.
+// An error repeats nothing that was refused: a URL can hold a password.
 func siteAt(where string, k store) (site, error) {
 	rest, ok := strings.CutPrefix(where, "s3://")
 	if !ok {
-		return site{}, fmt.Errorf("%q is not s3://BUCKET/PREFIX", where)
+		return site{}, errors.New("the source is not s3://BUCKET/PREFIX")
 	}
 	bucket, prefix, _ := strings.Cut(rest, "/")
 	if !bucketName.MatchString(bucket) {
-		return site{}, fmt.Errorf("%q names no bucket: want s3://BUCKET/PREFIX", where)
+		return site{}, errors.New("the source names no bucket: want s3://BUCKET/PREFIX")
 	}
 	if prefix = strings.TrimSuffix(prefix, "/"); prefix == "" {
 		return site{}, fmt.Errorf("%q has no prefix: the corpus takes one of its own, s3://BUCKET/PREFIX", where)
 	}
+	if c := notPlain.FindString(prefix); c != "" {
+		return site{}, fmt.Errorf("the prefix has a %q: want ASCII letters, digits, '.', '_', '=' and '-' between slashes", c)
+	}
 	for s := range strings.SplitSeq(prefix, "/") {
-		if !segment.MatchString(s) || s == "." || s == ".." {
-			return site{}, fmt.Errorf("prefix %q has the segment %q: want ASCII letters, digits, '.', '_', '=' and '-', and neither '.' nor '..'", prefix, s)
+		if s == "" || s == "." || s == ".." {
+			return site{}, fmt.Errorf("the prefix has the segment %q", s)
 		}
 	}
 	if prefix += "/"; len(prefix) > maxPrefix {
@@ -149,10 +153,11 @@ func (s *site) resolve(ctx context.Context) error {
 		s.endpoint = aws.ToString(s3.NewFromConfig(cfg).Options().BaseEndpoint)
 	}
 	if s.endpoint != "" {
-		// The endpoint is printed and reported: it must hold no password.
+		// The endpoint is printed and reported: it must hold no password
+		// and no signature.
 		u, err := url.Parse(s.endpoint)
-		if err != nil || u.Scheme != "http" && u.Scheme != "https" || u.Host == "" || u.User != nil {
-			return errors.New("the endpoint is not http[s]://HOST[:PORT]")
+		if err != nil || u.Scheme != "http" && u.Scheme != "https" || u.Host == "" || u.User != nil || strings.ContainsAny(s.endpoint, "?#") {
+			return errors.New("the endpoint is not http[s]://HOST[:PORT][/PATH], without a user, a query or a fragment")
 		}
 	}
 	if _, err := cfg.Credentials.Retrieve(ctx); err != nil {

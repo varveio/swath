@@ -6,6 +6,7 @@ package plains3
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"iter"
 	"strings"
@@ -111,7 +112,8 @@ func (w Writer) Put(ctx context.Context, o Object) (etag string, err error) {
 // Fill calls put for each object from up to workers goroutines, and stops at
 // the first error put returns, which Fill then returns: put decides which
 // failures of a write are fatal. An object whose put had not begun by then
-// is not written; the requests in flight are canceled.
+// is not written; the requests in flight are canceled. Whatever ended the
+// fill, its error also holds each *UnabortedUpload that a put returned.
 func Fill(ctx context.Context, objects iter.Seq[Object], workers int, put func(context.Context, Object) error) error {
 	if workers < 1 {
 		return fmt.Errorf("%d workers write nothing", workers)
@@ -119,6 +121,8 @@ func Fill(ctx context.Context, objects iter.Seq[Object], workers int, put func(c
 	ctx, cancel := context.WithCancelCause(ctx)
 	defer cancel(nil)
 	work := make(chan Object)
+	var mu sync.Mutex
+	var left []*UnabortedUpload
 	var wg sync.WaitGroup
 	for range workers {
 		wg.Go(func() {
@@ -128,6 +132,12 @@ func Fill(ctx context.Context, objects iter.Seq[Object], workers int, put func(c
 				}
 				if err := put(ctx, o); err != nil {
 					cancel(err) // the first one stands
+					var u *UnabortedUpload
+					if errors.As(err, &u) {
+						mu.Lock()
+						left = append(left, u)
+						mu.Unlock()
+					}
 				}
 			}
 		})
@@ -142,7 +152,13 @@ func Fill(ctx context.Context, objects iter.Seq[Object], workers int, put func(c
 	}
 	close(work)
 	wg.Wait()
-	return context.Cause(ctx)
+	err := context.Cause(ctx)
+	for _, u := range left {
+		if !errors.Is(err, u) {
+			err = fmt.Errorf("%w; %w", err, u)
+		}
+	}
+	return err
 }
 
 // Unquote is an ETag without the quotes S3 sends it in.

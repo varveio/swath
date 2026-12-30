@@ -26,10 +26,10 @@ also needs `-swath BIN`.
 
 | Argument | Meaning |
 |---|---|
-| `s3://BUCKET/PREFIX` | where the corpus stands. The prefix is required, holds nothing else, and is at most 256 bytes of plain names: ASCII letters, digits, `.`, `_`, `=` and `-` between single slashes. Keep the bucket private, or the `anonymous` case fails |
+| `s3://BUCKET/PREFIX` | where the corpus stands. The prefix is required, holds nothing else, and is at most 256 bytes, the last `/` included, of plain names: ASCII letters, digits, `.`, `_`, `=` and `-` between single slashes. Keep the bucket private, or the `anonymous` case fails |
 | `-store KIND` | the kind of store the bucket is on: which of the corpus's keys it takes, and the caps. `aws` is the only one so far |
 | `-record FILE` | the [fill record](#filling), which `fill` writes and `check` reads |
-| `-endpoint-url`, `-s3-region` | the store's endpoint and the bucket's region, named as `swath` names them |
+| `-endpoint-url`, `-s3-region` | the store's endpoint and the bucket's region, named as `swath` names them. The endpoint has no user, query or fragment |
 | `-expected-bucket-owner ID` | the account that must own the bucket, sent with the tool's own requests. `swath` sends none, so a `check` takes it only with `-verify-store` |
 | `-verify-store` | first compare the store itself with the record, to tell a store that changed from a `swath` that lists it wrong |
 | `-out DIR` | an empty or absent directory for what the check leaves; a temporary one by default |
@@ -61,13 +61,15 @@ fill; `TestCorpusPinned` fails until its digests are changed.
 
 A fill either writes exactly the corpus or leaves no record of having done so:
 
-- It refuses a record that exists, a record path it could not write, and a prefix that holds any key.
+- It refuses a record that exists, a record path it could not write, and a prefix that holds any key. An answer
+  that is no listing does not count as an empty prefix.
 - Every write is create-only (`If-None-Match: *`), names the `STANDARD` class and, with
   `-expected-bucket-owner`, the account that must own the bucket.
 - Only a throttle (429 or 503) is retried, a fixed number of times. Any other answer it did not expect stops it: a
   key refused that was to be accepted, a key accepted that was to be refused, or a refusal with another code.
+  A redirect is not followed.
 - A key that is to be refused is asked for with one `PutObject`. An upload that fails is aborted; if the abort fails
-  too, the fill stops and names the upload, whose parts may still be in the bucket.
+  too, the fill stops and names the upload, whose parts may still be in the bucket, whatever else stopped the fill.
 - At the end it lists the prefix with a plain serial walk and compares key, size, ETag and class with what it wrote.
   Every row must have an ETag and a time. Then it writes the **fill record**: a header with the kind of store, the
   prefix and the corpus's SHA-256, then each object's key, size, ETag and modification time. It names no bucket,
@@ -99,14 +101,17 @@ binary's and the record's SHA-256 and each case, beside Swath's own reports, log
 | fail | 1 | a case did not hold |
 | incomplete | 2 | a cap, a signal, a lost log or a store that did not finish the `store` listing cut the check short, with no failure before that: it says nothing of Swath |
 
-Exit 2 also means that the command was refused before it sent a request: a fill whose record exists, for one. A fill that stopped after its first request exits 1.
+Exit 2 also means that the command was refused before it sent a request: a fill whose record exists, for one. A fill that
+stopped after its first request exits 1. If `report.json` cannot be written, a check that passed exits 2 and one that
+failed still exits 1.
 
 ## Caps
 
-Each invocation is bounded in time and in HTTP requests, retries included, and a fill also in bytes (`s3Caps` in
-`site.go`; `plan` prints the request caps). A fill and the `store` case count requests in their own client, which
-refuses the one past the cap before it is sent. The one exception is the abort of an upload that the cap cut short: it
-is sent and counted, and the fill's error says by how many requests the cap was passed.
+Each fill and check is bounded in time, from before it looks for credentials, and in HTTP requests, retries included,
+and a fill also in bytes (`s3Caps` in `site.go`; `plan` prints the request caps). A fill and the `store` case count
+requests in their own client, which refuses the one past the cap before it is sent. The one exception is the abort of
+an upload that the cap cut short: it is sent and counted, and the fill's error says by how many requests the cap was
+passed.
 
 `swath` has no request cap, so a check counts the requests in its log as it runs and kills it at the first one past the
 cap. No run starts with nothing left of the cap. Two things can still pass it:

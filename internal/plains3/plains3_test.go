@@ -146,6 +146,39 @@ func TestWalkRefusesBadTokens(t *testing.T) {
 	}
 }
 
+// An answer that does not say whether more follows is no listing: the SDK
+// reads an empty body, or another document, as an empty one.
+func TestWalkRefusesWhatIsNoListing(t *testing.T) {
+	for _, body := range []string{"", "<OtherResult/>", `<?xml version="1.0" encoding="UTF-8"?><ListBucketResult><Name>bkt</Name></ListBucketResult>`} {
+		c := serve(t, Options{NoRetries: true}, func(w http.ResponseWriter, _ *http.Request) { fmt.Fprint(w, body) })
+		pages := 0
+		err := Walk{Client: c, Bucket: "bkt"}.Each(context.Background(), func(Page) error { pages++; return nil })
+		if err == nil || !strings.Contains(err.Error(), "page 1 is no listing") || pages != 0 {
+			t.Errorf("%q: err %v, %d pages; want it refused", body, err, pages)
+		}
+	}
+}
+
+// A redirect is not followed: a PUT that became a GET would report the
+// success of the GET.
+func TestPutFollowsNoRedirect(t *testing.T) {
+	for _, status := range []int{http.StatusMovedPermanently, http.StatusFound, http.StatusTemporaryRedirect} {
+		var asked []string
+		c := serve(t, Options{NoRetries: true}, func(w http.ResponseWriter, r *http.Request) {
+			if asked = append(asked, r.Method+" "+r.URL.Path); r.URL.Path == "/bkt/k" {
+				w.Header().Set("Location", "/other")
+				w.WriteHeader(status)
+				return
+			}
+			w.Header().Set("ETag", `"other"`)
+		})
+		etag, err := Writer{Client: c, Bucket: "bkt"}.Put(context.Background(), Object{Key: "k", Body: []byte("x")})
+		if err == nil || !slices.Equal(asked, []string{"PUT /bkt/k"}) {
+			t.Errorf("%d: ETag %q, err %v after %q; want an error after the PUT alone", status, etag, err, asked)
+		}
+	}
+}
+
 // The cap refuses the request after the last one allowed, and does not send it.
 func TestRequestCap(t *testing.T) {
 	served := 0
@@ -352,6 +385,62 @@ func TestFillStopsAtFirstError(t *testing.T) {
 	})
 	if !errors.Is(err, boom) || !slices.Equal(put, []string{"a", "b"}) {
 		t.Fatalf("err %v after %q: want boom after a and b", err, put)
+	}
+}
+
+// Whatever ended a fill, an upload that could not be aborted is told of: the
+// caller's cancellation, or another object's failure, came first.
+func TestFillTellsOfUploadsLeft(t *testing.T) {
+	boom := errors.New("boom")
+	for _, tc := range []struct {
+		name  string
+		abort bool  // the store takes it
+		first error // what ended the fill; nil: the upload's own failure
+	}{{"the upload", false, nil}, {"canceled", false, context.Canceled}, {"another failure", false, boom}, {"canceled and aborted", true, context.Canceled}} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			begun := make(chan struct{}) // the part is with the store
+			u := &uploads{}
+			c := serve(t, Options{NoRetries: true}, func(w http.ResponseWriter, r *http.Request) {
+				switch {
+				case r.URL.Query().Has("partNumber"):
+					io.Copy(io.Discard, r.Body) // the server sees the client leave only then
+					close(begun)
+					if tc.first == nil {
+						w.WriteHeader(http.StatusInternalServerError)
+						return
+					}
+					<-r.Context().Done()
+				case r.Method == http.MethodDelete && !tc.abort:
+					w.WriteHeader(http.StatusServiceUnavailable)
+				default:
+					u.ServeHTTP(w, r)
+				}
+			})
+			w := Writer{Client: c, Bucket: "bkt"}
+			err := Fill(ctx, slices.Values([]Object{{Key: "m", Body: []byte("x"), Multipart: true}, {Key: "b"}}), 2, func(ctx context.Context, o Object) error {
+				if o.Key == "m" {
+					_, err := w.Put(ctx, o)
+					return err
+				}
+				<-begun
+				switch tc.first {
+				case boom:
+					return boom
+				case context.Canceled:
+					cancel()
+				}
+				return nil
+			})
+			var left *UnabortedUpload
+			if err == nil || tc.first != nil && !errors.Is(err, tc.first) || errors.As(err, &left) == tc.abort {
+				t.Fatalf("err %v: want %v, and an upload left: %t", err, tc.first, !tc.abort)
+			}
+			if !tc.abort && (left.Key != "m" || left.UploadID != "u1" || strings.Count(err.Error(), "upload u1 of") != 1) {
+				t.Errorf("err %v: want it to name upload u1 of m, once", err)
+			}
+		})
 	}
 }
 

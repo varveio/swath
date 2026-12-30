@@ -76,6 +76,7 @@ const stubName = "stub-swath"
 const (
 	ignoreEndpoints = "AWS_IGNORE_CONFIGURED_ENDPOINT_URLS"
 	stubMark        = "FIELDTEST_STUB_MARK"
+	stubHang        = "FIELDTEST_STUB_HANG" // the URL that its version asks first
 )
 
 // stub stands in for swath: this test's own binary under another name. Its
@@ -83,6 +84,9 @@ const (
 // and its log tells of none of them but only of what two variables hold.
 func stub(args []string) int {
 	if args[0] == "version" {
+		if url := os.Getenv(stubHang); url != "" {
+			http.Get(url) // which is not answered
+		}
 		fmt.Println("stub")
 		return 0
 	}
@@ -640,6 +644,8 @@ func TestFillStops(t *testing.T) {
 			}
 			record := filepath.Join(t.TempDir(), "record.jsonl")
 			var out bytes.Buffer
+			ctx, stop := st.timed(ctx, "fill")
+			defer stop()
 			err := fill(ctx, st, record, &out)
 			if err == nil || !strings.Contains(err.Error(), tc.want) {
 				t.Fatalf("fill: %v\n%s\nwant an error with %q", err, out.String(), tc.want)
@@ -1275,14 +1281,18 @@ func TestSiteAt(t *testing.T) {
 		{"s3://bkt", "", "has no prefix"},
 		{"s3://bkt/", "", "has no prefix"},
 		{"s3://bkt//", "", "has no prefix"},
+		{"s3://bkt///", "", `has the segment ""`},
 		{"s3://bkt/a//b", "", `has the segment ""`},
 		{"s3://bkt/../b", "", `has the segment ".."`},
 		{"s3://bkt/a/.", "", `has the segment "."`},
-		{"s3://bkt/a*", "", `has the segment "a*"`},
-		{"s3://bkt/a b", "", `has the segment "a b"`},
-		{"s3://bkt/é", "", `has the segment "é"`},
+		{"s3://bkt/a*", "", `the prefix has a "*"`},
+		{"s3://bkt/a b", "", `the prefix has a " "`},
+		{"s3://bkt/é", "", `the prefix has a "é"`},
 		{"s3:///r1", "", "names no bucket"},
-		{"s3://user@bkt/r1", "", "names no bucket"},
+		{"s3://user:hidden@bkt/r1", "", "names no bucket"},
+		{"s3://bkt?hidden/r1", "", "names no bucket"},
+		{"s3://bkt/r1?signature=hidden", "", `the prefix has a "?"`},
+		{"https://user:hidden@bkt.test/r1", "", "is not s3://BUCKET/PREFIX"},
 		{"gs://bkt/r1", "", "is not s3://BUCKET/PREFIX"},
 		{"bkt/r1", "", "is not s3://BUCKET/PREFIX"},
 	} {
@@ -1290,8 +1300,8 @@ func TestSiteAt(t *testing.T) {
 		if tc.want == "" && (err != nil || st.source() != tc.source || st.kind != "fake") {
 			t.Errorf("%s: %s, %v; want %s", tc.where, st.source(), err, tc.source)
 		}
-		if tc.want != "" && (err == nil || !strings.Contains(err.Error(), tc.want)) {
-			t.Errorf("%s: %v; want an error with %q", tc.where, err, tc.want)
+		if tc.want != "" && (err == nil || !strings.Contains(err.Error(), tc.want) || strings.Contains(err.Error(), "hidden")) {
+			t.Errorf("%s: %v; want an error with %q that repeats nothing hidden", tc.where, err, tc.want)
 		}
 	}
 }
@@ -1320,6 +1330,10 @@ func TestResolve(t *testing.T) {
 		{name: "nothing but a key", env: env[:4], region: "us-east-1", key: "ENV "},
 		{name: "no credentials", want: "no credentials: "},
 		{name: "an endpoint without a scheme", env: env, given: site{endpoint: "localhost:9000"}, want: "the endpoint is not http[s]://HOST[:PORT]"},
+		{name: "an endpoint with a query", env: env, given: site{endpoint: "https://given.test/?hidden"}, want: "without a user, a query or a fragment"},
+		{name: "an endpoint with an empty query", env: env, given: site{endpoint: "https://given.test/?"}, want: "without a user, a query or a fragment"},
+		{name: "an endpoint with a fragment", env: env, given: site{endpoint: "https://given.test/#hidden"}, want: "without a user, a query or a fragment"},
+		{name: "an endpoint with a path", env: env, given: site{endpoint: "https://given.test/s3"}, endpoint: "https://given.test/s3", region: "eu-west-1", key: "ENV token"},
 		{name: "an endpoint with a password", env: append(slices.Clone(env), "AWS_ENDPOINT_URL", "http://u:hidden@env.test"), want: "the endpoint is not http[s]://HOST[:PORT]"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -1489,8 +1503,8 @@ func TestCommand(t *testing.T) {
 	}{
 		{"no command", nil, 2, "usage: fieldtest plan s3://BUCKET/PREFIX"},
 		{"unknown command", with("empty"), 2, "usage: fieldtest plan s3://BUCKET/PREFIX"},
-		{"no source", []string{"plan", "-store", "fake"}, 2, "want one s3://BUCKET/PREFIX, got []"},
-		{"two sources", []string{"plan", where, "s3://bkt/r2", "-store", "fake"}, 2, `want one s3://BUCKET/PREFIX, got ["s3://bkt/r1" "s3://bkt/r2"]`},
+		{"no source", []string{"plan", "-store", "fake"}, 2, "want one s3://BUCKET/PREFIX, got 0"},
+		{"two sources", []string{"plan", where, "s3://bkt/r2", "-store", "fake"}, 2, "want one s3://BUCKET/PREFIX, got 2"},
 		{"no prefix", []string{"fill", "s3://bkt/", "-store", "fake", "-record", record}, 2, "has no prefix"},
 		{"no kind", []string{"fill", where, "-record", record}, 2, "-store names the kind of store: the kinds are aws, fake"},
 		{"unknown kind", []string{"fill", where, "-store", "prod", "-record", record}, 2, `no kind of store "prod": the kinds are aws, fake`},
@@ -1521,6 +1535,24 @@ func TestCommand(t *testing.T) {
 		}
 	}
 
+	// A report that cannot be written: a pass is then none, and a failure
+	// still one, with its differences. A directory takes the report's name
+	// while the check runs.
+	unreported := func(dir string) (int, string) {
+		t.Helper()
+		s.hook(func(int, http.ResponseWriter, *http.Request) bool {
+			if err := os.MkdirAll(filepath.Join(dir, "report.json"), 0o755); err != nil {
+				t.Error(err)
+			}
+			return false
+		})
+		defer s.hook(nil)
+		return run(with("check", "-swath", bin, "-record", record, "-out", dir)...)
+	}
+	if code, out := unreported("unreported-pass"); code != 2 || !strings.Contains(out, "s3://bkt/r1/: pass, ") || !strings.Contains(out, "the report could not be written") {
+		t.Errorf("a pass without its report: exit %d\n%s", code, out)
+	}
+
 	// The owner reaches the tool's requests, and only those.
 	var owned atomic.Int64
 	s.hook(func(_ int, _ http.ResponseWriter, r *http.Request) bool {
@@ -1538,9 +1570,81 @@ func TestCommand(t *testing.T) {
 	if code, out := run(with("check", "-swath", bin, "-record", record)...); code != 1 || !strings.Contains(out, `"r1/core/extra" is extra`) || !strings.Contains(out, "s3://bkt/r1/: fail, ") || !strings.Contains(out, "the report is in "+filepath.Join(temp, "swath-fieldtest-check-")) {
 		t.Errorf("a check of a changed store: exit %d\n%s", code, out)
 	}
+	if code, out := unreported("unreported-fail"); code != 1 || !strings.Contains(out, `"r1/core/extra" is extra`) || !strings.Contains(out, "the report could not be written") {
+		t.Errorf("a failure without its report: exit %d\n%s", code, out)
+	}
 	kind.caps.checkRequests = 3
 	if code, out := run(with("check", "-swath", bin, "-record", record)...); code != 2 || !strings.Contains(out, "s3://bkt/r1/: incomplete, ") {
 		t.Errorf("a check past its cap: exit %d\n%s", code, out)
+	}
+}
+
+// The time cap holds from before the credentials are looked for, and over
+// swath's version: a source of credentials, or a binary, that never answers
+// ends at the cap, before the store is asked.
+func TestTimeCapHoldsFromTheStart(t *testing.T) {
+	bin := stubSwath(t)
+	for _, tc := range []struct {
+		name string
+		env  string // the variable that leads to the server that never answers
+		want string
+	}{
+		{"credentials", "AWS_CONTAINER_CREDENTIALS_FULL_URI", "the check took longer than 10m0s: no credentials: "},
+		{"version", stubHang, "version: the check took longer than 10m0s"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s, st := serve(t)
+			useStores(t, st)
+			record, _ := recorded(t, st)
+			// The cap runs out once the server is asked. If it does not hold by
+			// then, the test ends the command itself.
+			ctx, cancel := context.WithCancelCause(context.Background())
+			defer cancel(nil)
+			var expire atomic.Pointer[func()]
+			defer func(real func(context.Context, time.Duration, error) (context.Context, context.CancelFunc)) {
+				withTimeCap = real
+			}(withTimeCap)
+			withTimeCap = func(ctx context.Context, _ time.Duration, why error) (context.Context, context.CancelFunc) {
+				ctx, cancel := context.WithCancelCause(ctx)
+				up := func() { cancel(why) }
+				expire.Store(&up)
+				return ctx, func() { cancel(nil) }
+			}
+			over := make(chan struct{})
+			hang := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+				if up := expire.Load(); up != nil {
+					(*up)()
+				} else {
+					cancel(errors.New("no time cap holds"))
+				}
+				select {
+				case <-r.Context().Done():
+				case <-over: // the SDK gives up a lookup, but does not end its request
+				}
+			}))
+			defer hang.Close()
+			defer close(over)
+			if tc.env != stubHang {
+				os.Unsetenv("AWS_ACCESS_KEY_ID") // serve's, which it puts back
+				os.Unsetenv("AWS_SECRET_ACCESS_KEY")
+			}
+			t.Setenv(tc.env, hang.URL)
+			var out bytes.Buffer
+			code := command(ctx, []string{"check", "s3://bkt/r1", "-store", "fake", "-endpoint-url", st.endpoint, "-record", record, "-swath", bin}, &out, &out)
+			if _, requests := s.count(t); code != 2 || !strings.Contains(out.String(), tc.want) || requests != 0 {
+				t.Errorf("exit %d after %d requests\n%s\nwant exit 2 and %q", code, requests, out.String(), tc.want)
+			}
+		})
+	}
+}
+
+// A store whose answer is no listing has not said that the prefix is empty.
+func TestFillNeedsAListing(t *testing.T) {
+	s, st := serve(t)
+	s.hook(func(n int, _ http.ResponseWriter, _ *http.Request) bool { return n == 1 }) // 200, without a body
+	err := fill(context.Background(), st, filepath.Join(t.TempDir(), "record.jsonl"), io.Discard)
+	if objects, requests := s.count(t); err == nil || !strings.Contains(err.Error(), "is no listing") || objects != 0 || requests != 1 {
+		t.Errorf("fill: %v after %d requests, %d objects; want it stopped at the first", err, requests, objects)
 	}
 }
 

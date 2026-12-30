@@ -41,7 +41,8 @@ func (s site) walk(ctx context.Context, client *plains3.Client) ([]row, error) {
 // was written, writes the fill record. Whatever it did not expect stops it:
 // an answer other than the spec's for a refused key, an accepted one, a
 // failure whose write may or may not have landed. What it wrote then stays,
-// and the prefix is spent. The error is a notBegun if no request was sent.
+// and the prefix is spent. The caller caps its time (timed). The error is a
+// notBegun if no request was sent.
 func fill(ctx context.Context, s site, record string, out io.Writer) (err error) {
 	var client *plains3.Client
 	defer func() {
@@ -65,8 +66,6 @@ func fill(ctx context.Context, s site, record string, out io.Writer) (err error)
 	if bytes > s.caps.fillBytes {
 		return fmt.Errorf("the corpus is %d bytes, over the cap of %d", bytes, s.caps.fillBytes)
 	}
-	ctx, cancel := withTimeCap(ctx, s.caps.fillTime, fmt.Errorf("the fill took longer than %s", s.caps.fillTime))
-	defer cancel()
 	if client, err = s.client(ctx, s.caps.fillRequests); err != nil {
 		return err
 	}
@@ -135,6 +134,16 @@ func fill(ctx context.Context, s site, record string, out io.Writer) (err error)
 type notBegun struct{ error }
 
 func (e notBegun) Unwrap() error { return e.error }
+
+// timed is ctx with the time cap of a fill or a check of s, which holds from
+// before the credentials are looked for.
+func (s site) timed(ctx context.Context, command string) (context.Context, context.CancelFunc) {
+	limit := s.caps.checkTime
+	if command == "fill" {
+		limit = s.caps.fillTime
+	}
+	return withTimeCap(ctx, limit, fmt.Errorf("the %s took longer than %s", command, limit))
+}
 
 // withTimeCap ends ctx, for the cause why, once limit has passed.
 var withTimeCap = func(ctx context.Context, limit time.Duration, why error) (context.Context, context.CancelFunc) {

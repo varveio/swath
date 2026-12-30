@@ -79,8 +79,9 @@ type checker struct {
 
 // check lists the site with the swath binary bin, as a user would, and
 // compares each answer with the fill record. What it leaves is in dir, or in
-// a new temporary directory for "". The error is why it could not begin; the
-// verdict is the report's.
+// a new temporary directory for "". The caller caps its time (timed). Without
+// a report, the error is why it could not begin; with one, whose verdict
+// stands, why report.json could not be written.
 func check(ctx context.Context, s site, bin, record, dir string, verifyStore bool) (*report, error) {
 	want, sum, err := readRecord(record, s)
 	if err != nil {
@@ -106,12 +107,13 @@ func check(ctx context.Context, s site, bin, record, dir string, verifyStore boo
 		if dir == "" {
 			os.RemoveAll(k.dir) // made above, and nothing is in it to look at
 		}
+		if ctx.Err() != nil {
+			err = context.Cause(ctx) // which killed it
+		}
 		return nil, fmt.Errorf("%s version: %w", bin, err)
 	}
 	k.report.Swath, _, _ = strings.Cut(string(v), "\n")
 
-	ctx, cancel := withTimeCap(ctx, s.caps.checkTime, fmt.Errorf("the check took longer than %s", s.caps.checkTime))
-	defer cancel()
 	cases := []func(context.Context) run{
 		func(ctx context.Context) run { return k.list(ctx, 1) },
 		func(ctx context.Context) run { return k.list(ctx, 64) },
@@ -131,10 +133,13 @@ func check(ctx context.Context, s site, bin, record, dir string, verifyStore boo
 	}
 	k.report.conclude()
 	b, err = json.MarshalIndent(k.report, "", "  ")
-	if err != nil {
-		return nil, err
+	if err == nil {
+		err = os.WriteFile(filepath.Join(k.dir, "report.json"), append(b, '\n'), 0o644)
 	}
-	return &k.report, os.WriteFile(filepath.Join(k.dir, "report.json"), append(b, '\n'), 0o644)
+	if err != nil {
+		err = fmt.Errorf("the report could not be written: %w", err)
+	}
+	return &k.report, err
 }
 
 // conclude is the verdict of all the runs: a failure stands whatever else

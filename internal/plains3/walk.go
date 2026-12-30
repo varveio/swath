@@ -45,8 +45,8 @@ type Page struct {
 }
 
 // Each calls f with each page in the order the store sends them, until the
-// last. A truncated page without a token, and a token already followed, are
-// errors.
+// last. A page that does not say whether more follow, a truncated one without
+// a token, and a token already followed are errors.
 func (w Walk) Each(ctx context.Context, f func(Page) error) error {
 	in := &s3.ListObjectsV2Input{Bucket: aws.String(w.Bucket), Prefix: aws.String(w.Prefix), EncodingType: types.EncodingTypeUrl}
 	if w.Owner != "" {
@@ -65,7 +65,12 @@ func (w Walk) Each(ctx context.Context, f func(Page) error) error {
 		if err != nil {
 			return fmt.Errorf("page %d: %w", n, err)
 		}
-		p := Page{Latency: time.Since(start), Raw: out.EncodingType != types.EncodingTypeUrl, Last: !aws.ToBool(out.IsTruncated)}
+		if out.IsTruncated == nil {
+			// The SDK takes an empty body, or another document, for a listing
+			// of nothing.
+			return fmt.Errorf("page %d is no listing: it has no IsTruncated", n)
+		}
+		p := Page{Latency: time.Since(start), Raw: out.EncodingType != types.EncodingTypeUrl, Last: !*out.IsTruncated}
 		for _, o := range out.Contents {
 			k := aws.ToString(o.Key)
 			if !p.Raw {
