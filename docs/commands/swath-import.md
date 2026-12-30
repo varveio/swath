@@ -40,7 +40,9 @@ listing time ([#872](https://github.com/varveio/swath/issues/872)).
 
 ## Destinations
 
-The output is a local directory, owned as `swath list -o` owns it, or a bucket prefix with no manifest. Only
+The output is a local directory, owned as `swath list -o` owns it, or a bucket prefix with no manifest. An import writes
+no text and nothing to stdout: a name that means either to `swath list` (`-`, `out.tsv`) or that it refuses (`x.parquet`)
+is a usage error. End a directory's name in `/` to keep such an ending. Only
 `--overwrite` replaces a local dataset (readable until the new one commits) or an interrupted import's remains. The
 dataset it replaces must have the same schema: write to a new directory to go from current objects to `--all-versions`.
 A local report that `duckdb` is to read cannot have `*`, `?` or `[` in its path, which `duckdb` reads as a pattern.
@@ -185,9 +187,8 @@ unknown KIND, a malformed command line, and one the kind refuses: its own flags 
 SOURCE of a form it does not read.
 
 An import that fails before it commits leaves no dataset at the destination: what it copied, spooled or
-encoded is removed, and a dataset it was to replace is left as it was. One that fails while it moves its parts
-into a new local dataset's `data/` can leave them there: the output is then an interrupted import's, which
-only `--overwrite` replaces. The `--report` file is written last, after the commit, and also when the import
+encoded is removed, and a dataset it was to replace is left as it was. The corrected command runs on the same
+`-o`, unless something else was put there, such as the `--report` file: keep that outside. The `--report` file is written last, after the commit, and also when the import
 fails (a usage error aside). So a failed import can still write its report, and a report that cannot be
 written exits 1 though the dataset is committed.
 
@@ -198,7 +199,9 @@ manifest is created only where there is none, so exactly one of the two stands, 
 earlier one, the new import fails and deletes its own parts. Once a manifest is there and no import to the destination
 runs, the parts under `data/` that it does not name can be deleted.
 
-An import killed before it can clean up leaves the parts it uploaded under `data/`, in a directory no other import uses.
+An import killed before it can clean up leaves the parts it uploaded under `data/`, in a directory no other import uses. In a
+local directory its remains are an interrupted import, which only `--overwrite` replaces. `swath show` names it, unless it
+was to replace a dataset: that one is still there, and is what `swath show` prints.
 
 An import cannot be resumed (`swath resume` continues listings only): run it again, and it starts over.
 

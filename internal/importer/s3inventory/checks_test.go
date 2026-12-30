@@ -7,7 +7,9 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"crypto/md5"
 	"encoding/binary"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -298,9 +300,7 @@ func TestParquetColumnsChecked(t *testing.T) {
 			if err := errors.Join(w.Write(row), w.Close()); err != nil {
 				t.Fatal(err)
 			}
-			if err := os.WriteFile(filepath.Join(dir, "data", name), b.Bytes(), 0o644); err != nil {
-				t.Fatal(err)
-			}
+			replaceData(t, dir, name, b.Bytes())
 		}
 		write("f001.parquet", parquet.Int(64), map[string]any{"bucket": testBucket, "key": "b", "size": int64(3_000_000_000), "replication_status": int32(5)})
 		if out, _, err = importInto(t, src, o); err != nil { // f001 alone has the column
@@ -826,12 +826,35 @@ func TestParquetTypesChecked(t *testing.T) {
 // setFileSchema replaces the fileSchema of the manifest in dir.
 func setFileSchema(t *testing.T, dir, schema string) {
 	t.Helper()
+	editManifest(t, dir, func(man map[string]any) { man["fileSchema"] = schema })
+}
+
+// replaceData writes b in place of the data file name of the report in dir,
+// and its size and MD5 to the manifest.
+func replaceData(t *testing.T, dir, name string, b []byte) {
+	t.Helper()
+	if err := os.WriteFile(filepath.Join(dir, "data", name), b, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	editManifest(t, dir, func(man map[string]any) {
+		for _, f := range man["files"].([]any) {
+			if f := f.(map[string]any); strings.HasSuffix(f["key"].(string), "/"+name) {
+				sum := md5.Sum(b)
+				f["size"], f["MD5checksum"] = len(b), hex.EncodeToString(sum[:])
+			}
+		}
+	})
+}
+
+// editManifest edits the manifest in dir.
+func editManifest(t *testing.T, dir string, edit func(man map[string]any)) {
+	t.Helper()
 	m := filepath.Join(dir, "manifest.json")
 	var man map[string]any
 	if raw, err := os.ReadFile(m); err != nil || json.Unmarshal(raw, &man) != nil {
 		t.Fatalf("%s: %v", m, err)
 	}
-	man["fileSchema"] = schema
+	edit(man)
 	raw, err := json.Marshal(man)
 	if err == nil {
 		err = os.WriteFile(m, raw, 0o644)
@@ -921,6 +944,58 @@ func TestParquetShortFile(t *testing.T) {
 			out, rep, err := importInto(t, src, Options{Mode: mode, DuckDB: duckdbFor(t, mode)})
 			if err == nil || dataset.Committed(out) || mode == sorted.ModeStream && !strings.Contains(err.Error(), "f000.parquet") {
 				t.Errorf("%v (committed %v, %d rows); want the short file refused (named, when read natively)", err, dataset.Committed(out), rep.Rows)
+			}
+		})
+	}
+}
+
+// TestLocalFileChecked: a local report's data file is checked as a remote
+// one's: of another size than its manifest gives it is refused before the
+// output is made, and of another MD5 before its rows are in a dataset, in each
+// mode.
+func TestLocalFileChecked(t *testing.T) {
+	const cols = "Bucket, Key, Size, LastModifiedDate"
+	line := func(key string) string {
+		return `"` + testBucket + `","` + key + `","1","2026-11-30T10:00:00.000Z"` + "\n"
+	}
+	whole := line("a") + line("b") + line("c")
+	sum := md5.Sum([]byte(whole))
+	report := func(t *testing.T, data string, file map[string]any) string {
+		dir := t.TempDir()
+		file["key"] = "inv/data/1.csv"
+		m, err := json.Marshal(map[string]any{"sourceBucket": testBucket, "fileFormat": "CSV", "fileSchema": cols, "files": []any{file}})
+		if err = errors.Join(err, os.WriteFile(filepath.Join(dir, "manifest.json"), m, 0o644), os.WriteFile(filepath.Join(dir, "1.csv"), []byte(data), 0o644)); err != nil {
+			t.Fatal(err)
+		}
+		return dir
+	}
+	size, hash := len(whole), hex.EncodeToString(sum[:])
+	for _, mode := range sortModes {
+		t.Run(mode, func(t *testing.T) {
+			o := Options{Mode: mode, DuckDB: duckdbFor(t, mode)}
+			short := line("a")
+			out, _, err := importInto(t, report(t, short, map[string]any{"size": size, "MD5checksum": hash}), o)
+			if want := fmt.Sprintf("1.csv: %d bytes, the manifest says %d", len(short), size); err == nil || !strings.HasSuffix(err.Error(), want) {
+				t.Errorf("a short file: %v, want %q", err, want)
+			}
+			if _, err := os.Stat(out); !errors.Is(err, os.ErrNotExist) {
+				t.Errorf("a short file: the output is made (%v)", err)
+			}
+
+			other := line("a") + line("b") + line("d")
+			out, _, err = importInto(t, report(t, other, map[string]any{"size": size, "MD5checksum": strings.ToUpper(hash)}), o)
+			if err == nil || !strings.Contains(err.Error(), "1.csv: MD5 ") || !strings.HasSuffix(err.Error(), ", the manifest says "+hash) {
+				t.Errorf("another file of its size: %v, want its MD5 refused", err)
+			}
+			if dataset.Committed(out) {
+				t.Error("another file of its size was imported")
+			}
+
+			// What the manifest does not give is not checked, and the report has
+			// the size found.
+			_, rep, err := importInto(t, report(t, whole, map[string]any{}), o)
+			if err != nil || rep.Rows != 3 || rep.InputBytes != int64(size) {
+				t.Errorf("a manifest without sizes: %v, %+v", err, rep)
 			}
 		})
 	}

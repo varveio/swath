@@ -49,7 +49,7 @@ type auth struct {
 	anonymous   bool
 	bearer      *tokensource.Shared // --s3-bearer-token-command: sent instead of a signature
 	note        string              // a one-time warning for the user, or ""
-	tigris      bool                // the endpoint is Tigris's (foreign)
+	store       string              // the store at the endpoint, if its keys are never Amazon's (ownKeys)
 	discovered  bool                // the chain found the credentials on its own (discovers)
 }
 
@@ -120,7 +120,7 @@ func loadAuth(ctx context.Context, cfg Config, opts ...func(*config.LoadOptions)
 	case err != nil:
 		return nil, &objhttp.CredentialError{Source: src, Discovered: a.discovered, Err: err}
 	}
-	a.tigris = source.Tigris(cfg.Endpoint)
+	a.store = ownKeys(cfg.Endpoint)
 	if err := a.foreign(src, c); err != nil {
 		return nil, err
 	}
@@ -141,6 +141,9 @@ func loadSDK(ctx context.Context, cfg Config, opts ...func(*config.LoadOptions) 
 		opts = append(opts, config.WithSharedConfigProfile(cfg.Profile))
 	}
 	if cfg.CredentialsFile != "" {
+		if err := checkCredentialsFile(cfg.CredentialsFile); err != nil {
+			return aws.Config{}, err
+		}
 		opts = append(opts, config.WithSharedCredentialsFiles([]string{cfg.CredentialsFile}))
 	}
 	if cfg.Anonymous || cfg.Bearer != nil {
@@ -161,17 +164,51 @@ func loadSDK(ctx context.Context, cfg Config, opts ...func(*config.LoadOptions) 
 	return ac, nil
 }
 
-// foreign refuses Amazon's keys at Tigris's endpoint, before a request
-// carries their id there: the first ones, and any a refresh returns (ready).
-func (a *auth) foreign(src string, c aws.Credentials) error {
-	if !a.tigris || !awsKey(c.AccessKeyID) {
-		return nil
+// checkCredentialsFile refuses a credentials file that cannot be opened, or is
+// a directory: the SDK passes over it, and the next source of its chain would
+// sign.
+func checkCredentialsFile(path string) error {
+	f, err := os.Open(path)
+	if err != nil {
+		return source.Unsupported(fmt.Errorf("--s3-credentials-file: %w", err))
 	}
-	return &objhttp.CredentialError{Source: src, Err: errForeignKeys}
+	defer f.Close()
+	if fi, err := f.Stat(); err == nil && fi.IsDir() {
+		return source.Unsupported(fmt.Errorf("--s3-credentials-file: %s is a directory", path))
+	}
+	return nil
 }
 
-var errForeignKeys = errors.New("these are Amazon's keys, so they were not sent to Tigris: " +
-	"set a Tigris access key and secret in the profile, or in AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY")
+// ownKeys names the store at endpoint if it issues its own keys, which never
+// look like Amazon's (awsKey): Tigris's start with tid_, and a Backblaze B2 key
+// id (b2KeyID) and a Cloudflare R2 one, its API token's id, are hexadecimal.
+// It is "" for any other endpoint: some emulators take any key.
+func ownKeys(endpoint string) string {
+	switch {
+	case source.Tigris(endpoint):
+		return "Tigris"
+	case source.Backblaze(endpoint):
+		return "Backblaze B2"
+	case source.CloudflareR2(endpoint):
+		return "Cloudflare R2"
+	}
+	return ""
+}
+
+// foreign refuses Amazon's keys at another store's endpoint (ownKeys), before
+// a request carries their id there: the first ones, and any a refresh returns
+// (ready).
+func (a *auth) foreign(src string, c aws.Credentials) error {
+	if a.store == "" || !awsKey(c.AccessKeyID) {
+		return nil
+	}
+	return &objhttp.CredentialError{Source: src, Err: foreignKeys(a.store)}
+}
+
+func foreignKeys(store string) error {
+	return fmt.Errorf("these are Amazon's keys, so they were not sent to %s: "+
+		"set a %[1]s access key and secret in the profile, or in AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY", store)
+}
 
 // SDKConfig is the SDK's configuration for a client of its own that reads S3
 // objects as a Client of cfg would: by the same rules for the credentials
@@ -182,11 +219,11 @@ func SDKConfig(ctx context.Context, cfg Config) (aws.Config, error) {
 		return aws.Config{}, err
 	}
 	ac.Region = cmp.Or(cfg.Region, ac.Region)
-	if chain := ac.Credentials; chain != nil && !cfg.Anonymous && source.Tigris(cfg.Endpoint) {
+	if chain, store := ac.Credentials, ownKeys(cfg.Endpoint); chain != nil && !cfg.Anonymous && store != "" {
 		ac.Credentials = aws.CredentialsProviderFunc(func(ctx context.Context) (aws.Credentials, error) {
 			c, err := chain.Retrieve(ctx)
 			if err == nil && awsKey(c.AccessKeyID) {
-				return aws.Credentials{}, errForeignKeys
+				return aws.Credentials{}, foreignKeys(store)
 			}
 			return c, err
 		})

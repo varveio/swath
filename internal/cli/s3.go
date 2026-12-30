@@ -114,7 +114,7 @@ func s3Flags(f *pflag.FlagSet, diag bool, shared registry.SharedValues) any {
 	Define(f, Flag{Name: "s3-region", Familiar: []string{"region"}, Value: Text(&o.Region), Metavar: "NAME", Usage: "the bucket's region", Long: S3RegionLong})
 	Define(f, Flag{Name: "s3-profile", Familiar: []string{"profile"}, Value: Text(&o.Profile), Metavar: "NAME", Usage: S3ProfileUsage, Long: S3ProfileLong})
 	Define(f, Flag{Name: "s3-credentials-file", Value: Text(&o.CredentialsFile), Metavar: "FILE", Usage: "read this shared credentials file in place of ~/.aws/credentials",
-		Long: "Default: AWS_SHARED_CREDENTIALS_FILE, else ~/.aws/credentials. Credentials in the environment still come first, unless --s3-profile names a profile."})
+		Long: "Default: AWS_SHARED_CREDENTIALS_FILE, else ~/.aws/credentials. A file that cannot be opened is refused. Credentials in the environment still come first, unless --s3-profile names a profile."})
 	Define(f, Flag{Name: "s3-requester-pays", Familiar: []string{"requester-pays", "request-payer"}, Value: Switch(&o.RequestPayer), Usage: "accept the request charges of a requester-pays bucket"})
 	Define(f, Flag{Name: "s3-path-style", Familiar: []string{"path-style", "force-path-style"}, Value: tracked(&o.PathStyle, true, &o.pathStyleSet), Usage: "address the bucket in the path (default with --endpoint-url)"})
 	Define(f, Flag{Name: "no-s3-path-style", Familiar: []string{"no-force-path-style"}, Value: tracked(&o.PathStyle, false, &o.pathStyleSet), Usage: "address the bucket in the host name, also with --endpoint-url"})
@@ -261,13 +261,6 @@ func (o *s3Flagged) options(ctx context.Context) (s3.Options, error) {
 	opt.Endpoint, opt.Anonymous, opt.Timeout, opt.Trust = v.Endpoint, v.Anonymous, v.Timeout, v.Trust
 	opt.Policy, opt.Admission, opt.AllVersions = v.Policy, v.Admission, v.AllVersions
 	opt.HTTPClient = s3.CommandHTTPClient
-	if err := o.environment(ctx, &opt); err != nil {
-		return s3.Options{}, err
-	}
-	if !o.pathStyleSet && opt.Endpoint != "" {
-		opt.PathStyle = true // Java's default for a custom endpoint
-	}
-
 	switch {
 	case o.refreshSet && opt.BearerCommand == "":
 		return s3.Options{}, source.Unsupported(errors.New("--s3-bearer-token-refresh-interval requires --s3-bearer-token-command"))
@@ -281,6 +274,12 @@ func (o *s3Flagged) options(ctx context.Context) (s3.Options, error) {
 		return s3.Options{}, source.Unsupported(errors.New("--s3-bearer-token-command excludes --s3-profile: the token is the credential"))
 	case opt.BearerCommand != "" && opt.CredentialsFile != "":
 		return s3.Options{}, source.Unsupported(errors.New("--s3-bearer-token-command excludes --s3-credentials-file: the token is the credential"))
+	}
+	if err := o.environment(ctx, &opt); err != nil {
+		return s3.Options{}, err
+	}
+	if !o.pathStyleSet && opt.Endpoint != "" {
+		opt.PathStyle = true // Java's default for a custom endpoint
 	}
 	return opt, nil
 }

@@ -135,6 +135,9 @@ func (d Destination) Preflight(ctx context.Context, schemaID string) error {
 // usable refuses a local Out that holds anything but what d may replace.
 func usable(d Destination, schemaID string) error {
 	_, err := dataset.Usable(d.Out, "", schemaID, d.Overwrite)
+	if errors.Is(err, dataset.ErrNotEmpty) && dataset.InterruptedImport(d.Out) {
+		err = fmt.Errorf("%w: it holds an interrupted import", err)
+	}
 	return err
 }
 
@@ -180,8 +183,7 @@ func scratchDir(d Destination, def string) (string, error) {
 	return os.MkdirTemp(parent, "swath-import-")
 }
 
-func toDir(ctx context.Context, d Destination, schemaID string, produce Produce) (Published, error) {
-	var pub Published
+func toDir(ctx context.Context, d Destination, schemaID string, produce Produce) (pub Published, err error) {
 	out := d.Out
 	if d.Overwrite && dataset.InstallPending(out) {
 		// An installation a crash cut short is finished first, as a
@@ -219,21 +221,29 @@ func toDir(ctx context.Context, d Destination, schemaID string, produce Produce)
 	if err := dataset.Prepare(target, "", schemaID, d.Overwrite && !replacing); err != nil {
 		return pub, err
 	}
+	moved := 0 // the parts that may be in target's data/
 	defer func() {
-		if lock.Verify() != nil {
-			return // out was replaced: what is there now is not this run's
-		}
-		dataset.Cleanup(target)
-		if replacing {
+		switch {
+		case lock.Verify() != nil: // out was replaced: what is there now is not this run's
+		case replacing:
+			dataset.Cleanup(target)
 			_ = dataset.RemoveNext(out)
+		case err != nil:
+			dataset.Discard(out, moved)
+		default:
+			dataset.Cleanup(out)
 		}
 	}()
+	work := dataset.ImportParts(target)
+	if err := os.MkdirAll(work, 0o755); err != nil {
+		return pub, err
+	}
 	scratch, err := scratchDir(d, filepath.Join(target, dataset.Workspace))
 	if err != nil {
 		return pub, err
 	}
 	defer os.RemoveAll(scratch)
-	parts, meta, err := produce(ctx, Output{Dir: filepath.Join(target, dataset.Workspace, dataset.PartsDir, "import")}, scratch)
+	parts, meta, err := produce(ctx, Output{Dir: work}, scratch)
 	if err != nil {
 		return pub, err
 	}
@@ -260,6 +270,7 @@ func toDir(ctx context.Context, d Destination, schemaID string, produce Produce)
 		}
 		return nil
 	}
+	moved = len(parts)
 	if err := dataset.Publish(target, meta, parts, commit); err != nil {
 		return pub, fmt.Errorf("publish: %w", err)
 	}
