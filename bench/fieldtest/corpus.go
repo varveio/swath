@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/varveio/swath/internal/plains3"
 	"github.com/varveio/swath/internal/shapes"
@@ -120,15 +121,30 @@ type object struct {
 
 // corpusObject derives an object from its key alone: about one in ten is empty (a
 // folder marker always), the rest 1 byte to 4 KiB, and about one in 250 is
-// written as a one-part multipart upload.
+// written as a one-part multipart upload, if an upload can carry its key.
 func corpusObject(suite, key string) object {
 	h := sha256.Sum256([]byte(key))
 	n, m := binary.BigEndian.Uint32(h[:4]), binary.BigEndian.Uint32(h[4:8])
 	o := object{key: key, suite: suite}
 	if n%10 != 0 && !strings.HasSuffix(key, "/") {
-		o.size, o.multipart = int64(1+n/10%4096), m%250 == 0
+		o.size, o.multipart = int64(1+n/10%4096), m%250 == 0 && xmlCarries(key)
 	}
 	return o
+}
+
+// xmlCarries reports whether an XML 1.0 document can hold key. S3 answers the
+// start and the end of a multipart upload with the key in XML, and offers no
+// encoding for it there as a listing does (encoding-type=url): AWS sends a
+// control character as it is, and the answer cannot be parsed.
+func xmlCarries(key string) bool {
+	for _, r := range key {
+		switch {
+		case r == '\t', r == '\n', r == '\r':
+		case r < 0x20, r == utf8.RuneError, r == 0xFFFE, r == 0xFFFF:
+			return false
+		}
+	}
+	return true
 }
 
 // write is the object as the writer takes it: its key's digest, repeated.

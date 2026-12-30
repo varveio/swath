@@ -42,7 +42,8 @@ requests.
 
 The corpus is derived from the code alone: the keys, sizes, bodies and which objects are written as a one-part
 upload are the same on every machine. It is about 6 MB, every object at most 4 KiB, and is made of **suites**
-(`bench/fieldtest/corpus.go`), each under its own prefix:
+(`bench/fieldtest/corpus.go`), each under its own prefix. A key with a control character is never written as an
+upload: S3 answers the start of an upload with the key in XML, unencoded, and that answer cannot be parsed.
 
 - `core`: portable keys, from small instances of the [bucket shapes](testing.md#shape-suite), enough for several
   pages;

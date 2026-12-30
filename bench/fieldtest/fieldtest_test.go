@@ -1185,9 +1185,9 @@ func TestCorpusPinned(t *testing.T) {
 		bytes          int64
 		digest         string
 	}{
-		{aws, 3113, 0, 5738698, "a94badb78b56caf9cea7194e966a93d0d8dd6aa66e6021c0172670deaed410e2"},
+		{aws, 3113, 0, 5738698, "89fae67be9d842e0ceb64df4821af84902f773a8de0c236b7ea4798e4e0086fa"},
 		// Its suites, and the answers it is to give, are part of the digest.
-		{fake(), 3098, 9, 5713451, "a6287048f943303003c8aaf7eb4a8c9fb3a50ea867f57a09885de1b3603d6f35"},
+		{fake(), 3098, 9, 5713451, "68d68e5183ecb98408b45778577d2b3e3fa23990c680aa85f0c55b25770901cd"},
 	} {
 		st := site{store: tc.kind, prefix: "r1/"}
 		accept, refuse := st.objects()
@@ -1500,7 +1500,7 @@ func TestCommand(t *testing.T) {
 		{"check without a binary", with("check", "-record", record), 2, "-swath names the binary"},
 		{"an owner nothing is sent", with("check", "-record", record, "-swath", bin, "-expected-bucket-owner", "1"), 2, "has no effect without -verify-store"},
 		{"check before a fill", with("check", "-swath", bin, "-record", record), 2, "no fill record"},
-		{"plan", []string{"plan", where, "-store", "fake"}, 0, "objects kept   3098, one version each, 5713451 bytes, storage class STANDARD, 15 as one-part uploads"},
+		{"plan", []string{"plan", where, "-store", "fake"}, 0, "objects kept   3098, one version each, 5713451 bytes, storage class STANDARD, 14 as one-part uploads"},
 		{"fill, options first", []string{"fill", "--store", "fake", "--endpoint-url", st.endpoint, "--record", record, where}, 0, "s3://bkt/r1/: 3098 objects, 9 refused as expected"},
 		{"check into a directory in use", with("check", "-swath", bin, "-record", record, "-out", filepath.Dir(record)), 2, "is not empty"},
 		{"check", with("check", "-swath", bin, "-record", record, "-out", "out"), 0, "s3://bkt/r1/: pass, "},

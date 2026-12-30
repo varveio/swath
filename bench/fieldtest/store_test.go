@@ -35,6 +35,8 @@ import (
 //   - the ETag of an upload (HEX-1), which it answers the upload with and
 //     then lists as the body's MD5;
 //   - AccessDenied for an unsigned request;
+//   - the answer to the start of an upload whose key has a control character:
+//     AWS sends the key as it is, and the answer cannot be parsed;
 //   - the refusals of the test's kind of store: gofakes3 takes every key.
 //
 // The rest is gofakes3's: the keys and their order, create-only writes, the
@@ -154,6 +156,10 @@ func (s *fakeStore) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	case s.picky && (slices.Contains(segments, ".") || slices.Contains(segments, "..")):
 		refuse(w, 400, "InvalidURI")
+		return
+	case q.Has("uploads") && strings.ContainsFunc(key, func(r rune) bool { return r < 0x20 && r != '\t' && r != '\n' && r != '\r' }):
+		// As AWS answers: with the key as it is, which no XML parser takes.
+		w.Write([]byte(`<?xml version="1.0" encoding="UTF-8"?>` + "\n" + `<InitiateMultipartUploadResult><Bucket>b</Bucket><Key>` + key + `</Key><UploadId>lost</UploadId></InitiateMultipartUploadResult>`))
 		return
 	case q.Has("uploads"):
 		r.Header.Set(uploadMark, "1")
