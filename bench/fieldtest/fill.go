@@ -14,22 +14,21 @@ import (
 	"sync"
 	"time"
 
-	awscredentials "github.com/aws/aws-sdk-go-v2/credentials"
 	"github.com/aws/smithy-go"
 	smithyhttp "github.com/aws/smithy-go/transport/http"
 
 	"github.com/varveio/swath/internal/plains3"
 )
 
-// client is a plain S3 client for t: one attempt a call, at most max requests.
-func (t target) client(ctx context.Context, c credentials, max int64) (*plains3.Client, error) {
-	return plains3.New(ctx, plains3.Options{Endpoint: t.endpoint, Region: t.region, MaxRequests: max, NoRetries: true,
-		Credentials: awscredentials.NewStaticCredentialsProvider(c.id, c.secret, "")})
+// client is a plain S3 client for s, which is resolved: one attempt a call, at most max requests.
+func (s site) client(ctx context.Context, max int64) (*plains3.Client, error) {
+	return plains3.New(ctx, plains3.Options{Endpoint: s.endpoint, Region: s.region, Credentials: s.credentials,
+		MaxRequests: max, NoRetries: true})
 }
 
 // walk lists the corpus's prefix the plain way.
-func (t target) walk(ctx context.Context, client *plains3.Client, c credentials) ([]row, error) {
-	entries, err := plains3.Walk{Client: client, Bucket: t.bucket, Owner: c.account, Prefix: t.prefix()}.All(ctx)
+func (s site) walk(ctx context.Context, client *plains3.Client) ([]row, error) {
+	entries, err := plains3.Walk{Client: client, Bucket: s.bucket, Owner: s.owner, Prefix: s.prefix}.All(ctx)
 	rows := make([]row, len(entries))
 	for i, e := range entries {
 		rows[i] = row{e.Key, e.Size, e.ETag, e.Class, e.Modified}
@@ -37,13 +36,13 @@ func (t target) walk(ctx context.Context, client *plains3.Client, c credentials)
 	return rows, err
 }
 
-// fill writes the target's corpus under an empty revision prefix, reads it
+// fill writes the corpus under the site's prefix, which must be empty, reads it
 // back with an independent listing and, only when that shows exactly what
 // was written, writes the fill record. Whatever it did not expect stops it:
 // an answer other than the spec's for a refused key, an accepted one, a
 // failure whose write may or may not have landed. What it wrote then stays,
-// and the revision is spent. The error is a notBegun if no request was sent.
-func fill(ctx context.Context, t target, c credentials, record string, out io.Writer) (err error) {
+// and the prefix is spent. The error is a notBegun if no request was sent.
+func fill(ctx context.Context, s site, record string, out io.Writer) (err error) {
 	var client *plains3.Client
 	defer func() {
 		if err != nil && (client == nil || client.Sent() == 0) {
@@ -51,24 +50,24 @@ func fill(ctx context.Context, t target, c credentials, record string, out io.Wr
 		}
 	}()
 	if _, err := os.Stat(record); err == nil {
-		return fmt.Errorf("%s exists: revision %s of target %s is filled", record, t.revision, t.name)
+		return fmt.Errorf("%s exists: a fill writes a record of its own", record)
 	}
 	if err := writable(record); err != nil {
 		return fmt.Errorf("the fill record could not be written: %w", err)
 	}
-	accept, refuse := t.objects()
+	accept, refuse := s.objects()
 	var bytes int64
 	suites := map[string]string{}
 	for _, o := range slices.Concat(accept, refuse) {
 		bytes += o.size
 		suites[o.key] = o.suite
 	}
-	if bytes > t.caps.fillBytes {
-		return fmt.Errorf("the corpus is %d bytes, over the cap of %d", bytes, t.caps.fillBytes)
+	if bytes > s.caps.fillBytes {
+		return fmt.Errorf("the corpus is %d bytes, over the cap of %d", bytes, s.caps.fillBytes)
 	}
-	ctx, cancel := withTimeCap(ctx, t.caps.fillTime, fmt.Errorf("the fill took longer than %s", t.caps.fillTime))
+	ctx, cancel := withTimeCap(ctx, s.caps.fillTime, fmt.Errorf("the fill took longer than %s", s.caps.fillTime))
 	defer cancel()
-	if client, err = t.client(ctx, c, t.caps.fillRequests); err != nil {
+	if client, err = s.client(ctx, s.caps.fillRequests); err != nil {
 		return err
 	}
 	// Past the time cap, or after a signal, each request fails with an error
@@ -78,9 +77,9 @@ func fill(ctx context.Context, t target, c credentials, record string, out io.Wr
 			err = fmt.Errorf("%w: %w", context.Cause(ctx), err)
 		}
 	}()
-	err = plains3.Walk{Client: client, Bucket: t.bucket, Owner: c.account, Prefix: t.prefix(), MaxKeys: 1}.Each(ctx, func(p plains3.Page) error {
+	err = plains3.Walk{Client: client, Bucket: s.bucket, Owner: s.owner, Prefix: s.prefix, MaxKeys: 1}.Each(ctx, func(p plains3.Page) error {
 		if len(p.Entries) > 0 {
-			return fmt.Errorf("%s/%s already holds %q: a fill stopped there, or its record is lost; %s", t.bucket, t.prefix(), p.Entries[0].Key, t.next())
+			return fmt.Errorf("%s already holds %q; %s", s.source(), p.Entries[0].Key, s.spent())
 		}
 		return nil // an empty page may be followed by others
 	})
@@ -88,17 +87,17 @@ func fill(ctx context.Context, t target, c credentials, record string, out io.Wr
 		return err
 	}
 
-	w := filling{t: t, suites: suites, etags: map[string]string{},
-		w: plains3.Writer{Client: client, Bucket: t.bucket, Owner: c.account, Class: standard, CreateOnly: true}}
+	w := filling{site: s, suites: suites, etags: map[string]string{},
+		w: plains3.Writer{Client: client, Bucket: s.bucket, Owner: s.owner, Class: standard, CreateOnly: true}}
 	// The refusals first: they are few, and a store that takes one has spent
-	// the revision.
+	// the prefix.
 	for _, objects := range [][]object{refuse, accept} {
 		if err := w.write(ctx, objects); err != nil {
 			requests := fmt.Sprint(client.Sent())
-			if over := client.Sent() - t.caps.fillRequests; over > 0 {
-				requests += fmt.Sprintf(" (%d past the cap of %d, to abort uploads)", over, t.caps.fillRequests)
+			if over := client.Sent() - s.caps.fillRequests; over > 0 {
+				requests += fmt.Sprintf(" (%d past the cap of %d, to abort uploads)", over, s.caps.fillRequests)
 			}
-			return fmt.Errorf("the fill stopped after %s requests, without a record (%s): %w", requests, t.next(), err)
+			return fmt.Errorf("the fill stopped after %s requests, without a record (%s): %w", requests, s.spent(), err)
 		}
 	}
 
@@ -106,29 +105,29 @@ func fill(ctx context.Context, t target, c credentials, record string, out io.Wr
 	for i, o := range accept {
 		want[i] = row{key: o.key, size: o.size, etag: w.etags[o.key], class: standard}
 	}
-	got, err := t.walk(ctx, client, c)
+	got, err := s.walk(ctx, client)
 	if err != nil {
-		return fmt.Errorf("read back, without a record (%s): %w", t.next(), err)
+		return fmt.Errorf("read back, without a record (%s): %w", s.spent(), err)
 	}
 	if d := compare(want, got); d.Count > 0 {
-		for _, s := range d.Sample {
-			fmt.Fprintln(out, " ", s)
+		for _, line := range d.Sample {
+			fmt.Fprintln(out, " ", line)
 		}
-		return fmt.Errorf("the store lists something else than was written, in %d places; %s", d.Count, t.next())
+		return fmt.Errorf("the store lists something else than was written, in %d places; %s", d.Count, s.spent())
 	}
 	// A check could not hold a listing to such a row.
 	for _, g := range got {
 		if g.etag == "" || g.modified.IsZero() {
-			return fmt.Errorf("the store lists %q with ETag %q and time %s, and a record needs both; %s", g.key, g.etag, g.modified, t.next())
+			return fmt.Errorf("the store lists %q with ETag %q and time %s, and a record needs both; %s", g.key, g.etag, g.modified, s.spent())
 		}
 	}
-	h := t.header()
+	h := s.header()
 	h.FilledAt, h.Requests, h.Accepted, h.Refused = time.Now().UTC().Truncate(time.Second), client.Sent(), len(accept), len(refuse)
 	if err := writeRecord(record, h, got); err != nil {
-		return fmt.Errorf("the fill is whole but has no record (%s): %w", t.next(), err)
+		return fmt.Errorf("the fill is whole but has no record (%s): %w", s.spent(), err)
 	}
-	fmt.Fprintf(out, "%s: %d objects under %s/%s, %d refused as expected, %d requests; the record is %s\n",
-		t.name, len(accept), t.bucket, t.prefix(), len(refuse), client.Sent(), record)
+	fmt.Fprintf(out, "%s: %d objects, %d refused as expected, %d requests; the record is %s\n",
+		s.source(), len(accept), len(refuse), client.Sent(), record)
 	return nil
 }
 
@@ -144,7 +143,7 @@ var withTimeCap = func(ctx context.Context, limit time.Duration, why error) (con
 
 // filling is one fill's writes.
 type filling struct {
-	t      target
+	site   site
 	w      plains3.Writer
 	suites map[string]string // each key's
 	mu     sync.Mutex
@@ -158,14 +157,14 @@ func (f *filling) write(ctx context.Context, objects []object) error {
 				return
 			}
 		}
-	}, f.t.caps.fillWorkers, f.put)
+	}, f.site.caps.fillWorkers, f.put)
 }
 
 // put writes one object and judges the answer. Only a throttle is retried:
 // the store says it did nothing. If it did all the same, the retry finds the
 // object there (If-None-Match) and that stops the fill.
 func (f *filling) put(ctx context.Context, o plains3.Object) error {
-	refusal, refused := f.t.refuses[f.suites[o.Key]]
+	refusal, refused := f.site.refuses[f.suites[o.Key]]
 	for try := 0; ; try++ {
 		etag, err := f.w.Put(ctx, o)
 		if err == nil {
@@ -183,9 +182,9 @@ func (f *filling) put(ctx context.Context, o plains3.Object) error {
 		switch {
 		case refused && status == refusal.status && code == refusal.code:
 			return nil
-		case (status == http.StatusServiceUnavailable || status == http.StatusTooManyRequests) && try < f.t.caps.fillRetries:
+		case (status == http.StatusServiceUnavailable || status == http.StatusTooManyRequests) && try < f.site.caps.fillRetries:
 			select {
-			case <-time.After(f.t.caps.retryWait << try):
+			case <-time.After(f.site.caps.retryWait << try):
 			case <-ctx.Done():
 				return context.Cause(ctx)
 			}

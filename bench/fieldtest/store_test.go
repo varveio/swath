@@ -9,12 +9,16 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/aws/aws-sdk-go-v2/aws"
+	"github.com/aws/aws-sdk-go-v2/credentials"
 	"github.com/johannesboyne/gofakes3"
 	"github.com/johannesboyne/gofakes3/backend/s3mem"
 
@@ -31,7 +35,7 @@ import (
 //   - the ETag of an upload (HEX-1), which it answers the upload with and
 //     then lists as the body's MD5;
 //   - AccessDenied for an unsigned request;
-//   - the refusals of the test's target: gofakes3 takes every key.
+//   - the refusals of the test's kind of store: gofakes3 takes every key.
 //
 // The rest is gofakes3's: the keys and their order, create-only writes, the
 // uploads, pages, delimiters and start-after.
@@ -39,11 +43,12 @@ type fakeStore struct {
 	*s3mem.Backend
 	handler http.Handler
 	clock   *clock
-	// picky: refuse the keys the target of serve expects refused.
+	// picky: refuse the keys the kind of serve is to refuse.
 	picky bool
 
 	mu       sync.Mutex
 	requests int
+	aborts   int // of uploads, among the requests
 	// before, if set, sees each request first, with its number from 1, and
 	// may change it, answer it or hold it.
 	before func(n int, w http.ResponseWriter, r *http.Request) (answered bool)
@@ -67,23 +72,56 @@ func (c *clock) Now() time.Time {
 
 func (c *clock) Since(t time.Time) time.Duration { return c.Now().Sub(t) }
 
-// serve starts a store that refuses two suites, and returns the target that
-// expects just that and does without a third.
-func serve(t *testing.T) (*fakeStore, target) {
-	t.Helper()
-	s := &fakeStore{clock: &clock{t: time.Date(2026, 12, 30, 0, 0, 0, 0, time.UTC)}, picky: true}
-	s.Backend = s3test.Backend(t, nil, s3mem.WithTimeSource(s.clock))
-	s.handler = gofakes3.New(s).Server()
-	caps := s3Caps
-	caps.retryWait = 0
-	return s, target{
-		name: "fake", endpoint: s3test.Serve(t, s), region: "us-east-1", bucket: s3test.Name, revision: "r1", caps: caps,
+// fake is a kind of store for the tests: it refuses two suites and does
+// without a third.
+func fake() store {
+	return store{
+		kind: "fake", caps: s3Caps,
 		refuses: map[string]refusal{
 			"cases/empty-segments": {400, "InvalidObjectName"},
 			"cases/dot-segments":   {400, "InvalidURI"},
 		},
 		without: map[string]string{"cases/parents": "to have a suite that is not written"},
 	}
+}
+
+// serve starts a store that refuses what the kind fake is to, and returns
+// the site r1/ of its bucket. The environment, which swath runs in, holds the
+// site's credentials and nothing else of the host's for S3.
+func serve(t *testing.T) (*fakeStore, site) {
+	t.Helper()
+	s := &fakeStore{clock: &clock{t: time.Date(2026, 12, 30, 0, 0, 0, 0, time.UTC)}, picky: true}
+	s.Backend = s3test.Backend(t, nil, s3mem.WithTimeSource(s.clock))
+	s.handler = gofakes3.New(s).Server()
+	kind := fake()
+	kind.caps.retryWait = 0
+	hostEnv(t)
+	t.Setenv("AWS_ACCESS_KEY_ID", testKey)
+	t.Setenv("AWS_SECRET_ACCESS_KEY", "secret")
+	return s, site{store: kind, bucket: s3test.Name, prefix: "r1/", endpoint: s3test.Serve(t, s), region: "us-east-1", credentials: static(testKey)}
+}
+
+// testKey is the access key ID of serve's credentials.
+const testKey = "AKIDTEST"
+
+func static(id string) aws.CredentialsProvider {
+	return credentials.NewStaticCredentialsProvider(id, "secret", "")
+}
+
+// hostEnv leaves the test, and the swath it runs, no AWS setting of the
+// host's.
+func hostEnv(t *testing.T) {
+	t.Helper()
+	for _, kv := range os.Environ() {
+		if name, _, _ := strings.Cut(kv, "="); strings.HasPrefix(name, "AWS_") {
+			t.Setenv(name, "") // which puts it back at the end
+			os.Unsetenv(name)
+		}
+	}
+	none := filepath.Join(t.TempDir(), "none")
+	t.Setenv("AWS_CONFIG_FILE", none)
+	t.Setenv("AWS_SHARED_CREDENTIALS_FILE", none)
+	t.Setenv("AWS_EC2_METADATA_DISABLED", "true")
 }
 
 func refuse(w http.ResponseWriter, status int, code string) {
@@ -97,6 +135,9 @@ const uploadMark = "X-Amz-Meta-Upload"
 func (s *fakeStore) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	s.mu.Lock()
 	s.requests++
+	if r.Method == http.MethodDelete {
+		s.aborts++
+	}
 	n, before := s.requests, s.before
 	s.mu.Unlock()
 	if before != nil && before(n, w, r) {

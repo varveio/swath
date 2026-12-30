@@ -32,15 +32,13 @@ type row struct {
 	modified time.Time
 }
 
-// recordHeader is the first line of a fill record: which corpus was written
-// where. It names no account and holds no credential.
+// recordHeader is the first line of a fill record: which corpus was written,
+// on which kind of store and under which prefix. It does not say where: it
+// names no bucket, endpoint, region or account.
 type recordHeader struct {
 	Version  int       `json:"fieldtest_record"`
-	Target   string    `json:"target"`
-	Endpoint string    `json:"endpoint,omitempty"`
-	Region   string    `json:"region"`
-	Bucket   string    `json:"bucket"`
-	Revision string    `json:"revision"`
+	Store    string    `json:"store"`
+	Prefix   string    `json:"prefix"`
 	Digest   string    `json:"corpus_sha256"`
 	Class    string    `json:"storage_class"`
 	FilledAt time.Time `json:"filled_at"`
@@ -49,9 +47,8 @@ type recordHeader struct {
 	Refused  int       `json:"refused"`
 }
 
-func (t target) header() recordHeader {
-	return recordHeader{Version: recordVersion, Target: t.name, Endpoint: t.endpoint, Region: t.region, Bucket: t.bucket,
-		Revision: t.revision, Digest: t.digest(), Class: standard}
+func (s site) header() recordHeader {
+	return recordHeader{Version: recordVersion, Store: s.kind, Prefix: s.prefix, Digest: s.digest(), Class: standard}
 }
 
 // writeRecord writes a fill record: JSON lines, the header and then an array
@@ -99,14 +96,14 @@ func writable(path string) error {
 	return os.Remove(f.Name())
 }
 
-// readRecord reads the fill record of t at path and holds it to t and to the
-// corpus as this build makes it: a record of another store, another revision
-// or another corpus is refused. It returns the rows a listing must show and
+// readRecord reads the fill record at path and holds it to s and to the
+// corpus as this build makes it: a record of another kind of store, another
+// prefix or another corpus is refused. It returns the rows a listing must show and
 // the file's SHA-256.
-func readRecord(path string, t target) ([]row, string, error) {
+func readRecord(path string, s site) ([]row, string, error) {
 	b, err := os.ReadFile(path)
 	if errors.Is(err, fs.ErrNotExist) {
-		return nil, "", fmt.Errorf("no fill record at %s: target %s was not filled, or its fill did not finish", path, t.name)
+		return nil, "", fmt.Errorf("no fill record at %s: a fill that finishes writes it", path)
 	}
 	if err != nil {
 		return nil, "", err
@@ -116,17 +113,16 @@ func readRecord(path string, t target) ([]row, string, error) {
 	if err := dec.Decode(&h); err != nil {
 		return nil, "", fmt.Errorf("fill record %s: %w", path, err)
 	}
-	want := t.header()
+	want := s.header()
 	for _, f := range []struct{ name, got, want string }{
-		{"format", fmt.Sprint(h.Version), fmt.Sprint(want.Version)}, {"target", h.Target, want.Target},
-		{"endpoint", h.Endpoint, want.Endpoint}, {"region", h.Region, want.Region}, {"bucket", h.Bucket, want.Bucket},
-		{"revision", h.Revision, want.Revision}, {"storage class", h.Class, want.Class}, {"corpus", h.Digest, want.Digest},
+		{"format", fmt.Sprint(h.Version), fmt.Sprint(want.Version)}, {"kind of store", h.Store, want.Store},
+		{"prefix", h.Prefix, want.Prefix}, {"storage class", h.Class, want.Class}, {"corpus", h.Digest, want.Digest},
 	} {
 		if f.got != f.want {
-			return nil, "", fmt.Errorf("fill record %s is stale: its %s is %q, and target %s has %q", path, f.name, f.got, t.name, f.want)
+			return nil, "", fmt.Errorf("fill record %s is stale: its %s is %q, and this check has %q", path, f.name, f.got, f.want)
 		}
 	}
-	accept, _ := t.objects()
+	accept, _ := s.objects()
 	var rows []row
 	for {
 		var r row

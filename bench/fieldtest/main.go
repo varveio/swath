@@ -1,17 +1,21 @@
 // Copyright 2026 Varve Systems Ltd
 // SPDX-License-Identifier: Apache-2.0
 
-// Command fieldtest checks that swath lists real object stores exactly right,
-// against a corpus that stands in each of them (docs/internals/fieldtest.md).
+// Command fieldtest checks that swath lists a real object store exactly
+// right, against a known corpus in a bucket of the caller's
+// (docs/internals/fieldtest.md).
 //
-//	fieldtest plan TARGET                     what a fill writes and a check asks, offline
-//	fieldtest fill TARGET [-record FILE]      write the corpus and its fill record (a filler's credentials)
-//	fieldtest check TARGET -swath BIN [-record FILE] [-out DIR] [-verify-store]
-//	                                          list it with BIN and compare (a lister's credentials)
+//	fieldtest plan s3://BUCKET/PREFIX -store KIND
+//	                 what a fill writes and a check asks; sends nothing
+//	fieldtest fill s3://BUCKET/PREFIX -store KIND -record FILE
+//	                 write the corpus under PREFIX, which must be empty, and the fill record
+//	fieldtest check s3://BUCKET/PREFIX -store KIND -record FILE -swath BIN [-out DIR] [-verify-store]
+//	                 list it with BIN and compare with the record
 //
 // It exits 0 when done, or when the check passed; 1 when the fill stopped
 // after its first request or the check failed; 2 when it was refused before
-// it sent any or the check is incomplete, which says nothing of swath.
+// it sent the store any or the check is incomplete, which says nothing of
+// swath.
 package main
 
 import (
@@ -26,9 +30,9 @@ import (
 	"syscall"
 )
 
-const usage = `usage: fieldtest plan TARGET
-       fieldtest fill TARGET [-record FILE]
-       fieldtest check TARGET -swath BIN [-record FILE] [-out DIR] [-verify-store]
+const usage = `usage: fieldtest plan s3://BUCKET/PREFIX -store KIND
+       fieldtest fill s3://BUCKET/PREFIX -store KIND -record FILE [options]
+       fieldtest check s3://BUCKET/PREFIX -store KIND -record FILE -swath BIN [-out DIR] [-verify-store] [options]
 `
 
 func main() {
@@ -43,19 +47,19 @@ func command(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "fieldtest: %v\n", err)
 		return 2
 	}
-	if len(args) < 2 {
+	if len(args) == 0 {
 		fmt.Fprint(stderr, usage)
 		return 2
 	}
-	t, err := lookup(args[1])
-	if err != nil {
-		return refuse(err)
-	}
 	fs := flag.NewFlagSet(args[0], flag.ContinueOnError)
 	fs.SetOutput(stderr)
-	fs.Usage = func() { fmt.Fprint(stderr, usage) }
-	var record, bin, dir string
+	fs.Usage = func() {
+		fmt.Fprint(stderr, usage)
+		fs.PrintDefaults()
+	}
+	var kind, endpoint, region, owner, record, bin, dir string
 	var verify bool
+	fs.StringVar(&kind, "store", "", "the `KIND` of store the bucket is on")
 	switch args[0] {
 	case "check":
 		fs.StringVar(&bin, "swath", "", "the swath binary to check")
@@ -63,29 +67,60 @@ func command(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		fs.BoolVar(&verify, "verify-store", false, "first compare the store itself with the record")
 		fallthrough
 	case "fill":
-		fs.StringVar(&record, "record", t.recordPath(), "the fill record")
+		fs.StringVar(&record, "record", "", "the fill record: fill writes it, check reads it")
+		fs.StringVar(&endpoint, "endpoint-url", "", "the store's endpoint, for the tool and for swath (default: as the AWS SDK finds it)")
+		fs.StringVar(&region, "s3-region", "", "the bucket's region, for the tool and for swath (default: as the AWS SDK finds it, else us-east-1)")
+		fs.StringVar(&owner, "expected-bucket-owner", "", "the account `ID` that must own the bucket, sent with the tool's own requests")
 	case "plan":
 	default:
 		fmt.Fprint(stderr, usage)
 		return 2
 	}
-	if err := fs.Parse(args[2:]); err != nil {
-		return 2
+	var where []string
+	for rest := args[1:]; ; { // options may stand on either side of the argument
+		if err := fs.Parse(rest); err != nil {
+			return 2
+		}
+		if fs.NArg() == 0 {
+			break
+		}
+		where, rest = append(where, fs.Arg(0)), fs.Args()[1:]
 	}
-	if fs.NArg() > 0 {
-		return refuse(fmt.Errorf("unexpected argument %q", fs.Arg(0)))
+	if len(where) != 1 {
+		return refuse(fmt.Errorf("want one s3://BUCKET/PREFIX, got %q", where))
+	}
+	k, err := lookup(kind)
+	if err != nil {
+		return refuse(err)
+	}
+	s, err := siteAt(where[0], k)
+	if err != nil {
+		return refuse(err)
+	}
+	if args[0] == "plan" {
+		plan(s, stdout)
+		return 0
 	}
 
-	switch args[0] {
-	case "plan":
-		plan(t, stdout)
-		return 0
-	case "fill":
-		c, err := t.credentialsFor(filler)
-		if err != nil {
-			return refuse(err)
-		}
-		if err := fill(ctx, t, c, record, stdout); err != nil {
+	switch {
+	case record == "":
+		return refuse(errors.New("-record names the fill record"))
+	case args[0] == "check" && bin == "":
+		return refuse(errors.New("-swath names the binary to check"))
+	case args[0] == "check" && owner != "" && !verify:
+		return refuse(errors.New("-expected-bucket-owner has no effect without -verify-store: swath sends none"))
+	}
+	s.endpoint, s.region, s.owner = endpoint, region, owner
+	if err := s.resolve(ctx); err != nil {
+		return refuse(err)
+	}
+	at := s.endpoint
+	if at == "" {
+		at = "the provider's own endpoint"
+	}
+	fmt.Fprintf(stdout, "%s at %s, region %s\n", s.source(), at, s.region)
+	if args[0] == "fill" {
+		if err := fill(ctx, s, record, stdout); err != nil {
 			var before notBegun
 			if errors.As(err, &before) {
 				return refuse(err)
@@ -95,26 +130,19 @@ func command(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		}
 		return 0
 	}
-	if bin == "" {
-		return refuse(fmt.Errorf("-swath names the binary to check"))
-	}
-	c, err := t.credentialsFor(lister)
-	if err != nil {
-		return refuse(err)
-	}
-	r, err := check(ctx, t, c, bin, record, dir, verify)
+	r, err := check(ctx, s, bin, record, dir, verify)
 	if err != nil {
 		return refuse(err)
 	}
 	for _, c := range r.Runs {
 		fmt.Fprintf(stdout, "%-10s  %-10s  %5d rows  %4d requests  %s\n", c.Case, c.Verdict, c.Rows, c.Requests, c.Reason)
 		if c.differences != nil {
-			for _, s := range c.Sample {
-				fmt.Fprintln(stdout, " ", s)
+			for _, line := range c.Sample {
+				fmt.Fprintln(stdout, " ", line)
 			}
 		}
 	}
-	fmt.Fprintf(stdout, "%s %s: %s, %d of %d requests; the report is in %s\n", t.name, t.revision, r.Verdict, r.Requests, r.Cap, r.dir)
+	fmt.Fprintf(stdout, "%s: %s, %d of %d requests; the report is in %s\n", s.source(), r.Verdict, r.Requests, r.Cap, r.dir)
 	return map[string]int{pass: 0, fail: 1, incomplete: 2}[r.Verdict]
 }
 
@@ -138,14 +166,10 @@ func emptyDir(dir string) (string, error) {
 	return dir, err
 }
 
-// plan prints, without a request, what a fill of t writes and what a check asks.
-func plan(t target, out io.Writer) {
-	accept, refuse := t.objects()
-	where := "s3://" + t.bucket + "/" + t.prefix()
-	if t.bucket == "" {
-		where = "not provisioned: fill and check refuse"
-	}
-	fmt.Fprintf(out, "target %s, revision %s: %s\ncorpus sha256 %s\n\n", t.name, t.revision, where, t.digest())
+// plan prints, without a request, what a fill of s writes and what a check asks.
+func plan(s site, out io.Writer) {
+	accept, refuse := s.objects()
+	fmt.Fprintf(out, "store %s: %s\ncorpus sha256 %s\n\n", s.kind, s.source(), s.digest())
 	count := map[string]int{}
 	var bytes int64
 	var multipart int
@@ -159,25 +183,25 @@ func plan(t target, out io.Writer) {
 	for _, o := range refuse {
 		count[o.suite]++
 	}
-	for _, s := range suites {
+	for _, suite := range suites {
 		answer := "accept"
-		if r, ok := t.refuses[s.name]; ok {
+		if r, ok := s.refuses[suite.name]; ok {
 			answer = r.String()
-		} else if why, ok := t.without[s.name]; ok {
+		} else if why, ok := s.without[suite.name]; ok {
 			answer = "not written: " + why
 		}
-		fmt.Fprintf(out, "%5d  %-22s %s\n", count[s.name], s.name, answer)
+		fmt.Fprintf(out, "%5d  %-22s %s\n", count[suite.name], suite.name, answer)
 	}
-	writes, lists := t.fillRequests()
+	writes, lists := s.fillRequests()
 	pages := lists - 1
 	fmt.Fprintf(out, "\nobjects kept   %d, one version each, %d bytes, storage class %s, %d as one-part uploads\n", len(accept), bytes, standard, multipart)
-	fmt.Fprintf(out, "fill requests  %d writes and %d lists; cap %d\n", writes, lists, t.caps.fillRequests)
-	fmt.Fprintf(out, "check requests at least %d lists (%d pages in each of 3 runs, and a refused one); cap %d\n", 3*pages+1, pages, t.caps.checkRequests)
+	fmt.Fprintf(out, "fill requests  %d writes and %d lists; cap %d\n", writes, lists, s.caps.fillRequests)
+	fmt.Fprintf(out, "check requests at least %d lists (%d pages in each of 3 runs, and a refused one); cap %d\n", 3*pages+1, pages, s.caps.checkRequests)
 }
 
 // fillRequests is what a fill that meets nothing unexpected sends.
-func (t target) fillRequests() (writes, lists int) {
-	accept, refuse := t.objects()
+func (s site) fillRequests() (writes, lists int) {
+	accept, refuse := s.objects()
 	writes = len(accept) + len(refuse)
 	for _, o := range accept {
 		if o.multipart {

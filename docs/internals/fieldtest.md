@@ -1,9 +1,9 @@
 # Field tests
 
-`bench/fieldtest` checks that Swath lists real object stores exactly right. A known corpus stands in a private
-bucket of each store; the tool lists it with a built `swath` binary, as a user would, and compares every row with
-the record of what was written there. It is a maintainer's tool, run by hand, and no CI job runs it against a
-store. Its own tests run in-process ([testing.md](testing.md#field-tests)).
+`bench/fieldtest` checks that Swath lists a real object store exactly right. It writes a known corpus to a bucket of
+yours, lists it with a built `swath` binary, as a user would, and compares every row with the record of what was
+written. Anyone can run it, by hand, on a bucket they may write to; no CI job runs it against a store. Its own tests
+run in-process ([testing.md](testing.md#field-tests)).
 
 It answers a question the neighboring tools do not:
 
@@ -16,17 +16,27 @@ It answers a question the neighboring tools do not:
 ## Commands
 
 ```bash
-just fieldtest-plan aws     # what a fill writes and a check asks; no request, no credentials
-op run --env-file bench/fieldtest/env/aws-filler.env.tpl -- just fieldtest-fill aws
-op run --env-file bench/fieldtest/env/aws-lister.env.tpl -- just fieldtest-check aws
+just fieldtest-plan s3://BUCKET/PREFIX -store aws                 # what a fill writes and a check asks; no request
+just fieldtest-fill s3://BUCKET/PREFIX -store aws -record FILE    # write the corpus, once
+just fieldtest-check s3://BUCKET/PREFIX -store aws -record FILE   # build swath and check it, as often as you like
 ```
 
-A fill writes about 3,100 small objects to the target's bucket, which its account pays for and which stay there. A
-check only lists. `go run ./bench/fieldtest` without arguments prints the options: `check -verify-store` first
-compares the store itself with the record, to tell a store that changed from a `swath` that lists it wrong.
+The recipes pass their arguments on to `go run ./bench/fieldtest plan`, `fill` and `check`; a `check` run directly
+also needs `-swath BIN`.
 
-The targets are a table in `bench/fieldtest/targets.go`, and the table is the whole list: no option or environment
-variable names another bucket or endpoint. `aws` has no bucket yet, so only `plan` works for it.
+| Argument | Meaning |
+|---|---|
+| `s3://BUCKET/PREFIX` | where the corpus stands. The prefix is required, holds nothing else, and is at most 256 bytes of plain names: ASCII letters, digits, `.`, `_`, `=` and `-` between single slashes. Keep the bucket private, or the `anonymous` case fails |
+| `-store KIND` | the kind of store the bucket is on: which of the corpus's keys it takes, and the caps. `aws` is the only one so far |
+| `-record FILE` | the [fill record](#filling), which `fill` writes and `check` reads |
+| `-endpoint-url`, `-s3-region` | the store's endpoint and the bucket's region, named as `swath` names them |
+| `-expected-bucket-owner ID` | the account that must own the bucket, sent with the tool's own requests. `swath` sends none, so a `check` takes it only with `-verify-store` |
+| `-verify-store` | first compare the store itself with the record, to tell a store that changed from a `swath` that lists it wrong |
+| `-out DIR` | an empty or absent directory for what the check leaves; a temporary one by default |
+
+A fill writes about 3,100 objects, 6 MB in all, with about 3,150 requests, most of them writes, which the bucket's
+owner pays for. The objects stay, at one version each, until you delete them. A check only lists, with about 650
+requests.
 
 ## The corpus
 
@@ -39,35 +49,37 @@ upload are the same on every machine. It is about 6 MB, every object at most 4 K
 - `cases/*`: one suite for each kind of key that some store treats apart: folder markers, an object named as a
   folder is, code points that sort differently in UTF-16, control characters, empty and dot segments, the longest keys.
 
-A target takes a suite whole, refuses it whole, or does without it. A refusal names the one status and code that
+A kind of store takes a suite whole, refuses it whole, or does without it. A refusal names the one status and code that
 count; a suite left out says why. `aws` takes all of them.
 
-The corpus stands under a **revision** prefix, `r1/`. A change to a suite, a shape or an expected answer makes
-another corpus and needs the next revision of every filled target; `TestCorpusPinned` fails until its digest is changed.
+The keys begin with the prefix, and an object's size and the way it is written follow from its key, so each prefix
+has a corpus of its own. A change to a suite, a shape or an expected answer makes every record stale and needs a new
+fill; `TestCorpusPinned` fails until its digests are changed.
 
 ## Filling
 
 A fill either writes exactly the corpus or leaves no record of having done so:
 
-- It refuses a revision that has a fill record, a record path it could not write, and a prefix that holds any key.
-- Every write is create-only (`If-None-Match: *`), names the `STANDARD` class and, on AWS, the account that must own
-  the bucket.
+- It refuses a record that exists, a record path it could not write, and a prefix that holds any key.
+- Every write is create-only (`If-None-Match: *`), names the `STANDARD` class and, with
+  `-expected-bucket-owner`, the account that must own the bucket.
 - Only a throttle (429 or 503) is retried, a fixed number of times. Any other answer it did not expect stops it: a
   key refused that was to be accepted, a key accepted that was to be refused, or a refusal with another code.
 - A key that is to be refused is asked for with one `PutObject`. An upload that fails is aborted; if the abort fails
   too, the fill stops and names the upload, whose parts may still be in the bucket.
 - At the end it lists the prefix with a plain serial walk and compares key, size, ETag and class with what it wrote.
-  Every row must have an ETag and a time. Then it writes the **fill record**,
-  `bench/fieldtest/records/TARGET-REVISION.jsonl`: a header that identifies the target and the corpus's SHA-256, then
-  each object's key, size, ETag and modification time. It names no account. Times are kept and compared to the
-  microsecond, the precision of Swath's schema.
+  Every row must have an ETag and a time. Then it writes the **fill record**: a header with the kind of store, the
+  prefix and the corpus's SHA-256, then each object's key, size, ETag and modification time. It names no bucket,
+  endpoint, region or account. Times are kept and compared to the microsecond, the precision of Swath's schema.
 
-A fill that stopped after its first write has spent the revision. Nothing it wrote is completed or overwritten:
-on a versioned bucket that would leave a history the record does not tell of. Give the target the next revision.
+A fill that stopped after its first write has spent the prefix. Nothing it wrote is completed or overwritten:
+on a versioned bucket that would leave a history the record does not tell of. Fill another prefix, and delete what
+stands under the spent one.
 
 ## Checking
 
-A check refuses a record that is not of this target, revision and corpus. Then it runs these cases, in order:
+A check refuses a record of another kind of store, prefix or corpus. The record does not say which bucket it was made
+in: against another one, a check fails with differences. Then it runs these cases, in order:
 
 | Case | What must hold |
 |---|---|
@@ -77,7 +89,7 @@ A check refuses a record that is not of this target, revision and corpus. Then i
 | `anonymous` | without credentials the listing exits 1 with cause `access_denied` and leaves no manifest |
 
 A missing, extra, repeated or changed row, or one out of order, is a difference. The check counts them all and
-describes the first 20. `report.json` in the `-out` directory (a temporary one by default) holds the verdict, the
+describes the first 20. `report.json` in the `-out` directory holds the verdict, what was listed, the
 binary's and the record's SHA-256 and each case, beside Swath's own reports, logs and datasets.
 
 | Verdict | Exit | Meaning |
@@ -86,13 +98,12 @@ binary's and the record's SHA-256 and each case, beside Swath's own reports, log
 | fail | 1 | a case did not hold |
 | incomplete | 2 | a cap, a signal, a lost log or a store that did not finish the `store` listing cut the check short, with no failure before that: it says nothing of Swath |
 
-Exit 2 also means that the command was refused before it sent a request: a fill whose revision has a record, for
-one. A fill that stopped after its first request exits 1.
+Exit 2 also means that the command was refused before it sent a request: a fill whose record exists, for one. A fill that stopped after its first request exits 1.
 
 ## Caps
 
 Each invocation is bounded in time and in HTTP requests, retries included, and a fill also in bytes (`s3Caps` in
-`targets.go`; `plan` prints the request caps). A fill and the `store` case count requests in their own client, which
+`site.go`; `plan` prints the request caps). A fill and the `store` case count requests in their own client, which
 refuses the one past the cap before it is sent. The one exception is the abort of an upload that the cap cut short: it
 is sent and counted, and the fill's error says by how many requests the cap was passed.
 
@@ -103,24 +114,17 @@ cap. No run starts with nothing left of the cap. Two things can still pass it:
 - `swath` drops request lines from its log when they are not read fast enough, so the live count can be short and the
   kill late. Its run report counts every request, and a run whose report shows more than were left is incomplete.
 
-## Credentials
+## Credentials, endpoint and region
 
-Each target has two roles with separate credentials. A **lister** may list the corpus bucket and nothing else. A
-**filler** may write it, and only the owner runs one. The environment names the target and the role it is for, and a
-command refuses credentials of another target or role:
+The tool finds credentials as `swath` does, through the AWS SDK's default chain, and `swath` runs in the caller's
+environment: a profile, a session or a static key all work. A fill needs to list and write the prefix and to abort
+uploads there (`s3:ListBucket`, `s3:PutObject`, `s3:AbortMultipartUpload`). A check needs only to list. The tool does
+not look at what else the credentials may do: a key that can only list is the runner's choice, and the safer one.
 
-| Variable | Holds |
-|---|---|
-| `SWATH_FIELDTEST_TARGET`, `SWATH_FIELDTEST_ROLE` | the target's name; `lister` or `filler` |
-| `SWATH_FIELDTEST_ACCOUNT` | the account that must own the bucket; read only for a target that is held to one, such as `aws` |
-| `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` | the role's static key |
-
-`AWS_SESSION_TOKEN` is ignored: one in the shell would be another login's.
-
-`bench/fieldtest/env/TARGET-ROLE.env.tpl` sets them from 1Password references, never values: the vault
-`swath-stores-read` holds the listers' keys and `swath-stores-write` the fillers', with one item for each target. The tool
-reads no profile or shared credentials file, and `swath` runs with an environment made for it, so neither
-the host's profiles nor its endpoint settings take part.
+The endpoint and the region are settled once, before the first request: the options, else what the environment and
+the profile say, else the provider's own endpoint and `us-east-1`. The tool prints them, uses them for its own requests
+and passes them to `swath`, so both ask the same store. An `AWS_ENDPOINT_URL` in the shell therefore moves both;
+`-endpoint-url` overrides it.
 
 ## Independence
 
@@ -128,8 +132,7 @@ The check would prove little if it read Swath's output with Swath's own code. `b
 module's plain S3 access (`internal/plains3`), the key generator (`internal/shapes`) and the public `reader`, and
 nothing that lists a store, orders keys or writes a dataset. `TestIndependent` holds the list of packages.
 
-## Adding a target
+## Adding a kind of store
 
-Add it to `targets` with a bucket, its caps and any suites it refuses or does without, and add its two templates under
-`env/` (`TestEnvironmentTemplates`). Run `plan`, then the fill, and commit the record. If the store answers
-otherwise than the table says, the fill stops: record the answer in the table and take the next revision.
+Add it to `stores` in `site.go` with its caps and any suites it refuses or does without. Run `plan`, then a fill. If
+the store answers otherwise than the table says, the fill stops: correct the table and fill another prefix.

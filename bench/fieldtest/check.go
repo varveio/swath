@@ -39,9 +39,10 @@ type report struct {
 	Version  int       `json:"fieldtest_report"`
 	Verdict  string    `json:"verdict"`
 	Reason   string    `json:"reason,omitempty"`
-	Target   string    `json:"target"`
-	Bucket   string    `json:"bucket"`
-	Revision string    `json:"revision"`
+	Store    string    `json:"store"`
+	Source   string    `json:"source"`
+	Endpoint string    `json:"endpoint,omitempty"` // "": the provider's own for Region
+	Region   string    `json:"region"`
 	Digest   string    `json:"corpus_sha256"`
 	Record   string    `json:"record_sha256"`
 	Swath    string    `json:"swath_version"`
@@ -69,25 +70,24 @@ type run struct {
 
 // checker runs one check. It reads the store and writes only to dir.
 type checker struct {
-	t      target
-	c      credentials
+	site   site
 	bin    string // the swath binary
 	dir    string // absolute; for the datasets, swath's reports and logs, and the report
 	want   []row
 	report report
 }
 
-// check lists the target with the swath binary bin, as a user would, and
+// check lists the site with the swath binary bin, as a user would, and
 // compares each answer with the fill record. What it leaves is in dir, or in
 // a new temporary directory for "". The error is why it could not begin; the
 // verdict is the report's.
-func check(ctx context.Context, t target, c credentials, bin, record, dir string, verifyStore bool) (*report, error) {
-	want, sum, err := readRecord(record, t)
+func check(ctx context.Context, s site, bin, record, dir string, verifyStore bool) (*report, error) {
+	want, sum, err := readRecord(record, s)
 	if err != nil {
 		return nil, err
 	}
-	k := &checker{t: t, c: c, want: want, report: report{Version: 1, Target: t.name, Bucket: t.bucket, Revision: t.revision,
-		Digest: t.digest(), Record: sum, Started: time.Now().UTC(), Cap: t.caps.checkRequests}}
+	k := &checker{site: s, want: want, report: report{Version: 1, Store: s.kind, Source: s.source(), Endpoint: s.endpoint, Region: s.region,
+		Digest: s.digest(), Record: sum, Started: time.Now().UTC(), Cap: s.caps.checkRequests}}
 	if k.bin, err = filepath.Abs(bin); err != nil {
 		return nil, err
 	}
@@ -101,13 +101,7 @@ func check(ctx context.Context, t target, c credentials, bin, record, dir string
 		return nil, err
 	}
 	k.report.dir = k.dir
-	env, err := k.env()
-	if err != nil {
-		return nil, err
-	}
-	version := exec.CommandContext(ctx, k.bin, "version")
-	version.Dir, version.Env = k.dir, env
-	v, err := version.Output()
+	v, err := exec.CommandContext(ctx, k.bin, "version").Output()
 	if err != nil {
 		if dir == "" {
 			os.RemoveAll(k.dir) // made above, and nothing is in it to look at
@@ -116,7 +110,7 @@ func check(ctx context.Context, t target, c credentials, bin, record, dir string
 	}
 	k.report.Swath, _, _ = strings.Cut(string(v), "\n")
 
-	ctx, cancel := withTimeCap(ctx, t.caps.checkTime, fmt.Errorf("the check took longer than %s", t.caps.checkTime))
+	ctx, cancel := withTimeCap(ctx, s.caps.checkTime, fmt.Errorf("the check took longer than %s", s.caps.checkTime))
 	defer cancel()
 	cases := []func(context.Context) run{
 		func(ctx context.Context) run { return k.list(ctx, 1) },
@@ -157,15 +151,12 @@ func (r *report) conclude() {
 	}
 }
 
-// source is what every run lists: the corpus's root.
-func (k *checker) source() string { return "s3://" + k.t.bucket + "/" + k.t.prefix() }
-
 // list writes the listing to a dataset at one worker count and holds its
 // physical rows to the record.
 func (k *checker) list(ctx context.Context, workers int) run {
 	name := fmt.Sprintf("list-w%d", workers)
 	out := filepath.Join(k.dir, name)
-	r, s := k.swath(ctx, name, "list", k.source(), "--workers", strconv.Itoa(workers), "-o", out)
+	r, s := k.swath(ctx, name, "list", k.site.source(), "--workers", strconv.Itoa(workers), "-o", out)
 	if r.Verdict != "" || !s.complete(&r) {
 		return r
 	}
@@ -236,11 +227,11 @@ func totals(root string, want []row) []total {
 
 // du holds swath du's totals, and its rows' order, to the record.
 func (k *checker) du(ctx context.Context) run {
-	r, s := k.swath(ctx, "du", "du", k.source(), "--depth", strconv.Itoa(duDepth), "--format", "jsonl")
+	r, s := k.swath(ctx, "du", "du", k.site.source(), "--depth", strconv.Itoa(duDepth), "--format", "jsonl")
 	if r.Verdict != "" || !s.complete(&r) {
 		return r
 	}
-	rows, d, err := compareTotals(totals(k.t.prefix(), k.want), s.stdout)
+	rows, d, err := compareTotals(totals(k.site.prefix, k.want), s.stdout)
 	if r.Rows = rows; err != nil {
 		return r.failed("row %d of the totals: %v", rows+1, err)
 	}
@@ -297,7 +288,7 @@ func compareTotals(want []total, stdout []byte) (rows int, d differences, err er
 // without credentials must fail, and as access_denied.
 func (k *checker) anonymous(ctx context.Context) run {
 	out := filepath.Join(k.dir, "anonymous")
-	r, s := k.swath(ctx, "anonymous", "list", k.source(), "--anonymous", "-o", out)
+	r, s := k.swath(ctx, "anonymous", "list", k.site.source(), "--anonymous", "-o", out)
 	if r.Verdict != "" {
 		return r
 	}
@@ -319,11 +310,11 @@ func (k *checker) store(ctx context.Context) run {
 	if k.report.Cap <= k.report.Requests {
 		return r.cut(k.spent())
 	}
-	client, err := k.t.client(ctx, k.c, k.report.Cap-k.report.Requests)
+	client, err := k.site.client(ctx, k.report.Cap-k.report.Requests)
 	if err != nil {
 		return r.cut(err)
 	}
-	rows, err := k.t.walk(ctx, client, k.c)
+	rows, err := k.site.walk(ctx, client)
 	r.Requests, r.Rows = client.Sent(), len(rows)
 	switch {
 	case ctx.Err() != nil:
@@ -398,13 +389,19 @@ func (k *checker) spent() error {
 // fast enough, so the live count may be short and the kill late; the run's
 // own report has every request, and a run it shows past the cap is
 // incomplete whatever it listed. The run's verdict is set only if it was cut
-// short or left no report.
+// short or left no report. swath finds its credentials as it does for any
+// caller, in the tool's own environment; where it lists is said outright.
 func (k *checker) swath(ctx context.Context, name string, args ...string) (run, swathReport) {
 	reportPath, logPath := filepath.Join(k.dir, name+".report.json"), filepath.Join(k.dir, name+".log")
-	args = append(args, "--s3-region", k.t.region, "--report", reportPath, "--log-format", "json", "-vvv", "--no-progress",
-		"--stall-timeout", "1m", "--max-duration", k.t.caps.checkTime.String())
-	if k.t.endpoint != "" {
-		args = append(args, "--endpoint-url", k.t.endpoint)
+	args = append(args, "--s3-region", k.site.region, "--report", reportPath, "--log-format", "json", "-vvv", "--no-progress",
+		"--stall-timeout", "1m", "--max-duration", k.site.caps.checkTime.String())
+	env := os.Environ()
+	if k.site.endpoint != "" {
+		args = append(args, "--endpoint-url", k.site.endpoint)
+	} else {
+		// No option says "the provider's own": this keeps swath from an
+		// endpoint that the tool did not find in the same configuration.
+		env = append(env, "AWS_IGNORE_CONFIGURED_ENDPOINT_URLS=true")
 	}
 	r, s := run{Case: name, Args: args}, swathReport{}
 	left := k.report.Cap - k.report.Requests
@@ -414,12 +411,7 @@ func (k *checker) swath(ctx context.Context, name string, args ...string) (run, 
 	ctx, kill := context.WithCancelCause(ctx)
 	defer kill(nil)
 	cmd := exec.CommandContext(ctx, k.bin, args...)
-	cmd.Dir = k.dir
-	env, err := k.env()
-	if err != nil {
-		return r.failed("%v", err), s
-	}
-	cmd.Env = append(env, "AWS_ACCESS_KEY_ID="+k.c.id, "AWS_SECRET_ACCESS_KEY="+k.c.secret)
+	cmd.Env = env // in the caller's directory too: a variable may hold a relative path
 	var stdout bytes.Buffer
 	cmd.Stdout = &stdout
 	stderr, err := cmd.StderrPipe()
@@ -477,27 +469,4 @@ func (k *checker) swath(ctx context.Context, name string, args ...string) (run, 
 		return r.failed("swath left no report (%v, %v); its log is %s", waitErr, readErr, logPath), s
 	}
 	return r, s
-}
-
-// env is the environment of a swath run but for the lister's credentials: a
-// home and AWS configuration files that hold nothing, so that neither the
-// host's profiles nor its AWS_ENDPOINT_URL reach it.
-func (k *checker) env() ([]string, error) {
-	home := filepath.Join(k.dir, "home")
-	if err := os.MkdirAll(home, 0o755); err != nil {
-		return nil, err
-	}
-	none := filepath.Join(home, "none")
-	if err := os.WriteFile(none, nil, 0o644); err != nil {
-		return nil, err
-	}
-	env := []string{"HOME=" + home, "USERPROFILE=" + home, "TMPDIR=" + home, "TMP=" + home, "TEMP=" + home,
-		"AWS_CONFIG_FILE=" + none, "AWS_SHARED_CREDENTIALS_FILE=" + none, "AWS_EC2_METADATA_DISABLED=true"}
-	// Proxies and trust are the host's to say; Windows needs its root.
-	for _, name := range []string{"PATH", "SYSTEMROOT", "HTTPS_PROXY", "https_proxy", "NO_PROXY", "no_proxy", "SSL_CERT_FILE", "SSL_CERT_DIR"} {
-		if v, ok := os.LookupEnv(name); ok {
-			env = append(env, name+"="+v)
-		}
-	}
-	return env, nil
 }

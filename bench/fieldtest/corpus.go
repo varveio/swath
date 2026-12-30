@@ -15,22 +15,22 @@ import (
 	"github.com/varveio/swath/internal/shapes"
 )
 
-// maxKey is S3's key limit in bytes, the revision prefix included.
+// maxKey is S3's key limit in bytes, the corpus's prefix included.
 const maxKey = 1024
 
 // A suite is a disjoint part of the corpus: the keys under
-// REVISION/NAME/. A target takes a suite whole, refuses it whole or does
-// without it, so keys that some store treats apart have a suite of their own.
+// PREFIX/NAME/. A store takes a suite whole, refuses it whole or does
+// without it, so keys that some stores treat apart have a suite of their own.
 type suite struct {
 	name string
 	what string
-	// keys returns the suite's keys under prefix (REVISION/NAME/), in any
+	// keys returns the suite's keys under prefix (PREFIX/NAME/), in any
 	// order, each at most maxKey bytes.
 	keys func(prefix string) []string
 }
 
 // suites is the corpus. A change here, or to a shape it names, is a new
-// corpus: it needs a new revision of every filled target (TestCorpusPinned).
+// corpus: every bucket filled before needs a new fill (TestCorpusPinned).
 var suites = []suite{
 	{"core", "portable keys: pagination, folders, hashes, multi-byte names, '%', near-equal siblings", coreKeys},
 	{"cases/markers", "folder-marker objects ('x/') beside their folders' keys", func(p string) []string {
@@ -137,11 +137,11 @@ func (o object) write() plains3.Object {
 	return plains3.Object{Key: o.key, Body: bytes.Repeat(h[:], int(o.size)/len(h)+1)[:o.size], Multipart: o.multipart}
 }
 
-// corpus is every object of a revision, in unsigned byte order of the key.
-func corpus(revision string) []object {
+// corpus is every object under prefix, which ends in '/', in unsigned byte order of the key.
+func corpus(prefix string) []object {
 	var out []object
 	for _, s := range suites {
-		for _, k := range s.keys(revision + "/" + s.name + "/") {
+		for _, k := range s.keys(prefix + s.name + "/") {
 			if len(k) > maxKey {
 				panic(fmt.Sprintf("fieldtest: %s makes a key of %d bytes", s.name, len(k)))
 			}
