@@ -89,7 +89,8 @@ type Request struct {
 	// store it is any non-empty key prefix, UTF-8: "logs/2026-11", or
 	// "logs/" for a folder; it need not end at a "/". An Azure account
 	// with a hierarchical namespace lists directories: its prefix ends in
-	// "/".
+	// "/". One with the query of a signed URL ("a?X-Amz-Signature=…") is
+	// refused, since the manifest records the prefix.
 	Prefix []byte
 	// Workers is the listing's concurrency; 0 is the source's default.
 	Workers int
