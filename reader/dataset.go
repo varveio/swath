@@ -47,14 +47,15 @@ func Open(ctx context.Context, src seekparquet.Source, opt seekparquet.OpenOptio
 // part through it; a non-regular CURRENT (such as a directory or symbolic
 // link) is refused as a SemanticError of KindMetadata without falling
 // back to manifest.json. The directory stays open until Close.
-// opt.Read.MetadataPrefetchBytes, how much of a part's end its first read
-// takes, defaults to 64 KiB here; a value the caller sets is kept.
 func OpenDir(ctx context.Context, path string, opt seekparquet.OpenOptions) (*Dataset, error) {
+	if opt.Read.MetadataPrefetchBytes == 0 {
+		opt.Read.MetadataPrefetchBytes = 64 << 10
+	}
 	root, err := os.OpenRoot(path)
 	if err != nil {
 		return nil, err
 	}
-	sp, err := seekparquet.OpenDataset(ctx, rootSource{root}, withLimits(localReads(opt)))
+	sp, err := seekparquet.OpenDataset(ctx, rootSource{root}, withLimits(opt))
 	if err != nil {
 		if errors.Is(err, errCurrentNotRegular) {
 			err = semantic(KindMetadata, "", nil, "%s is not a regular file", seekparquet.CurrentName)
@@ -67,16 +68,6 @@ func OpenDir(ctx context.Context, path string, opt seekparquet.OpenOptions) (*Da
 	}
 	d.root = root
 	return d, nil
-}
-
-// localReads is opt with the tail read of a part in a local directory, 64 KiB
-// as seekparquet.OpenDir's, where opt leaves it zero: a round trip saved is
-// worth SeekParquet's larger default only on a remote store.
-func localReads(opt seekparquet.OpenOptions) seekparquet.OpenOptions {
-	if opt.Read.MetadataPrefetchBytes == 0 {
-		opt.Read.MetadataPrefetchBytes = 64 << 10
-	}
-	return opt
 }
 
 func open(sp *seekparquet.Dataset) (*Dataset, error) {
