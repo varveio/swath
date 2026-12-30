@@ -42,10 +42,10 @@ also needs `-swath BIN`.
 
 | Argument | Meaning |
 |---|---|
-| the source | where the corpus stands, as `swath` takes it (below). The prefix is required, holds nothing else, and is at most 256 bytes, the last `/` included, of plain names: ASCII letters, digits, `.`, `_`, `=` and `-` between single slashes. Keep the bucket private, or the `anonymous` case fails |
+| the source | where the corpus stands, as `swath` takes it (below). The prefix is required, holds nothing else, and is at most 256 bytes, the last `/` included, of plain names: ASCII letters, digits, `.`, `_`, `=` and `-` between single slashes. No segment ends in a `.`, and `.well-known/acme-challenge/` does not begin it: Azure and GCS refuse or change those. Keep the bucket private, or the `anonymous` case fails |
 | `-store KIND` | the kind of store the bucket is on |
 | `-endpoint-url`, `-s3-region` | the store's endpoint and an S3 bucket's region, named as `swath` names them. The endpoint has no user, query or fragment |
-| `-filled FROM/TO` | when the corpus was written, as `fill` prints it. Without it a check accepts any modification time up to now |
+| `-filled FROM/TO` | when the corpus was written, as `fill` prints it. Without it a check accepts any time after the epoch's first second and up to a minute from now, and reports that as the window |
 | `-out DIR` | an empty or absent directory for what the check leaves; a temporary one by default |
 
 | Kind | Source | Suites | Endpoint |
@@ -88,7 +88,7 @@ subject.
 
 The keys begin with the prefix, and an object's size and content follow from its key, so each prefix has a corpus of
 its own. A change to a suite or a shape makes another corpus and needs a new fill, under another prefix;
-`TestCorpusPinned` fails until its digests are changed. `plan` prints the digest.
+`TestCorpusPinned` fails until its digests, which cover every key, size and MD5, are changed. `plan` prints the digest.
 
 ## Filling
 
@@ -97,8 +97,10 @@ request that creates the object or, if one stands at the key, changes nothing.
 
 - An object that stands there already is read back. If it holds the same bytes it is kept: an earlier fill wrote it, or
   this one did and lost the answer. If not, or if the credentials may not read it, the fill stops.
-- A first fill of an empty prefix reads nothing unless an answer is lost. Without permission to read, a fill that stopped
-  cannot go on: allow reading, or fill another prefix. Each object is whole or absent, whatever stopped the fill.
+- Give the credentials permission to read, for a first fill too. If the answer to a write is lost, the retry finds an
+  object and the fill must read it to know it for its own. Credentials that can only create stop there, and cannot go on
+  after any other stop either: allow reading, or fill another prefix. Each object is whole or absent, whatever stopped
+  the fill.
 - Any other failure that `objfile`'s retries do not mend stops the fill. The same command then goes on from there.
 - A fill does not look for other objects under the prefix. A check reports them as extra.
 - At the end it prints how many objects it wrote and kept, and the time window for `-filled`, a minute wider on both
@@ -114,11 +116,23 @@ A check generates the corpus and runs these cases, in order:
 | Case | What must hold |
 |---|---|
 | `list-w1`, `list-w64` | `swath list -o` with 1 and 64 workers exits 0 and complete; its dataset validates; its rows, read with parquet-go in the order they are stored, are the corpus's in key, size and content MD5, with a modification time within the window |
-| `du` | the rows `swath du` prints are the corpus's totals for each prefix, in order and in every [field](../reference/du-rows.md) a bucket's rows have |
-| `anonymous` | without credentials the listing is refused and leaves no manifest. On `aws` it must exit 1 with cause `access_denied`; elsewhere exit 1 or 2, and the report tells the cause |
+| `du` | the rows `swath du` prints are the corpus's totals for each prefix, in order and in every [field](../reference/du-rows.md) a bucket's rows have, with no other field |
+| `anonymous` | without credentials the listing asks the store, is refused as below and leaves no manifest |
 
 The MD5 is the `etag` on S3 and the `md5` column on GCS and Azure. A row without one fails, except on Azure, where the
-check compares the rest of the row and counts such rows in `rows_without_md5`.
+check compares the rest of the row and counts such rows in `rows_without_md5`. A listing in which no row has one fails
+there too: it checked no content.
+
+The `anonymous` case passes only for these, and never for a run that sent no request. Where the store's answer has no one
+cause, the check reports the cause and does not judge it.
+
+| Kind | Exit | Cause |
+|---|---|---|
+| `aws` | 1 | `access_denied` |
+| `r2` | 1 | not judged |
+| `gcs` | 1 | `auth` or `access_denied` |
+| `azure` | 1 | not judged |
+| `azure` | 2 | `unsupported`: Swath asks for the account's namespace first, and was refused that |
 
 A missing, extra, repeated or changed row, or one out of order, is a difference. The check counts them all and
 describes the first 20. `report.json` in the `-out` directory holds the verdict, what was listed, the corpus's digest,
@@ -133,7 +147,8 @@ the same prefix tells: it stops at a changed object and writes a missing one aga
 | fail | 1 | a case did not hold |
 | incomplete | 2 | a cap, a signal or a lost log cut the check short, with no failure before that: it says nothing of Swath |
 
-Exit 2 also means that the command was refused before it sent a request. A fill that stopped exits 1. If `report.json`
+Exit 2 also means that the command line was refused or that a check could not begin. A fill that did not come to its end
+exits 1, whether it stopped on the way or never sent a request (a cap, or credentials that cannot be loaded). If `report.json`
 cannot be written, a check that passed exits 2 and one that failed still exits 1.
 
 ## Caps
@@ -141,9 +156,15 @@ cannot be written, a check that passed exits 2 and one that failed still exits 1
 Each fill and check is bounded in time, from before it looks for credentials (`defaultCaps` in `site.go`; `plan` prints
 the request caps).
 
-A fill is also bounded in bytes and in requests: one write for each object, and a number of retries for all of them
-together. The retry past that number ends the fill; the writes in flight by then, at most 16, may still go out. An object
-that stands at its key costs its read besides.
+A fill is also bounded in requests and bytes. It sends one write for each object and one read for each that stands there
+already, and at most 200 retries of all of these together; an object is at most 4 KiB. The byte cap is on the corpus, not
+on what retries send again. The retry past the cap ends the fill, but the count is not exact:
+
+- the requests in flight by then, at most one for each of the 16 workers, still go out. On Azure a write's retry is counted
+  when it ends, so each of these may be one more retry;
+- Go's HTTP client may on its own send a read once more whose connection the store had closed, and that is not counted.
+
+Requests for credentials are not counted either; the time cap bounds them.
 
 `swath` has no request cap, so a check counts the requests in its log as it runs and kills it at the first one past the
 cap. No run starts with nothing left of the cap. Two things can still pass it:
@@ -158,15 +179,19 @@ Credentials come from each provider's standard environment, for the fill and for
 
 | Kind | Credentials of a fill | Permissions |
 |---|---|---|
-| `aws`, `r2` | the AWS SDK's default chain | `s3:PutObject`, and `s3:GetObject` to go on after a stop |
-| `gcs` | Application Default Credentials | `storage.objects.create`, and `storage.objects.get` to go on after a stop |
-| `azure` | the SAS in `AZURE_STORAGE_SAS_TOKEN`, else Entra ID through the SDK's default chain, which takes an app's `AZURE_TENANT_ID`, `AZURE_CLIENT_ID` and `AZURE_CLIENT_SECRET`. `swath` also takes `AZURE_STORAGE_KEY`; a fill does not | create, and read to go on after a stop |
+| `aws`, `r2` | the AWS SDK's default chain; for `r2` not Amazon's keys (`AKIA…`, `ASIA…`), which are refused before they are sent | `s3:PutObject` and `s3:GetObject` |
+| `gcs` | Application Default Credentials | `storage.objects.create` and `storage.objects.get` |
+| `azure` | the SAS in `AZURE_STORAGE_SAS_TOKEN`, else Entra ID through the SDK's default chain, which takes an app's `AZURE_TENANT_ID`, `AZURE_CLIENT_ID` and `AZURE_CLIENT_SECRET`. `swath` also takes `AZURE_STORAGE_KEY`; a fill does not | create and read |
 
 A check needs only to list. The tool does not look at what else the credentials may do: a key that can only list is the
 runner's choice, and the safer one.
 
 The endpoint is the option's or the provider's own, for the fill and for `swath` alike: one that the environment or a
-profile names is not used. Without `-s3-region`, both take the region that the AWS SDK finds, else `us-east-1`.
+profile names is not used, nor are AWS's FIPS and dual-stack hosts, whatever the environment says. Without `-s3-region`,
+`r2` is signed for `auto`, and on `aws` both take the region that the AWS SDK finds, else `us-east-1`. The option is the
+bucket's region alone: a token service that issues the credentials keeps the environment's.
+
+No secret is printed: URLs in errors are shown without their query, where a SAS goes, and the SDKs' own logs are off.
 
 ## Independence
 

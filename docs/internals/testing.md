@@ -684,7 +684,17 @@ built `swath` binary lists it row for row ([fieldtest.md](fieldtest.md)). Anyone
 own. Its tests are in the default suite:
 the real binary, built once (`-short` skips those), against a store of each kind with its whole corpus in it. S3 is gofakes3
 behind a handler that adds what gofakes3 lacks (URL-encoded listings, a refusal of unsigned requests). GCS and Azure join two
-fakes over the same objects: `objfile`'s for the writes and the providers' own listing fakes.
+fakes over the same objects: `objfile`'s for the writes and the providers' own listing fakes. On each store the tests also
+cut connections, turn requests away and lose an answer, and look for the credentials' secret in what is printed.
+
+The joined fakes make up what a real store derives: the MD5s and modification times are computed at the first list, from
+the bodies written. These therefore only a live run shows:
+
+- that Azure lists a Content-MD5 for a blob written with a CRC64 and no MD5, and the times that GCS and Azure give;
+- Azure's Arrow listing: the fake answers in XML;
+- Entra ID credentials: the tests use a SAS;
+- R2's folder walk: `swath` chooses it by R2's host name, so on the fake a store of kind `r2` is listed by ranges;
+- how R2 and Azure refuse a listing without credentials.
 
 ## Invariant tests
 

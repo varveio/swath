@@ -5,15 +5,20 @@ package main
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
 	"io"
+	"net/http"
 	"os"
+	"strings"
 	"sync/atomic"
 	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
+	"github.com/aws/aws-sdk-go-v2/aws/retry"
+	awshttp "github.com/aws/aws-sdk-go-v2/aws/transport/http"
 	"github.com/aws/aws-sdk-go-v2/config"
 	s3sdk "github.com/aws/aws-sdk-go-v2/service/s3"
 	"github.com/aws/smithy-go/logging"
@@ -31,11 +36,12 @@ import (
 type bucket struct {
 	objfile.Opener
 	w     objfile.Writer
-	close func() error
+	close func()
 }
 
 // open is the site's bucket, with the credentials of the provider's standard
-// environment. retried is told of each write sent again.
+// environment. retried is told of each request sent again: a write, or the
+// read of an object that stands there.
 func (s site) open(ctx context.Context, retried func(op string, err error)) (*bucket, error) {
 	at := s.at
 	at.Prefix = ""
@@ -51,32 +57,90 @@ func (s site) open(ctx context.Context, retried func(op string, err error)) (*bu
 	if err != nil {
 		return nil, err
 	}
-	return &bucket{Opener: d, w: d.Writer(), close: d.Close}, nil
+	// The destination reads too, but only a Store tells of its client's retries.
+	r, err := remote.OpenWith(ctx, at.String(), o)
+	if err != nil {
+		d.Close()
+		return nil, err
+	}
+	return &bucket{Opener: r, w: d.Writer(), close: func() { r.Close(); d.Close() }}, nil
 }
 
 // openS3 is open for S3. It is not remote's destination, which refuses the
-// keys that are no path: markers, empty and dot segments, control characters.
+// keys that are no path (markers, empty and dot segments, control characters),
+// but its client is configured as that one's is (createS3 in objfile/remote):
+// the region is the S3 client's alone, since the token service that the
+// credentials may come from has its own; nothing but the options names an
+// endpoint; and it logs nothing.
 func (s site) openS3(ctx context.Context, retried func(op string, err error)) (*bucket, error) {
-	opts := []func(*config.LoadOptions) error{config.WithDefaultRegion("us-east-1"), config.WithLogger(logging.Nop{})}
-	if s.region != "" {
-		opts = append(opts, config.WithRegion(s.region))
-	}
-	cfg, err := config.LoadDefaultConfig(ctx, opts...)
+	hc := awshttp.NewBuildableClient().WithTransportOptions(func(t *http.Transport) { t.ResponseHeaderTimeout = remote.DefaultRequestTimeout })
+	cfg, err := config.LoadDefaultConfig(ctx, config.WithHTTPClient(hc), config.WithLogger(logging.Nop{}), config.WithDefaultRegion("us-east-1"),
+		config.WithCredentialsCacheOptions(func(o *aws.CredentialsCacheOptions) { o.ExpiryWindow = 0 })) // RefreshAhead keeps one
 	if err != nil {
 		return nil, err
 	}
+	if s.ownHost {
+		cfg.Credentials = notAmazons{cfg.Credentials}
+	}
+	cfg.Credentials = s3.RefreshAhead(cfg.Credentials)
 	client := s3sdk.NewFromConfig(cfg, func(o *s3sdk.Options) {
-		// Never an endpoint of the environment's, which swath is kept from too.
-		if o.BaseEndpoint = nil; s.endpoint != "" {
+		o.Region = cmp.Or(s.region, cfg.Region)
+		o.BaseEndpoint, o.UsePathStyle = nil, false
+		if s.endpoint != "" {
 			o.BaseEndpoint, o.UsePathStyle = aws.String(s.endpoint), true
 		}
+		o.EndpointOptions.UseFIPSEndpoint = aws.FIPSEndpointStateDisabled
+		o.EndpointOptions.UseDualStackEndpoint = aws.DualStackEndpointStateDisabled
 	})
 	w, err := s3.NewWriter(client, s.at.Container, s3.WriteOptions{Retried: retried})
 	if err != nil {
 		return nil, err
 	}
-	return &bucket{Opener: s3.New(client, s.at.Container), w: w, close: func() error { return nil }}, nil
+	reads := s3sdk.New(client.Options(), func(o *s3sdk.Options) {
+		o.Retryer = toldRetryer{retry.AddWithMaxAttempts(o.Retryer, s3.DefaultMaxAttempts).(aws.RetryerV2), retried}
+	})
+	return &bucket{Opener: s3.New(reads, s.at.Container), w: w, close: func() {}}, nil
 }
+
+// notAmazons are credentials for a store that issues its own: Amazon's are
+// refused before a request carries their ID there, as swath refuses them.
+type notAmazons struct{ aws.CredentialsProvider }
+
+func (p notAmazons) Retrieve(ctx context.Context) (aws.Credentials, error) {
+	c, err := p.CredentialsProvider.Retrieve(ctx)
+	if strings.HasPrefix(c.AccessKeyID, "AKIA") || strings.HasPrefix(c.AccessKeyID, "ASIA") {
+		return aws.Credentials{}, errors.New("these are Amazon's keys, so they were not sent to a store that issues its own")
+	}
+	return c, err
+}
+
+// toldRetryer tells retried of each retry of a read: the SDK takes a token
+// once it has decided to send another.
+type toldRetryer struct {
+	aws.RetryerV2
+	retried func(op string, err error)
+}
+
+func (r toldRetryer) GetRetryToken(ctx context.Context, err error) (func(error) error, error) {
+	release, terr := r.RetryerV2.GetRetryToken(ctx, err)
+	if terr == nil {
+		r.retried("GetObject", err)
+	}
+	return release, terr
+}
+
+// readRetries is told of the requests of a read, and tells of each past its
+// first.
+type readRetries func(op string, err error)
+
+func (retried readRetries) Begin(r objfile.Request) func(objfile.RequestResult) {
+	if r.Retry {
+		retried("read", errors.New("a read that failed or was cut short"))
+	}
+	return nil
+}
+func (readRetries) BatchPlanned(_, _, _ int64) {}
+func (readRetries) CacheHit(int64)             {}
 
 // put creates o. An object that stands at its key already and holds the same
 // bytes is o, kept: an earlier fill's, or this write's own whose answer was
@@ -110,11 +174,12 @@ func fill(ctx context.Context, s site, out io.Writer) error {
 	ctx, stop := context.WithCancelCause(ctx)
 	defer stop(nil)
 	var written, kept, retries atomic.Int64
-	b, err := s.open(ctx, func(_ string, err error) {
+	retried := func(_ string, err error) {
 		if retries.Add(1) > s.caps.fillRetries {
 			stop(fmt.Errorf("%w: %d, the last after %w", errRetries, s.caps.fillRetries, err))
 		}
-	})
+	}
+	b, err := s.open(ctx, retried)
 	if err != nil {
 		if ctx.Err() != nil {
 			err = fmt.Errorf("%w: %w", context.Cause(ctx), err)
@@ -122,15 +187,16 @@ func fill(ctx context.Context, s site, out io.Writer) error {
 		return err
 	}
 	defer b.close()
+	ctx = objfile.WithObserver(ctx, readRetries(retried))
 
 	when := window{from: time.Now().Add(-clockSkew)}
 	var writes errgroup.Group
 	writes.SetLimit(s.caps.fillWorkers)
 	for _, o := range objects {
-		if ctx.Err() != nil {
-			break
-		}
 		writes.Go(func() error {
+			if ctx.Err() != nil {
+				return nil // stopped while this one waited for its turn
+			}
 			switch found, err := b.put(ctx, o); {
 			case err != nil:
 				stop(fmt.Errorf("write %q: %w", o.key, err)) // the first cause stands

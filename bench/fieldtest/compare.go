@@ -37,10 +37,11 @@ type window struct{ from, to time.Time }
 // clockSkew is how far the store's clock may be from the one here.
 const clockSkew = time.Minute
 
-// parseWindow reads FROM/TO, as String writes it. "" is any time up to now.
+// parseWindow reads FROM/TO, as String writes it. "" is any time up to now,
+// but none at the epoch, where a time that was never set would be.
 func parseWindow(s string) (window, error) {
 	if s == "" {
-		return window{to: time.Now().Add(clockSkew)}, nil
+		return window{time.Unix(1, 0), time.Now().Add(clockSkew)}, nil
 	}
 	from, to, _ := strings.Cut(s, "/")
 	var w window
@@ -57,10 +58,8 @@ func (w window) String() string {
 	return w.from.UTC().Format(time.RFC3339) + "/" + w.to.UTC().Format(time.RFC3339)
 }
 
-// holds reports whether t is a time, and in w.
-func (w window) holds(t time.Time) bool {
-	return t.Unix() > 0 && !t.Before(w.from) && !t.After(w.to)
-}
+// holds reports whether t is in w.
+func (w window) holds(t time.Time) bool { return !t.Before(w.from) && !t.After(w.to) }
 
 // maxDifferences bounds what a comparison describes; it counts them all.
 const maxDifferences = 20

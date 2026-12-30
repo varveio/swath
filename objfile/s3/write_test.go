@@ -88,7 +88,10 @@ func newFixture(t *testing.T, versioned bool, wrap func(http.Handler) http.Handl
 	if o.PartSize == 0 {
 		o.PartSize, o.MinPartSize = part, part
 	}
-	o.Retried = func(op string, _ error) {
+	o.Retried = func(op string, err error) {
+		if leaks(err.Error()) {
+			t.Errorf("Retried is shown the upload id: %v", err)
+		}
 		retries.Add(1)
 		n, _ := ops.LoadOrStore(op, new(atomic.Int64))
 		n.(*atomic.Int64).Add(1)

@@ -67,8 +67,8 @@ type WriteOptions struct {
 	// attempt (0: DefaultAbortTimeout), independently of upload cancellation.
 	AbortTimeout time.Duration
 	// Retried, if set, is called with each failed attempt the client's
-	// policy retries, and the operation it belongs to. It must return
-	// quickly.
+	// policy retries, and the operation it belongs to; its text is redacted
+	// as a Writer's errors are. It must return quickly.
 	Retried func(op string, err error)
 }
 
@@ -158,7 +158,7 @@ func (c counted) GetRetryToken(ctx context.Context, err error) (func(error) erro
 	release, terr := c.RetryerV2.GetRetryToken(ctx, err)
 	if terr == nil {
 		if c.retried != nil {
-			c.retried(c.op, err)
+			c.retried(c.op, redact.URLs(err))
 		}
 		if c.uncertain != nil && apiCode(err) != "ConditionalRequestConflict" {
 			c.uncertain.Store(true)

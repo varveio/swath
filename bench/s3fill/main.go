@@ -55,7 +55,7 @@ type fill struct {
 
 func main() {
 	var f fill
-	flag.StringVar(&f.endpoint, "endpoint", "http://127.0.0.1:9000", "the S3 endpoint")
+	flag.StringVar(&f.endpoint, "endpoint", "http://127.0.0.1:9000", "the S3 endpoint; empty for AWS's own")
 	flag.StringVar(&f.region, "region", "us-east-1", "the region requests are signed for (R2: auto)")
 	flag.StringVar(&f.bucket, "bucket", "swath-durable", "the bucket to fill")
 	flag.StringVar(&f.keys, "keys", "", "the sorted key file, one key per line")
@@ -93,10 +93,15 @@ func (f fill) run(ctx context.Context, out io.Writer) error {
 		return err
 	}
 	// A pool with a connection for each worker: the default one keeps ten a host.
-	sent := &counter{next: awshttp.NewBuildableClient().WithTransportOptions(func(t *http.Transport) { t.MaxIdleConnsPerHost = f.workers })}
+	sent := &counter{next: awshttp.NewBuildableClient().WithTransportOptions(func(t *http.Transport) {
+		t.MaxIdleConnsPerHost, t.MaxIdleConns = f.workers, max(t.MaxIdleConns, f.workers)
+	})}
 	defer func() { fmt.Fprintf(out, "requests sent: %d\n", sent.n.Load()) }()
 	c := s3.NewFromConfig(cfg, func(o *s3.Options) {
-		o.BaseEndpoint, o.UsePathStyle, o.HTTPClient = aws.String(f.endpoint), true, sent
+		o.HTTPClient = sent
+		if f.endpoint != "" {
+			o.BaseEndpoint, o.UsePathStyle = aws.String(f.endpoint), true
+		}
 	})
 	mb, mk := f.marker(sum)
 	if f.create {

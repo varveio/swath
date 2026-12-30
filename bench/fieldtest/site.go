@@ -28,19 +28,27 @@ type store struct {
 	md5        string
 	mayLackMD5 bool
 	signFor    string // the region without -s3-region; "": as the AWS SDK finds it
-	ownHost    bool   // each account has an endpoint of its own, which must be named
-	// denied is the cause a listing without credentials must end with; "":
-	// any.
-	denied  string
-	without map[string]string // suites not written, and why
-	caps    caps
+	ownHost    bool   // each account has an endpoint of its own, which must be named, and keys that are not Amazon's
+	// refusals are how a listing without credentials may end.
+	refusals []refusal
+	without  map[string]string // suites not written, and why
+	caps     caps
 }
+
+// A refusal is swath's exit status and cause for one.
+type refusal struct {
+	exit  int
+	cause string
+}
+
+// anyCause is reported and not judged: the store's answer has no one cause.
+const anyCause = "any"
 
 // caps are the hard limits of one invocation.
 type caps struct {
 	fillBytes     int64 // of object bodies
 	fillWorkers   int
-	fillRetries   int64 // of all writes together
+	fillRetries   int64 // of all writes and reads together
 	fillTime      time.Duration
 	checkRequests int64 // HTTP requests over all of a check's runs (see checker.swath)
 	checkTime     time.Duration
@@ -56,10 +64,13 @@ var defaultCaps = caps{
 
 // stores are the kinds that -store takes.
 var stores = []store{
-	{kind: "aws", scheme: "s3", schema: reader.S3ObjectsV1, md5: "etag", denied: "access_denied", caps: defaultCaps},
-	{kind: "r2", scheme: "s3", schema: reader.S3ObjectsV1, md5: "etag", signFor: "auto", ownHost: true, without: coreOnly, caps: defaultCaps},
-	{kind: "gcs", scheme: "gs", schema: reader.GCSObjectsV1, md5: "md5", without: coreOnly, caps: defaultCaps},
-	{kind: "azure", scheme: "az", schema: reader.AzureObjectsV1, md5: "md5", mayLackMD5: true, without: coreOnly, caps: defaultCaps},
+	{kind: "aws", scheme: "s3", schema: reader.S3ObjectsV1, md5: "etag", refusals: []refusal{{1, "access_denied"}}, caps: defaultCaps},
+	{kind: "r2", scheme: "s3", schema: reader.S3ObjectsV1, md5: "etag", signFor: "auto", ownHost: true,
+		refusals: []refusal{{1, anyCause}}, without: coreOnly, caps: defaultCaps},
+	{kind: "gcs", scheme: "gs", schema: reader.GCSObjectsV1, md5: "md5", refusals: []refusal{{1, "auth"}, {1, "access_denied"}}, without: coreOnly, caps: defaultCaps},
+	{kind: "azure", scheme: "az", schema: reader.AzureObjectsV1, md5: "md5", mayLackMD5: true,
+		// Exit 2: swath cannot tell the account's namespace, which it asks for first.
+		refusals: []refusal{{1, anyCause}, {2, "unsupported"}}, without: coreOnly, caps: defaultCaps},
 }
 
 // coreOnly leaves out every suite but core.
@@ -103,6 +114,9 @@ type site struct {
 // suites test.
 const maxPrefix = 256
 
+// reserved is a prefix that GCS takes no object under.
+const reserved = ".well-known/acme-challenge/"
+
 var notPlain = regexp.MustCompile(`[^A-Za-z0-9._=/-]`)
 
 // siteAt is the site at where, a source as swath takes it, on a store of kind
@@ -122,6 +136,12 @@ func siteAt(where string, k store) (site, error) {
 	if c := notPlain.FindString(at.Prefix); c != "" {
 		return site{}, fmt.Errorf("the prefix has a %q: want ASCII letters, digits, '.', '_', '=' and '-' between slashes", c)
 	}
+	if strings.Contains(at.Prefix, "./") {
+		return site{}, errors.New("the prefix has a segment that ends in a '.', which Azure drops")
+	}
+	if strings.HasPrefix(at.Prefix, reserved) {
+		return site{}, fmt.Errorf("the prefix begins with %s, which GCS keeps for itself", reserved)
+	}
 	if len(at.Prefix) > maxPrefix {
 		return site{}, fmt.Errorf("the prefix is %d bytes with its '/', over the %d that leave room for the longest keys", len(at.Prefix), maxPrefix)
 	}
@@ -138,9 +158,11 @@ func (s *site) reach(endpoint, region string) error {
 	}
 	if endpoint != "" {
 		// The endpoint is printed and reported: it must hold no password
-		// and no signature.
+		// and no signature. A path whose escapes decode to a query is
+		// refused too: the S3 resolver parses it decoded.
 		u, err := url.Parse(endpoint)
-		if err != nil || u.Scheme != "http" && u.Scheme != "https" || u.Host == "" || u.User != nil || strings.ContainsAny(endpoint, "?#") {
+		if err != nil || u.Scheme != "http" && u.Scheme != "https" || u.Host == "" || u.User != nil || strings.ContainsAny(endpoint, "?#") ||
+			strings.ContainsFunc(u.Path+u.Host, func(r rune) bool { return strings.ContainsRune("?#%", r) || r <= ' ' || r == 0x7f }) {
 			return errors.New("the endpoint is not http[s]://HOST[:PORT][/PATH], without a user, a query or a fragment")
 		}
 	}
@@ -174,11 +196,11 @@ func size(objects []object) (n int64) {
 }
 
 // digest identifies what a fill of this site writes: every object with its
-// size. The content follows from the key.
+// size and its content's MD5.
 func (s site) digest() string {
 	h := sha256.New()
-	for _, o := range s.objects() {
-		fmt.Fprintf(h, "%q %d\n", o.key, o.size)
+	for _, r := range expected(s.objects()) {
+		fmt.Fprintf(h, "%q %d %s\n", r.key, r.size, r.md5)
 	}
 	return hex.EncodeToString(h.Sum(nil))
 }

@@ -16,10 +16,10 @@
 // SOURCE is what swath takes: s3://BUCKET/PREFIX, gs://BUCKET/PREFIX or
 // az://ACCOUNT/CONTAINER/PREFIX.
 //
-// It exits 0 when done, or when the check passed; 1 when the fill stopped or
-// the check failed; 2 when the command was refused, the check is incomplete,
-// which says nothing of swath, or a check that passed could not write its
-// report.
+// It exits 0 when done, or when the check passed; 1 when the fill did not come
+// to its end, whether or not it began, or the check failed; 2 when the command
+// line was refused, a check could not begin or is incomplete, which says
+// nothing of swath, or a check that passed could not write its report.
 package main
 
 import (
@@ -34,6 +34,10 @@ import (
 	"os/signal"
 	"path/filepath"
 	"syscall"
+
+	azlog "github.com/Azure/azure-sdk-for-go/sdk/azcore/log"
+
+	"github.com/varveio/swath/objfile"
 )
 
 const usage = `usage: fieldtest plan SOURCE -store KIND [-keys]
@@ -50,8 +54,10 @@ func main() {
 }
 
 func command(ctx context.Context, args []string, stdout, stderr io.Writer) int {
+	azlog.SetListener(nil) // the Azure SDK's log quotes request URLs, a SAS included
+	complain := func(err error) { fmt.Fprintf(stderr, "fieldtest: %v\n", objfile.RedactError(err)) }
 	refuse := func(err error) int {
-		fmt.Fprintf(stderr, "fieldtest: %v\n", err)
+		complain(err)
 		return 2
 	}
 	if len(args) == 0 {
@@ -126,7 +132,7 @@ func command(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	defer cancel()
 	if args[0] == "fill" {
 		if err := fill(ctx, s, stdout); err != nil {
-			fmt.Fprintf(stderr, "fieldtest: %v\n", err)
+			complain(err)
 			return 1
 		}
 		return 0
@@ -146,7 +152,7 @@ func command(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	fmt.Fprintf(stdout, "%s: %s, %d of %d requests; the report is in %s\n", s.source(), r.Verdict, r.Requests, r.Cap, r.dir)
 	code := map[string]int{pass: 0, fail: 1, incomplete: 2}[r.Verdict]
 	if err != nil {
-		fmt.Fprintf(stderr, "fieldtest: %v\n", err)
+		complain(err)
 		if code == 0 {
 			code = 2 // a pass that nothing tells of
 		}
@@ -208,6 +214,6 @@ func plan(s site, out io.Writer) {
 	}
 	pages := (len(objects) + 999) / 1000 // of 1,000 keys
 	fmt.Fprintf(out, "\nobjects kept   %d, %d bytes\n", len(objects), size(objects))
-	fmt.Fprintf(out, "fill requests  %d writes, and at most %d retries\n", len(objects), s.caps.fillRetries)
+	fmt.Fprintf(out, "fill requests  %d writes, a read for each object there already, and at most %d retries of either\n", len(objects), s.caps.fillRetries)
 	fmt.Fprintf(out, "check requests at least %d lists (%d pages in each of 3 runs, and a refused one); cap %d\n", 3*pages+1, pages, s.caps.checkRequests)
 }

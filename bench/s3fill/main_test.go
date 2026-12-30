@@ -199,3 +199,13 @@ func TestFillCreateRefused(t *testing.T) {
 		t.Fatalf("%d keys put after the refusal", n)
 	}
 }
+
+// Without an endpoint the SDK's own choice stands, here the environment's.
+func TestFillWithoutEndpoint(t *testing.T) {
+	_, b, url, keys := setup(t, false, "bkt")
+	t.Setenv("AWS_ENDPOINT_URL", url)
+	f := fill{region: "us-east-1", bucket: "bkt", keys: keys, workers: 2, markerPrefix: ".fill/"}
+	if err := f.run(context.Background(), io.Discard); err != nil || len(objects(t, b, "bkt")) != 4 {
+		t.Errorf("fill: %v, objects %q; want the three and the marker", err, objects(t, b, "bkt"))
+	}
+}

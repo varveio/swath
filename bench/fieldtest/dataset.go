@@ -69,6 +69,16 @@ func readDataset(ctx context.Context, dir string, s store) ([]row, error) {
 	return rows, nil
 }
 
+// hexOf is a Base64 value in hex, or the value itself if it is not exactly
+// how its bytes are written: the decoder passes over line breaks.
+func hexOf(b64 string) string {
+	sum, err := base64.StdEncoding.DecodeString(b64)
+	if err != nil || base64.StdEncoding.EncodeToString(sum) != b64 {
+		return b64
+	}
+	return hex.EncodeToString(sum)
+}
+
 // partRows appends the rows of one part to rows. The column md5 holds the
 // content's MD5: "etag" in hex, any other in Base64.
 func partRows(path, md5 string, rows []row) ([]row, error) {
@@ -110,8 +120,8 @@ func partRows(path, md5 string, rows []row) ([]row, error) {
 			if !v[3].IsNull() {
 				r.md5 = string(v[3].ByteArray())
 			}
-			if sum, err := base64.StdEncoding.DecodeString(r.md5); err == nil && md5 != "etag" {
-				r.md5 = hex.EncodeToString(sum)
+			if md5 != "etag" {
+				r.md5 = hexOf(r.md5)
 			}
 			rows = append(rows, r)
 		}

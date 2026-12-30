@@ -21,6 +21,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Azure/azure-sdk-for-go/sdk/azcore/policy"
 	azsdk "github.com/Azure/azure-sdk-for-go/sdk/storage/azblob"
 
 	"github.com/varveio/swath/objfile"
@@ -545,11 +546,12 @@ func TestBlockIDRedacted(t *testing.T) {
 }
 
 // TestSASRedacted: a client authorized by a SAS in its URL sends it on
-// every request; no error of a writer through it shows the signature,
-// whether the service refuses the request or its connection is cut.
+// every request; no error of a writer or a reader through it shows the
+// signature, nor does one that Retried is told of, whether the service refuses
+// the request or its connection is cut.
 func TestSASRedacted(t *testing.T) {
 	const sig = "SYNTHETICSIGNATURE0123456789"
-	var refuse atomic.Bool
+	var refuse, cutAll atomic.Bool
 	f := azfake.New(account, containerName)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Query().Get("sig") != sig {
@@ -560,7 +562,7 @@ func TestSASRedacted(t *testing.T) {
 		case refuse.Load():
 			w.Header().Set("x-ms-error-code", "AuthorizationPermissionMismatch")
 			w.WriteHeader(http.StatusForbidden)
-		case r.URL.Query().Get("comp") == "blocklist":
+		case cutAll.Load() || r.URL.Query().Get("comp") == "blocklist":
 			conn, _, _ := w.(http.Hijacker).Hijack()
 			_ = conn.Close()
 		default:
@@ -580,9 +582,26 @@ func TestSASRedacted(t *testing.T) {
 	_, err = w.PutIfAbsent(context.Background(), "m", []byte("x"))
 	errs = append(errs, err)
 	errs = append(errs, w.DeleteIf(context.Background(), "m", `"0x1"`))
+
+	refuse.Store(false)
+	cutAll.Store(true)
+	told := 0
+	w, _ = azblob.NewWriter(c, containerName, azblob.WriteOptions{MaxAttempts: 2, RetryDelay: time.Millisecond, MaxRetryDelay: time.Millisecond,
+		Retried: func(_ string, err error) { told++; errs = append(errs, err) }})
+	_, err = w.PutIfAbsent(context.Background(), "m", []byte("x"))
+	errs = append(errs, err)
+	if told != 1 {
+		t.Errorf("Retried was told of %d retries, want 1", told)
+	}
+	once := policy.WithRetryOptions(context.Background(), policy.RetryOptions{MaxRetries: -1})
+	o := azblob.New(c, containerName)
+	_, err = o.Open(once, "m")
+	errs = append(errs, err)
+	_, _, err = objfile.ReadObject(once, o, "m", 10)
+	errs = append(errs, err)
 	for _, err := range errs {
 		if err == nil || strings.Contains(fmt.Sprintf("%+v", err), sig) || strings.Contains(err.Error(), "sig=") {
-			t.Fatalf("an error shows the signature, or there is none: %v", err)
+			t.Errorf("an error shows the signature, or there is none: %v", err)
 		}
 	}
 	if !errors.Is(errs[0], objfile.ErrUnresolved) || !strings.Contains(errs[1].Error(), "403") {

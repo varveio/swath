@@ -27,8 +27,11 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+	"unicode/utf16"
+	"unicode/utf8"
 
 	"github.com/johannesboyne/gofakes3"
+	"github.com/parquet-go/parquet-go"
 	"golang.org/x/text/unicode/norm"
 
 	"github.com/varveio/swath/objfile"
@@ -87,7 +90,8 @@ const (
 const (
 	ignoreEndpoints = "AWS_IGNORE_CONFIGURED_ENDPOINT_URLS"
 	stubMark        = "FIELDTEST_STUB_MARK"
-	stubHang        = "FIELDTEST_STUB_HANG" // the URL that its version asks first
+	stubHang        = "FIELDTEST_STUB_HANG"   // the URL that its version asks first
+	stubReport      = "FIELDTEST_STUB_REPORT" // the exit status and the report of its runs, if set
 )
 
 // stub stands in for swath: this test's own binary under another name. Its
@@ -102,11 +106,15 @@ func stub(args []string) int {
 		return 0
 	}
 	fmt.Fprintf(os.Stderr, "%s=%s %s=%s\n", ignoreEndpoints, os.Getenv(ignoreEndpoints), stubMark, os.Getenv(stubMark))
-	report := args[slices.Index(args, "--report")+1]
-	if err := os.WriteFile(report, []byte(`{"outcome":{"class":"ok","complete":true,"stop_reason":"end_of_scope"},"requests":{"http_attempts":1000,"log_dropped":1000}}`), 0o644); err != nil {
-		return 1
+	code, says := 0, `{"outcome":{"class":"ok","complete":true,"stop_reason":"end_of_scope"},"requests":{"http_attempts":1000,"log_dropped":1000}}`
+	if as, ok := os.LookupEnv(stubReport); ok {
+		fmt.Sscan(as, &code)
+		_, says, _ = strings.Cut(as, " ")
 	}
-	return 0
+	if err := os.WriteFile(args[slices.Index(args, "--report")+1], []byte(says), 0o644); err != nil {
+		return 9
+	}
+	return code
 }
 
 func stubSwath(t *testing.T) string {
@@ -145,12 +153,18 @@ func runOf(t *testing.T, r *report, name string) run {
 }
 
 // anyTime holds every time a store may show.
-func anyTime() window { return window{to: time.Now().Add(clockSkew)} }
+func anyTime() window {
+	w, err := parseWindow("")
+	if err != nil {
+		panic(err)
+	}
+	return w
+}
 
 // A fill of each kind of store writes its corpus and nothing else, one
 // create-only request an object; a second one keeps every object as it is; a
 // check with swath then passes every case, held to the time the fill
-// prints, and writes nothing.
+// prints, writes nothing, and leaves no secret in what it writes here.
 func TestFillAndCheck(t *testing.T) {
 	bin := swathFor(t)
 	for _, tc := range []struct {
@@ -160,8 +174,8 @@ func TestFillAndCheck(t *testing.T) {
 		serve        func(*testing.T) *provider
 	}{
 		{"aws", `refused with exit 1, cause "access_denied"`, 3113, http.MethodPut, serveAWS},
-		{"gcs", "refused with exit 1", 3010, http.MethodPost, serveGCS},
-		{"azure", "refused with exit ", 3010, http.MethodPut, serveAzure},
+		{"gcs", `refused with exit 1, cause "auth"`, 3010, http.MethodPost, serveGCS},
+		{"azure", `refused with exit 2, cause "unsupported"`, 3010, http.MethodPut, serveAzure},
 	} {
 		t.Run(tc.kind, func(t *testing.T) {
 			p := tc.serve(t)
@@ -213,7 +227,7 @@ func TestFillAndCheck(t *testing.T) {
 				}
 				without := 0
 				if tc.kind == "azure" {
-					without = (tc.objects + noMD5 - 1) / noMD5
+					without = (tc.objects + p.noMD5 - 1) / p.noMD5
 				}
 				if c.Rows != tc.objects || c.NoMD5 != without {
 					t.Errorf("%s: %d rows, %d without an MD5; want %d and %d", c.Case, c.Rows, c.NoMD5, tc.objects, without)
@@ -222,7 +236,7 @@ func TestFillAndCheck(t *testing.T) {
 			if want := []string{"list-w1", "list-w64", "du", "anonymous"}; !slices.Equal(cases, want) {
 				t.Errorf("the check ran %q, want %q", cases, want)
 			}
-			if c := runOf(t, r, "anonymous"); !strings.HasPrefix(c.Reason, tc.denied) {
+			if c := runOf(t, r, "anonymous"); c.Reason != tc.denied {
 				t.Errorf("anonymous: %s, want %s", c.Reason, tc.denied)
 			}
 			if r.Verdict != pass || r.Requests == 0 || r.Requests > r.Cap || r.Swath == "" || len(r.Binary) != 64 || r.Filled != when.String() {
@@ -231,10 +245,74 @@ func TestFillAndCheck(t *testing.T) {
 			if _, err := os.Stat(filepath.Join(dir, "report.json")); err != nil {
 				t.Error(err)
 			}
+			if err := filepath.WalkDir(dir, func(path string, e fs.DirEntry, err error) error {
+				if err != nil || e.IsDir() {
+					return err
+				}
+				if b, err := os.ReadFile(path); err != nil || bytes.Contains(b, []byte(testSecret)) {
+					t.Errorf("%s holds the secret of the credentials, or cannot be read (%v)", path, err)
+				}
+				return nil
+			}); err != nil {
+				t.Error(err)
+			}
 			if tc.kind == "aws" {
+				reordered(t, filepath.Join(dir, "list-w1"), p.site)
 				damaged(t, filepath.Join(dir, "list-w1"), p.site.store)
 			}
 		})
+	}
+}
+
+// reordered writes a dataset's first part again with two rows exchanged: the
+// reader leaves them as they are stored, and compare tells of the second. (A
+// whole dataset like it is not valid, as damaged shows.)
+func reordered(t *testing.T, dir string, st site) {
+	t.Helper()
+	parts, err := filepath.Glob(filepath.Join(dir, "data", "*.parquet"))
+	if err != nil || len(parts) != 1 {
+		t.Fatalf("the dataset has the parts %q (%v), want one", parts, err)
+	}
+	b, err := os.ReadFile(parts[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	pf, err := parquet.OpenFile(bytes.NewReader(b), int64(len(b)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	stored := make([]parquet.Row, pf.NumRows())
+	r := parquet.NewReader(pf)
+	defer r.Close()
+	for n := 0; n < len(stored); {
+		k, err := r.ReadRows(stored[n:])
+		for i := range stored[n : n+k] {
+			stored[n+i] = stored[n+i].Clone()
+		}
+		if n += k; err != nil && n < len(stored) {
+			t.Fatal(err)
+		}
+	}
+	stored[10], stored[11] = stored[11], stored[10]
+	var out bytes.Buffer
+	w := parquet.NewWriter(&out, pf.Schema())
+	if _, err := w.WriteRows(stored); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.Close(); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(t.TempDir(), "part.parquet")
+	if err := os.WriteFile(path, out.Bytes(), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	rows, err := partRows(path, st.md5, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := expected(st.objects())
+	if d := compare(want, rows, anyTime()); d.Count != 1 || d.Sample[0] != fmt.Sprintf("row 12: %q is out of order: it follows %q", want[10].key, want[11].key) {
+		t.Errorf("a part with two rows exchanged: %+v", d)
 	}
 }
 
@@ -274,6 +352,7 @@ func TestCheckFindsDifferences(t *testing.T) {
 		}
 		return r, dir
 	}
+	testReordered(t, s, st, checked)
 	testPublic(t, s, st, checked)
 	testCheckBudget(t, s, st, checked)
 
@@ -336,6 +415,22 @@ func TestCheckFindsDifferences(t *testing.T) {
 
 type checkFunc func(t *testing.T, ctx context.Context, st site) (*report, string)
 
+// testReordered: a store that lists two keys in the other order fails.
+func testReordered(t *testing.T, s *fakeStore, st site, checked checkFunc) {
+	t.Run("reordered", func(t *testing.T) {
+		s.relist(func(page []*gofakes3.Content) {
+			if len(page) > 11 {
+				page[10], page[11] = page[11], page[10]
+			}
+		})
+		defer s.relist(nil)
+		r, _ := checked(t, context.Background(), st)
+		if c := runOf(t, r, "list-w1"); c.Verdict != fail {
+			t.Errorf("list-w1: %s (%s), want fail", c.Verdict, c.Reason)
+		}
+	})
+}
+
 // testPublic: a corpus anyone may list fails the negative case, and only
 // that.
 func testPublic(t *testing.T, s *fakeStore, st site, checked checkFunc) {
@@ -351,14 +446,8 @@ func testPublic(t *testing.T, s *fakeStore, st site, checked checkFunc) {
 				t.Errorf("%s: %s (%s), want %s", c.Case, c.Verdict, c.Reason, want)
 			}
 		}
-		if c := runOf(t, r, "anonymous"); r.Verdict != fail || !strings.Contains(c.Reason, `want exit 1, cause "access_denied"`) {
+		if c := runOf(t, r, "anonymous"); r.Verdict != fail || !strings.Contains(c.Reason, `exit 0, cause "": want [{1 access_denied}]`) {
 			t.Errorf("verdict %s (%s), want the anonymous case to fail for its exit", r.Verdict, c.Reason)
-		}
-		// So it does on a store that no cause is known of.
-		st.denied = ""
-		k := &checker{site: st, bin: swathFor(t), dir: t.TempDir(), report: report{Cap: st.caps.checkRequests}}
-		if c := k.anonymous(context.Background()); c.Verdict != fail || !strings.Contains(c.Reason, "exit 0, cause \"\": want it refused") {
-			t.Errorf("anonymous, any cause: %s (%s), want it to fail for exit 0", c.Verdict, c.Reason)
 		}
 	})
 }
@@ -598,23 +687,194 @@ func TestFillStops(t *testing.T) {
 	}
 }
 
-// A write that landed though its answer was a failure is sent again, finds
-// the object, and is taken for done.
-func TestFillLostAnswer(t *testing.T) {
-	s, st := serve(t, "aws")
-	key := st.objects()[7].key
-	var sent atomic.Int64
-	s.hook(func(_ int, w http.ResponseWriter, r *http.Request) bool {
-		if keyOf(r) != key || r.Method != http.MethodPut || sent.Add(1) > 1 {
-			return false
+// eachStore is a store of every kind that has a fake of its own.
+var eachStore = []struct {
+	kind  string
+	serve func(*testing.T) *provider
+}{{"aws", serveAWS}, {"gcs", serveGCS}, {"azure", serveAzure}}
+
+// On every store a fill counts the retries of its writes and of its reads
+// against one cap, takes a write whose answer was lost for done, and prints no
+// secret: neither in an error, which for Azure names a URL that holds the
+// SAS's signature, nor in a log of the provider's SDK.
+func TestFillOnEachStore(t *testing.T) {
+	read := func(r *http.Request) bool { return r.Method == http.MethodGet }
+	for _, st := range eachStore {
+		for _, tc := range []struct {
+			name    string
+			there   bool // the first object is there already
+			before  func(p *provider) func(w http.ResponseWriter, r *http.Request) bool
+			code    int
+			want    string
+			retries int64
+			writes  int // the most requests of each sort, if above 0
+			reads   int
+		}{
+			// One worker: the write, its retry, and at most the one more that Azure
+			// sends before it tells of the first.
+			{name: "writes cut", code: 1, want: "the fill's retries are spent: 1, the last after", retries: 1, writes: 3,
+				before: func(*provider) func(http.ResponseWriter, *http.Request) bool {
+					return func(w http.ResponseWriter, _ *http.Request) bool { cut(w); return true }
+				}},
+			{name: "reads turned away", there: true, code: 1, want: "the fill's retries are spent: 1, the last after", retries: 1, writes: 1, reads: 2,
+				before: func(*provider) func(http.ResponseWriter, *http.Request) bool {
+					return func(w http.ResponseWriter, r *http.Request) bool {
+						if read(r) {
+							w.WriteHeader(http.StatusServiceUnavailable)
+						}
+						return read(r)
+					}
+				}},
+			// net/http itself sends a read again whose connection had been used.
+			{name: "reads cut", there: true, code: 1, want: "the fill's retries are spent: 1, the last after", retries: 1, writes: 1, reads: 3,
+				before: func(*provider) func(http.ResponseWriter, *http.Request) bool {
+					return func(w http.ResponseWriter, r *http.Request) bool {
+						if read(r) {
+							cut(w)
+						}
+						return read(r)
+					}
+				}},
+			{name: "read refused", there: true, code: 1, want: "an object stands there, and could not be read to compare it", writes: 1, reads: 1,
+				before: func(*provider) func(http.ResponseWriter, *http.Request) bool {
+					return func(w http.ResponseWriter, r *http.Request) bool {
+						if read(r) {
+							w.WriteHeader(http.StatusForbidden)
+						}
+						return read(r)
+					}
+				}},
+			{name: "answer lost", code: 0, want: " 1 there already, 1 retries", retries: 1,
+				before: func(p *provider) func(http.ResponseWriter, *http.Request) bool {
+					var sent atomic.Int64
+					return func(w http.ResponseWriter, r *http.Request) bool {
+						if sent.Add(1) > 1 {
+							return false
+						}
+						p.handler.ServeHTTP(httptest.NewRecorder(), r)
+						cut(w)
+						return true
+					}
+				}},
+		} {
+			t.Run(st.kind+"/"+tc.name, func(t *testing.T) {
+				p := st.serve(t)
+				limits := useCaps(t, st.kind)
+				limits.fillRetries, limits.fillWorkers = tc.retries, 1
+				objects := p.site.objects()
+				if tc.there {
+					p.add(objects[0].key, string(objects[0].body()))
+				}
+				p.hook(tc.before(p))
+				var out bytes.Buffer
+				code := command(context.Background(), []string{"fill", p.site.source(), "-store", st.kind, "-endpoint-url", p.site.endpoint}, &out, &out)
+				if code != tc.code || !strings.Contains(out.String(), tc.want) || strings.Contains(out.String(), testSecret) {
+					t.Errorf("exit %d\n%s\nwant exit %d and %q, and no secret", code, out.String(), tc.code, tc.want)
+				}
+				sent := p.sent()
+				reads := sent[http.MethodGet]
+				if writes := sent[http.MethodPut] + sent[http.MethodPost]; tc.writes > 0 && (writes > tc.writes || reads > tc.reads || tc.there && reads == 0) {
+					t.Errorf("the store saw %d writes and %d reads, want at most %d and %d", writes, reads, tc.writes, tc.reads)
+				}
+				if tc.code == 0 && len(p.contents()) != len(objects) {
+					t.Errorf("the store holds %d objects, want %d", len(p.contents()), len(objects))
+				}
+			})
 		}
-		s.handler.ServeHTTP(httptest.NewRecorder(), r)
-		refuse(w, 500, "InternalError")
-		return true
-	})
-	var out bytes.Buffer
-	if err := fill(context.Background(), st, &out); err != nil || sent.Load() != 2 || !strings.Contains(out.String(), "3112 objects written, 1 there already, 1 retries") {
-		t.Errorf("fill: %v after %d sends\n%s", err, sent.Load(), out.String())
+		t.Run(st.kind+"/log", func(t *testing.T) {
+			bin := testBinary(t, selfName)
+			p := st.serve(t)
+			p.hook(func(w http.ResponseWriter, _ *http.Request) bool { w.WriteHeader(http.StatusBadRequest); return true })
+			t.Setenv("AZURE_SDK_GO_LOGGING", "all")
+			t.Setenv("GOOGLE_SDK_GO_LOGGING_LEVEL", "debug")
+			out, err := exec.Command(bin, "fill", p.site.source(), "-store", st.kind, "-endpoint-url", p.site.endpoint).CombinedOutput()
+			if n := strings.Count(string(out), "\n"); err == nil || !strings.HasPrefix(string(out), "fieldtest: the fill stopped") || strings.Contains(string(out), testSecret) || n > 20 {
+				t.Errorf("%v, %d lines\n%s\nwant only why the fill stopped", err, n, out)
+			}
+		})
+	}
+}
+
+// What a check says of a run holds no query of a URL.
+func TestRunsAreRedacted(t *testing.T) {
+	const url = "https://h.test/p?sig=" + testSecret
+	for _, r := range []run{run{}.failed("%s", url), run{}.cut(errors.New(url))} {
+		if strings.Contains(r.Reason, testSecret) || !strings.Contains(r.Reason, "https://h.test/p") {
+			t.Errorf("%s: %s", r.Verdict, r.Reason)
+		}
+	}
+}
+
+// Amazon's keys are not sent to a store that issues its own.
+func TestFillKeepsAmazonsKeys(t *testing.T) {
+	s, st := serve(t, "r2")
+	for _, id := range []string{"AKIATEST", "ASIATEST"} {
+		t.Setenv("AWS_ACCESS_KEY_ID", id)
+		if err := fill(context.Background(), st, io.Discard); err == nil || !strings.Contains(err.Error(), "these are Amazon's keys") || s.seen() != 0 {
+			t.Errorf("%s: %v after %d requests, want it refused before any", id, err, s.seen())
+		}
+	}
+}
+
+// The listing without credentials passes only for a refusal that its kind of
+// store gives, and only if the store was asked.
+func TestAnonymous(t *testing.T) {
+	bin := stubSwath(t)
+	hostEnv(t)
+	for _, tc := range []struct {
+		kind, where string
+		exit        int
+		cause       string
+		requests    int
+		verdict     string
+		want        string
+	}{
+		{"aws", "s3://bkt/r1", 1, "access_denied", 1, pass, `refused with exit 1, cause "access_denied"`},
+		{"aws", "s3://bkt/r1", 1, "access_denied", 0, fail, "without a request"},
+		{"aws", "s3://bkt/r1", 1, "auth", 1, fail, "want [{1 access_denied}]"},
+		{"aws", "s3://bkt/r1", 2, "access_denied", 1, fail, "want [{1 access_denied}]"},
+		{"r2", "s3://bkt/r1", 1, "http_status", 1, pass, `refused with exit 1, cause "http_status" (not judged)`},
+		{"r2", "s3://bkt/r1", 1, "http_status", 0, fail, "without a request"},
+		{"r2", "s3://bkt/r1", 2, "http_status", 1, fail, "want [{1 any}]"},
+		{"gcs", "gs://bkt/r1", 1, "auth", 1, pass, `refused with exit 1, cause "auth"`},
+		{"gcs", "gs://bkt/r1", 1, "access_denied", 1, pass, `refused with exit 1, cause "access_denied"`},
+		{"gcs", "gs://bkt/r1", 1, "not_found", 1, fail, "want [{1 auth} {1 access_denied}]"},
+		{"azure", "az://acct/c/r1", 1, "auth", 1, pass, `refused with exit 1, cause "auth" (not judged)`},
+		{"azure", "az://acct/c/r1", 2, "unsupported", 1, pass, `refused with exit 2, cause "unsupported"`},
+		{"azure", "az://acct/c/r1", 2, "unsupported", 0, fail, "without a request"},
+		{"azure", "az://acct/c/r1", 2, "other", 1, fail, "want [{1 any} {2 unsupported}]"},
+		{"azure", "az://acct/c/r1", 0, "", 1, fail, "want [{1 any} {2 unsupported}]"},
+	} {
+		t.Setenv(stubReport, fmt.Sprintf(`%d {"outcome":{"cause":%q},"requests":{"http_attempts":%d}}`, tc.exit, tc.cause, tc.requests))
+		k := &checker{site: siteOf(t, tc.kind, tc.where, "http://127.0.0.1:1", ""), bin: bin, dir: t.TempDir(), report: report{Cap: 10}}
+		if r := k.anonymous(context.Background()); r.Verdict != tc.verdict || tc.verdict == pass && r.Reason != tc.want || !strings.Contains(r.Reason, tc.want) {
+			t.Errorf("%s, exit %d, cause %q after %d requests: %s (%s), want %s: %s", tc.kind, tc.exit, tc.cause, tc.requests, r.Verdict, r.Reason, tc.verdict, tc.want)
+		}
+	}
+}
+
+// Azure may leave the MD5 out of a row, but a listing without a single one has
+// checked no content.
+func TestListWithoutAnyMD5(t *testing.T) {
+	bin := swathFor(t)
+	p := serveAzure(t)
+	p.noMD5 = 1
+	for _, o := range p.site.objects() {
+		p.add(o.key, string(o.body()))
+	}
+	k := &checker{site: p.site, bin: bin, dir: t.TempDir(), want: expected(p.site.objects()), when: anyTime(), report: report{Cap: p.site.caps.checkRequests}}
+	if r := k.list(context.Background(), 64); r.Verdict != fail || r.NoMD5 != 3010 || !strings.Contains(r.Reason, "no row has an MD5") {
+		t.Errorf("%s (%s), %d rows without an MD5; want it to fail for all 3010", r.Verdict, r.Reason, r.NoMD5)
+	}
+}
+
+// Base64 is read only as it is written.
+func TestHexOf(t *testing.T) {
+	const b64 = "1B2M2Y8AsgTpgAmY7PhCfg=="
+	for in, want := range map[string]string{b64: "d41d8cd98f00b204e9800998ecf8427e", b64 + "\n": b64 + "\n", b64[:8] + "\r\n" + b64[8:]: b64[:8] + "\r\n" + b64[8:], "": "", "?": "?"} {
+		if got := hexOf(in); got != want {
+			t.Errorf("hexOf(%q) = %q, want %q", in, got, want)
+		}
 	}
 }
 
@@ -670,6 +930,9 @@ func TestParseWindow(t *testing.T) {
 	if w, err := parseWindow(s); err != nil || w.String() != s {
 		t.Errorf("%s reads as %s, %v", s, w, err)
 	}
+	if w := anyTime(); !strings.HasPrefix(w.String(), "1970-01-01T00:00:01Z/20") {
+		t.Errorf("no window reads as %s", w)
+	}
 	for _, s := range []string{"2026-12-30T00:00:00Z", "/", "today/tomorrow", "2026-12-30T00:10:00Z/2026-12-30T00:00:00Z"} {
 		if _, err := parseWindow(s); err == nil {
 			t.Errorf("%q was read", s)
@@ -716,6 +979,7 @@ func TestCompareTotals(t *testing.T) {
 		{"no allocated", `"allocated_bytes":null,`, ``, `row 1 ("r1/"): allocated_bytes is <nil>, want <nil>`},
 		{"primary", `"primary":"size"`, `"primary":"allocated_bytes"`, `row 1 ("r1/"): primary is allocated_bytes, want size`},
 		{"sort", `"sort":"name"`, `"sort":"size"`, `row 1 ("r1/"): sort is size, want name`},
+		{"another field", `"size":0`, `"size":0,"dirs":0`, `row 1 ("r1/"): dirs is extra`},
 		{"links", `"links_once":false`, `"links_once":true`, `row 1 ("r1/"): links_once is true, want false`},
 		{"late", `00:00Z`, `00:02Z`, `row 1 ("r1/"): max_last_modified is 2026-12-30T00:00:02Z, not within 2026-12-30T00:00:00Z/2026-12-30T00:00:01Z`},
 		{"no time", `"2026-12-30T00:00:00Z"`, `null`, `row 1 ("r1/"): max_last_modified is <nil>, not within 2026-12-30T00:00:00Z/2026-12-30T00:00:01Z`},
@@ -760,9 +1024,9 @@ func TestSwathIsToldWhereToList(t *testing.T) {
 		args                          []string // where to list, as swath is told
 		ignore                        string
 	}{
-		{"aws", "s3://bkt/r1/", "http://127.0.0.1:1", "eu-west-1", []string{"--endpoint-url", "http://127.0.0.1:1", "--s3-region", "eu-west-1"}, ""},
-		{"aws", "s3://bkt/r1/", "", "", nil, "true"},
-		{"r2", "s3://bkt/r1/", "http://127.0.0.1:1", "", []string{"--endpoint-url", "http://127.0.0.1:1", "--s3-region", "auto"}, ""},
+		{"aws", "s3://bkt/r1/", "http://127.0.0.1:1", "eu-west-1", []string{"--endpoint-url", "http://127.0.0.1:1", "--s3-fips=false", "--s3-dualstack=false", "--s3-region", "eu-west-1"}, ""},
+		{"aws", "s3://bkt/r1/", "", "", []string{"--s3-fips=false", "--s3-dualstack=false"}, "true"},
+		{"r2", "s3://bkt/r1/", "http://127.0.0.1:1", "", []string{"--endpoint-url", "http://127.0.0.1:1", "--s3-fips=false", "--s3-dualstack=false", "--s3-region", "auto"}, ""},
 		{"gcs", "gs://bkt/r1/", "", "", nil, "true"},
 		{"azure", "az://acct/bkt/r1/", "http://127.0.0.1:1", "", []string{"--endpoint-url", "http://127.0.0.1:1"}, ""},
 	} {
@@ -819,13 +1083,13 @@ func TestCheckStartsNothing(t *testing.T) {
 }
 
 // awsDigest is the whole corpus's under r1/.
-const awsDigest = "a700b244e01d491cbceb660d92bc48ddf7a23183a16b7be99f4b74e7de48c471"
+const awsDigest = "e5a1d0cbbe7909d2c8dba28f0f6dcc8d3fde5fc14c312057e0191193df1c7b67"
 
 // The corpus is what the buckets filled so far hold: a change to a suite, a
-// shape or the derivation of a size makes another corpus. Change these digests
+// shape or the derivation of a size or of the content makes another corpus. Change these digests
 // only for a change that is worth new fills.
 func TestCorpusPinned(t *testing.T) {
-	const core = "b01f0814beba3281aaf5cf5c4e7784842f0f2f98ec50f0c9ef7ff8dec87e5474"
+	const core = "ca6d383e9fe118cc0d73bb30b75948cc09baf2c81e572930527e034bf45b363a"
 	for _, tc := range []struct {
 		where, kind string
 		objects     int
@@ -901,7 +1165,7 @@ func TestPlanKeys(t *testing.T) {
 		if err := json.Unmarshal([]byte(line), &o); err != nil {
 			t.Fatalf("%q: %v", line, err)
 		}
-		fmt.Fprintf(h, "%q %d\n", o.Key, o.Size)
+		fmt.Fprintf(h, "%q %d %s\n", o.Key, o.Size, o.MD5)
 		if sum := md5.Sum(corpusObject("", o.Key).body()); o.MD5 != hex.EncodeToString(sum[:]) {
 			t.Errorf("%q has MD5 %s, want %x", o.Key, o.MD5, sum)
 		}
@@ -912,11 +1176,36 @@ func TestPlanKeys(t *testing.T) {
 }
 
 // The core suite is portable: none of its keys is one that a store the tool
-// knows documents as refused, renamed or ordered another way.
+// knows documents as refused, renamed or ordered another way, under the
+// longest prefix of one segment and of the most.
 func TestCoreIsPortable(t *testing.T) {
-	for _, k := range coreKeys("r1/core/") {
+	aws, err := lookup("aws")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, prefix := range []string{strings.Repeat("p", maxPrefix-1) + "/", strings.Repeat("p/", maxPrefix/2)} {
+		if _, err := siteAt("s3://bkt/"+prefix, aws); err != nil {
+			t.Fatal(err)
+		}
+		portable(t, coreKeys(prefix+"core/"))
+	}
+}
+
+func portable(t *testing.T, keys []string) {
+	t.Helper()
+	for _, k := range keys {
 		if err := objfile.CheckPath(k); err != nil {
 			t.Error(err)
+		}
+		if n := len(k); n > maxKey || !utf8.ValidString(k) {
+			t.Errorf("%q is %d bytes, or not UTF-8", k, n)
+		}
+		// Azure's limits, in UTF-16 code units and in path segments.
+		if n, segments := len(utf16.Encode([]rune(k))), strings.Count(k, "/")+1; n > 1024 || segments > 254 {
+			t.Errorf("%q is %d code units in %d segments", k, n, segments)
+		}
+		if strings.HasPrefix(k, reserved) {
+			t.Errorf("%q is where GCS takes none", k)
 		}
 		for s := range strings.SplitSeq(k, "/") {
 			if strings.HasSuffix(s, ".") { // Azure
@@ -971,6 +1260,10 @@ func TestSiteAt(t *testing.T) {
 		{"aws", "s3://bkt//", "", "prefix is not a path"},
 		{"aws", "s3://bkt/a//b", "", "prefix is not a path"},
 		{"aws", "s3://bkt/../b", "", "prefix is not a path"},
+		{"azure", "az://acct/c/v1.", "", "a segment that ends in a '.'"},
+		{"aws", "s3://bkt/a./b", "", "a segment that ends in a '.'"},
+		{"gcs", "gs://bkt/.well-known/acme-challenge/r1", "", "the prefix begins with .well-known/acme-challenge/"},
+		{"gcs", "gs://bkt/.well-known/r1", "gs://bkt/.well-known/r1/", ""},
 		{"aws", "s3://bkt/a*", "", `the prefix has a "*"`},
 		{"aws", "s3://bkt/a b", "", `the prefix has a " "`},
 		{"aws", "s3://bkt/é", "", `the prefix has a "é"`},
@@ -1008,6 +1301,7 @@ func TestReach(t *testing.T) {
 		{"aws", "localhost:9000", "", "the endpoint is not http[s]://HOST[:PORT]"},
 		{"aws", "https://given.test/?hidden", "", "without a user, a query or a fragment"},
 		{"aws", "https://given.test/#hidden", "", "without a user, a query or a fragment"},
+		{"aws", "https://given.test/p%3Fsig=hidden", "", "without a user, a query or a fragment"},
 		{"aws", "https://u:hidden@given.test", "", "without a user, a query or a fragment"},
 	} {
 		k, err := lookup(tc.kind)
@@ -1055,6 +1349,10 @@ func TestBothSidesAskOneStore(t *testing.T) {
 	t.Setenv("AWS_ENDPOINT_URL", stray.URL)
 	t.Setenv("AWS_REGION", "eu-west-1")
 	t.Setenv("AWS_SESSION_TOKEN", "token")
+	// Which select among AWS's own hosts, and which swath refuses beside an
+	// endpoint.
+	t.Setenv("AWS_USE_FIPS_ENDPOINT", "true")
+	t.Setenv("AWS_USE_DUALSTACK_ENDPOINT", "true")
 	var mu sync.Mutex
 	signed := map[string]int{} // requests by who signed them, for which region
 	s.hook(func(_ int, _ http.ResponseWriter, r *http.Request) bool {
@@ -1081,62 +1379,84 @@ func TestBothSidesAskOneStore(t *testing.T) {
 	}
 }
 
-// Without -endpoint-url a fill goes to the provider's own host, whatever
-// endpoint the environment names. A proxy tells which host is asked for, and
-// lets nothing out.
-func TestFillIgnoresTheEnvironmentsEndpoint(t *testing.T) {
+// Without -endpoint-url the fill and swath go to the provider's own host,
+// whatever endpoint the environment or a profile names, and to the token
+// service of the environment's region, not of the bucket's. A proxy tells which
+// host is asked for first, and lets nothing out.
+func TestBothSidesIgnoreTheEnvironmentsEndpoint(t *testing.T) {
+	swathBin := swathFor(t)
 	for _, tc := range []struct {
-		kind  string
-		serve func(*testing.T) *provider // for the credentials in the environment
-		host  string
+		name, kind string
+		serve      func(*testing.T) *provider // for the credentials in the environment
+		region     string
+		role       bool // the credentials are a role's, by a token
+		host       string
 	}{
-		{"aws", serveAWS, "bkt.s3.eu-west-1.amazonaws.com:443"},
-		{"gcs", serveGCS, "storage.googleapis.com:443"},
-		{"azure", serveAzure, "acct.blob.core.windows.net:443"},
+		{"aws", "aws", serveAWS, "", false, "bkt.s3.eu-west-1.amazonaws.com:443"},
+		{"aws role", "aws", serveAWS, "ap-south-1", true, "sts.eu-west-1.amazonaws.com:443"},
+		{"gcs", "gcs", serveGCS, "", false, "storage.googleapis.com:443"},
+		{"azure", "azure", serveAzure, "", false, "acct.blob.core.windows.net:443"},
 	} {
-		t.Run(tc.kind, func(t *testing.T) {
-			bin := testBinary(t, selfName)
-			source := tc.serve(t).site.source()
-			asked := make(chan string, 1)
-			proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				select {
-				case asked <- r.Method + " " + r.Host:
-				default:
+		for _, side := range []string{"fill", "swath"} {
+			t.Run(tc.name+"/"+side, func(t *testing.T) {
+				bin := testBinary(t, selfName)
+				source := tc.serve(t).site.source()
+				asked := make(chan string, 1)
+				proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					select {
+					case asked <- r.Method + " " + r.Host:
+					default:
+					}
+					w.WriteHeader(http.StatusForbidden)
+				}))
+				t.Cleanup(proxy.Close)
+				stray := proxy.URL + "/stray" // asked with another method
+				profile := filepath.Join(t.TempDir(), "config")
+				if err := os.WriteFile(profile, []byte("[default]\nendpoint_url = "+stray+"\n"), 0o600); err != nil {
+					t.Fatal(err)
 				}
-				w.WriteHeader(http.StatusForbidden)
-			}))
-			t.Cleanup(proxy.Close)
-			for _, name := range []string{"AWS_ENDPOINT_URL", "STORAGE_EMULATOR_HOST"} {
-				t.Setenv(name, proxy.URL+"/stray") // asked with another method
-			}
-			for _, name := range []string{"HTTPS_PROXY", "https_proxy"} {
-				t.Setenv(name, proxy.URL)
-			}
-			for _, name := range []string{"NO_PROXY", "no_proxy"} {
-				t.Setenv(name, "")
-			}
-			t.Setenv("AWS_REGION", "eu-west-1")
-			ctx, cancel := context.WithCancel(context.Background())
-			defer cancel()
-			cmd := exec.CommandContext(ctx, bin, "fill", source, "-store", tc.kind)
-			var out bytes.Buffer
-			cmd.Stdout, cmd.Stderr = &out, &out
-			if err := cmd.Start(); err != nil {
-				t.Fatal(err)
-			}
-			ended := make(chan struct{})
-			go func() { cmd.Wait(); close(ended) }()
-			var got string
-			select {
-			case got = <-asked:
-				cancel() // it would try again
-				<-ended
-			case <-ended:
-			}
-			if got != "CONNECT "+tc.host {
-				t.Errorf("the fill first asked %q, want %q\n%s", got, "CONNECT "+tc.host, out.String())
-			}
-		})
+				for name, value := range map[string]string{
+					"AWS_ENDPOINT_URL_S3": stray, "STORAGE_EMULATOR_HOST": stray, "AWS_CONFIG_FILE": profile,
+					"HTTPS_PROXY": proxy.URL, "https_proxy": proxy.URL, "HTTP_PROXY": "", "http_proxy": "", "NO_PROXY": "", "no_proxy": "",
+					"AWS_REGION": "eu-west-1", "AWS_USE_FIPS_ENDPOINT": map[bool]string{true: "false", false: "true"}[tc.role],
+				} {
+					t.Setenv(name, value)
+				}
+				if tc.role {
+					os.Unsetenv("AWS_ACCESS_KEY_ID") // serve's, which it puts back
+					os.Unsetenv("AWS_SECRET_ACCESS_KEY")
+					token := filepath.Join(t.TempDir(), "token")
+					if err := os.WriteFile(token, []byte("token"), 0o600); err != nil {
+						t.Fatal(err)
+					}
+					t.Setenv("AWS_WEB_IDENTITY_TOKEN_FILE", token)
+					t.Setenv("AWS_ROLE_ARN", "arn:aws:iam::123456789012:role/r")
+				}
+				ctx, cancel := context.WithCancel(context.Background())
+				defer cancel()
+				ended := make(chan string, 1)
+				go func() {
+					if side == "fill" {
+						out, _ := exec.CommandContext(ctx, bin, "fill", source, "-store", tc.kind, "-s3-region", tc.region).CombinedOutput()
+						ended <- string(out)
+						return
+					}
+					st := siteOf(t, tc.kind, source, "", tc.region)
+					k := &checker{site: st, bin: swathBin, dir: t.TempDir(), report: report{Cap: 100}}
+					ended <- k.list(ctx, 1).Reason
+				}()
+				var got, out string
+				select {
+				case got = <-asked:
+					cancel() // it would try again
+					out = <-ended
+				case out = <-ended:
+				}
+				if got != "CONNECT "+tc.host {
+					t.Errorf("the first asked is %q, want %q\n%s", got, "CONNECT "+tc.host, out)
+				}
+			})
+		}
 	}
 }
 
@@ -1149,7 +1469,7 @@ func TestCommand(t *testing.T) {
 	// Relative paths are taken from here, the environment's too, and a check
 	// without -out makes its directory in temp.
 	t.Chdir(t.TempDir())
-	if err := os.WriteFile("credentials", []byte("[default]\naws_access_key_id = "+testKey+"\naws_secret_access_key = secret\n"), 0o600); err != nil {
+	if err := os.WriteFile("credentials", []byte("[default]\naws_access_key_id = "+testKey+"\naws_secret_access_key = "+testSecret+"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv("AWS_SHARED_CREDENTIALS_FILE", "credentials")
@@ -1187,6 +1507,7 @@ func TestCommand(t *testing.T) {
 		{"two sources", []string{"plan", where, "s3://bkt/r2", "-store", "r2"}, 2, "want one SOURCE, got 2"},
 		{"no prefix", []string{"fill", "s3://bkt/", "-store", "r2"}, 2, "has no prefix"},
 		{"no kind", []string{"fill", where}, 2, "-store names the kind of store: the kinds are aws"},
+		{"a URL is told without its query", []string{"fill", where, "-store", "x://h.test/p?sig=hidden"}, 2, "x://h.test/p?[redacted]"},
 		{"plan takes no endpoint", with("plan"), 2, "flag provided but not defined: -endpoint-url"},
 		{"no endpoint", []string{"fill", where, "-store", "r2"}, 2, "needs its -endpoint-url"},
 		{"check without a binary", with("check"), 2, "-swath names the binary"},

@@ -176,6 +176,8 @@ Notable changes per release. The human summary of the current release is in the
 
 ### Fixed
 
+- `objfile/azblob`: the error of a read, and each error that `WriteOptions.Retried` is told of, no longer holds the request
+  URL's query, where a shared access signature goes. `objfile/s3`'s `Retried` no longer shows a multipart upload's id.
 - Parquet parts are byte-identical on every platform for one build. On amd64 with AVX2, parquet-go encoded some
   repeated values in dictionary columns differently from other machines; v0.34.1 fixes that. The rows were and are the
   same. Resuming a run an earlier version left can, after a crash at the wrong moment, refuse with `the journal's last

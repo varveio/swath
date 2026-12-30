@@ -67,7 +67,7 @@ func serve(t *testing.T, kind string) (*fakeStore, site) {
 	s.handler = gofakes3.New(s).Server()
 	hostEnv(t)
 	t.Setenv("AWS_ACCESS_KEY_ID", testKey)
-	t.Setenv("AWS_SECRET_ACCESS_KEY", "secret")
+	t.Setenv("AWS_SECRET_ACCESS_KEY", testSecret)
 	return s, siteOf(t, kind, "s3://"+s3test.Name+"/r1", s3test.Serve(t, s), "us-east-1")
 }
 
@@ -88,8 +88,13 @@ func siteOf(t *testing.T, kind, where, endpoint, region string) site {
 	return st
 }
 
-// testKey is the access key ID of serve's credentials.
-const testKey = "AKIDTEST"
+// testKey is the access key ID of serve's credentials. testSecret is what
+// each store's credentials keep to themselves: S3's secret key, GCS's token,
+// the signature of Azure's SAS.
+const (
+	testKey    = "AKIDTEST"
+	testSecret = "hidden-0123456789"
+)
 
 // hostEnv leaves the test, and the swath it runs, no setting of the host's
 // for a store.
@@ -228,8 +233,32 @@ func (s *fakeStore) contents(t *testing.T) map[string]string {
 type provider struct {
 	site     site
 	contents func() map[string]string
-	mu       sync.Mutex
-	methods  map[string]int
+	add      func(key, body string)
+	noMD5    int // every how manieth blob Azure lists without an MD5
+
+	mu      sync.Mutex
+	methods map[string]int
+	// before, if set, sees each request that is counted first, and may answer
+	// it; handler is what else does.
+	before  func(w http.ResponseWriter, r *http.Request) (answered bool)
+	handler http.Handler
+}
+
+// hook sets what sees each request first, from the next one on.
+func (p *provider) hook(before func(w http.ResponseWriter, r *http.Request) (answered bool)) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.before = before
+}
+
+// cut ends a request's connection without an answer: the client's error then
+// names the URL, with whatever it holds.
+func cut(w http.ResponseWriter) {
+	conn, _, err := w.(http.Hijacker).Hijack()
+	if err != nil {
+		panic(err)
+	}
+	conn.Close()
 }
 
 func (p *provider) sent() map[string]int {
@@ -242,12 +271,16 @@ func (p *provider) sent() map[string]int {
 
 // count is h with its requests counted by method, but for a token's.
 func (p *provider) count(h http.Handler) http.Handler {
-	p.methods = map[string]int{}
+	p.methods, p.handler = map[string]int{}, h
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/token" {
 			p.mu.Lock()
 			p.methods[r.Method]++
+			before := p.before
 			p.mu.Unlock()
+			if before != nil && before(w, r) {
+				return
+			}
 		}
 		h.ServeHTTP(w, r)
 	})
@@ -255,7 +288,7 @@ func (p *provider) count(h http.Handler) http.Handler {
 
 func serveAWS(t *testing.T) *provider {
 	s, st := serve(t, "aws")
-	p := &provider{contents: func() map[string]string { return s.contents(t) }}
+	p := &provider{contents: func() map[string]string { return s.contents(t) }, add: func(key, body string) { s.add(t, key, body) }}
 	st.endpoint = s3test.Serve(t, p.count(s))
 	p.site = st
 	return p
@@ -272,7 +305,7 @@ func serveGCS(t *testing.T) *provider {
 	bucket := gcsfake.New("bkt")
 	var once sync.Once
 	var listing *gcstest.Strict // of what the bucket holds at the first list
-	p := &provider{contents: func() map[string]string {
+	p := &provider{add: func(key, body string) { bucket.Put(key, []byte(body)) }, contents: func() map[string]string {
 		out := map[string]string{}
 		for _, k := range bucket.Names() {
 			o, _ := bucket.Get(k)
@@ -284,8 +317,8 @@ func serveGCS(t *testing.T) *provider {
 		switch {
 		case r.URL.Path == "/token":
 			w.Header().Set("Content-Type", "application/json")
-			io.WriteString(w, `{"access_token":"token","token_type":"Bearer","expires_in":3600}`)
-		case r.Header.Get("Authorization") != "Bearer token":
+			io.WriteString(w, `{"access_token":"`+testSecret+`","token_type":"Bearer","expires_in":3600}`)
+		case r.Header.Get("Authorization") != "Bearer "+testSecret:
 			w.WriteHeader(http.StatusUnauthorized)
 			io.WriteString(w, `{"error":{"code":401,"message":"Anonymous caller","errors":[{"reason":"required"}]}}`)
 		case r.URL.Path == "/storage/v1/b/bkt/o":
@@ -330,28 +363,26 @@ func serveGCS(t *testing.T) *provider {
 	return p
 }
 
-// noMD5 is every how manieth blob serveAzure lists without an MD5.
-const noMD5 = 100
-
 // serveAzure is the container that objfile's own tests write to, azfake,
 // with the listing that swath's own tests read, azblobtest's, over what it
-// holds. A few blobs are listed without their MD5.
+// holds. A few blobs are listed without their MD5: one in noMD5.
 func serveAzure(t *testing.T) *provider {
 	const account, container = "acct", "bkt"
 	blobs := azfake.New(account, container)
 	var once sync.Once
 	var listing http.Handler // of what the container holds at the first list
-	p := &provider{contents: func() map[string]string {
+	p := &provider{noMD5: 100, add: func(key, body string) { blobs.Put(key, []byte(body)) }}
+	p.contents = func() map[string]string {
 		out := map[string]string{}
 		for _, k := range blobs.Names() {
 			b, _ := blobs.Get(k)
 			out[k] = string(b.Data)
 		}
 		return out
-	}}
+	}
 	srv := httptest.NewServer(p.count(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch q := r.URL.Query(); {
-		case q.Get("sig") != "c2ln":
+		case q.Get("sig") != testSecret:
 			w.Header().Set("x-ms-error-code", "PublicAccessNotPermitted")
 			refuse(w, http.StatusConflict, "PublicAccessNotPermitted")
 		case q.Get("restype") == "account":
@@ -363,7 +394,7 @@ func serveAzure(t *testing.T) *provider {
 					b, _ := blobs.Get(k)
 					it := azclient.Item{Name: k}
 					it.Size, it.LastModified, it.BlobType = int64(len(b.Data)), time.Now().UnixMicro(), "BlockBlob"
-					if i%noMD5 != 0 {
+					if i%p.noMD5 != 0 {
 						it.ContentMD5 = base64MD5(b.Data)
 					}
 					items = append(items, it)
@@ -377,7 +408,7 @@ func serveAzure(t *testing.T) *provider {
 	})))
 	t.Cleanup(srv.Close)
 	hostEnv(t)
-	t.Setenv("AZURE_STORAGE_SAS_TOKEN", "sv=2026-02-06&sig=c2ln")
+	t.Setenv("AZURE_STORAGE_SAS_TOKEN", "sv=2026-02-06&sig="+testSecret)
 	p.site = siteOf(t, "azure", fmt.Sprintf("az://%s/%s/r1", account, container), srv.URL, "")
 	return p
 }

@@ -22,6 +22,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/varveio/swath/objfile"
 )
 
 // Verdicts. A run that a cap, a signal or the store cut short proves nothing
@@ -178,6 +180,9 @@ func (k *checker) list(ctx context.Context, workers int) run {
 				rows[i].md5, r.NoMD5 = md5s[rows[i].key], r.NoMD5+1
 			}
 		}
+		if len(rows) > 0 && r.NoMD5 == len(rows) {
+			return r.failed("no row has an MD5: the content was not checked")
+		}
 		if r.NoMD5 > 0 {
 			r.Reason = fmt.Sprintf("%d rows have no MD5 to compare", r.NoMD5) // unless the run fails for more
 		}
@@ -280,6 +285,11 @@ func compareTotals(want []total, stdout []byte, when window) (rows int, d differ
 				d.add("row %d (%q): %s is %v, want %v", rows+1, want[rows].Prefix, name, g, fields[name])
 			}
 		}
+		for _, name := range slices.Sorted(maps.Keys(got)) {
+			if _, ok := fields[name]; !ok && name != "max_last_modified" {
+				d.add("row %d (%q): %s is extra", rows+1, want[rows].Prefix, name)
+			}
+		}
 		latest, _ := got["max_last_modified"].(string)
 		if at, err := time.Parse(time.RFC3339Nano, latest); err != nil || !when.holds(at) {
 			d.add("row %d (%q): max_last_modified is %v, not within %s", rows+1, want[rows].Prefix, got["max_last_modified"], when)
@@ -292,35 +302,39 @@ func compareTotals(want []total, stdout []byte, when window) (rows int, d differ
 }
 
 // anonymous is the negative case: the corpus is private, so a listing
-// without credentials must end refused. Stores refuse in ways of their own,
-// so only a kind that names the cause is held to it.
+// without credentials must be sent, and end refused in one of the ways of its
+// kind of store.
 func (k *checker) anonymous(ctx context.Context) run {
 	out := filepath.Join(k.dir, "anonymous")
 	r, s := k.swath(ctx, "anonymous", "list", k.site.source(), "--anonymous", "-o", out)
 	if r.Verdict != "" {
 		return r
 	}
-	if denied := k.site.denied; denied != "" && (r.Exit != 1 || r.Cause != denied) {
-		return r.failed("exit %d, cause %q: want exit 1, cause %q: %s", r.Exit, r.Cause, denied, s.Outcome.Error)
+	if r.Requests == 0 {
+		return r.failed("exit %d, cause %q, without a request: the store was not asked: %s", r.Exit, r.Cause, s.Outcome.Error)
 	}
-	if r.Exit != 1 && r.Exit != 2 {
-		return r.failed("exit %d, cause %q: want it refused, exit 1 or 2: %s", r.Exit, r.Cause, s.Outcome.Error)
+	i := slices.IndexFunc(k.site.refusals, func(w refusal) bool { return w.exit == r.Exit && (w.cause == r.Cause || w.cause == anyCause) })
+	if i < 0 {
+		return r.failed("exit %d, cause %q: want %v: %s", r.Exit, r.Cause, k.site.refusals, s.Outcome.Error)
 	}
 	if _, err := os.Stat(filepath.Join(out, "manifest.json")); !errors.Is(err, fs.ErrNotExist) {
 		return r.failed("the refused listing left a manifest (%v)", err)
 	}
 	r.Verdict, r.Reason = pass, fmt.Sprintf("refused with exit %d, cause %q", r.Exit, r.Cause)
+	if k.site.refusals[i].cause == anyCause {
+		r.Reason += " (not judged)"
+	}
 	return r
 }
 
 func (r run) failed(format string, args ...any) run {
-	r.Verdict, r.Reason = fail, fmt.Sprintf(format, args...)
+	r.Verdict, r.Reason = fail, objfile.RedactText(fmt.Sprintf(format, args...))
 	return r
 }
 
 // cut is r ended before its answer.
 func (r run) cut(why error) run {
-	r.Verdict, r.Reason = incomplete, why.Error()
+	r.Verdict, r.Reason = incomplete, objfile.RedactText(why.Error())
 	return r
 }
 
@@ -388,6 +402,10 @@ func (k *checker) swath(ctx context.Context, name string, args ...string) (run, 
 		// No option says "the provider's own": this keeps swath from an
 		// endpoint that the environment names, as the fill is.
 		env = append(env, "AWS_IGNORE_CONFIGURED_ENDPOINT_URLS=true")
+	}
+	if k.site.scheme == "s3" {
+		// Nor from AWS's other hosts, which a fill does not use.
+		args = append(args, "--s3-fips=false", "--s3-dualstack=false")
 	}
 	if k.site.region != "" {
 		args = append(args, "--s3-region", k.site.region)
