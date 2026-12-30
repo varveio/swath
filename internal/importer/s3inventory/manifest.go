@@ -321,6 +321,9 @@ func load(ctx context.Context, src, root string, bucket objfile.Opener) (*Invent
 		if f.Path, found = regular(tried); found == nil {
 			return nil, fmt.Errorf("manifest %s: data file %s not found (looked at %s)", inv.Manifest, base, strings.Join(tried, ", "))
 		}
+		if err := f.Is(found.Size()); err != nil {
+			return nil, fmt.Errorf("manifest %s: data file %s: %w", inv.Manifest, f.Path, err)
+		}
 		at := stat{found.Size(), found.ModTime().UnixNano()}
 		if slices.ContainsFunc(seen[at], func(fi os.FileInfo) bool { return os.SameFile(fi, found) }) {
 			// In place of another, whose rows would be missed.

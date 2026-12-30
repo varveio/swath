@@ -54,7 +54,8 @@ Notable changes per release. The human summary of the current release is in the
   `source.Open` could. It stands for the default file also where a profile's `endpoint_url` is read, and in the key
   `b2://` sends Backblaze.
 - `t3://BUCKET[/PREFIX]` (or `tigris://`) lists a bucket on Tigris: `s3://` with Tigris's endpoint, region and addressing,
-  all of them recorded for a resume. Amazon's keys are refused at a Tigris endpoint before any request.
+  all of them recorded for a resume. Amazon's keys are refused at a Tigris endpoint before any request, as they are at a
+  Backblaze B2 or Cloudflare R2 one.
 - `b2://BUCKET[/PREFIX]` lists a bucket on Backblaze B2, in the region `--s3-region` or a configured B2 endpoint gives.
   Without either, Swath finds the region by sending your application key and secret to Backblaze.
 - `r2://BUCKET[/PREFIX]` lists a bucket on Cloudflare R2, at a configured R2 endpoint or for the account
@@ -227,6 +228,24 @@ Notable changes per release. The human summary of the current release is in the
 - `swath import s3-inventory` reads a Parquet file that holds the `e_tag` its manifest names and an `etag` beside it. Of
   columns that could be one field it takes the one the manifest names, as sorting by range already did; reading the files
   in order refused the import.
+- `swath import s3-inventory` checks a local report's data files against the size and MD5 their manifest gives, as it does
+  those of an `s3://` report, and fails on one that differs. It imported a shortened file, or another one, as `complete`.
+- `swath import listing DIR` refuses a directory with a `.parquet` file in a subdirectory, which it does not read, and names
+  what else it leaves out in a warning (`source_files_skipped`) and in the `--report` file (`skipped`). It passed over both
+  without a word and said `complete`.
+- `swath import` refuses an `-o` that means a text file or stdout to `swath list`, or that it refuses (`out.tsv`, `-`,
+  `x.parquet`), exit 2. It made a directory of that name. One that ends in `/` is a directory's.
+- The corrected command runs on the same local `-o` after an import that failed. It was refused as not empty, and
+  `swath show` took what was left for a killed listing. What a killed import leaves still takes `--overwrite`, as the
+  refusal now says, and `swath show` says that it is an import's and how to start it over.
+- The fish completion describes a flag of `swath import` as that command's help does. It had `swath list`'s words, so `-o`
+  offered a `.tsv` file and stdout.
+- `--s3-credentials-file` with a file that is not there, cannot be opened or is a directory is refused before any request
+  (exit 2). It was ignored, and the listing was signed with the credentials found next, such as the environment's.
+- Amazon's keys (`AKIA…`, `ASIA…`) are refused at a Backblaze B2 or Cloudflare R2 endpoint, before a request carries their
+  ID there. An environment set up for AWS sent it.
+- On a machine without a route to its name server, a bucket command stops as `unreachable` after 30 seconds, as documented.
+  It asked again until `--stall-timeout` (10 minutes).
 - An endpoint URL with a port and no host name (`https://:9000`) is refused as a bad `--endpoint-url`, before any request.
 - A listing no longer fails when the store lets it list the bucket and denies one folder in it, as an S3 bucket policy
   can. At its start a run asks for a few folders ahead of time, to share out the work; a denied one ended the run

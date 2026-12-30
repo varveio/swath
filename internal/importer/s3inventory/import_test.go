@@ -706,9 +706,7 @@ func TestModes(t *testing.T) {
 func TestCSVMixedCompression(t *testing.T) {
 	bin := importertest.DuckDB(t)
 	src := writeInventory(t, t.TempDir(), currentCols, []string{cur("a", 1), cur("d", 4)}, nil, []string{cur("c", 3)})
-	if err := os.WriteFile(filepath.Join(src, "data", "f001.csv.gz"), []byte(cur("b", 2)+"\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	replaceData(t, src, "f001.csv.gz", []byte(cur("b", 2)+"\n"))
 	for _, mode := range sortModes {
 		t.Run(mode, func(t *testing.T) {
 			out, _, err := importInto(t, src, Options{Mode: mode, DuckDB: bin})
@@ -731,10 +729,10 @@ func TestCSVMixedCompression(t *testing.T) {
 func TestCSVMixedHive(t *testing.T) {
 	bin := importertest.DuckDB(t)
 	dir := writeInventory(t, t.TempDir(), currentCols, []string{cur("a", 1)}, nil)
+	replaceData(t, dir, "f001.csv.gz", []byte(cur("b", 2)+"\n"))
 	src := filepath.Join(dir, "day=1")
 	if err := errors.Join(os.Mkdir(src, 0o755), os.Rename(filepath.Join(dir, "manifest.json"), filepath.Join(src, "manifest.json")),
-		os.Rename(filepath.Join(dir, "data", "f000.csv.gz"), filepath.Join(src, "f000.csv.gz")),
-		os.WriteFile(filepath.Join(dir, "data", "f001.csv.gz"), []byte(cur("b", 2)+"\n"), 0o644)); err != nil {
+		os.Rename(filepath.Join(dir, "data", "f000.csv.gz"), filepath.Join(src, "f000.csv.gz"))); err != nil {
 		t.Fatal(err)
 	}
 	out, _, err := importInto(t, src, Options{Mode: sorted.ModeRange, DuckDB: bin})

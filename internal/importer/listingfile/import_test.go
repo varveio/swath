@@ -210,6 +210,41 @@ func TestDirectory(t *testing.T) {
 	})
 }
 
+// TestDirectoryNested: a .parquet file below the directory, at any depth and
+// beside others or not, is refused by name, for its rows would be missed. A
+// subdirectory without one is left out, and named.
+func TestDirectoryNested(t *testing.T) {
+	for name, top := range map[string]bool{"alone": false, "beside another": true} {
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+			if top {
+				write(t, filepath.Join(dir, "1.parquet"), keyed{"a"})
+			}
+			deep := filepath.Join(dir, "p=1", "q=2")
+			if err := errors.Join(os.MkdirAll(deep, 0o755), os.Mkdir(filepath.Join(dir, "notes"), 0o755)); err != nil {
+				t.Fatal(err)
+			}
+			nested := write(t, filepath.Join(deep, "2.parquet"), keyed{"b"})
+			out, _, err := run(t, dir, Options{})
+			if u := (importer.UsageError{}); !errors.As(err, &u) || !strings.Contains(err.Error(), nested) {
+				t.Errorf("%v, want a usage error naming %s", err, nested)
+			}
+			if _, err := os.Stat(out); !errors.Is(err, os.ErrNotExist) {
+				t.Errorf("the output is made (%v)", err)
+			}
+			if err := os.Remove(nested); err != nil {
+				t.Fatal(err)
+			}
+			_, rep, err := run(t, dir, Options{})
+			if want := []string{"notes/", "p=1/"}; top && (err != nil || !slices.Equal(rep.Skipped, want)) {
+				t.Errorf("%v, left out %q, want %q", err, rep.Skipped, want)
+			} else if !top && err == nil {
+				t.Error("a directory without a .parquet file was imported")
+			}
+		})
+	}
+}
+
 // TestToBucket: a listing is imported into a bucket, whose manifest names
 // the parts uploaded.
 func TestToBucket(t *testing.T) {

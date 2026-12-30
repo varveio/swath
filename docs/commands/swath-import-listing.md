@@ -25,8 +25,9 @@ refuses those addresses.
 
 ## File
 
-FILE is a local Parquet file, or a directory whose `.parquet` files are one listing and have the same columns. Its
-columns are found by name, in any order:
+FILE is a local Parquet file, or a directory whose `.parquet` files are one listing and have the same columns. A `.parquet`
+file in a subdirectory is refused: put the files in one directory. Anything else in the directory is left out,
+with a warning on stderr and its name under `skipped` in the `--report` file. The columns are found by name, in any order:
 
 | Column | Type | If absent or null |
 |---|---|---|

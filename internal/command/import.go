@@ -160,6 +160,9 @@ func runImportWith(ctx context.Context, k importer.Kind, args []string, stdout i
 	if err := t.validate(); err != nil {
 		return res, usageError{err}
 	}
+	if err := checkImportOutput(c.Out); err != nil {
+		return res, usageError{err}
+	}
 	if err := c.Resolve(); err != nil {
 		return res, usageError{err}
 	}
@@ -187,6 +190,7 @@ func runImportWith(ctx context.Context, k importer.Kind, args []string, stdout i
 	setLog(t, att.ID)
 	l, src := elog(), p.operands[0]
 	c.Log = func(msg string) { l.event(lvInfo, evProgress, msg, struct{}{}) }
+	c.Warn = l.warn
 	start := startFields{registry.RedactPlace(src), modeDataset, source.RedactURI(c.Out)}
 	res.output = start.Destination
 	if abs, err := filepath.Abs(src); err == nil && !strings.Contains(src, "://") {

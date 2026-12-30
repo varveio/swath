@@ -39,6 +39,11 @@ func ConfiguredEndpoint(ctx context.Context, profile, credentialsFile string) (e
 	if endpoint != "" && os.Getenv(ignore) != "" {
 		return endpoint, from, nil // nothing the profile says counts
 	}
+	if credentialsFile != "" {
+		if err := checkCredentialsFile(credentialsFile); err != nil {
+			return "", "", err
+		}
+	}
 	own, ignored, err := profileEndpoint(ctx, profile, credentialsFile)
 	switch {
 	case err != nil || ignored && os.Getenv(ignore) == "":

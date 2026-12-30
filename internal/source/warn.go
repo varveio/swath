@@ -28,6 +28,7 @@ const (
 	WarnAftermath            = "aftermath_unfinished"          // a dataset in a bucket: committed, its orphan cleanup or report not finished
 	WarnReplacedNotRemoved   = "replaced_not_removed"          // --overwrite: the replaced dataset's files were not removed
 	WarnTreeListing          = "tree_listing"                  // the folder-by-folder listing chosen for a store that does not list in byte order (R2)
+	WarnSourceSkipped        = "source_files_skipped"          // swath import: files beside those imported are left out
 	WarnUnorderedRange       = "range_listing_unordered"       // S3: swath diag --s3-listing range on a store that does not list in byte order (R2)
 )
 
@@ -35,4 +36,4 @@ const (
 var WarningCodes = []string{WarnAnonymous, WarnTLSUnverified, WarnFlatAssumed, WarnDirectoryTooLarge, WarnFirmlinksTwice, WarnLockUnenforced,
 	WarnDurableSpillOff, WarnUnresumableNotMarked, WarnSeedFromCuts, WarnSeedFromUnavailable, WarnSeedFromUnused, WarnEncodersLimited,
 	WarnSpillNotRemoved, WarnSpillInMemory, WarnRunReportUnwritten, WarnCutsUnwritten, WarnCommitMarker, WarnAftermath,
-	WarnReplacedNotRemoved, WarnTreeListing, WarnUnorderedRange}
+	WarnReplacedNotRemoved, WarnTreeListing, WarnSourceSkipped, WarnUnorderedRange}

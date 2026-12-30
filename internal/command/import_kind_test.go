@@ -22,6 +22,8 @@ import (
 
 	"github.com/spf13/pflag"
 
+	"github.com/varveio/swath/internal/dataset"
+	"github.com/varveio/swath/internal/faults"
 	"github.com/varveio/swath/internal/importer"
 	"github.com/varveio/swath/internal/importer/importertest"
 	"github.com/varveio/swath/internal/inventory"
@@ -194,6 +196,135 @@ func TestImportOutputRefused(t *testing.T) {
 		if ends[0] != ends[1] || !strings.HasPrefix(ends[0], "2 ") {
 			t.Errorf("%q: a listing ends %s, an import %s", more, ends[0], ends[1])
 		}
+	}
+}
+
+// TestImportOutputName: an -o that names a text file, stdout or a file swath
+// does not write is no dataset's: a usage error, that makes nothing. The same
+// name ending in / is a directory's, as in swath list.
+func TestImportOutputName(t *testing.T) {
+	captureStderr(t)
+	src := csvInventory(t, `"bkt","a","1","2026-11-30T10:00:00.000Z"`)
+	t.Chdir(t.TempDir())
+	if err := os.WriteFile("file", nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	// Were an address not refused, it would be this server's, with these keys.
+	srv := httptest.NewServer(http.NotFoundHandler())
+	defer srv.Close()
+	t.Setenv("AWS_ACCESS_KEY_ID", "test")
+	t.Setenv("AWS_SECRET_ACCESS_KEY", "test")
+	run := func(out string) error {
+		args := []string{"import", "s3-inventory", src, "-o", out}
+		if hasScheme(out) {
+			args = append(args, "--output-endpoint-url", srv.URL, "--output-s3-region", "us-east-1")
+		}
+		return dispatch(context.Background(), args, &bytes.Buffer{})
+	}
+	for _, out := range []string{"-", "out.tsv", "out.JSONL", "out.tsv.gz", "out.tsv.lz4", "out.csv", "x.parquet", "s3:/bkt/x", "file", "s3://bkt/x.parquet"} {
+		err := run(out)
+		var u usageError
+		if !errors.As(err, &u) || !strings.HasPrefix(err.Error(), "-o "+out) || !strings.Contains(err.Error(), "dataset") {
+			t.Errorf("-o %s: %v, want a usage error that says a dataset is written", out, err)
+		}
+	}
+	if left, err := os.ReadDir("."); err != nil || len(left) != 1 {
+		t.Errorf("left %v (%v)", left, err)
+	}
+	for _, out := range []string{"out.tsv/", "x.parquet/", "v1.2"} {
+		if err := run(out); err != nil || !dataset.Committed(out) {
+			t.Errorf("-o %s: %v, want a dataset there", out, err)
+		}
+	}
+}
+
+// TestImportRetry: an import that fails, on a row or once its parts are in
+// place, leaves an output the corrected command can write, one holding an
+// interrupted import that --overwrite was replacing included, and that show
+// calls no run.
+func TestImportRetry(t *testing.T) {
+	captureStderr(t)
+	const row = `"bkt","a","1","2026-11-30T10:00:00.000Z"`
+	good, bad := csvInventory(t, row), csvInventory(t, row, `"bkt","b","-1","2026-11-30T10:00:00.000Z"`)
+	for name, c := range map[string]struct {
+		src   string
+		point string // the fault it fails at
+		prior bool   // an interrupted import is there
+	}{
+		"a bad row":                              {src: bad},
+		"the parts in place":                     {src: good, point: "published"},
+		"a bad row, in place of an interruption": {src: bad, prior: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			out := filepath.Join(t.TempDir(), "ds")
+			args := []string{"import", "s3-inventory", c.src, "-o", out}
+			if c.prior {
+				interruptedImport(t, good, out)
+				args = append(args, "--overwrite")
+			}
+			reached := false
+			restore := faults.Set(func(p string) error {
+				if reached = reached || p == c.point; p == c.point {
+					return errors.New("boom")
+				}
+				return nil
+			})
+			err := dispatch(context.Background(), args, &bytes.Buffer{})
+			restore()
+			if err == nil || reached != (c.point != "") {
+				t.Fatalf("%v (reached %q: %t), want it to fail", err, c.point, reached)
+			}
+			if err := show([]string{out}, io.Discard); err == nil || !strings.HasSuffix(err.Error(), "holds neither a dataset nor an interrupted run") {
+				t.Errorf("show: %v, want no run", err)
+			}
+			if err := dispatch(context.Background(), []string{"import", "s3-inventory", good, "-o", out}, &bytes.Buffer{}); err != nil {
+				t.Errorf("the corrected command: %v", err)
+			}
+		})
+	}
+}
+
+// interruptedImport leaves at out what an import of src killed with its parts
+// in place does.
+func interruptedImport(t *testing.T, src, out string) {
+	t.Helper()
+	at := filepath.Join(t.TempDir(), "ds")
+	copied := errors.New("not copied")
+	restore := faults.Set(func(p string) error {
+		if p == "published" {
+			copied = os.CopyFS(out, os.DirFS(at))
+		}
+		return nil
+	})
+	defer restore()
+	if err := errors.Join(dispatch(context.Background(), []string{"import", "s3-inventory", src, "-o", at}, &bytes.Buffer{}), copied); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// TestShowInterruptedImport: swath show calls what a killed import leaves an
+// import's, and says what starts it over, which does; without --overwrite an
+// import names what is in its way.
+func TestShowInterruptedImport(t *testing.T) {
+	captureStderr(t)
+	src, out := csvInventory(t, `"bkt","a","1","2026-11-30T10:00:00.000Z"`), filepath.Join(t.TempDir(), "ds")
+	interruptedImport(t, src, out)
+	var shown bytes.Buffer
+	if err := show([]string{out}, &shown); err != nil {
+		t.Fatal(err)
+	}
+	if want := out + ": interrupted import, not resumable\n" +
+		"  stopped   not recorded (a killed import records nothing)\n" +
+		"  resume    none: an import starts over\n" +
+		"  next      swath import KIND SOURCE -o " + shellOperand(out) + " --overwrite imports it again from the start\n"; shown.String() != want {
+		t.Errorf("%s\nwant\n%s", shown.String(), want)
+	}
+	args := []string{"import", "s3-inventory", src, "-o", out}
+	if err := dispatch(context.Background(), args, &bytes.Buffer{}); exitCode(t, err) != exitUsage || !strings.Contains(err.Error(), "it holds an interrupted import (use --overwrite") {
+		t.Errorf("import into it: %v", err)
+	}
+	if err := dispatch(context.Background(), append(args, "--overwrite"), &bytes.Buffer{}); err != nil || !dataset.Committed(out) {
+		t.Errorf("--overwrite: %v", err)
 	}
 }
 

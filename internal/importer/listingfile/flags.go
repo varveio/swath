@@ -38,7 +38,7 @@ var Kind = importer.Kind{
 	},
 	Define: define,
 	Inputs: func(source string, _ *pflag.FlagSet) []string { // those in a directory may be links
-		files, _ := find(source)
+		files, _, _ := find(source)
 		return files
 	},
 	// The origin records no time: source_time has --listed-at's.

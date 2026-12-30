@@ -53,6 +53,47 @@ type File struct {
 	Path string
 
 	version string // the objfile.Object's Identity when first opened
+	checked bool   // Path's bytes are of MD5
+}
+
+// Is takes size for the file's own, unless the manifest gives another.
+func (f *File) Is(size int64) error {
+	if f.Size != 0 && size != f.Size {
+		return fmt.Errorf("%d bytes, the manifest says %d", size, f.Size)
+	}
+	f.Size = size
+	return nil
+}
+
+// check reads the file's bytes from r for the MD5 the manifest gives, if any.
+func (f *File) check(ctx context.Context, r io.Reader) error {
+	if f.MD5 != "" {
+		sum, err := md5Of(ctx, r)
+		if err != nil {
+			return err
+		}
+		if sum != f.MD5 {
+			return fmt.Errorf("MD5 %s, the manifest says %s", sum, f.MD5)
+		}
+	}
+	f.checked = true
+	return nil
+}
+
+// checkLocal is check of the file at Path.
+func (f *File) checkLocal(ctx context.Context) error {
+	if f.MD5 == "" {
+		return nil
+	}
+	in, err := os.Open(f.Path)
+	if err != nil {
+		return WrapSource(err)
+	}
+	defer in.Close()
+	if err := f.check(ctx, in); err != nil {
+		return fmt.Errorf("%s: %w", f.Path, err)
+	}
+	return nil
 }
 
 // TotalBytes are the files' bytes, as far as their sizes are known.
@@ -70,13 +111,15 @@ const (
 	fetchFiles    = 8       // files a Fetch copies at once
 )
 
-// Fetcher copies a report's files from its bucket to a local directory: each
-// while it is read, so that the report need not fit there, or all of them.
-// Every copy of a file is of the version first opened, and checked against
-// the size and MD5 the manifest gives. A nil Fetcher is a local report's.
+// Fetcher has a report's files ready to read, each checked against the size
+// and MD5 the manifest gives. It copies those in a bucket to a local directory:
+// each while it is read, so that the report need not fit there, or all of them.
+// Every copy of a file is of the version first opened. A local file, whose size
+// is checked where it is found (File.Is), is read where it is. A nil Fetcher
+// has nothing to copy or check.
 type Fetcher struct {
 	root   string
-	bucket objfile.Opener
+	bucket objfile.Opener // nil: every file is local
 	files  []File
 	dir    string
 	bufs   chan []byte // one for each request, made when first used
@@ -86,11 +129,10 @@ type Fetcher struct {
 
 // NewFetcher returns the Fetcher of files in the bucket at root (s3://BUCKET,
 // gs://BUCKET), which o opens; its copies go to dir. A nil o means that every
-// file already has a local Path: there is no Fetcher then, as only files in a
-// bucket are opened by one.
+// file already has a local Path: none is copied, and dir is not made.
 func NewFetcher(root string, o objfile.Opener, files []File, dir string) (*Fetcher, error) {
 	if o == nil {
-		return nil, nil
+		return &Fetcher{files: files}, nil
 	}
 	f := &Fetcher{root: root, bucket: o, files: files, dir: dir, bufs: make(chan []byte, fetchRequests)}
 	for range fetchRequests {
@@ -100,15 +142,15 @@ func NewFetcher(root string, o objfile.Opener, files []File, dir string) (*Fetch
 }
 
 // Fetch copies the files numbered, a few at once: each one's Path is its copy
-// until done removes it. One that is local, or was staged, stays. A failure
-// stops the rest and leaves none.
+// until done removes it. One that is local, or was staged, stays, and is
+// checked once. A failure stops the rest and leaves no copy.
 func (f *Fetcher) Fetch(ctx context.Context, files []int) (done func(), err error) {
 	if f == nil {
 		return func() {}, nil
 	}
-	files = slices.DeleteFunc(slices.Clone(files), func(i int) bool { return f.files[i].Path != "" })
+	copies := slices.DeleteFunc(slices.Clone(files), func(i int) bool { return f.files[i].Path != "" })
 	done = func() {
-		for _, i := range files {
+		for _, i := range copies {
 			if p := f.files[i].Path; p != "" {
 				f.files[i].Path = ""
 				_ = os.Remove(p) // or it goes with the scratch directory
@@ -118,7 +160,11 @@ func (f *Fetcher) Fetch(ctx context.Context, files []int) (done func(), err erro
 	g, ctx := errgroup.WithContext(ctx)
 	g.SetLimit(fetchFiles)
 	for _, i := range files {
-		g.Go(func() error { return f.copy(ctx, i) })
+		if file := &f.files[i]; file.Path == "" {
+			g.Go(func() error { return f.copy(ctx, i) })
+		} else if !file.checked {
+			g.Go(func() error { return file.checkLocal(ctx) })
+		}
 	}
 	if err := g.Wait(); err != nil {
 		done()
@@ -127,7 +173,8 @@ func (f *Fetcher) Fetch(ctx context.Context, files []int) (done func(), err erro
 	return done, nil
 }
 
-// Stage copies every file, to stay, for a reader that needs all of them.
+// Stage is Fetch of every file, its copy to stay, for a reader that needs all
+// of them.
 func (f *Fetcher) Stage(ctx context.Context) error {
 	if f == nil {
 		return nil
@@ -152,17 +199,16 @@ func (f *Fetcher) Open(ctx context.Context, i int) (objfile.Object, error) {
 	if err != nil {
 		return nil, fmt.Errorf("%s/%s: %w", f.root, file.Key, err)
 	}
-	switch {
-	case file.version != "" && obj.Identity() != file.version:
+	if file.version != "" && obj.Identity() != file.version {
 		err = objfile.ErrObjectChanged
-	case file.Size != 0 && obj.Size() != file.Size:
-		err = fmt.Errorf("%d bytes, the manifest says %d", obj.Size(), file.Size)
+	} else {
+		err = file.Is(obj.Size())
 	}
 	if err != nil {
 		_ = obj.Close()
 		return nil, fmt.Errorf("%s/%s: %w", f.root, file.Key, err)
 	}
-	file.Size, file.version = obj.Size(), obj.Identity()
+	file.version = obj.Identity()
 	return obj, nil
 }
 
@@ -180,11 +226,8 @@ func (f *Fetcher) copy(ctx context.Context, i int) (err error) {
 		return err
 	}
 	err = f.ranges(ctx, obj, out)
-	if err == nil && file.MD5 != "" {
-		var sum string
-		if sum, err = md5Of(ctx, io.NewSectionReader(out, 0, file.Size)); err == nil && sum != file.MD5 {
-			err = fmt.Errorf("MD5 %s, the manifest says %s", sum, file.MD5)
-		}
+	if err == nil {
+		err = file.check(ctx, io.NewSectionReader(out, 0, file.Size))
 	}
 	if err = errors.Join(err, out.Close()); err != nil {
 		return fmt.Errorf("copy %s/%s: %w", f.root, file.Key, errors.Join(err, os.Remove(path)))

@@ -141,6 +141,7 @@ type Common struct {
 	PartSize int64 // 0 until Complete: parquetout.DefaultPartSize
 	Report   string
 	Log      func(string)           // progress lines, if set
+	Warn     func(code, msg string) // warnings, by their source.Warn* code, if set
 	output   inventory.RemoteOutput // a bucket -o's options, Location aside
 }
 

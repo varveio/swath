@@ -12,6 +12,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -26,6 +27,7 @@ import (
 	"github.com/varveio/swath/internal/jsontime"
 	"github.com/varveio/swath/internal/registry"
 	"github.com/varveio/swath/internal/schema"
+	"github.com/varveio/swath/internal/source"
 	"github.com/varveio/swath/reader"
 )
 
@@ -56,6 +58,7 @@ type Report struct {
 	SchemaID      string     `json:"schema_id"`
 	ExtraColumns  []string   `json:"extra_columns"`
 	Dropped       []string   `json:"dropped_columns"`
+	Skipped       []string   `json:"skipped"` // what SOURCE, a directory, holds besides its files
 	Counts        Counts     `json:"counts"`
 	ModeRequested string     `json:"mode_requested"`
 	sorted.Conversion
@@ -83,7 +86,7 @@ type job struct {
 func Run(ctx context.Context, opt Options) (*Report, error) {
 	opt.Mode = cmp.Or(opt.Mode, sorted.ModeAuto)
 	rep := &Report{Source: registry.RedactPlace(opt.Source), SchemaID: string(reader.ExternalV1),
-		ModeRequested: opt.Mode, ExtraColumns: []string{}, Dropped: []string{}}
+		ModeRequested: opt.Mode, ExtraColumns: []string{}, Dropped: []string{}, Skipped: []string{}}
 	defer rep.Start(opt.Destination)()
 	var err error
 	if rep.ListedAt, err = opt.check(); err != nil {
@@ -94,9 +97,13 @@ func Run(ctx context.Context, opt Options) (*Report, error) {
 		return rep, err
 	}
 	im := &job{opt: opt, rep: rep}
-	paths, err := find(opt.Source)
+	paths, skipped, err := find(opt.Source)
 	if err != nil {
 		return rep, err
+	}
+	rep.Skipped = skipped
+	if len(skipped) > 0 && opt.Warn != nil {
+		opt.Warn(source.WarnSourceSkipped, fmt.Sprintf("%s: only its .parquet files are imported; left out %s", rep.Source, some(skipped)))
 	}
 	for _, path := range paths {
 		fi, err := os.Stat(path)
@@ -165,30 +172,63 @@ func (opt *Options) check() (*time.Time, error) {
 	return &at, nil
 }
 
-// find is the Parquet file at path, or those in the directory there, by
-// name.
-func find(path string) ([]string, error) {
+// find is the Parquet file at path, or those in the directory there, by name,
+// with what else the directory holds, a subdirectory's name ending in /. A
+// .parquet file below a subdirectory is refused: its rows would be missed, and
+// read they would lack what a partition's directory says of them (day=1).
+func find(path string) (files, skipped []string, err error) {
 	fi, err := importer.Stat("FILE", path)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if !fi.IsDir() {
-		return []string{path}, nil
+		return []string{path}, []string{}, nil
 	}
 	entries, err := os.ReadDir(path)
 	if err != nil {
-		return nil, importer.WrapSource(err)
+		return nil, nil, importer.WrapSource(err)
 	}
-	var out []string
+	skipped = []string{}
 	for _, e := range entries {
-		if !e.IsDir() && strings.HasSuffix(e.Name(), ".parquet") {
-			out = append(out, filepath.Join(path, e.Name()))
+		at := filepath.Join(path, e.Name())
+		switch {
+		case e.IsDir():
+			if below := parquetBelow(at); below != "" {
+				return nil, nil, importer.UsageError{Err: fmt.Errorf("FILE %s: %s is in a subdirectory, which this import does not read: put the .parquet files in one directory, or write them as one file", path, below)}
+			}
+			skipped = append(skipped, e.Name()+"/")
+		case strings.HasSuffix(e.Name(), ".parquet"):
+			files = append(files, at)
+		default:
+			skipped = append(skipped, e.Name())
 		}
 	}
-	if len(out) == 0 {
-		return nil, fmt.Errorf("%s: no .parquet file in the directory", path)
+	if len(files) == 0 {
+		return nil, nil, fmt.Errorf("%s: no .parquet file in the directory", path)
 	}
-	return out, nil
+	return files, skipped, nil
+}
+
+// parquetBelow is the first .parquet file in dir, at any depth; "" for none.
+// What it cannot read it passes over: dir is named as left out then.
+func parquetBelow(dir string) (file string) {
+	_ = filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
+		if err == nil && !d.IsDir() && strings.HasSuffix(d.Name(), ".parquet") {
+			file = path
+			return fs.SkipAll
+		}
+		return nil
+	})
+	return file
+}
+
+// some names up to five of names, and how many more there are.
+func some(names []string) string {
+	const most = 5
+	if len(names) <= most {
+		return strings.Join(names, ", ")
+	}
+	return fmt.Sprintf("%s and %d more", strings.Join(names[:most], ", "), len(names)-most)
 }
 
 // produce is the import's importer.Produce.

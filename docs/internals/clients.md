@@ -39,8 +39,8 @@ clients are described in [providers.md](providers.md) and the page of each provi
   requeue predicate does not authorize requeue. The counted unit is an application attempt: `net/http` may replay an idempotent GET on a reused connection below it.
 - **A run in which nothing answers stops early.** The command arms one fail-fast for the run
   (`source.ArmUnreachable`, process-wide like the watch). While nothing in the run has answered, an attempt whose
-  connection failed deterministically (`source.Unreachable`: refused, the host not found, no route to the network
-  or host) is retried as any transport failure until `source.UnreachableGrace` (30 s, at most half an explicit
+  connection failed deterministically (`source.Unreachable`: refused, the host not found, no route to the network,
+  the host or the name server) is retried as any transport failure until `source.UnreachableGrace` (30 s, at most half an explicit
   `--stall-timeout`) has passed since the run's first such failure; then the failure is final, class
   `unreachable` (`source.ErrUnreachable`), naming the endpoint's scheme and host and the cause, and the command
   stops the run as stuck early: exit 75, cause `unreachable`. A journal without parts is then removed with the

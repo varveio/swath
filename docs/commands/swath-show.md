@@ -20,7 +20,8 @@ committed candidate named by its records and reports whether cleanup finished.
 
 For an interrupted run, Swath prints the journal's start time, recorded command, parts and
 restart key. Without a journal it shows the recorded stop and how to list again. Use
-[`swath resume`](swath-resume.md) to continue a journaled run.
+[`swath resume`](swath-resume.md) to continue a journaled run. What a killed [`swath import`](swath-import.md) left is
+shown as an interrupted import, with how to start it over.
 
 ## Options
 

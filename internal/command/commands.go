@@ -510,6 +510,12 @@ func show(args []string, stdout io.Writer) error {
 	}
 	st, err := journal.Read(dir)
 	switch {
+	case errors.Is(err, journal.ErrNoJournal) && dataset.InterruptedImport(dir):
+		fmt.Fprintf(stdout, "%s: interrupted import, not resumable\n", dir)
+		label(stdout, "stopped", "not recorded (a killed import records nothing)")
+		label(stdout, "resume", "none: an import starts over")
+		label(stdout, "next", "swath import KIND SOURCE -o "+shellOperand(dir)+" --overwrite imports it again from the start")
+		return nil
 	case errors.Is(err, journal.ErrNoJournal) && isDir(filepath.Join(dir, dataset.DataDir)):
 		return showUnjournaled(stdout, dir)
 	case errors.Is(err, journal.ErrNoJournal):

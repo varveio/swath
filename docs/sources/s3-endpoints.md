@@ -32,6 +32,8 @@ record `listing` and `listing_reason`. Range listing relies on byte order and co
 tokens. Detectable omissions stop the run (exit 1, cause `protocol` or `omitted_keys`).
 [Diagnose a listing failure](../guide/troubleshoot-a-run.md#the-listing-stopped-with-protocol-omitted_keys-or-folder_limit).
 
+Amazon's keys are refused at R2, B2 and Tigris.
+
 ## Cloudflare R2
 
 With `CLOUDFLARE_ACCOUNT_ID` set, use `r2://BUCKET[/PREFIX]`. For a jurisdiction's
@@ -68,19 +70,18 @@ stops if a page from there does not pass it.
 
 ## Wasabi
 
-Use `https://s3.REGION.wasabisys.com`, the bucket's region and no compatibility flag.
+Use `https://s3.REGION.wasabisys.com` (the bucket's), no compatibility flag.
 On a 301 error, correct `--endpoint-url`, not `--s3-region`.
 [Wasabi findings](../measurements/s3-wasabi.md)
 
 ## DigitalOcean Spaces
 
-Use `https://REGION.digitaloceanspaces.com` and no compatibility flag.
+Use `https://REGION.digitaloceanspaces.com`, no compatibility flag.
 [Spaces findings](../measurements/s3-digitalocean.md)
 
 ## Tigris
 
-`t3://BUCKET[/PREFIX]` is `s3://` at `https://t3.storage.dev`, by default in region `auto`. Amazon's
-keys are refused there.
+`t3://BUCKET[/PREFIX]` is `s3://` at `https://t3.storage.dev`, region `auto` by default.
 
 ## MinIO
 

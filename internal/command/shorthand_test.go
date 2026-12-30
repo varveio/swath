@@ -4,6 +4,7 @@
 package command
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"io"
@@ -13,6 +14,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"testing"
 
@@ -248,6 +250,42 @@ func TestStoreSchemesCredentialsFile(t *testing.T) {
 		if len(asked) != c.asked || c.asked > 0 && asked[0] != key {
 			t.Errorf("%q: Backblaze was asked with %q, want %d times with the file's key", c.args, asked, c.asked)
 		}
+	}
+}
+
+// TestCredentialsFileUnreadable: an --s3-credentials-file that is not there, or
+// is a directory, ends the command before any request and before the output is
+// made. The environment's keys, which the SDK would go on to, sign nothing.
+func TestCredentialsFileUnreadable(t *testing.T) {
+	captureStderr(t)
+	s3test.NoCredentials(t)
+	t.Setenv("AWS_ACCESS_KEY_ID", "test")
+	t.Setenv("AWS_SECRET_ACCESS_KEY", "test")
+	var requests atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests.Add(1)
+		w.WriteHeader(http.StatusForbidden)
+	}))
+	defer srv.Close()
+	old := client.B2AuthorizeURL
+	client.B2AuthorizeURL = srv.URL
+	defer func() { client.B2AuthorizeURL = old }()
+	dir := t.TempDir()
+	for _, file := range []string{filepath.Join(dir, "none"), dir} {
+		for _, source := range [][]string{{"s3://bkt", "--endpoint-url", srv.URL}, {"b2://bkt"}} {
+			out := filepath.Join(t.TempDir(), "ds")
+			args := append([]string{"list", "-o", out, "--s3-credentials-file", file}, source...)
+			err := dispatch(context.Background(), args, &bytes.Buffer{})
+			if exitCode(t, err) != exitUsage || !strings.Contains(err.Error(), "--s3-credentials-file") || !strings.Contains(err.Error(), file) {
+				t.Errorf("%q: exit %d, %v, want a usage error naming the flag and the file", args, exitCode(t, err), err)
+			}
+			if _, err := os.Stat(out); !errors.Is(err, os.ErrNotExist) {
+				t.Errorf("%q: the output is made (%v)", args, err)
+			}
+		}
+	}
+	if n := requests.Load(); n != 0 {
+		t.Errorf("%d requests sent", n)
 	}
 }
 

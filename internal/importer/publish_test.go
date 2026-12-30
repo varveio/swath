@@ -129,3 +129,20 @@ func TestCancelledBeforeBucketCommit(t *testing.T) {
 		t.Errorf("the cancelled import left %q", left)
 	}
 }
+
+// TestDiscardOwned: a failed import removes the parts it moved into data/, and
+// no file it did not write there.
+func TestDiscardOwned(t *testing.T) {
+	out := filepath.Join(t.TempDir(), "out")
+	other := filepath.Join(out, dataset.DataDir, "part-00001.parquet")
+	_, err := Publish(t.Context(), Destination{Out: out}, "swath/s3-objects/v1", func(_ context.Context, o Output, _ string) ([]dataset.Part, dataset.Meta, error) {
+		p := dataset.Part{Path: filepath.Join(o.Dir, "part-00000.parquet"), PartInfo: dataset.PartInfo{Rows: 1, MinKey: "a", MaxKey: "a"}}
+		return []dataset.Part{p}, dataset.Meta{}, errors.Join(os.MkdirAll(o.Dir, 0o755), os.WriteFile(p.Path, []byte("x"), 0o644), os.WriteFile(other, nil, 0o644))
+	})
+	if err == nil {
+		t.Fatal("a dataset of no schema was published")
+	}
+	if left, _ := filepath.Glob(filepath.Join(out, dataset.DataDir, "*")); len(left) != 1 || left[0] != other {
+		t.Errorf("%v left %q, want %s alone", err, left, other)
+	}
+}
