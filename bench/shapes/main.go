@@ -35,6 +35,7 @@ import (
 	"time"
 
 	"github.com/varveio/swath/internal/shapes"
+	"github.com/varveio/swath/internal/shapes/shaperun"
 	"github.com/varveio/swath/internal/source/scalefake"
 )
 
@@ -45,14 +46,14 @@ const SchemaVersion = 1
 
 // Summary is the suite's output, and the baseline's format.
 type Summary struct {
-	SchemaVersion int             `json:"schema_version"`
-	Scale         int             `json:"scale"`
-	GoVersion     string          `json:"go_version"`
-	CPUs          int             `json:"cpus"`
-	Started       time.Time       `json:"started"`
-	WallS         float64         `json:"wall_s"`
-	Results       []shapes.Result `json:"results"`
-	Failures      []string        `json:"failures,omitempty"`
+	SchemaVersion int               `json:"schema_version"`
+	Scale         int               `json:"scale"`
+	GoVersion     string            `json:"go_version"`
+	CPUs          int               `json:"cpus"`
+	Started       time.Time         `json:"started"`
+	WallS         float64           `json:"wall_s"`
+	Results       []shaperun.Result `json:"results"`
+	Failures      []string          `json:"failures,omitempty"`
 }
 
 func main() {
@@ -200,15 +201,15 @@ func shapeIndex(name string) int {
 	return len(shapes.All)
 }
 
-func runArm(ks *scalefake.Keyspace, keys []string, a arm, scale int, dir string, timeout time.Duration) (shapes.Result, error) {
+func runArm(ks *scalefake.Keyspace, keys []string, a arm, scale int, dir string, timeout time.Duration) (shaperun.Result, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
-	sa := shapes.Arm{Name: a.name, Shape: a.shape, Scale: scale, Workers: a.workers, Fake: a.fake, Flags: a.flags, RTT: a.rtt}
+	sa := shaperun.Arm{Name: a.name, Shape: a.shape, Scale: scale, Workers: a.workers, Fake: a.fake, Flags: a.flags, RTT: a.rtt}
 	if a.parquet {
 		sa.Out = filepath.Join(dir, a.name)
 		defer os.RemoveAll(sa.Out)
 	}
-	r, err := shapes.Run(ctx, ks, keys, sa)
+	r, err := shaperun.Run(ctx, ks, keys, sa)
 	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
 		err = fmt.Errorf("over %s: %w", timeout, err)
 	}
@@ -219,16 +220,16 @@ func runArm(ks *scalefake.Keyspace, keys []string, a arm, scale int, dir string,
 // whatever the fraction (a depth of 3 that becomes 4 is noise).
 type metric struct {
 	name  string
-	get   func(shapes.Result) float64
+	get   func(shaperun.Result) float64
 	floor float64
 }
 
 var metrics = []metric{
-	{"wall/ideal", func(r shapes.Result) float64 { return r.Ratio }, 0.1},
-	{"requests/1k", func(r shapes.Result) float64 { return r.RequestsPer1k }, 0.05},
-	{"attempts/1k", func(r shapes.Result) float64 { return r.AttemptsPer1k }, 0.05},
-	{"depth", func(r shapes.Result) float64 { return float64(r.Depth) }, 3},
-	{"mean active", func(r shapes.Result) float64 { return r.MeanActive }, 2},
+	{"wall/ideal", func(r shaperun.Result) float64 { return r.Ratio }, 0.1},
+	{"requests/1k", func(r shaperun.Result) float64 { return r.RequestsPer1k }, 0.05},
+	{"attempts/1k", func(r shaperun.Result) float64 { return r.AttemptsPer1k }, 0.05},
+	{"depth", func(r shaperun.Result) float64 { return float64(r.Depth) }, 3},
+	{"mean active", func(r shaperun.Result) float64 { return r.MeanActive }, 2},
 }
 
 // compare annotates every metric of every arm that moved by more than tol
@@ -241,7 +242,7 @@ func compare(path string, sum Summary, tol float64) error {
 		warn("shape baseline", "%s: %s; commit a summary of this version and scale from a run of the nightly to start one", path, why)
 		return nil
 	}
-	old := map[string]shapes.Result{}
+	old := map[string]shaperun.Result{}
 	for _, r := range base.Results {
 		old[r.Name] = r
 	}

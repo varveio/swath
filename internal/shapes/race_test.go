@@ -3,6 +3,6 @@
 
 //go:build race
 
-package shapes
+package shapes_test
 
 const raceOn = true
