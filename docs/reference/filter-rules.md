@@ -11,7 +11,7 @@ These rules apply to the current listing and size-summary commands. A predicate 
 | `--include-regex REGEX` | the regular expression matches anywhere in its key below SOURCE (repeatable) |
 | `--exclude-regex REGEX` | drops a row the expression matches anywhere in its key below SOURCE (repeatable) |
 | `--min-size SIZE`, `--max-size SIZE` | its size is within the bounds (inclusive) |
-| `--modified-since TIME`, `--modified-until TIME` | its modification time is within the bounds (inclusive) |
+| `--modified-since TIME`, `--modified-until TIME` | its modification time is within the bounds (inclusive; a date is its day in UTC) |
 | `--storage-class NAME[,NAME...]` | its storage class is one of those named (repeatable) |
 
 A row is kept when no include is given or any include, glob or regex, matches it, and no exclude matches it:

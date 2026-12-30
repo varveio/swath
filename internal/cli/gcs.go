@@ -57,10 +57,10 @@ func gcsSuggest(root string) (string, bool) {
 	return "gs://" + bucket, true
 }
 
-// gcsFlagged is what the GCS flags fill: the GCS options, and the values of
+// gcsFlagged is what the GCS flags fill: GCS's own, and the values of
 // the groups every store on the range engine names.
 type gcsFlagged struct {
-	gcs.Options
+	access GCSAccess // its Store and Trust are the groups'
 	shared engineStore
 }
 
@@ -70,11 +70,7 @@ func gcsDefaults() any { return &gcsFlagged{} }
 // The GCS flags are prefixed: one flag set serves every provider.
 func gcsFlags(f *pflag.FlagSet, diag bool, shared registry.SharedValues) any {
 	o := &gcsFlagged{shared: newEngineStore(shared)}
-	Define(f, Flag{Name: "gcs-credentials-file", Familiar: []string{"gcs-credentials"}, Value: Text(&o.CredentialsFile), Metavar: "FILE",
-		Usage: "a service-account or authorized-user JSON file (default: ADC)",
-		Long:  "Without it, Application Default Credentials."})
-	Define(f, Flag{Name: "gcs-billing-project", Familiar: []string{"gcs-user-project"}, Value: Text(&o.UserProject), Metavar: "NAME",
-		Usage: "bill a requester-pays bucket's requests to this project"})
+	DefineAll(f, nil, o.access.Flags()...)
 	return o
 }
 
@@ -116,15 +112,14 @@ func openGCS(ctx context.Context, req registry.Request) (registry.Source, error)
 // the shared groups' values. Anonymity beside a credentials file is
 // refused.
 func (o *gcsFlagged) options() (gcs.Options, error) {
-	opt := o.Options
-	v := o.shared.values()
-	opt.Endpoint, opt.Anonymous, opt.Timeout, opt.Trust = v.Endpoint, v.Anonymous, v.Timeout, v.Trust
-	opt.Policy, opt.Admission, opt.AllVersions = v.Policy, v.Admission, v.AllVersions
-	opt.HTTPClient = gcs.CommandHTTPClient
-	if opt.Anonymous && opt.CredentialsFile != "" {
-		return gcs.Options{}, source.AnonymousConflict("--gcs-credentials-file")
+	v, access := o.shared.values(), o.access
+	access.Store, access.Trust = source.Store{Endpoint: v.Endpoint, Anonymous: v.Anonymous}, v.Trust
+	if err := access.Check(); err != nil {
+		return gcs.Options{}, err
 	}
-	return opt, nil
+	return gcs.Options{CredentialsFile: access.CredentialsFile, UserProject: access.UserProject,
+		Endpoint: v.Endpoint, Anonymous: v.Anonymous, Timeout: v.Timeout, Trust: v.Trust,
+		Policy: v.Policy, Admission: v.Admission, AllVersions: v.AllVersions, HTTPClient: gcs.CommandHTTPClient}, nil
 }
 
 // gcsSource is an opened GCS listing as a run takes it: its rows, bound

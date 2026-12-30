@@ -81,13 +81,19 @@ func resumeWith(ctx context.Context, args []string, stdout io.Writer, embed *emb
 	seen := journal.Witness(dir)
 	att := newAttempt()
 	setLog(o.term, att.ID)
-	if !sourced && replacesFile(o.report) {
+	unwritten := !sourced && replacesFile(o.report)
+	if unwritten {
 		// The run may have listed the very file --report names.
 		elog().warn(warnReport, "--report "+given+" is not written: it exists, and this run's source is not known")
 		o.report = ""
 	}
 	stop := func(err error) error {
-		return refuse(stdout, dir, seen, err, att, o.report, commandLine("resume", p, p.operands...), o.term.verbose > 0)
+		err = refuse(stdout, dir, seen, err, att, o.report, commandLine("resume", p, p.operands...), o.term.verbose > 0)
+		if err == nil && unwritten {
+			// No exit 0 beside the file: it may be an earlier attempt's report.
+			return reportFailed(nil, errors.New("the report is not written: give --report a new name"))
+		}
+		return err
 	}
 	if err := checkDatasetName(dir); err != nil {
 		return stop(usageError{fmt.Errorf("resume %w", err)})
@@ -499,7 +505,9 @@ func show(args []string, stdout io.Writer) error {
 		if commit != "" {
 			fmt.Fprintln(stdout, commit)
 		}
-		if dataset.Staged(dir) {
+		if dataset.Staged(dir) && journal.Locked(dir) {
+			fmt.Fprintln(stdout, "a run that replaces it (--overwrite) is writing now; this dataset stays until it commits")
+		} else if dataset.Staged(dir) {
 			fmt.Fprintf(stdout, "a run that replaces it (--overwrite) was interrupted: swath resume %s continues it, and this dataset stays until it commits\n", shellOperand(dir))
 		}
 		return nil
@@ -521,6 +529,10 @@ func show(args []string, stdout io.Writer) error {
 		label(stdout, "next", "swath import KIND SOURCE -o "+shellOperand(dir)+" --overwrite imports it again from the start")
 		return nil
 	case errors.Is(err, journal.ErrNoJournal) && isDir(filepath.Join(dir, dataset.DataDir)):
+		if journal.Locked(dir) {
+			fmt.Fprintf(stdout, "%s: a run is writing it now\n", dir)
+			return nil
+		}
 		return showUnjournaled(stdout, dir)
 	case errors.Is(err, journal.ErrNoJournal):
 		return fmt.Errorf("%s holds neither a dataset nor an interrupted run", dir)
@@ -528,7 +540,12 @@ func show(args []string, stdout io.Writer) error {
 		return err
 	}
 	h := st.Header
-	fmt.Fprintf(stdout, "%s: interrupted run\n", dir)
+	running := journal.Locked(dir)
+	if running {
+		fmt.Fprintf(stdout, "%s: a run is writing it now\n", dir)
+	} else {
+		fmt.Fprintf(stdout, "%s: interrupted run\n", dir)
+	}
 	started := localTime(h.Created.Time)
 	if t.verbose > 0 {
 		started += " (journal version " + strconv.Itoa(h.Version) + ")"
@@ -542,14 +559,22 @@ func show(args []string, stdout io.Writer) error {
 		label(stdout, "refused", fmt.Sprintf("marked unresumable (%s) at %s: %s; swath resume refuses it, swath list --overwrite starts over", u.Cause, localTime(u.At.Time), u.Reason))
 	}
 	if last := st.Last(); last != nil {
-		saved := fmt.Sprintf("%s %s, %s %s; swath resume lists after %q", count(int64(len(st.Records))), plural(len(st.Records), "part", "parts"),
-			count(last.RowsTotal), plural(last.RowsTotal, "row", "rows"), string(last.Part.MaxKey))
-		if last.Final {
+		saved := fmt.Sprintf("%s %s, %s %s", count(int64(len(st.Records))), plural(len(st.Records), "part", "parts"),
+			count(last.RowsTotal), plural(last.RowsTotal, "row", "rows"))
+		if !running {
+			saved += fmt.Sprintf("; swath resume lists after %q", string(last.Part.MaxKey))
+		}
+		if last.Final && !running {
 			saved += " (the final part is durable: resume only publishes)"
 		}
 		label(stdout, "saved", saved)
+	} else if running {
+		label(stdout, "saved", "no part yet")
 	} else {
 		label(stdout, "saved", "no part; swath resume lists from the start")
+	}
+	if running {
+		return nil // what looks torn is being written
 	}
 	if st.TornBytes > 0 {
 		fmt.Fprintf(stdout, "torn tail: %s bytes (dropped by swath resume; its part, if written, must be reproduced exactly)\n", count(st.TornBytes))
@@ -678,6 +703,15 @@ func writeSummary(w io.Writer, name string, m *dataset.Manifest, width int, verb
 		cov = append(cov, "no exclusions")
 	}
 	label(w, "coverage", escapeControl(strings.Join(cov, "; ")))
+	if verbose {
+		for i, u := range c.Unread {
+			if i == unreadableShown {
+				label(w, "", "... and "+count(int64(len(c.Unread)-i))+" more, all in the manifest")
+				break
+			}
+			label(w, "unread", escapeControl(string(u.Key))+" ("+escapeControl(string(u.Reason))+")")
+		}
+	}
 	format := ""
 	if verbose {
 		format = "SeekParquet format " + strconv.Itoa(m.FormatVersion)

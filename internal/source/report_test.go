@@ -3,41 +3,80 @@
 
 package source
 
-import "testing"
+import (
+	"strconv"
+	"strings"
+	"testing"
+)
 
-func TestParseBucketURIAndRedactPercent(t *testing.T) {
-	// Literal '%' in S3 and GCS object keys must be preserved.
-	for _, tc := range []struct {
-		uri, scheme, wantBucket, wantKey string
+// TestBucketAddress: a bucket's address is read and shown one way, whoever
+// reads it: the scheme in any case, the key as it is, and only what can name a
+// bucket before the first slash; anything else there may be a credential, and
+// is hidden.
+func TestBucketAddress(t *testing.T) {
+	for _, c := range []struct {
+		uri, scheme, bucket, key string
 	}{
 		{"s3://reports/100%/manifest.json", "s3", "reports", "100%/manifest.json"},
-		{"gs://my-bkt/100%/p", "gs", "my-bkt", "100%/p"},
 		{"s3://reports/a%2Bb/manifest.json", "s3", "reports", "a%2Bb/manifest.json"},
+		{"s3://reports/a?b/m.json", "s3", "reports", "a?b/m.json"},
+		{"s3://reports/a#b\nc", "s3", "reports", "a#b\nc"},
+		{"s3://reports//x", "s3", "reports", "/x"},
+		{"S3://reports", "s3", "reports", ""},
+		{"s3://My_Bkt/p", "s3", "My_Bkt", "p"},
+		{"s3://arn:aws:s3:us-west-2:123456789012:accesspoint:mine/p", "s3", "arn:aws:s3:us-west-2:123456789012:accesspoint:mine", "p"},
+		{"gs://my-bkt/100%/p", "gs", "my-bkt", "100%/p"},
+		{"Gs://b/p?q", "gs", "b", "p?q"},
 	} {
-		b, k, err := ParseBucketURI(tc.uri, tc.scheme)
-		if err != nil || b != tc.wantBucket || k != tc.wantKey {
-			t.Errorf("ParseBucketURI(%q, %q) = (%q, %q, %v), want (%q, %q, nil)", tc.uri, tc.scheme, b, k, err, tc.wantBucket, tc.wantKey)
+		b, k, err := ParseBucketURI(c.uri, c.scheme)
+		if err != nil || b != c.bucket || k != c.key {
+			t.Errorf("%q: %q, %q, %v; want %q, %q", c.uri, b, k, err, c.bucket, c.key)
 		}
-		if got := RedactURI(tc.uri); got != tc.uri {
-			t.Errorf("RedactURI(%q) = %q, want preserved", tc.uri, got)
+		if got := RedactRoot(c.uri); got != c.uri {
+			t.Errorf("%q shown as %q", c.uri, got)
 		}
 	}
-
-	// Credentials, ports, queries, fragments, and control chars must still be rejected and redacted.
-	for _, tc := range []struct {
-		uri, scheme, wantRedacted string
-	}{
-		{"s3://user:SECRET@reports/100%/m.json", "s3", "s3://[redacted]"},
-		{"s3://reports:443/100%/m.json", "s3", "s3://[redacted]"},
-		{"s3://reports/100%/m.json?sig=SECRET", "s3", "s3://[redacted]"},
-		{"gs://my-bkt/100%/p#SECRET", "gs", "gs://[redacted]"},
-		{"s3://reports/bad\nkey", "s3", "s3://[redacted]"},
+	for _, c := range []struct{ uri, scheme, shown string }{
+		{"s3://user:SECRET@reports/m.json", "s3", "s3://[redacted]"},
+		{"s3://user:SECRET/m.json", "s3", "s3://[redacted]"},
+		{"s3://reports:443/m.json", "s3", "s3://[redacted]"},
+		{"S3://reports:443/m.json", "s3", "S3://[redacted]"},
+		{"s3://reports?sig=SECRET/x", "s3", "s3://[redacted]"},
+		{"gs://my-bkt#SECRET", "gs", "gs://[redacted]"},
+		{"gs://My-bkt/x", "gs", "gs://My-bkt/x"},
+		{"s3://bkt\x00SECRET", "s3", "s3://[redacted]"},
+		{"s3://bad bucket/x", "s3", "s3://bad bucket/x"},
+		{"s3:///x", "s3", "s3:///x"},
+		{"s3://../x", "s3", "s3://../x"},
+		{"s3://", "s3", "s3://"},
+		{"gs://b/x", "s3", "gs://b/x"},
+		{"reports/x", "s3", "reports/x"},
 	} {
-		if _, _, err := ParseBucketURI(tc.uri, tc.scheme); err == nil {
-			t.Errorf("ParseBucketURI(%q, %q) succeeded, want error", tc.uri, tc.scheme)
+		if _, _, err := ParseBucketURI(c.uri, c.scheme); err == nil || strings.Contains(err.Error(), "SECRET") {
+			t.Errorf("%q: %v, want it refused", c.uri, err)
 		}
-		if got := RedactURI(tc.uri); got != tc.wantRedacted {
-			t.Errorf("RedactURI(%q) = %q, want %q", tc.uri, got, tc.wantRedacted)
+		if _, _, err := ParseBucketURL(c.uri, c.scheme); err == nil || !strings.Contains(err.Error(), strconv.Quote(c.shown)) {
+			t.Errorf("%q: %v, want it refused as %q", c.uri, err, c.shown)
+		}
+	}
+	// The address of one object may be a signed URL, whose query is a secret.
+	for u, shown := range map[string]string{
+		"s3://reports/m.json?X-Amz-Signature=SECRET": "s3://reports/m.json?[redacted]",
+		"s3://reports/m.json#SECRET":                 "s3://reports/m.json#[redacted]",
+		"s3://reports/bad\nkey":                      "s3://reports/bad\nkey",
+		"s3://user:SECRET@reports/m.json?x":          "s3://[redacted]",
+	} {
+		if _, _, err := ParseObjectURI(u, "s3"); err == nil || strings.Contains(err.Error(), "SECRET") {
+			t.Errorf("%q: %v, want it refused", u, err)
+		}
+		if _, _, err := ParseObjectURL(u, "s3"); err == nil || !strings.Contains(err.Error(), strconv.Quote(shown)) {
+			t.Errorf("%q: %v, want it refused as %q", u, err, shown)
+		}
+	}
+	// A host has a port.
+	for _, u := range []string{"hdfs://nn:8020/x", "https://example.org:8443/x"} {
+		if got := RedactRoot(u); got != u {
+			t.Errorf("%q shown as %q", u, got)
 		}
 	}
 }

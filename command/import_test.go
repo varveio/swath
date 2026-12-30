@@ -468,14 +468,14 @@ func TestImportSecretRedactionBoundary(t *testing.T) {
 			secret:    "SNAPSECRET",
 		},
 		{
-			name: "credential-bearing billing_project",
+			name: "credential-bearing bigquery_billing_project",
 			opts: ImportOptions{
 				Format:  reader.OriginGCSInsights,
 				Source:  "bq://my-project.my_ds",
 				Output:  filepath.Join(t.TempDir(), "o"),
-				Options: map[string]string{"bucket": "logs", "billing_project": "https://user:BILLSECRET@example.org"},
+				Options: map[string]string{"bucket": "logs", "bigquery_billing_project": "https://user:BILLSECRET@example.org"},
 			},
-			wantOpt:   "billing_project",
+			wantOpt:   "bigquery_billing_project",
 			wantIsOpt: true,
 			secret:    "BILLSECRET",
 		},

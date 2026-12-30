@@ -32,24 +32,24 @@ See [Resume an interrupted run](../resume-and-refresh.md#resume-an-interrupted-r
 - <a id="option-output-gcs-credentials-file"></a>[`--output-gcs-credentials-file FILE`](#option-output-gcs-credentials-file)\
   credentials for a GCS -o (default: Application Default Credentials)
 
-  A service account key or authorized-user JSON, with the read-write scope. The destination's own: the source's credentials and --anonymous never apply to it. It may change on resume.
+  A service account key or authorized-user JSON, with the read-write scope. The destination's own: the source's credentials and --anonymous never apply to it. A resumed listing may give another.
 
 - <a id="option-output-s3-profile"></a>[`--output-s3-profile NAME`](#option-output-s3-profile)\
   the shared config profile an S3 -o takes credentials (and region) from
 
-  Default: the AWS SDK chain (environment, AWS_PROFILE or default, SSO, web identity, IMDS). The destination's own: the source's credentials and --anonymous never apply to it, and its requests are always signed. It may change on resume.
+  Default: the AWS SDK chain (environment, AWS_PROFILE or default, SSO, web identity, IMDS). The destination's own: the source's credentials and --anonymous never apply to it, and its requests are always signed. A resumed listing may give another.
 
 - <a id="option-output-azure-sas-token"></a>[`--output-azure-sas-token TOKEN`](#option-output-azure-sas-token)\
   a shared access signature for an Azure -o; never recorded
 
-  Default: Entra ID (DefaultAzureCredential). The destination's own: the source's SAS, key and --anonymous never apply to it. Give it again to swath resume; it may change there.
+  Default: Entra ID (DefaultAzureCredential). The destination's own: the source's SAS, key and --anonymous never apply to it. A resumed listing needs it again, and may give another.
 
 ### Object stores
 
 - <a id="option-anonymous"></a>[`--anonymous`](#option-anonymous)\
   send no credentials (a public bucket or container)
 
-  Ignores any configured. Without it a source with no usable credentials fails (auth) before listing.
+  Ignores any configured. Without it a source with no usable credentials fails (auth) before anything is read.
 
 - <a id="option-ca-bundle"></a>[`--ca-bundle FILE`](#option-ca-bundle)\
   trust the certificates in this PEM file besides the system's
@@ -59,7 +59,7 @@ See [Resume an interrupted run](../resume-and-refresh.md#resume-an-interrupted-r
 - <a id="option-no-verify-ssl"></a>[`--no-verify-ssl`](#option-no-verify-ssl)\
   do not verify the service's TLS certificate (warns)
 
-  For a test endpoint only. A resume replays it, and warns again.
+  For a test endpoint only. A resumed listing replays it, and warns again.
 
 - <a id="option-no-anonymous"></a>[`--no-anonymous`](#option-no-anonymous)\
   undo a recorded --anonymous

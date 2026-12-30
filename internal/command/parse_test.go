@@ -113,6 +113,21 @@ func TestEnumBeforeFlag(t *testing.T) {
 	}
 }
 
+// TestSignedOutputHidden: a signed URL given to -o is refused by both commands
+// without its signature.
+func TestSignedOutputHidden(t *testing.T) {
+	captureStderr(t)
+	for _, args := range [][]string{
+		{"list", t.TempDir(), "-o", "s3://out/p?X-Amz-Signature=SECRET"},
+		{"import", "s3-inventory", "manifest.json", "-o", "s3://out/p?X-Amz-Signature=SECRET"},
+	} {
+		err := dispatch(context.Background(), args, io.Discard)
+		if exitOf(err) != exitUsage || !strings.Contains(err.Error(), "-o s3://out/p?[redacted]") || strings.Contains(err.Error(), "SECRET") {
+			t.Errorf("%q: %v", args, err)
+		}
+	}
+}
+
 // TestUsageErrors: an unknown flag names the nearest one (or the flag
 // another tool's spelling stands for, or what swath du takes for a GNU du
 // spelling) and the help to read; a value error
@@ -178,7 +193,7 @@ func TestUsageErrors(t *testing.T) {
 		{[]string{"GS:/bkt"}, "GS:/bkt is a local path (did you mean gs://bkt? for a local directory write ./GS:/bkt)"},
 		{[]string{"/d", "-h"}, "-h is help; sizes are already human-readable in the table"},
 		{[]string{"s3://b", "--max-duration", "2x"}, `--max-duration "2x": want a duration such as 90s, 1h30m`},
-		{[]string{"s3://b", "--max-duration=-1s"}, `--max-duration "-1s": negative`},
+		{[]string{"s3://b", "--max-duration=-1s"}, `--max-duration "-1s": a duration is not negative; want a duration such as`},
 		{[]string{"s3://b", "--workers", "0"}, `--workers "0": want a whole number of at least 1`},
 		{[]string{"s3://b", "-j0"}, `--workers "0": want a whole number of at least 1`},
 		{[]string{"s3://b", "--encoders", "0"}, `--encoders "0": want a whole number of at least 1`},
@@ -842,25 +857,28 @@ func TestOutputNameRules(t *testing.T) {
 	}
 }
 
-// TestBareTimeIsLocal: a --modified-since or --modified-until time without
-// an offset is local time (TZ), the tables' form included; the recorded
-// command carries the UTC time it names, and one with Z or an offset is
-// kept as given. The zone is 5 hours west of UTC, as TZ=America/New_York
-// in winter (time.Local, which TZ sets at start).
-func TestBareTimeIsLocal(t *testing.T) {
+// TestTimeRecorded: the recorded command carries the instants a date and a
+// time that counts back from now mean, the same in any local zone, and a time
+// with its zone as given; one without a zone is refused with the time to type.
+func TestTimeRecorded(t *testing.T) {
 	was := time.Local
 	time.Local = time.FixedZone("EST", -5*3600)
 	t.Cleanup(func() { time.Local = was })
-	for in, want := range map[string]string{
-		"2026-11-15 07:45":          "2026-11-15T12:45:00Z",
-		"2026-11-15T07:45:00":       "2026-11-15T12:45:00Z",
-		"2026-11-15":                "2026-11-15T05:00:00Z",
-		"2026-11-15T07:45:00Z":      "2026-11-15T07:45:00Z",
-		"2026-11-15T07:45:00+01:00": "2026-11-15T07:45:00+01:00",
-	} {
+	parse := func(in string) (options, error) {
 		o, _, err := parseList([]string{t.TempDir(), "--modified-since", in, "--modified-until", in}, io.Discard, command{count: true, du: true})
-		if err != nil || !slices.Contains(o.argv, "--modified-since="+want) || !slices.Contains(o.argv, "--modified-until="+want) {
+		return o, err
+	}
+	for in, want := range map[string][2]string{
+		"2026-11-15":                {"2026-11-15T00:00:00Z", "2026-11-15T23:59:59.999999Z"},
+		"2026-11-15T07:45:00Z":      {"2026-11-15T07:45:00Z", "2026-11-15T07:45:00Z"},
+		"2026-11-15T07:45:00+01:00": {"2026-11-15T07:45:00+01:00", "2026-11-15T07:45:00+01:00"},
+	} {
+		o, err := parse(in)
+		if err != nil || !slices.Contains(o.argv, "--modified-since="+want[0]) || !slices.Contains(o.argv, "--modified-until="+want[1]) {
 			t.Errorf("%q: %v, recorded %q, want %q", in, err, o.argv, want)
 		}
+	}
+	if _, err := parse("2026-11-15 07:45"); exitOf(err) != exitUsage || !strings.Contains(err.Error(), "2026-11-15T07:45:00Z for UTC") {
+		t.Errorf("a time without a zone: %v", err)
 	}
 }

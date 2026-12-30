@@ -23,6 +23,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/varveio/swath/internal/cli"
 	"github.com/varveio/swath/internal/dataset"
 	"github.com/varveio/swath/internal/importer"
 	"github.com/varveio/swath/internal/importer/sorted"
@@ -45,10 +46,10 @@ type Options struct {
 	importer.Common
 	Source      string // a manifest.json, its directory, or s3://BUCKET/PATH[/manifest.json]
 	AllVersions bool
-	Mode        string // sorted.ModeAuto when ""
-	SeedFrom    string // a prior dataset of the bucket: the range path's splitters
-	DuckDB      string // the duckdb command (default "duckdb" on PATH)
-	Read        SourceOptions
+	Mode        string       // sorted.ModeAuto when ""
+	SeedFrom    string       // a prior dataset of the bucket: the range path's splitters
+	DuckDB      string       // the duckdb command (default "duckdb" on PATH)
+	Read        cli.S3Access // how an s3:// Source is reached
 }
 
 // Report is an import's account, the --report file. Source and Output
@@ -120,6 +121,9 @@ func Run(ctx context.Context, opt Options) (*Report, error) {
 		if im.bucket, err = openBucket(ctx, bucket, opt.Read); err != nil {
 			return rep, err
 		}
+		if opt.Read.NoVerify && opt.Warn != nil {
+			opt.Warn(source.WarnTLSUnverified, source.NoVerifyWarning)
+		}
 	} else if _, err := importer.Stat("SOURCE", opt.Source); err != nil {
 		return rep, err
 	}
@@ -158,18 +162,18 @@ func (opt *Options) check() (bucket string, err error) {
 		return "", err
 	}
 	switch {
-	case opt.Read.Anonymous && opt.Read.Profile != "":
-		return "", source.AnonymousConflict("--s3-profile")
-	case importer.IsS3(opt.Source):
+	case opt.Read.Check() != nil:
+		return "", opt.Read.Check()
+	case importer.HasScheme(opt.Source, "s3"):
 		if _, err := client.BaseEndpoint(opt.Read.Endpoint); err != nil {
 			return "", fmt.Errorf("--endpoint-url: %w", err)
 		}
-		bucket, _, err := importer.SplitURI(opt.Source)
+		bucket, _, err := source.ParseObjectURL(opt.Source, "s3")
 		return bucket, err
 	case strings.Contains(opt.Source, "://"):
 		return "", fmt.Errorf("SOURCE %s: want a local path or s3://BUCKET/PATH", registry.RedactPlace(opt.Source))
-	case opt.Read != SourceOptions{}:
-		return "", errors.New("--anonymous, --s3-region, --s3-profile and --endpoint-url are for an s3:// SOURCE")
+	case opt.Read != cli.S3Access{}:
+		return "", errors.New("--anonymous, --endpoint-url, --ca-bundle, --no-verify-ssl and the --s3-* options are for an s3:// SOURCE")
 	}
 	return "", nil
 }

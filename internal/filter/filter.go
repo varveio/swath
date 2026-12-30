@@ -5,8 +5,9 @@
 // glob.go), --include-regex and --exclude-regex (a regular expression
 // found anywhere in the key; both kinds match the key below SOURCE, Base),
 // --min-size and --max-size (inclusive), --modified-since and
-// --modified-until (inclusive; local time without an offset, or a duration
-// before the run's start, each resolved to the absolute time it names) and --storage-class (any of a list). A row is kept when there is no include rule or one of them
+// --modified-until (inclusive; a date is its day in UTC, and now-7d counts
+// back from the run's start) and --storage-class (any of a list). A row is
+// kept when there is no include rule or one of them
 // (glob or regex) matches, no exclude matches, and the other filters pass;
 // the order rules are given in does not matter. Filters reduce the rows
 // emitted. Includes sharing a literal prefix narrow the listed prefix
@@ -33,7 +34,7 @@ import (
 	"github.com/varveio/swath/internal/jsontime"
 	"github.com/varveio/swath/internal/schema"
 	"github.com/varveio/swath/internal/shellword"
-	"github.com/varveio/swath/internal/source"
+	"github.com/varveio/swath/internal/units"
 	"github.com/varveio/swath/reader"
 )
 
@@ -42,11 +43,10 @@ import (
 type Spec struct {
 	Include, Exclude           []string // globs
 	IncludeRegex, ExcludeRegex []string
-	MinSize, MaxSize           string // size text (ParseSize): 1K, 256MB, 1.5GiB
-	// Since and Until are 2026-01-01, 2026-01-01T12:00:00 (or with a space
-	// for the T), local time, or 2026-01-01T12:00:00Z (an offset), or a
-	// duration before the run's start (7d); Resolve replaces a local time
-	// and a duration by the UTC time they name.
+	MinSize, MaxSize           string // SIZE text (units.ParseSize): 1K, 256MB, 1.5GiB
+	// Since and Until are TIME text (units.ParseTime): 2026-01-01,
+	// 2026-01-01T12:00:00Z or now-7d. Resolve replaces a date and a time
+	// that counts back from the run's start by the instant they mean.
 	Since, Until   string
 	StorageClasses []string
 	// Base is the patterns' root: the key prefix the source names, up to
@@ -90,12 +90,16 @@ func (s *Spec) Validate() error {
 	}
 	s.minSize, s.maxSize = 0, 1<<63-1
 	if s.MinSize != "" {
-		if s.minSize, err = ParseSize(s.MinSize); err != nil {
+		var fraction bool
+		if s.minSize, fraction, err = units.ParseSize(s.MinSize); err != nil {
 			return fmt.Errorf("--min-size %q: %w", s.MinSize, err)
+		}
+		if fraction && s.minSize < s.maxSize {
+			s.minSize++ // a file of 1126 bytes is below 1.1K, 1126.4
 		}
 	}
 	if s.MaxSize != "" {
-		if s.maxSize, err = ParseSize(s.MaxSize); err != nil {
+		if s.maxSize, _, err = units.ParseSize(s.MaxSize); err != nil {
 			return fmt.Errorf("--max-size %q: %w", s.MaxSize, err)
 		}
 	}
@@ -105,12 +109,12 @@ func (s *Spec) Validate() error {
 	s.hasSize = s.MinSize != "" || s.MaxSize != ""
 	s.since, s.until = -1<<63, 1<<63-1
 	if s.Since != "" {
-		if s.since, err = ParseTime(s.Since); err != nil {
+		if s.since, err = bound(s.Since, first); err != nil {
 			return fmt.Errorf("--modified-since %q: %w", s.Since, err)
 		}
 	}
 	if s.Until != "" {
-		if s.until, err = ParseTime(s.Until); err != nil {
+		if s.until, err = bound(s.Until, units.Time.Last); err != nil {
 			return fmt.Errorf("--modified-until %q: %w", s.Until, err)
 		}
 	}
@@ -258,8 +262,8 @@ func (s *Spec) Descriptions() []reader.Filter {
 	}
 	add("min_size", s.MinSize)
 	add("max_size", s.MaxSize)
-	add("modified_since", timeText(s.Since))
-	add("modified_until", timeText(s.Until))
+	add("modified_since", timeText(s.Since, first))
+	add("modified_until", timeText(s.Until, units.Time.Last))
 	classes := slices.Clone(s.StorageClasses)
 	slices.Sort(classes)
 	for _, c := range slices.Compact(classes) {
@@ -271,8 +275,8 @@ func (s *Spec) Descriptions() []reader.Filter {
 // timeText is a --modified-since or --modified-until value (resolved) as
 // jsontime.Format (the rows' form, as every JSON time); text that is
 // not a time stays as given.
-func timeText(text string) string {
-	us, err := ParseTime(text)
+func timeText(text string, instant func(units.Time) time.Time) string {
+	us, err := bound(text, instant)
 	if text == "" || err != nil {
 		return text
 	}
@@ -515,62 +519,41 @@ func regexLiteral(p string) string {
 	return ""
 }
 
-// ParseSize is swath's one size syntax (the filters and the resource and
-// part sizes): a non-negative decimal number and an optional unit, in any
-// case: B or none bytes; K, M, G, T and KiB, MiB, GiB, TiB binary; KB, MB,
-// GB, TB decimal. It must come to a whole number of bytes.
-func ParseSize(text string) (int64, error) {
-	return source.ParseSize(text)
-}
-
-// Resolve replaces a --modified-since or --modified-until given as a
-// duration (7d) by the time that long before now, the run's start, and one
-// given without an offset by the instant it names in now's zone (the local
-// time, as the tables print and find -newermt reads), each in UTC, so that
-// the journal, coverage.filters and the report record the time and a
-// resume, in whatever zone, keeps the same bound. A time with Z or an
-// offset is kept as given.
+// Resolve replaces a --modified-since or --modified-until that counts back
+// from now (now-7d, 7d), the run's start, or that is a date by the instant it
+// means, in UTC, so that the journal, coverage.filters and the report record
+// the time and a resume keeps the same bound. A date is its day in UTC,
+// whatever the local zone: since its first instant, until its last. An instant
+// is kept as given, and so is text that is no time, which Validate refuses.
 func (s *Spec) Resolve(now time.Time) {
-	for _, t := range []*string{&s.Since, &s.Until} {
-		if *t == "" {
-			continue
-		}
-		if at, zoned, err := parseTime(*t, now.Location()); err == nil {
-			if !zoned {
-				*t = at.UTC().Format(time.RFC3339Nano)
-			}
-			continue
-		}
-		if d, err := source.ParseDuration(strings.TrimSpace(*t)); err == nil && d >= 0 {
-			*t = now.Add(-d).UTC().Truncate(time.Second).Format(time.RFC3339)
+	for _, b := range []struct {
+		text    *string
+		instant func(units.Time) time.Time
+	}{{&s.Since, first}, {&s.Until, units.Time.Last}} {
+		t, err := units.ParseTime(*b.text, now)
+		switch {
+		case err != nil:
+		case t.Relative:
+			*b.text = t.Start.Truncate(time.Second).Format(time.RFC3339)
+		case !t.End.IsZero():
+			*b.text = b.instant(t).Format(time.RFC3339Nano)
 		}
 	}
 }
 
-// ParseTime is an instant with Z or an offset, or a date-time or a date
-// (its start) without one, local time (a space may stand for the T); epoch
-// microseconds.
-func ParseTime(text string) (int64, error) {
-	t, _, err := parseTime(text, time.Local)
-	return t.UnixMicro(), err
-}
+func first(t units.Time) time.Time { return t.Start }
 
-// parseTime is ParseTime's instant, a time without an offset read in loc,
-// and whether the text gave its zone (Z or an offset).
-func parseTime(text string, loc *time.Location) (time.Time, bool, error) {
-	s := strings.TrimSpace(text)
-	if len(s) > len("2006-01-02") && s[len("2006-01-02")] == ' ' {
-		s = s[:len("2006-01-02")] + "T" + strings.TrimLeft(s[len("2006-01-02"):], " ")
+// bound is the epoch microseconds of a resolved time bound: of a date, the
+// instant of its day that instant takes.
+func bound(text string, instant func(units.Time) time.Time) (int64, error) {
+	t, err := units.ParseTime(text, time.Time{})
+	if err == nil && t.Relative {
+		err = errors.New("counts back from now, which is not known here")
 	}
-	if t, err := time.Parse(time.RFC3339Nano, s); err == nil {
-		return t, true, nil
+	if err != nil {
+		return 0, err
 	}
-	for _, layout := range []string{"2006-01-02T15:04:05.999999999", "2006-01-02T15:04", "2006-01-02"} {
-		if t, err := time.ParseInLocation(layout, s, loc); err == nil {
-			return t, false, nil
-		}
-	}
-	return time.Time{}, false, errors.New("want a time such as 2026-01-01, 2026-01-01 12:00 (local time) or 2026-01-01T12:00:00Z, or a duration before now such as 7d")
+	return instant(t).UnixMicro(), nil
 }
 
 // Texts are filters as the run's identity records them, name=value each

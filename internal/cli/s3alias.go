@@ -48,17 +48,17 @@ func s3AliasFlags(ctx context.Context, address string, options any) ([]registry.
 	if o.shared.store.Endpoint != "" {
 		values["endpoint_url"] = o.shared.store.Endpoint
 	}
-	if o.Region != "" {
-		values["region"] = o.Region
+	if o.access.Region != "" {
+		values["region"] = o.access.Region
 	}
-	if o.pathStyleSet {
-		values["path_style"] = strconv.FormatBool(o.PathStyle)
+	if o.access.pathStyle.set {
+		values["path_style"] = strconv.FormatBool(o.access.pathStyle.on)
 	}
-	if o.fipsSet {
-		values["fips"] = strconv.FormatBool(o.FIPS)
+	if o.access.fips.set {
+		values["fips"] = strconv.FormatBool(o.access.fips.on)
 	}
-	if o.dualStackSet {
-		values["dualstack"] = strconv.FormatBool(o.DualStack)
+	if o.access.dualStack.set {
+		values["dualstack"] = strconv.FormatBool(o.access.dualStack.on)
 	}
 
 	exp, err := pubsource.ExpandAlias(address, values)
@@ -69,8 +69,8 @@ func s3AliasFlags(ctx context.Context, address string, options any) ([]registry.
 	implied := exp.Implied
 	if exp.Pending != nil {
 		res, err := pubsource.ResolveAlias(ctx, exp.Pending, pubsource.ResolveAliasOptions{
-			Profile:         o.Profile,
-			CredentialsFile: o.CredentialsFile,
+			Profile:         o.access.Profile,
+			CredentialsFile: o.access.CredentialsFile,
 			Anonymous:       o.shared.store.Anonymous || o.BearerCommand != "",
 			CABundle:        o.shared.transport.Trust.CABundle,
 			NoVerifySSL:     o.shared.transport.Trust.NoVerify,

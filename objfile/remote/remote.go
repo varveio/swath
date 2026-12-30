@@ -95,9 +95,8 @@ func OpenWith(ctx context.Context, location string, o Options) (*Store, error) {
 	if err != nil {
 		return nil, err
 	}
-	pool := http.DefaultTransport.(*http.Transport).Clone()
+	pool := o.pool()
 	sizeTransport(pool, poolRequests)
-	pool.ResponseHeaderTimeout = o.timeout()
 	// Every attempt the SDKs make, their retries included, is observed
 	// (objfile.Observer), below any check that may refuse a response.
 	observed := ranged.Observe(pool)
@@ -263,6 +262,9 @@ func gcsClient(ctx context.Context, pool http.RoundTripper, o Options, scope str
 			return nil, err
 		}
 	}
+	if o.UserProject != "" {
+		tr = billedTo{next: tr, project: o.UserProject}
+	}
 	ep := o.Endpoint
 	if ep != "" {
 		if o.Emulator {
@@ -306,7 +308,7 @@ func gcsCredentials(o Options, scope string) (*auth.Credentials, error) {
 		}
 		return creds, nil
 	}
-	dopts.Client = &http.Client{Timeout: o.timeout(), Transport: http.DefaultTransport.(*http.Transport).Clone(), CheckRedirect: noRedirect}
+	dopts.Client = &http.Client{Timeout: o.timeout(), Transport: Options{TLS: o.TLS}.pool(), CheckRedirect: noRedirect}
 	b, err := os.ReadFile(o.CredentialsFile)
 	if err != nil {
 		return nil, fmt.Errorf("remote: credentials: %w", err)

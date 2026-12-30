@@ -24,7 +24,7 @@ import (
 
 	"github.com/spf13/pflag"
 
-	"github.com/varveio/swath/internal/source"
+	"github.com/varveio/swath/internal/units"
 )
 
 // The help groups a flag is shown under (Flag.Group), in the help's order
@@ -32,7 +32,6 @@ import (
 const (
 	GroupTotals      = "Totals"
 	GroupOutput      = "Output"
-	GroupOutputStore = "Output store" // swath import's options of a bucket -o
 	GroupFilters     = "Filters"
 	GroupStores      = "Object stores"
 	GroupPerformance = "Performance"
@@ -186,28 +185,46 @@ func (t *textValue) Set(v string) error { *t = textValue(v); return nil }
 func (t *textValue) String() string     { return string(*t) }
 func (t *textValue) Type() string       { return "string" }
 
-// Duration is a duration flag value (source.ParseDuration), never
+// Duration is a duration flag value (units.ParseDuration), never
 // negative (zero keeps each flag's documented meaning).
 func Duration(p *time.Duration) pflag.Value { return (*durationValue)(p) }
 
 type durationValue time.Duration
 
-// errDuration is a duration flag's refusal of a value it cannot read.
-var errDuration = errors.New("want a duration such as 90s, 1h30m, 2d")
-
 func (d *durationValue) Set(v string) error {
-	x, err := source.ParseDuration(v)
-	switch {
-	case err != nil:
-		return errDuration
-	case x < 0:
-		return errors.New("negative")
+	x, err := units.ParseDuration(v)
+	if err != nil {
+		return err
 	}
 	*d = durationValue(x)
 	return nil
 }
-func (d *durationValue) String() string { return source.FormatDuration(time.Duration(*d)) }
+func (d *durationValue) String() string { return units.FormatDuration(time.Duration(*d)) }
 func (d *durationValue) Type() string   { return "duration" }
+
+// Size is a flag value of a number of bytes (units.ParseSize), such as
+// 64MiB, of at least min (0 where 0 is documented, 1 for one that must be
+// positive).
+func Size(p *int64, min int64) pflag.Value { return &sizeValue{p, min} }
+
+type sizeValue struct {
+	p   *int64
+	min int64
+}
+
+func (s *sizeValue) Set(v string) error {
+	n, _, err := units.ParseSize(v)
+	if err != nil {
+		return err
+	}
+	if n < s.min {
+		return errors.New("want a size above 0, such as 64MiB")
+	}
+	*s.p = n
+	return nil
+}
+func (s *sizeValue) String() string { return strconv.FormatInt(*s.p, 10) }
+func (s *sizeValue) Type() string   { return "size" }
 
 // Count is a whole-number flag value of at least min (0 where 0 is
 // documented, 1 for a count that must be positive).

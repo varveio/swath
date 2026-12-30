@@ -15,6 +15,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/varveio/swath/internal/cli"
 	"github.com/varveio/swath/internal/dataset"
 	"github.com/varveio/swath/internal/importer"
 	"github.com/varveio/swath/internal/source/objhttp"
@@ -66,7 +67,7 @@ func fakeS3(t *testing.T, status int, body string) *[]string {
 // it returns, its identifiers quoted, in the table bucket's region.
 func TestResolve(t *testing.T) {
 	got := fakeS3(t, http.StatusOK, inventoryConfig("ENABLED", "ACTIVE", ""))
-	tb, err := openLive(context.Background(), "logs", "us-west-2", "")
+	tb, err := openLive(context.Background(), "logs", cli.S3Access{Region: "us-west-2"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -96,7 +97,7 @@ func TestResolveCredentialRules(t *testing.T) {
 	got := fakeS3(t, http.StatusOK, inventoryConfig("ENABLED", "ACTIVE", ""))
 	t.Setenv("AWS_SECRET_ACCESS_KEY", "")
 	t.Setenv("AWS_SESSION_TOKEN", "")
-	_, err := openLive(context.Background(), "logs", "", "p")
+	_, err := openLive(context.Background(), "logs", cli.S3Access{Profile: "p"})
 	var ce *objhttp.CredentialError
 	if !errors.As(err, &ce) || !strings.Contains(err.Error(), "AWS_ACCESS_KEY_ID is set without AWS_SECRET_ACCESS_KEY") {
 		t.Fatalf("%v, want the lone access key refused", err)
@@ -179,7 +180,7 @@ esac
 func TestLiveSessions(t *testing.T) {
 	fakeS3(t, http.StatusOK, inventoryConfig("ENABLED", "ACTIVE", ""))
 	bin, log := fakeDuckDB(t, `id,ms,current,parent,bytes\n9007199254740993,1794183803097,true,0,66932\n4,1794183803098,false,0,0\n`)
-	out, rep, err := importInto(t, Options{Source: "s3://logs", Profile: "p", DuckDB: bin}, openSource)
+	out, rep, err := importInto(t, Options{Source: "s3://logs", Read: cli.S3Access{Profile: "p"}, DuckDB: bin}, openSource)
 	if !errors.Is(err, importer.ErrDuckDB) || !strings.Contains(err.Error(), "the pinned read failed") || dataset.Committed(out) {
 		t.Fatalf("%v; want the read's failure, nothing published", err)
 	}
@@ -251,10 +252,10 @@ func TestUsage(t *testing.T) {
 		want string
 	}{
 		{Options{Source: "s3://logs/2026/"}, "want s3://logs alone"},
-		{Options{Source: "s3://"}, "no bucket"},
+		{Options{Source: "s3://"}, "not an s3://bucket"},
 		{Options{Source: "s3://user:secret@logs"}, "not a bucket name"},
 		{Options{Source: "gs://logs"}, "want s3://BUCKET"},
-		{Options{Source: "./table", Region: "eu-west-1"}, "--s3-region and --s3-profile"},
+		{Options{Source: "./table", Read: cli.S3Access{Region: "eu-west-1"}}, "--s3-region, --s3-profile and --s3-credentials-file"},
 		{Options{Source: "./table", Snapshot: "latest"}, `--snapshot "latest"`},
 		{Options{Source: "./table", Snapshot: "-1"}, `--snapshot "-1"`},
 	} {

@@ -50,7 +50,8 @@ func define(f *pflag.FlagSet) importer.RunFunc {
 	cli.Define(f, cli.Flag{Name: "source-uri", Shown: cli.ShownURL, Value: cli.Text(&o.URI), Metavar: "URI",
 		Usage: "what was listed, which the manifest records (required)", Long: "An address with a scheme, such as https://example.org/pub/. swath does not read it."})
 	cli.Define(f, cli.Flag{Name: "listed-at", Value: cli.Text(&o.ListedAt), Metavar: "TIME",
-		Usage: "when the source was listed, in RFC 3339 (default: not recorded)"})
+		Usage: "when the source was listed (default: not recorded)",
+		Long:  "An RFC 3339 time (2026-12-01T12:00:00Z), a date, which is its start in UTC, or now-DURATION (now-2h)."})
 	cli.Define(f, cli.Flag{Name: "partial", Value: cli.Switch(&o.Partial),
 		Usage: "record that the listing is known to lack entries of the source"})
 	sorted.DefineMode(f, &o.Mode, "")

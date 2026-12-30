@@ -96,14 +96,36 @@ Usage: swath du SOURCE [OPTIONS]
 
 ### Sizes and durations
 
-A SIZE is a decimal number and an optional unit, in any case: bytes without one (or `B`); `K`, `M`, `G`,
-`T` and `KiB`, `MiB`, `GiB`, `TiB` are binary; `KB`, `MB`, `GB`, `TB` are decimal. `64M` is 64 MiB, `64MB`
-64,000,000 bytes. `1.5G` is accepted; a size that does not come to whole bytes (`1.3B`) is refused. What Swath
-prints for people uses binary units only (`KiB`, `MiB`, `GiB`); TSV, JSONL and the reports carry exact bytes.
+Every option that takes one of these reads it the same way, on every command.
 
-A DURATION is a number with a unit: `90s`, `1h30m`, and `d` (24 hours) and `w` (7 days) besides (`2d`,
-`1d12h`). A negative duration is refused. `0` turns off `--max-duration`, `--stall-timeout` and
-`--part-interval`.
+A SIZE is a decimal number and an optional unit, in any case:
+
+| Unit | Bytes |
+|---|---|
+| none, `B` | 1 |
+| `K`, `M`, `G`, `T`, `P`, `E`, or `KiB`, `MiB`, ... `EiB` | powers of 1024 |
+| `KB`, `MB`, `GB`, `TB`, `PB`, `EB` | powers of 1000 |
+
+`64M` is 64 MiB, `64MB` 64,000,000 bytes. A size that comes to a fraction of a byte (`1.1K`, 1,126.4 bytes) is cut to
+whole bytes, and rounded up for `--min-size`, which keeps what is at least that large. What Swath prints for people uses
+powers of 1024 only (`KiB`, `MiB`, `GiB`); TSV, JSONL and the reports carry exact bytes.
+
+A DURATION is numbers with units, added: `s`, `m`, `h`, `d` (24 hours) and `w` (7 days), as `90s`, `1h30m`, `1.5h`,
+`1d12h`. The units are in lower case; there is no month or year. `ms`, `us` and `ns` are read too. A negative duration
+is refused. `0` turns off `--max-duration`, `--stall-timeout` and `--part-interval`.
+
+### Times
+
+A TIME is one of these:
+
+| Form | Example | Means |
+|---|---|---|
+| RFC 3339 | `2026-01-01T12:00:00Z`, `2026-01-01T12:00:00+02:00` | that instant |
+| a date | `2026-01-01` | that day in UTC, whatever `TZ` is: from its first instant for `--modified-since`, to its last for `--modified-until` |
+| `now-DURATION`, `now` | `now-7d` | that long before the run started; `7d` alone is the same |
+
+A time of day without `Z` or an offset is refused, as it would be another instant on another machine; the message shows
+the time to type.
 
 ### stdout and stderr
 

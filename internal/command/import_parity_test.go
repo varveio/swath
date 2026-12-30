@@ -40,7 +40,7 @@ func TestImportCatalogParity(t *testing.T) {
 		"output-endpoint-url":         true,
 		"workers":                     true,
 		"part-size":                   true,
-		"scratch":                     true,
+		"work-dir":                    true,
 		"report":                      true,
 		// termOptions.registerGlobal
 		"verbose":    true,
@@ -115,6 +115,13 @@ func TestImportCatalogParity(t *testing.T) {
 		seenOwn := map[string]bool{}
 		ownFS.VisitAll(func(fl *pflag.Flag) {
 			seenOwn[fl.Name] = true
+			// --no-x is option x given as false, which --x=false is too.
+			if on, no := strings.CutPrefix(fl.Name, "no-"); no && ownFS.Lookup(on) != nil {
+				if opt, ok := optByFlag[on]; !ok || opt.Type != source.OptionBool {
+					t.Errorf("%s: --%s has no switch %s in report.Format.Options", k.Name, fl.Name, on)
+				}
+				return
+			}
 			if runnerOwned[fl.Name] {
 				t.Errorf("%s: kind defines runner-owned flag --%s", k.Name, fl.Name)
 			}
@@ -164,7 +171,7 @@ func TestImportCatalogParity(t *testing.T) {
 		t.Errorf("report.Formats() has extra format %q not in importKinds", extra)
 	}
 
-	// Verify report.Validate rejects every runner-owned flag (both kebab-case and snake_case, plus work_dir).
+	// Verify report.Validate rejects every runner-owned flag (both kebab-case and snake_case).
 	fullPolicy := report.ValidationPolicy{
 		AllowLocal:            true,
 		AllowAllVersions:      true,
@@ -172,7 +179,7 @@ func TestImportCatalogParity(t *testing.T) {
 		AllowCredentialRef:    true,
 		AllowStaging:          true,
 	}
-	checkRejected := []string{"work_dir", "work-dir"}
+	var checkRejected []string
 	for flagName := range runnerOwned {
 		checkRejected = append(checkRejected, flagName, strings.ReplaceAll(flagName, "-", "_"))
 	}
@@ -201,6 +208,85 @@ func TestImportCatalogParity(t *testing.T) {
 		_, err := report.Validate("listing", "/tmp/list.parquet", map[string]string{"source_uri": scheme + "://example/path"}, fullPolicy)
 		if !errors.As(err, &oe) || oe.Option != "source_uri" {
 			t.Errorf("report.Validate accepted swath-listed scheme %q in listing source_uri (err=%v)", scheme, err)
+		}
+	}
+}
+
+// TestImportOptionsClassedAsAListings: an option that says how a store is
+// reached has the class and marks package source gives the listing option of
+// the same meaning, so that one policy means the same for a listing and an
+// import.
+func TestImportOptionsClassedAsAListings(t *testing.T) {
+	listing := map[string]source.Option{}
+	for _, p := range source.Protocols() {
+		for _, o := range p.Options {
+			listing[p.Name+" "+o.Name] = o
+		}
+	}
+	checked := 0
+	for _, f := range report.Formats() {
+		for _, o := range f.Options {
+			name := f.TargetProtocol + " " + strings.TrimPrefix(o.Name, f.TargetProtocol+"_")
+			l, ok := listing[name]
+			if !ok || o.EnablesVersions {
+				continue
+			}
+			checked++
+			if o.Class != l.Class || o.Destination != l.Destination || o.Costs != l.Costs || o.Type != l.Type {
+				t.Errorf("%s %s: %s %s destination=%v costs=%v, but %q is %s %s destination=%v costs=%v", f.Name, o.Name, o.Type, o.Class, o.Destination, o.Costs,
+					name, l.Type, l.Class, l.Destination, l.Costs)
+			}
+		}
+	}
+	if checked < 18 {
+		t.Errorf("only %d options compared", checked)
+	}
+}
+
+// TestImportFlagsAreLists: a flag swath list and a kind of swath import both
+// have is one flag: the same spellings, value, default and help, but for what
+// a command says for itself of the few here.
+func TestImportFlagsAreLists(t *testing.T) {
+	type said struct{ usage, long bool }
+	own := map[string]said{
+		"output":       {true, true}, // list writes text too
+		"work-dir":     {true, true}, // list keeps what a resume needs there
+		"workers":      {true, true}, // listing requests, or CPUs
+		"report":       {false, true},
+		"all-versions": {true, true}, // what a version is in the one format
+		"seed-from":    {true, true}, // key ranges to list, or to sort
+	}
+	list := pflag.NewFlagSet("list", pflag.ContinueOnError)
+	registerFlags(list, &options{}, false)
+	shared := map[string]bool{}
+	for _, k := range importKinds {
+		f := pflag.NewFlagSet(k.Name, pflag.ContinueOnError)
+		var tm termOptions
+		kindFlags(f, &importer.Common{}, k)
+		tm.registerGlobal(f)
+		f.VisitAll(func(fl *pflag.Flag) {
+			l := list.Lookup(fl.Name)
+			if l == nil {
+				return
+			}
+			shared[fl.Name] = true
+			a, b := cli.Described(l), cli.Described(fl)
+			if a.Short != b.Short || a.Metavar != b.Metavar || a.Default != b.Default || a.Shown != b.Shown || !slices.Equal(a.Familiar, b.Familiar) || l.Value.Type() != fl.Value.Type() {
+				t.Errorf("%s --%s: %+v, but swath list's is %+v", k.Name, fl.Name, b, a)
+			}
+			if o := own[fl.Name]; !o.usage && a.Usage != b.Usage || !o.long && a.Long != b.Long {
+				t.Errorf("%s --%s says %q, %q, but swath list's says %q, %q", k.Name, fl.Name, b.Usage, b.Long, a.Usage, a.Long)
+			}
+		})
+	}
+	for name := range own {
+		if !shared[name] {
+			t.Errorf("--%s is not a flag of both", name)
+		}
+	}
+	for _, name := range []string{"ca-bundle", "endpoint-url", "anonymous", "s3-credentials-file", "no-s3-fips", "no-s3-dualstack", "gcs-billing-project", "output-s3-region", "part-size"} {
+		if !shared[name] {
+			t.Errorf("--%s is not a flag of both", name)
 		}
 	}
 }

@@ -28,6 +28,7 @@ import (
 	"github.com/varveio/swath/internal/registry"
 	"github.com/varveio/swath/internal/schema"
 	"github.com/varveio/swath/internal/source"
+	"github.com/varveio/swath/internal/units"
 	"github.com/varveio/swath/reader"
 )
 
@@ -41,7 +42,7 @@ type Options struct {
 	importer.Common
 	Source   string // a Parquet file, or a directory of them
 	URI      string // what was listed: the manifest's source.uri
-	ListedAt string // RFC 3339; "": not known
+	ListedAt string // a TIME (units.ParseTime); "": not known
 	Partial  bool   // the listing is known to lack entries
 	Mode     string // sorted.ModeAuto when ""
 	DuckDB   string // the duckdb command (default "duckdb" on PATH)
@@ -166,15 +167,17 @@ func (opt *Options) check() (*time.Time, error) {
 	if opt.ListedAt == "" {
 		return nil, nil
 	}
-	at, err := time.Parse(time.RFC3339, opt.ListedAt)
+	t, err := units.ParseTime(opt.ListedAt, time.Now())
 	if err != nil {
-		return nil, fmt.Errorf("--listed-at %q: want a time in RFC 3339, such as 2026-12-01T00:00:00Z", opt.ListedAt)
+		return nil, fmt.Errorf("--listed-at %q: %w", opt.ListedAt, err)
 	}
-	if !importer.StatesTime(at) {
+	if !importer.StatesTime(t.Start) {
 		return nil, fmt.Errorf("--listed-at %q: want a time from 1970 to 9999", opt.ListedAt)
 	}
-	at = at.UTC()
-	return &at, nil
+	if t.Relative {
+		t.Start = t.Start.Truncate(time.Second)
+	}
+	return &t.Start, nil
 }
 
 // find is the Parquet file at path, or those in the directory there, by name,
@@ -233,7 +236,7 @@ func checkDir(path, out string, others []string) (skipped []string, err error) {
 // parquetBelow is the first .parquet file in dir, at any depth; "" for none.
 // It does not enter the output, made, nor a directory whose name starts with _
 // or ., which readers of Parquet directories pass over: a table's own files are
-// there (_delta_log). What it cannot read it passes over too: the directory is
+// there (_delta_log), nor another dataset, such as an earlier import's. What it cannot read it passes over too: the directory is
 // named as left out then.
 func parquetBelow(dir string, made fs.FileInfo) (file string) {
 	_ = filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
@@ -243,7 +246,7 @@ func parquetBelow(dir string, made fs.FileInfo) (file string) {
 			if strings.HasPrefix(d.Name(), "_") || strings.HasPrefix(d.Name(), ".") {
 				return fs.SkipDir
 			}
-			if fi, err := d.Info(); err == nil && os.SameFile(fi, made) {
+			if fi, err := d.Info(); err == nil && os.SameFile(fi, made) || dataset.Committed(path) {
 				return fs.SkipDir
 			}
 		case strings.HasSuffix(d.Name(), ".parquet"):

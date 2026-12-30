@@ -17,6 +17,7 @@ import (
 	"github.com/varveio/swath/internal/command"
 	"github.com/varveio/swath/internal/inventory"
 	"github.com/varveio/swath/internal/source"
+	"github.com/varveio/swath/internal/units"
 	live "github.com/varveio/swath/source"
 )
 
@@ -444,11 +445,11 @@ func listArgs(opts *ListOptions) []string {
 			}
 		case time.Duration:
 			if x != 0 {
-				with(source.FormatDuration(x))
+				with(units.FormatDuration(x))
 			}
 		case *time.Duration:
 			if x != nil {
-				with(source.FormatDuration(*x))
+				with(units.FormatDuration(*x))
 			}
 		case time.Time:
 			if !x.IsZero() {

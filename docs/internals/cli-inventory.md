@@ -34,8 +34,8 @@ decision to add it later).
 | `--exclude REGEX` | `--exclude-regex` (Go RE2, repeatable); `--exclude GLOB` is a glob | renamed; globs added | 2026-11-10 (owner: as `--include`) |
 | `--min-size SIZE` | `--min-size` (`KB`, `MB` decimal, unlike Java; `K`, `KiB` binary) | kept | ported 2026-11-06 (owner: restore the cheap Java CLI features) |
 | `--max-size SIZE` | `--max-size` | kept | ported 2026-11-06 (owner: restore the cheap Java CLI features) |
-| `--modified-since DATE` | `--modified-since` | kept | ported 2026-11-06 (owner: restore the cheap Java CLI features) |
-| `--modified-until DATE` | `--modified-until` | kept | ported 2026-11-06 (owner: restore the cheap Java CLI features) |
+| `--modified-since DATE` | `--modified-since` (a date is its day in UTC) | kept | ported 2026-11-06 (owner: restore the cheap Java CLI features); UTC days, not local ones, 2026-12-30 |
+| `--modified-until DATE` | `--modified-until` (a date is its day in UTC, to its end) | kept | ported 2026-11-06 (owner: restore the cheap Java CLI features); UTC days, not local ones, 2026-12-30 |
 | `--storage-class CLASS[,CLASS]` | `--storage-class` | kept | ported 2026-11-06 (owner: restore the cheap Java CLI features) |
 | Current objects only; versions not listed | current objects by default; `--all-versions` adds S3 versions/delete markers, GCS generations or Azure Blob versions, snapshots and soft-deleted blobs | extended | implemented in Go; [current CLI](../commands/swath-list.md) and [schema registry](../format/schemas.md#schema-registry) |
 

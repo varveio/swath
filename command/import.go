@@ -37,7 +37,7 @@ type ImportOptions struct {
 	Prefix string
 	// Report is the optional JSON report destination ("-" writes to Stdout).
 	Report string
-	// WorkDir is the trusted runner scratch directory (--scratch / Common.Scratch),
+	// WorkDir is the trusted runner scratch directory (--work-dir),
 	// permitted even when Policy.AllowLocal is false.
 	WorkDir string
 	// DuckDBPath is the trusted operator-controlled DuckDB command path, passed
@@ -83,7 +83,9 @@ type ImportResult struct {
 	StopReason   string
 }
 
-// ImportError is the error of an Import that did not complete. It matches
+// ImportError is the error of an Import that did not complete, or that
+// committed a dataset lacking entries of its source (option partial; Committed
+// true, Class incomplete, ExitCode 3), as List's is for a partial listing. It matches
 // ErrUsage, ErrOutputInUse, ErrSourceNotFound, ErrSourceDenied,
 // listing.ErrInvalidRequest, and *report.OptionError with errors.Is/errors.As,
 // and for a canceled run matches the context's error.
@@ -157,7 +159,7 @@ func importArgs(opts ImportOptions, v report.Validated) []string {
 		args = append(args, "--report="+opts.Report)
 	}
 	if opts.WorkDir != "" {
-		args = append(args, "--scratch="+opts.WorkDir)
+		args = append(args, "--work-dir="+opts.WorkDir)
 	}
 	if opts.Workers > 0 {
 		args = append(args, "--workers="+strconv.Itoa(opts.Workers))

@@ -9,8 +9,6 @@ import (
 	"io/fs"
 	"os"
 	"strings"
-
-	"github.com/varveio/swath/internal/source"
 )
 
 // SourceError marks an error from opening or reading the import's source (as
@@ -46,16 +44,9 @@ func Stat(what, path string) (fs.FileInfo, error) {
 	return fi, nil
 }
 
-// IsS3 reports whether src is an s3:// URI.
-func IsS3(src string) bool { return strings.HasPrefix(src, "s3://") }
-
-// SplitURI is the bucket and key of an s3:// or gs:// URI. Credentials,
-// explicit ports, queries, or fragments are refused, never echoed.
-func SplitURI(src string) (bucket, key string, err error) {
-	scheme, _, _ := strings.Cut(src, "://")
-	bucket, key, err = source.ParseBucketURI(src, scheme)
-	if err != nil {
-		return "", "", fmt.Errorf("%s: %w", source.RedactURI(src), err)
-	}
-	return bucket, key, nil
+// HasScheme reports whether src is an address of scheme's, in any case, as a
+// listing's SOURCE may be.
+func HasScheme(src, scheme string) bool {
+	got, _, ok := strings.Cut(src, "://")
+	return ok && strings.EqualFold(got, scheme)
 }

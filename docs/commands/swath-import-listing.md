@@ -28,7 +28,7 @@ refuses those addresses.
 FILE is a local Parquet file, or a directory whose `.parquet` files are one listing and have the same columns. A `.parquet`
 file in a subdirectory is refused: put the files in one directory. Anything else in the directory is left out,
 with a warning on stderr and its name under `skipped` in the `--report` file. So is a subdirectory whose name starts with `_`
-or `.`, whatever it holds, such as a Delta table's `_delta_log`. The `-o` directory can be in it, and is not read. The columns are found by name, in any order:
+or `.`, whatever it holds, such as a Delta table's `_delta_log`, or that is a dataset, such as an earlier import's. The `-o` directory can be in it, and is not read. The columns are found by name, in any order:
 
 | Column | Type | If absent or null |
 |---|---|---|
@@ -72,9 +72,9 @@ counts the links it kept, `symlinks` and `hardlinks` under `counts`.
 
 ## How current the dataset is
 
-Swath did not see the source, so the manifest has no listing time. `--listed-at` records when the source was listed, as
-`source_time` with the basis `stated`; without it the time is unknown. The dataset is recorded as `eventual`: a key
-that is missing may exist. `--partial` records a listing known to lack entries, and the dataset is then not complete.
+Swath did not see the source, so the manifest has no listing time. `--listed-at` records when the source was listed (any
+[TIME](swath.md#times); a date is its start in UTC), as `source_time` with the basis `stated`; without it the time is unknown. The dataset is recorded as `eventual`: a key
+that is missing may exist. `--partial` records a listing known to lack entries, and the dataset is then not complete: the import exits 3, as a listing that lacks entries does.
 
 ## Ordering
 
@@ -101,6 +101,31 @@ A key that repeats, or a row that breaks a rule above, fails the import, which t
 - <a id="option-output"></a>[`-o, --output PATH`](#option-output)\
   the dataset: a local DIR, or a bucket prefix (s3://, gs://, az://)
 
+- <a id="option-output-azure-sas-token"></a>[`--output-azure-sas-token TOKEN`](#option-output-azure-sas-token)\
+  a shared access signature for an Azure -o; never recorded
+
+  Default: Entra ID (DefaultAzureCredential). The destination's own: the source's SAS, key and --anonymous never apply to it. A resumed listing needs it again, and may give another.
+
+- <a id="option-output-endpoint-url"></a>[`--output-endpoint-url URL`](#option-output-endpoint-url)\
+  the endpoint of a bucket -o (default: the provider's)
+
+  GCS's JSON API base, an S3-compatible endpoint URL, or an Azure blob service base. GCS: as the SDK takes it (https://storage.googleapis.com/storage/v1/). S3: addressed path-style; AWS_ENDPOINT_URL and AWS_ENDPOINT_URL_S3 are never applied to the destination. Azure: the account is its first path segment, as for an emulator (http://127.0.0.1:10000 serves ENDPOINT/ACCOUNT/CONTAINER). A resumed listing keeps it.
+
+- <a id="option-output-gcs-credentials-file"></a>[`--output-gcs-credentials-file FILE`](#option-output-gcs-credentials-file)\
+  credentials for a GCS -o (default: Application Default Credentials)
+
+  A service account key or authorized-user JSON, with the read-write scope. The destination's own: the source's credentials and --anonymous never apply to it. A resumed listing may give another.
+
+- <a id="option-output-s3-profile"></a>[`--output-s3-profile NAME`](#option-output-s3-profile)\
+  the shared config profile an S3 -o takes credentials (and region) from
+
+  Default: the AWS SDK chain (environment, AWS_PROFILE or default, SSO, web identity, IMDS). The destination's own: the source's credentials and --anonymous never apply to it, and its requests are always signed. A resumed listing may give another.
+
+- <a id="option-output-s3-region"></a>[`--output-s3-region NAME`](#option-output-s3-region)\
+  the region of an S3 -o
+
+  Default: AWS_REGION, AWS_DEFAULT_REGION, the --output-s3-profile's, else us-east-1. A resumed listing keeps the region resolved.
+
 - <a id="option-overwrite"></a>[`--overwrite`](#option-overwrite)\
   replace a previous dataset in a local -o
 
@@ -109,10 +134,17 @@ A key that repeats, or a row that breaks a rule above, fails the import, which t
 
   A path prefix (docs/): the dataset holds the paths that start with it, and the manifest records it as the scope.
 
+- <a id="option-work-dir"></a>[`--work-dir DIR`](#option-work-dir)\
+  the local directory for temporary files
+
+  Default: in the output's workspace, or for a bucket -o the system's temporary directory (TMPDIR). The import makes a directory of its own there and removes it at the end: an import is not resumed.
+
 ### Listing
 
 - <a id="option-listed-at"></a>[`--listed-at TIME`](#option-listed-at)\
-  when the source was listed, in RFC 3339 (default: not recorded)
+  when the source was listed (default: not recorded)
+
+  An RFC 3339 time (2026-12-01T12:00:00Z), a date, which is its start in UTC, or now-DURATION (now-2h).
 
 - <a id="option-partial"></a>[`--partial`](#option-partial)\
   record that the listing is known to lack entries of the source
@@ -121,23 +153,6 @@ A key that repeats, or a row that breaks a rule above, fails the import, which t
   what was listed, which the manifest records (required)
 
   An address with a scheme, such as https://example.org/pub/. swath does not read it.
-
-### Output store
-
-- <a id="option-output-azure-sas-token"></a>[`--output-azure-sas-token TOKEN`](#option-output-azure-sas-token)\
-  a shared access signature for an Azure -o
-
-- <a id="option-output-endpoint-url"></a>[`--output-endpoint-url URL`](#option-output-endpoint-url)\
-  the endpoint of a bucket -o (default: the provider's)
-
-- <a id="option-output-gcs-credentials-file"></a>[`--output-gcs-credentials-file FILE`](#option-output-gcs-credentials-file)\
-  credentials for a GCS -o (default: Application Default Credentials)
-
-- <a id="option-output-s3-profile"></a>[`--output-s3-profile NAME`](#option-output-s3-profile)\
-  the shared config profile an S3 -o takes credentials (and region) from
-
-- <a id="option-output-s3-region"></a>[`--output-s3-region NAME`](#option-output-s3-region)\
-  the region of an S3 -o
 
 ### Performance
 
@@ -150,10 +165,9 @@ A key that repeats, or a row that breaks a rule above, fails the import, which t
   stream reads the files in parallel and repairs disorder (files that overlap are merged, files out of order sorted in memory); it fails where there is too much of either, which auto then sorts by range. range sorts with duckdb in key ranges.
 
 - <a id="option-part-size"></a>[`--part-size SIZE`](#option-part-size)\
-  the encoded size a part is cut at (default `64MiB`)
+  target size of a Parquet part (default `64MiB`)
 
-- <a id="option-scratch"></a>[`--scratch DIR`](#option-scratch)\
-  where temporary files go (default: in the output's workspace, or the system's for a bucket -o)
+  Smaller parts for readers that load whole parts, larger for fewer files on a very large dataset.
 
 - <a id="option-workers"></a>[`-j, --workers N`](#option-workers)\
   goroutines reading files, sorting and encoding at once (default: one per CPU)
@@ -161,7 +175,9 @@ A key that repeats, or a row that breaks a rule above, fails the import, which t
 ### Reporting
 
 - <a id="option-report"></a>[`--report FILE`](#option-report)\
-  write the import's JSON report to FILE (- for stdout)
+  write the run report (JSON) to FILE, or - for stdout, at the end
+
+  Written on success or failure, not when the command line does not parse. Refused before the import (exit 2) where swath list refuses it: a directory, a missing parent, a file of the SOURCE or of the output.
 
 <!-- flags:end -->
 

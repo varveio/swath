@@ -12,6 +12,7 @@ import (
 	"errors"
 	"net/url"
 	"strings"
+	"unicode"
 
 	"github.com/varveio/swath/internal/schema"
 	"github.com/varveio/swath/reader/listing"
@@ -303,12 +304,42 @@ func HTTPURL(raw string) (*url.URL, bool) {
 	return u, err == nil && (u.Scheme == "http" || u.Scheme == "https") && u.Hostname() != ""
 }
 
-// RedactRoot keeps literal prefixes intact and hides credential-bearing authorities.
+// RedactRoot is root as it may be shown and recorded: SCHEME://[redacted] when
+// what is before the first / may be a credential (user information, a query or
+// a fragment; for a bucket, also a colon, as it has no port, or a control
+// character), else as given. A
+// bucket's key is shown as it is.
 func RedactRoot(root string) string {
 	scheme, rest, ok := strings.Cut(root, "://")
 	authority, _, _ := strings.Cut(rest, "/")
-	if ok && strings.ContainsAny(authority, "@?#") {
+	hide := strings.ContainsAny(authority, "@?#")
+	if bucketScheme(scheme) {
+		hide = hide || strings.Contains(authority, ":") && !strings.HasPrefix(authority, "arn:") || strings.ContainsFunc(authority, unicode.IsControl)
+	}
+	if ok && hide {
 		return scheme + "://[redacted]"
 	}
 	return root
+}
+
+// RedactObject is RedactRoot for an address that is no listing's root, such as a
+// destination or a report's manifest: what follows a ? or # in the key, where a
+// signed URL has its signature, is [redacted] too.
+func RedactObject(address string) string {
+	shown := RedactRoot(address)
+	scheme, _, ok := strings.Cut(shown, "://")
+	if i := strings.IndexAny(shown, "?#"); ok && i >= 0 && bucketScheme(scheme) {
+		return shown[:i+1] + "[redacted]"
+	}
+	return shown
+}
+
+// bucketScheme reports whether the authority of scheme's addresses is a bucket
+// or an account, never a host with a port.
+func bucketScheme(scheme string) bool {
+	switch strings.ToLower(scheme) {
+	case "s3", "gs", "az", "b2", "r2", "t3", "tigris", "vercel":
+		return true
+	}
+	return false
 }

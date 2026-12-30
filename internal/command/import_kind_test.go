@@ -27,6 +27,7 @@ import (
 	"github.com/varveio/swath/internal/importer"
 	"github.com/varveio/swath/internal/importer/importertest"
 	"github.com/varveio/swath/internal/inventory"
+	"github.com/varveio/swath/internal/source/s3/s3test"
 	"github.com/varveio/swath/objfile/s3/s3fake"
 )
 
@@ -35,7 +36,9 @@ type fakeReport struct {
 	Source string `json:"source"`
 }
 
-func (r *fakeReport) Summary() importer.Summary { return importer.Summary{} }
+func (r *fakeReport) Summary() importer.Summary {
+	return importer.Summary{Meta: dataset.Meta{Coverage: dataset.Coverage{Complete: true}}}
+}
 
 // withFakeKind adds a kind named fake, whose SOURCE is no file, to
 // importKinds for the test: its run records the SOURCE it is given and
@@ -118,7 +121,7 @@ func TestImportKindUsage(t *testing.T) {
 		{"s3-inventory", []string{src, "--ranges", "4"}, "--ranges"},
 		{"s3-inventory", []string{src, "--mode", "stream", "--seed-from", seed}, conflict},
 		{"s3-inventory", []string{"s3://inv/manifest.json", "--anonymous", "--s3-profile", "p"}, "--anonymous excludes --s3-profile"},
-		{"s3-inventory", []string{src, "--s3-region", "eu-west-1"}, "--s3-region"}, // an s3:// SOURCE's option with a local one
+		{"s3-inventory", []string{src, "--s3-region", "eu-west-1"}, "the --s3-* options are for an s3:// SOURCE"}, // an s3:// SOURCE's option with a local one
 		{"s3-inventory", []string{"gs://inv/manifest.json"}, "gs://inv/manifest.json"},
 		// An endpoint that refuses: were it read, the import would fail at once, not as a usage error.
 		{"s3-inventory", []string{"s3://bad bucket/manifest.json", "--anonymous", "--endpoint-url", "http://127.0.0.1:1"}, "not a bucket name"},
@@ -138,7 +141,7 @@ func TestImportKindUsage(t *testing.T) {
 		{"gcs-insights", []string{"bq://my-project.my_insights", "--bucket", "logs", "--mode", "range"}, "--mode"}, // the inventories'
 		{"gcs-inventory", []string{"s3://reports/x_manifest.json"}, "want a local path or gs://BUCKET/PATH"},
 		{"gcs-inventory", []string{"gs://reports"}, "want gs://BUCKET/PATH"},
-		{"gcs-inventory", []string{"x_manifest.json", "--gcs-credentials-file", "f"}, "--gcs-credentials-file is for a gs:// MANIFEST"},
+		{"gcs-inventory", []string{"x_manifest.json", "--gcs-credentials-file", "f"}, "are for a gs:// MANIFEST"},
 		{"gcs-inventory", []string{"x_manifest.json", "--mode", "bogus"}, `--mode "bogus"`},
 		{"gcs-inventory", []string{"x_manifest.json", "--mode", "stream", "--seed-from", seed}, conflict},
 		{"gcs-inventory", []string{"gs://reports/x_manifest.json", "--all-versions"}, "--all-versions"}, // gcs-insights'
@@ -146,15 +149,15 @@ func TestImportKindUsage(t *testing.T) {
 		{"hdfs-fsimage", []string{hdfsImage, "--hdfs-nameservice", "ns1/data"}, `--hdfs-nameservice "ns1/data"`},
 		{"hdfs-fsimage", []string{"hdfs://ns1/", "--hdfs-nameservice", "ns1"}, "want a local path"},
 		{"hdfs-fsimage", []string{hdfsImage, "--hdfs-nameservice", "ns1", "--prefix", "data"}, "ends in /"},
-		{"hdfs-fsimage", []string{hdfsImage, "--hdfs-nameservice", "ns1", "--scratch", "s", "--mode", "range"}, "--mode"}, // the inventories'
+		{"hdfs-fsimage", []string{hdfsImage, "--hdfs-nameservice", "ns1", "--work-dir", "s", "--mode", "range"}, "--mode"}, // the inventories'
 		{"listing", []string{"l.parquet"}, "--source-uri is required"},
 		{"listing", []string{"https://example.org/l.parquet", "--source-uri", "https://example.org/"}, "want a local path"},
 		{"listing", []string{"l.parquet", "--source-uri", "example.org"}, "want an address with a scheme"},
 		{"listing", []string{"l.parquet", "--source-uri", "https://user:secret@example.org/"}, "without credentials"},
 		{"listing", []string{"l.parquet", "--source-uri", "s3://logs/"}, "swath lists this itself"},
 		{"listing", []string{"l.parquet", "--source-uri", "https://example.org/", "--mode", "bogus"}, `--mode "bogus"`},
-		{"listing", []string{"l.parquet", "--source-uri", "https://example.org/", "--listed-at", "yesterday"}, "want a time in RFC 3339"},
-		{"listing", []string{"l.parquet", "--source-uri", "https://example.org/", "--listed-at", "9999-12-31T23:59:59-01:00"}, "want a time from 1970 to 9999"},
+		{"listing", []string{"l.parquet", "--source-uri", "https://example.org/", "--listed-at", "yesterday"}, "want a time such as 2026-01-01"},
+		{"listing", []string{"l.parquet", "--source-uri", "https://example.org/", "--listed-at", "9999-12-31T23:59:59-01:00"}, "no such time"},
 	} {
 		out := filepath.Join(t.TempDir(), "ds")
 		report := filepath.Join(t.TempDir(), "r.json")
@@ -281,6 +284,42 @@ func TestImportRetry(t *testing.T) {
 				t.Errorf("the corrected command: %v", err)
 			}
 		})
+	}
+}
+
+// TestShowRunning: swath show does not call a listing that still runs
+// interrupted, nor say to resume it, before a part is saved, after one, and
+// beside the dataset it replaces.
+func TestShowRunning(t *testing.T) {
+	captureStderr(t)
+	s3test.NoCredentials(t)
+	srv := httptest.NewServer(s3test.Handler(s3test.Backend(t, s3test.Keys(3000, 11))))
+	t.Cleanup(srv.Close)
+	out := filepath.Join(t.TempDir(), "ds")
+	args := []string{"s3://bkt/", "--endpoint-url", srv.URL, "--s3-region", "us-east-1", "--anonymous", "-o", out, "--part-size", "4KiB", "--part-interval", "0", "--no-progress"}
+	for _, c := range []struct {
+		flags []string
+		want  string
+	}{
+		{nil, out + ": a run is writing it now\n"},
+		{[]string{"--overwrite"}, "a run that replaces it (--overwrite) is writing now; this dataset stays until it commits\n"},
+	} {
+		var shown bytes.Buffer
+		showed := errors.New("not shown")
+		restore := faults.Set(func(p string) error {
+			if p == "published" && shown.Len() == 0 {
+				showed = show([]string{out}, &shown)
+			}
+			return nil
+		})
+		err := run(context.Background(), append(slices.Clone(args), c.flags...), io.Discard, false)
+		restore()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if s := shown.String(); showed != nil || !strings.Contains(s, c.want) || strings.Contains(s, "interrupted") || strings.Contains(s, "swath resume") {
+			t.Errorf("%v: %v:\n%s\nwant %q", c.flags, showed, s, c.want)
+		}
 	}
 }
 
@@ -430,10 +469,9 @@ func helpSections(help string) (titles []string, flags map[string][]string) {
 	return titles, flags
 }
 
-// TestImportHelpGroups: Output holds -o, --overwrite and --prefix; a
-// kind's own flags (but its tuning) follow in a group of its own; the
-// options of a bucket -o in Output store after it, then Performance and
-// Reporting.
+// TestImportHelpGroups: Output holds what swath list's does of an import's
+// flags, and --prefix; a kind's own flags (but its tuning) follow in a group
+// of its own, then Performance and Reporting.
 func TestImportHelpGroups(t *testing.T) {
 	check := func(args []string, own string) {
 		t.Helper()
@@ -443,23 +481,16 @@ func TestImportHelpGroups(t *testing.T) {
 		}
 		got, flags := helpSections(b.String())
 		got = slices.DeleteFunc(got, func(s string) bool { return s == "Examples" || s == "Kinds" })
-		want := []string{"Output", "Output store", "Performance", "Reporting"}
+		want := []string{"Output", "Performance", "Reporting"}
 		if own != "" {
 			want = slices.Insert(want, 1, own)
 		}
 		if !slices.Equal(got, want) {
 			t.Errorf("%q: groups %q, want %q", args, got, want)
 		}
-		if f := flags["Output"]; !slices.Equal(f, []string{"output", "overwrite", "prefix"}) {
+		if f := flags["Output"]; !slices.Equal(f, []string{"output", "overwrite", "prefix", "work-dir",
+			"output-gcs-credentials-file", "output-s3-region", "output-s3-profile", "output-azure-sas-token", "output-endpoint-url"}) {
 			t.Errorf("%q: Output holds %q", args, f)
-		}
-		for _, f := range flags["Output store"] {
-			if !strings.HasPrefix(f, "output-") {
-				t.Errorf("%q: Output store holds --%s", args, f)
-			}
-		}
-		if len(flags["Output store"]) == 0 {
-			t.Errorf("%q: Output store is empty", args)
 		}
 	}
 	check([]string{"import", "--help"}, "")

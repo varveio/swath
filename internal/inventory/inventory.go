@@ -63,7 +63,11 @@ type Config struct {
 	Deliver func(ctx context.Context) error
 	// Attempt, if set, identifies this invocation in its report.
 	Attempt *Attempt
-	Warn    func(code, msg string) // one-time warnings for the user, code a source.Warn* (nil: dropped)
+	// Misplaced, if set, reports that err says the source is not where the
+	// run looked: a run that saved nothing then removes its files, since only
+	// another command can do better (runJournal.discardUnanswered).
+	Misplaced func(err error) bool
+	Warn      func(code, msg string) // one-time warnings for the user, code a source.Warn* (nil: dropped)
 	// Progress, if set, is updated while the run goes (watchdog, progress
 	// file); Progress.Owned says whether this run owns the output.
 	Progress *Progress

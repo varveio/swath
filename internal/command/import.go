@@ -27,7 +27,6 @@ import (
 	"github.com/varveio/swath/internal/importer/sorted"
 	"github.com/varveio/swath/internal/inventory"
 	"github.com/varveio/swath/internal/registry"
-	"github.com/varveio/swath/internal/source"
 )
 
 // importKinds are swath import's kinds, in the order its help lists
@@ -189,9 +188,12 @@ func runImportWith(ctx context.Context, k importer.Kind, args []string, stdout i
 	}
 	setLog(t, att.ID)
 	l, src := elog(), p.operands[0]
+	if scheme, rest, ok := strings.Cut(src, "://"); ok && slices.Contains(k.Schemes, strings.ToLower(scheme)) {
+		src = strings.ToLower(scheme) + "://" + rest // S3://b is s3://b, as it is to swath list
+	}
 	c.Log = func(msg string) { l.event(lvInfo, evProgress, msg, struct{}{}) }
 	c.Warn = l.warn
-	start := startFields{registry.RedactPlace(src), modeDataset, source.RedactURI(c.Out)}
+	start := startFields{registry.RedactPlace(src), modeDataset, registry.RedactPlace(c.Out)}
 	res.output = start.Destination
 	if abs, err := filepath.Abs(src); err == nil && !strings.Contains(src, "://") {
 		start.Source = abs // as a listing's
@@ -217,6 +219,10 @@ func runImportWith(ctx context.Context, k importer.Kind, args []string, stdout i
 		res.summary = rep.Summary()
 		cov := &res.summary.Meta.Coverage
 		env.Outcome = inventory.Outcome{Status: inventory.StatusCommitted, Complete: cov.Complete, StopReason: cov.StopReason}
+		if !cov.Complete {
+			// As a listing that committed less than its scope.
+			runErr = &incompleteError{"the dataset is partial: it lacks entries of the source (" + cov.StopReason + ")"}
+		}
 	} else {
 		env.Outcome.Status = inventory.StatusFailed
 	}
@@ -230,7 +236,8 @@ func runImportWith(ctx context.Context, k importer.Kind, args []string, stdout i
 		}
 		runErr = &exitError{error: runErr, code: o.ExitCode, out: o}
 	}
-	if err := reportFailed(runErr, writeImportReport(c.Report, env, stdout)); err != nil {
+	err = reportFailed(runErr, writeImportReport(c.Report, env, stdout))
+	if !res.committed || err != nil && o.Class == inventory.ClassOK {
 		return res, err
 	}
 	l.ended(o)
@@ -242,7 +249,7 @@ func runImportWith(ctx context.Context, k importer.Kind, args []string, stdout i
 		tty, _ := stderrTerminal()
 		writeStats(errOut, importStats(res.summary, start.Destination), palette(colorEnabled(t.color, os.LookupEnv, tty)), false)
 	}
-	return res, nil
+	return res, err
 }
 
 // importStats is a committed import's closing block: a listing's result line

@@ -179,35 +179,50 @@ func TestOptionSecurityClassifications(t *testing.T) {
 	}
 	want := map[string]map[string]expect{
 		reader.OriginS3Inventory: {
-			"all_versions": {class: source.ClassPlain, enablesVersions: true},
-			"anonymous":    {class: source.ClassPlain},
-			"duckdb":       {class: source.ClassLocal},
-			"endpoint_url": {class: source.ClassEndpoint, destination: true},
-			"mode":         {class: source.ClassPlain},
-			"s3_profile":   {class: source.ClassCredentialRef, destination: true},
-			"s3_region":    {class: source.ClassPlain, destination: true},
-			"seed_from":    {class: source.ClassLocal},
+			"all_versions":        {class: source.ClassPlain, enablesVersions: true},
+			"anonymous":           {class: source.ClassPlain},
+			"ca_bundle":           {class: source.ClassLocal},
+			"duckdb":              {class: source.ClassLocal},
+			"endpoint_url":        {class: source.ClassEndpoint, destination: true},
+			"mode":                {class: source.ClassPlain},
+			"no_verify_ssl":       {class: source.ClassLocal},
+			"s3_credentials_file": {class: source.ClassLocal, destination: true},
+			"s3_dualstack":        {class: source.ClassPlain, destination: true},
+			"s3_fips":             {class: source.ClassPlain, destination: true},
+			"s3_path_style":       {class: source.ClassPlain, destination: true},
+			"s3_requester_pays":   {class: source.ClassPlain, costs: true},
+			"s3_profile":          {class: source.ClassCredentialRef, destination: true},
+			"s3_region":           {class: source.ClassPlain, destination: true},
+			"seed_from":           {class: source.ClassLocal},
 		},
 		reader.OriginS3Metadata: {
-			"all_versions": {class: source.ClassPlain, enablesVersions: true},
-			"duckdb":       {class: source.ClassLocal},
-			"s3_profile":   {class: source.ClassCredentialRef, destination: true},
-			"s3_region":    {class: source.ClassPlain, destination: true},
-			"seed_from":    {class: source.ClassLocal},
-			"snapshot":     {class: source.ClassPlain},
+			"all_versions":        {class: source.ClassPlain, enablesVersions: true},
+			"duckdb":              {class: source.ClassLocal},
+			"s3_credentials_file": {class: source.ClassLocal, destination: true},
+			"s3_profile":          {class: source.ClassCredentialRef, destination: true},
+			"s3_region":           {class: source.ClassPlain, destination: true},
+			"seed_from":           {class: source.ClassLocal},
+			"snapshot":            {class: source.ClassPlain},
 		},
 		reader.OriginGCSInsights: {
-			"all_versions":         {class: source.ClassPlain, enablesVersions: true},
-			"billing_project":      {class: source.ClassPlain, costs: true},
-			"bucket":               {class: source.ClassPlain, required: true},
-			"duckdb":               {class: source.ClassLocal},
-			"endpoint_url":         {class: source.ClassLocal, destination: true},
-			"gcs_credentials_file": {class: source.ClassLocal},
-			"location":             {class: source.ClassPlain},
-			"max_bytes_billed":     {class: source.ClassPlain, costs: true},
-			"staging":              {class: source.ClassPlain, destination: true, writesStaging: true},
+			"all_versions":             {class: source.ClassPlain, enablesVersions: true},
+			"bigquery_billing_project": {class: source.ClassPlain, costs: true},
+			"bucket":                   {class: source.ClassPlain, required: true},
+			"duckdb":                   {class: source.ClassLocal},
+			"bigquery_endpoint_url":    {class: source.ClassLocal, destination: true},
+			"gcs_credentials_file":     {class: source.ClassLocal},
+			"location":                 {class: source.ClassPlain},
+			"ca_bundle":                {class: source.ClassLocal},
+			"no_verify_ssl":            {class: source.ClassLocal},
+			"max_bytes_billed":         {class: source.ClassPlain, costs: true},
+			"staging":                  {class: source.ClassPlain, destination: true, writesStaging: true},
 		},
 		reader.OriginGCSInventory: {
+			"anonymous":            {class: source.ClassPlain},
+			"ca_bundle":            {class: source.ClassLocal},
+			"endpoint_url":         {class: source.ClassLocal, destination: true},
+			"gcs_billing_project":  {class: source.ClassPlain, costs: true},
+			"no_verify_ssl":        {class: source.ClassLocal},
 			"duckdb":               {class: source.ClassLocal},
 			"gcs_credentials_file": {class: source.ClassLocal},
 			"mode":                 {class: source.ClassPlain},
@@ -305,10 +320,10 @@ func TestValidateSuccessAndSchema(t *testing.T) {
 
 	// BigQuery domain-scoped project IDs are accepted under default policy.
 	v, err = Validate(reader.OriginGCSInsights, "bq://example.com:my-proj.my_insights", map[string]string{
-		"bucket":           "logs",
-		"billing_project":  "billing-proj",
-		"max_bytes_billed": "10GiB",
-		"location":         "US",
+		"bucket":                   "logs",
+		"bigquery_billing_project": "billing-proj",
+		"max_bytes_billed":         "10GiB",
+		"location":                 "US",
 	}, ValidationPolicy{})
 	if err != nil {
 		t.Fatalf("Validate gcs-insights domain-scoped: %v", err)
@@ -436,12 +451,12 @@ func TestValidatePolicyRefusals(t *testing.T) {
 			wantSub: "local path",
 		},
 		{
-			name:    "gcs-insights endpoint_url is ClassLocal, NOT allowed by AllowEndpointOverride alone",
+			name:    "gcs-insights bigquery_endpoint_url is ClassLocal, NOT allowed by AllowEndpointOverride alone",
 			format:  reader.OriginGCSInsights,
 			source:  "bq://my-project.my_ds",
-			options: map[string]string{"bucket": "logs", "endpoint_url": "https://private.example/bigquery/v2/"},
+			options: map[string]string{"bucket": "logs", "bigquery_endpoint_url": "https://private.example/bigquery/v2/"},
 			policy:  ValidationPolicy{AllowEndpointOverride: true},
-			wantOpt: "endpoint_url",
+			wantOpt: "bigquery_endpoint_url",
 			wantSub: "local option",
 		},
 		{
@@ -534,10 +549,10 @@ func TestValidatePolicyRefusals(t *testing.T) {
 	}
 
 	if _, err := Validate(reader.OriginGCSInsights, "bq://my-project.my_ds", map[string]string{
-		"bucket":       "logs",
-		"endpoint_url": "https://private.example/bigquery/v2/",
-		"staging":      "gs://stage-bkt/tmp",
-		"all_versions": "true",
+		"bucket":                "logs",
+		"bigquery_endpoint_url": "https://private.example/bigquery/v2/",
+		"staging":               "gs://stage-bkt/tmp",
+		"all_versions":          "true",
 	}, ValidationPolicy{
 		AllowLocal:       true,
 		AllowAllVersions: true,
@@ -807,11 +822,11 @@ func TestValidateRemoteGrammarStructuredOptionsAndRedaction(t *testing.T) {
 			wantOpt: "snapshot",
 		},
 		{
-			name:    "invalid billing_project does not leak secret",
+			name:    "invalid bigquery_billing_project does not leak secret",
 			format:  reader.OriginGCSInsights,
 			source:  "bq://my-project.my_ds",
-			options: map[string]string{"bucket": "logs", "billing_project": "https://user:BILLSECRET@example.org"},
-			wantOpt: "billing_project",
+			options: map[string]string{"bucket": "logs", "bigquery_billing_project": "https://user:BILLSECRET@example.org"},
+			wantOpt: "bigquery_billing_project",
 			noLeak:  "BILLSECRET",
 		},
 		{
@@ -1023,5 +1038,35 @@ func TestValidateRemoteGrammarStructuredOptionsAndRedaction(t *testing.T) {
 				t.Errorf("err %q leaked sensitive text %q", err.Error(), tc.noLeak)
 			}
 		})
+	}
+}
+
+// TestValidateStoreOptions: the options of how a store is reached are refused
+// with a local source, and where they contradict each other, as the command
+// refuses their flags.
+func TestValidateStoreOptions(t *testing.T) {
+	all := ValidationPolicy{AllowLocal: true, AllowEndpointOverride: true, AllowCredentialRef: true}
+	for _, c := range []struct {
+		format, src string
+		options     map[string]string
+		bad         string // the option refused; "" for none
+	}{
+		{"s3-inventory", "s3://b/m", map[string]string{"s3_fips": "true", "s3_dualstack": "false", "ca_bundle": "/ca.pem", "s3_credentials_file": "/c"}, ""},
+		{"s3-inventory", "s3://b/m", map[string]string{"s3_fips": "true", "endpoint_url": "https://s3.example"}, "s3_fips"},
+		{"s3-inventory", "s3://b/m", map[string]string{"anonymous": "true", "s3_credentials_file": "/c"}, "anonymous"},
+		{"s3-inventory", "S3://My_Bkt/a%2Bb/manifest.json", nil, ""}, // as swath list reads an address
+		{"gcs-inventory", "gs://bkt/m", map[string]string{"anonymous": "true", "endpoint_url": "http://localhost:4443/storage/v1/"}, ""},
+		{"gcs-inventory", "gs://bkt/m", map[string]string{"anonymous": "true", "gcs_credentials_file": "/c"}, "anonymous"},
+		{"gcs-inventory", "./m", map[string]string{"gcs_billing_project": "proj-1"}, "gcs_billing_project"},
+		{"s3-inventory", "./m", map[string]string{"ca_bundle": "/ca.pem"}, "ca_bundle"},
+		{"s3-inventory", "./m", map[string]string{"anonymous": "false"}, ""},
+		{"s3-metadata", "./t", map[string]string{"s3_credentials_file": "/c"}, "s3_credentials_file"},
+		{"listing", "./l", map[string]string{"source_uri": "https://example.org/", "listed_at": "2026-12-01"}, ""},
+	} {
+		_, err := Validate(c.format, c.src, c.options, all)
+		var oe *OptionError
+		if c.bad == "" && err != nil || c.bad != "" && (!errors.As(err, &oe) || oe.Option != c.bad) {
+			t.Errorf("%s %s %v: %v, want %q refused", c.format, c.src, c.options, err, c.bad)
+		}
 	}
 }

@@ -25,8 +25,8 @@ SOURCE is the report's `manifest.json`, or the directory that holds it, local or
 path must exist, and any other URL is a usage error. A local manifest's data files are found beside it, in
 `data/`, or in the `data/` beside its date folder, as S3 lays a report out; a remote report's are each copied
 to the scratch directory [while they are read](swath-import.md#disk-space). A data file, local or copied, whose size or
-MD5 is not the manifest's fails the import. An `s3://` SOURCE is read with the credentials and region of `--s3-profile` (as `swath list` takes them),
-`--s3-region`, `--anonymous` and `--endpoint-url`; the output's own are the `--output-*` options.
+MD5 is not the manifest's fails the import. An `s3://` SOURCE is reached as `swath list` reaches one, by the same
+options and AWS settings: credentials, region, endpoint and certificates. The output's own are the `--output-*` options.
 
 ## What the dataset holds
 
@@ -73,6 +73,31 @@ S3 promises no order for a report's files, but each is usually sorted, and
 - <a id="option-output"></a>[`-o, --output PATH`](#option-output)\
   the dataset: a local DIR, or a bucket prefix (s3://, gs://, az://)
 
+- <a id="option-output-azure-sas-token"></a>[`--output-azure-sas-token TOKEN`](#option-output-azure-sas-token)\
+  a shared access signature for an Azure -o; never recorded
+
+  Default: Entra ID (DefaultAzureCredential). The destination's own: the source's SAS, key and --anonymous never apply to it. A resumed listing needs it again, and may give another.
+
+- <a id="option-output-endpoint-url"></a>[`--output-endpoint-url URL`](#option-output-endpoint-url)\
+  the endpoint of a bucket -o (default: the provider's)
+
+  GCS's JSON API base, an S3-compatible endpoint URL, or an Azure blob service base. GCS: as the SDK takes it (https://storage.googleapis.com/storage/v1/). S3: addressed path-style; AWS_ENDPOINT_URL and AWS_ENDPOINT_URL_S3 are never applied to the destination. Azure: the account is its first path segment, as for an emulator (http://127.0.0.1:10000 serves ENDPOINT/ACCOUNT/CONTAINER). A resumed listing keeps it.
+
+- <a id="option-output-gcs-credentials-file"></a>[`--output-gcs-credentials-file FILE`](#option-output-gcs-credentials-file)\
+  credentials for a GCS -o (default: Application Default Credentials)
+
+  A service account key or authorized-user JSON, with the read-write scope. The destination's own: the source's credentials and --anonymous never apply to it. A resumed listing may give another.
+
+- <a id="option-output-s3-profile"></a>[`--output-s3-profile NAME`](#option-output-s3-profile)\
+  the shared config profile an S3 -o takes credentials (and region) from
+
+  Default: the AWS SDK chain (environment, AWS_PROFILE or default, SSO, web identity, IMDS). The destination's own: the source's credentials and --anonymous never apply to it, and its requests are always signed. A resumed listing may give another.
+
+- <a id="option-output-s3-region"></a>[`--output-s3-region NAME`](#option-output-s3-region)\
+  the region of an S3 -o
+
+  Default: AWS_REGION, AWS_DEFAULT_REGION, the --output-s3-profile's, else us-east-1. A resumed listing keeps the region resolved.
+
 - <a id="option-overwrite"></a>[`--overwrite`](#option-overwrite)\
   replace a previous dataset in a local -o
 
@@ -80,6 +105,11 @@ S3 promises no order for a report's files, but each is usually sorted, and
   only the keys under PREFIX (default: everything the source holds)
 
   A key prefix (logs/): the dataset holds the report's keys that start with it, and the manifest records it as the scope. Every entry is checked, also one outside it.
+
+- <a id="option-work-dir"></a>[`--work-dir DIR`](#option-work-dir)\
+  the local directory for temporary files
+
+  Default: in the output's workspace, or for a bucket -o the system's temporary directory (TMPDIR). The import makes a directory of its own there and removes it at the end: an import is not resumed.
 
 ### S3 Inventory
 
@@ -89,12 +119,51 @@ S3 promises no order for a report's files, but each is usually sorted, and
   Needs a report of all versions (its VersionId, IsLatest and IsDeleteMarker fields). Without it, a key's latest version that is not a delete marker is its row.
 
 - <a id="option-anonymous"></a>[`--anonymous`](#option-anonymous)\
-  read an s3:// SOURCE unsigned (a public bucket)
+  send no credentials (a public bucket or container)
+
+  Ignores any configured. Without it a source with no usable credentials fails (auth) before anything is read.
+
+- <a id="option-ca-bundle"></a>[`--ca-bundle FILE`](#option-ca-bundle)\
+  trust the certificates in this PEM file besides the system's
+
+  For a service behind a private certificate authority. S3: default AWS_CA_BUNDLE.
 
 - <a id="option-endpoint-url"></a>[`--endpoint-url URL`](#option-endpoint-url)\
-  an S3-compatible endpoint for an s3:// SOURCE (path-style)
+  the service URL in place of the provider's own (emulators, MinIO)
 
-  Default: AWS_ENDPOINT_URL_S3, AWS_ENDPOINT_URL or the profile's endpoint_url, as swath list reads them.
+  S3: path-style addressing unless --no-s3-path-style; default AWS_ENDPOINT_URL_S3, else AWS_ENDPOINT_URL, else the profile's endpoint_url. GCS: the JSON API base URL (fake-gcs-server). Azure Blob: the blob service URL, the account then its first path segment (Azurite). User information, a query and a fragment are refused. Part of a listing's resume identity.
+
+- <a id="option-no-s3-dualstack"></a>[`--no-s3-dualstack`](#option-no-s3-dualstack)\
+  do not use dual stack, also with AWS_USE_DUALSTACK_ENDPOINT
+
+- <a id="option-no-s3-fips"></a>[`--no-s3-fips`](#option-no-s3-fips)\
+  do not use FIPS, also with AWS_USE_FIPS_ENDPOINT
+
+- <a id="option-no-s3-path-style"></a>[`--no-s3-path-style`](#option-no-s3-path-style)\
+  address the bucket in the host name, also with --endpoint-url
+
+- <a id="option-no-verify-ssl"></a>[`--no-verify-ssl`](#option-no-verify-ssl)\
+  do not verify the service's TLS certificate (warns)
+
+  For a test endpoint only. A resumed listing replays it, and warns again.
+
+- <a id="option-s3-credentials-file"></a>[`--s3-credentials-file FILE`](#option-s3-credentials-file)\
+  read this shared credentials file in place of \~/.aws/credentials
+
+  Default: AWS_SHARED_CREDENTIALS_FILE, else \~/.aws/credentials. A file that cannot be opened is refused. Credentials in the environment still come first, unless --s3-profile names a profile.
+
+- <a id="option-s3-dualstack"></a>[`--s3-dualstack`](#option-s3-dualstack)\
+  use the dual-stack (IPv6) endpoint
+
+  Default: AWS_USE_DUALSTACK_ENDPOINT. Refused with --endpoint-url, where it would select nothing.
+
+- <a id="option-s3-fips"></a>[`--s3-fips`](#option-s3-fips)\
+  use the FIPS endpoint (s3-fips.REGION.amazonaws.com)
+
+  Default: AWS_USE_FIPS_ENDPOINT. Refused with --endpoint-url, where it would select nothing.
+
+- <a id="option-s3-path-style"></a>[`--s3-path-style`](#option-s3-path-style)\
+  address the bucket in the path (default with --endpoint-url)
 
 - <a id="option-s3-profile"></a>[`--s3-profile NAME`](#option-s3-profile)\
   the shared config profile: its credentials, region and endpoint
@@ -102,26 +171,12 @@ S3 promises no order for a report's files, but each is usually sorted, and
   Default: the AWS SDK chain (environment, AWS_PROFILE or default, SSO, web identity, IMDS).
 
 - <a id="option-s3-region"></a>[`--s3-region NAME`](#option-s3-region)\
-  the region of an s3:// SOURCE's bucket
+  the bucket's region
 
   Default: AWS_REGION, AWS_DEFAULT_REGION, the profile's, else us-east-1.
 
-### Output store
-
-- <a id="option-output-azure-sas-token"></a>[`--output-azure-sas-token TOKEN`](#option-output-azure-sas-token)\
-  a shared access signature for an Azure -o
-
-- <a id="option-output-endpoint-url"></a>[`--output-endpoint-url URL`](#option-output-endpoint-url)\
-  the endpoint of a bucket -o (default: the provider's)
-
-- <a id="option-output-gcs-credentials-file"></a>[`--output-gcs-credentials-file FILE`](#option-output-gcs-credentials-file)\
-  credentials for a GCS -o (default: Application Default Credentials)
-
-- <a id="option-output-s3-profile"></a>[`--output-s3-profile NAME`](#option-output-s3-profile)\
-  the shared config profile an S3 -o takes credentials (and region) from
-
-- <a id="option-output-s3-region"></a>[`--output-s3-region NAME`](#option-output-s3-region)\
-  the region of an S3 -o
+- <a id="option-s3-requester-pays"></a>[`--s3-requester-pays`](#option-s3-requester-pays)\
+  accept the request charges of a requester-pays bucket
 
 ### Performance
 
@@ -136,10 +191,9 @@ S3 promises no order for a report's files, but each is usually sorted, and
   stream reads the files in parallel and repairs disorder (files that overlap are merged, files out of order sorted in memory); it fails where there is too much of either, which auto then sorts by range. range sorts with duckdb in key ranges. ORC is read through duckdb in every mode.
 
 - <a id="option-part-size"></a>[`--part-size SIZE`](#option-part-size)\
-  the encoded size a part is cut at (default `64MiB`)
+  target size of a Parquet part (default `64MiB`)
 
-- <a id="option-scratch"></a>[`--scratch DIR`](#option-scratch)\
-  where temporary files go (default: in the output's workspace, or the system's for a bucket -o)
+  Smaller parts for readers that load whole parts, larger for fewer files on a very large dataset.
 
 - <a id="option-seed-from"></a>[`--seed-from PATH`](#option-seed-from)\
   a previous dataset of the bucket, a local directory, whose key distribution sets the range sort's key ranges
@@ -152,7 +206,9 @@ S3 promises no order for a report's files, but each is usually sorted, and
 ### Reporting
 
 - <a id="option-report"></a>[`--report FILE`](#option-report)\
-  write the import's JSON report to FILE (- for stdout)
+  write the run report (JSON) to FILE, or - for stdout, at the end
+
+  Written on success or failure, not when the command line does not parse. Refused before the import (exit 2) where swath list refuses it: a directory, a missing parent, a file of the SOURCE or of the output.
 
 <!-- flags:end -->
 

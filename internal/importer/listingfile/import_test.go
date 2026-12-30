@@ -287,6 +287,21 @@ func TestDirectoryHoldsOutput(t *testing.T) {
 	}
 }
 
+// TestDirectoryHoldsEarlierOutput: the dataset an earlier import made below the
+// directory is not part of the listing either, under any name.
+func TestDirectoryHoldsEarlierOutput(t *testing.T) {
+	dir := t.TempDir()
+	write(t, filepath.Join(dir, "1.parquet"), keyed{"a"})
+	for _, name := range []string{"out-1", "out-2"} {
+		o := Options{Source: dir, URI: uri, DuckDB: "no-duckdb"}
+		o.Out = filepath.Join(dir, name)
+		o.Common = importertest.Completed(t, o.Common)
+		if rep, err := Run(t.Context(), o); err != nil || rep.Rows != 1 || name == "out-2" && !slices.Equal(rep.Skipped, []string{"out-1/"}) {
+			t.Fatalf("%s: %v, %d rows, left out %q", name, err, rep.Rows, rep.Skipped)
+		}
+	}
+}
+
 // TestDirectoryHidden: a subdirectory whose name starts with _ or . holds a
 // table's or a tool's own files, and is left out by name whatever is in it.
 func TestDirectoryHidden(t *testing.T) {

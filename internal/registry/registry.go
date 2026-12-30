@@ -499,15 +499,19 @@ func Register(f Factory) {
 // service without its flags.
 func Redact(root string) string {
 	if _, _, ok := Alias(root); ok {
-		return RedactPlace(root)
+		return redact(root)
 	}
-	return RedactPlace(Canonical(root))
+	return redact(Canonical(root))
 }
 
 // RedactPlace is the value of a flag that takes a local path or a URL
 // (cli.ShownPlace) as it may be shown or recorded: redacted as Redact
-// redacts a root, in the form given.
-func RedactPlace(root string) string {
+// redacts a root, in the form given, and without the query a bucket's address
+// may have been pasted with (source.RedactObject): it is no root, whose prefix
+// can hold any character.
+func RedactPlace(place string) string { return source.RedactObject(redact(place)) }
+
+func redact(root string) string {
 	if rootCredentials(root) {
 		return source.RedactRoot(root)
 	}
@@ -692,7 +696,7 @@ func Lookup(root string) (Factory, error) {
 		}
 		return f, fmt.Errorf("unsupported source %s://; SOURCE is %s", scheme, SourceForms())
 	case rootCredentials(root):
-		return Factory{}, fmt.Errorf("root %q: user information, a query or a fragment in the authority is refused; use the provider's credential settings", source.RedactRoot(root))
+		return Factory{}, fmt.Errorf("root %q: user information, a query, a fragment or a bucket's port in the authority is refused; use the provider's credential settings", source.RedactRoot(root))
 	}
 	return f, nil
 }

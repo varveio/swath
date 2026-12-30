@@ -159,6 +159,26 @@ Notable changes per release. The human summary of the current release is in the
 
 ### Changed
 
+- **A date is its day in UTC.** `--modified-since 2026-01-01` starts at 00:00 UTC, whatever `TZ` is; it started at local
+  midnight. `--modified-until 2026-01-01` includes that whole day in UTC; it ended at the day's first instant, in local
+  time. A time of day without a zone (`2026-01-01T12:00:00`) is refused with the time to type; it was read as local time.
+  `now-7d` is accepted beside `7d`. A run in progress keeps the bounds it recorded.
+- One grammar for sizes, durations and times, on every option of every command
+  ([sizes](docs/commands/swath.md#sizes-and-durations), [times](docs/commands/swath.md#times)). Sizes take `P` and `E`
+  units, and a fraction of a byte (`1.1K`) is cut to whole bytes, or rounded up for `--min-size`, where it was refused.
+  Durations take decimals of days and weeks (`1.5d`). A refusal shows values that are accepted.
+- `swath import` takes the options of `swath list` under the same names, with the same help and meaning. `s3-inventory` and
+  `gcs-inventory` read a report in a bucket with every connection option of a listing (`--ca-bundle`, `--no-verify-ssl`,
+  `--anonymous`, `--endpoint-url`, and the store's own). The options of BigQuery are `--bigquery-billing-project` and
+  `--bigquery-endpoint-url`. `--output-*` names the destination's credentials and endpoint for every kind.
+- `--no-s3-fips` and `--no-s3-dualstack` turn off what the environment or the profile turned on.
+- The address of a bucket is read one way by `swath list` and `swath import`. A port, credentials or a character no bucket
+  name has is refused before any request, with the address hidden where it may hold a secret; `swath list s3://b:9/x` asked
+  a store for a bucket of that name. `swath import` takes `S3://` and `GS://` and a bucket with uppercase letters. It still refuses a
+  `?` or `#` after the bucket, as a signed URL has, and an `-o` refused for one no longer shows it.
+- A `swath import listing --partial` that commits exits 3, class `incomplete`, as a partial listing does.
+- `objfile/remote.Options` gains `TLS` and `UserProject`.
+
 - `source.Options` (experimental) groups what one provider alone reads: `Region`, `PathStyle`, `Profile`, S3's
   `CredentialsFile` and `S3Compat` are now `S3.Region`, `S3.PathStyle`, `S3.Profile`, `S3.CredentialsFile` and
   `S3.Compat`; GCS's `CredentialsFile` and `UserProject` are in `GCS`; `AzureRefuseHNS` is `Azure.RefuseHNS`.
@@ -175,6 +195,16 @@ Notable changes per release. The human summary of the current release is in the
   started it, or start over with `--overwrite`. A resume refused for such an option leaves the run's `error.json` as it was.
 
 ### Fixed
+
+- A partial HDFS listing names up to five directories the user may not list, with the cause, and the report has them in
+  `source.stats.error_samples`. `swath show -v` names the first places a dataset's listing could not read, of any source.
+- `swath show` says that a listing still runs. It called it interrupted and said to resume it.
+- A listing of a bucket in another region that saved nothing removes its files, so the command with the right
+  `--s3-region` runs on the same `-o`. It was refused for the interrupted run there.
+- `swath resume DIR --report FILE` exits 1 where it would exit 0 and could not replace an existing FILE
+  (`report_unwritten`): the file there may be an earlier attempt's report.
+- `swath import listing DIR` passes over a dataset below DIR, such as an earlier import's, and names it as left out. It
+  refused DIR for the dataset's own files.
 
 - Parquet parts are byte-identical on every platform for one build. On amd64 with AVX2, parquet-go encoded some
   repeated values in dictionary columns differently from other machines; v0.34.1 fixes that. The rows were and are the

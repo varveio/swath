@@ -11,7 +11,9 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/varveio/swath/internal/cli"
 	"github.com/varveio/swath/internal/filter"
+	"github.com/varveio/swath/internal/importer"
 	"github.com/varveio/swath/internal/inventory"
 	"github.com/varveio/swath/internal/registry"
 	"github.com/varveio/swath/internal/textout"
@@ -55,7 +57,7 @@ func checkTextName(name string) error {
 		if len(tail) == 1 && tail[0] == "zstd" {
 			hint = fmt.Sprintf(" (did you mean %s?)", registry.Redact(name[:len(name)-len("zstd")]+"zst"))
 		}
-		return fmt.Errorf("-o %s: a %s file's name ends in %s, %s.gz or %s.zst, and a directory's in /%s", registry.Redact(name), ext, ext, ext, ext, hint)
+		return fmt.Errorf("-o %s: a %s file's name ends in %s, %s.gz or %s.zst, and a directory's in /%s", registry.RedactPlace(name), ext, ext, ext, ext, hint)
 	}
 	return nil
 }
@@ -99,7 +101,7 @@ const outputForms = "-o takes a dataset directory (any other name, or one ending
 // separator explicitly selects a directory.
 func checkDatasetName(name string) error {
 	if strings.HasSuffix(strings.ToLower(name), ".parquet") {
-		return fmt.Errorf("%s: a dataset is a directory of parts; use a name without .parquet, or add / to select a directory", registry.Redact(name))
+		return fmt.Errorf("%s: a dataset is a directory of parts; use a name without .parquet, or add / to select a directory", registry.RedactPlace(name))
 	}
 	return nil
 }
@@ -110,7 +112,7 @@ const importForms = "swath import writes a dataset: -o takes a directory (any ot
 // checkImportOutput refuses an -o of swath import that swath list would not
 // take for a dataset: stdout, a text file, or a file it does not write.
 func checkImportOutput(out string) error {
-	shown := registry.Redact(out)
+	shown := registry.RedactPlace(out)
 	if hasScheme(out) {
 		if l, err := inventory.ParseDestination(out); err != nil || l.Prefix == "" { // Resolve's to refuse
 			return nil
@@ -213,13 +215,13 @@ func resolveOutput(o *options, stdoutTTY bool) (*textout.Config, error) {
 	case err != nil || o.countOnly || c == nil && len(o.columns) == 0 && !o.noHeader && !o.noSort:
 		return c, err
 	case o.noSort && c == nil:
-		return nil, fmt.Errorf("--no-sort: -o %s is a dataset, whose parts are sorted; rows in no order are text (-o NAME.tsv or NAME.jsonl, or stdout)", registry.Redact(o.out))
+		return nil, fmt.Errorf("--no-sort: -o %s is a dataset, whose parts are sorted; rows in no order are text (-o NAME.tsv or NAME.jsonl, or stdout)", registry.RedactPlace(o.out))
 	case o.noHeader && c == nil:
-		return nil, fmt.Errorf("--no-header: -o %s is a dataset directory; the header line is TSV's", registry.Redact(o.out))
+		return nil, fmt.Errorf("--no-header: -o %s is a dataset directory; the header line is TSV's", registry.RedactPlace(o.out))
 	case o.noHeader && c.Format != textout.TSV:
 		return nil, errNoHeader(c.Format)
 	case len(o.columns) > 0 && c == nil:
-		return nil, fmt.Errorf("--columns: -o %s is a dataset directory, which holds every column; the columns are chosen for TSV and JSONL", registry.Redact(o.out))
+		return nil, fmt.Errorf("--columns: -o %s is a dataset directory, which holds every column; the columns are chosen for TSV and JSONL", registry.RedactPlace(o.out))
 	case len(o.columns) > 0 && c.Format == textout.Table:
 		return nil, errors.New("--columns: the table's columns are fixed; the columns are chosen for --format tsv or jsonl")
 	}
@@ -244,7 +246,7 @@ func resolveText(o *options, stdoutTTY bool) (*textout.Config, error) {
 		return nil, nil
 	case !remote && o.workDir != "":
 		return nil, errors.New("--work-dir is the work directory of a dataset in a bucket; a dataset directory is its own")
-	case !remote && (o.outputCreds != "" || o.outputEndpoint != "" || o.outputProfile != "" || o.outputRegion != "" || o.outputSAS != ""):
+	case !remote && o.outputStore != cli.OutputStore{}:
 		return nil, errors.New("--output-gcs-credentials-file, --output-s3-profile, --output-s3-region, --output-azure-sas-token and --output-endpoint-url apply to a dataset in a bucket")
 	case remote:
 		return nil, resolveRemote(o)
@@ -261,7 +263,7 @@ func resolveText(o *options, stdoutTTY bool) (*textout.Config, error) {
 			format = ""
 		}
 		if ext := unwrittenExt(o.out); ext != "" && format == "" && !dir {
-			return nil, fmt.Errorf("-o %s: swath does not write %s files; %s", registry.Redact(o.out), ext, outputForms)
+			return nil, fmt.Errorf("-o %s: swath does not write %s files; %s", registry.RedactPlace(o.out), ext, outputForms)
 		}
 		if !dir {
 			if err := checkTextName(o.out); err != nil {
@@ -270,9 +272,9 @@ func resolveText(o *options, stdoutTTY bool) (*textout.Config, error) {
 		}
 		switch {
 		case format == "" && o.format != "":
-			return nil, fmt.Errorf("--format %s: -o %s is a dataset directory, not text rows", o.format, registry.Redact(o.out))
+			return nil, fmt.Errorf("--format %s: -o %s is a dataset directory, not text rows", o.format, registry.RedactPlace(o.out))
 		case format != "" && o.format != "" && o.format != "auto" && o.format != format:
-			return nil, fmt.Errorf("--format %s: -o %s names %s; %s", o.format, registry.Redact(o.out), format, outputForms)
+			return nil, fmt.Errorf("--format %s: -o %s names %s; %s", o.format, registry.RedactPlace(o.out), format, outputForms)
 		case format == "":
 			return nil, usableDir(o.out)
 		}
@@ -308,7 +310,7 @@ func resolveText(o *options, stdoutTTY bool) (*textout.Config, error) {
 // prefix, a dataset root, a scheme it writes), the work directory it needs,
 // and the refusals of phase one: no replacement, no text format.
 func resolveRemote(o *options) error {
-	shown := registry.Redact(o.out)
+	shown := registry.RedactPlace(o.out)
 	l, err := inventory.ParseDestination(o.out)
 	if err == nil && l.Prefix != "" {
 		if err := checkDatasetName(o.out); err != nil {
@@ -327,7 +329,7 @@ func resolveRemote(o *options) error {
 	case o.format != "":
 		return fmt.Errorf("--format %s: -o %s is a dataset, not text rows", o.format, shown)
 	}
-	r := inventory.RemoteOutput{Location: o.out, Endpoint: o.outputEndpoint, CredentialsFile: o.outputCreds, Profile: o.outputProfile, SAS: o.outputSAS, Region: o.outputRegion}
+	r := importer.RemoteOutput(o.out, o.outputStore)
 	if err := r.Check(); err != nil {
 		return fmt.Errorf("-o %s: %w", shown, err)
 	}

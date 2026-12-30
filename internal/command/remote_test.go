@@ -74,7 +74,7 @@ func TestRemoteOutputRefusals(t *testing.T) {
 		t.Fatalf("a gs:// -o: %v, %+v", err, o.remote)
 	}
 	o, _, err = parseList([]string{"s3://src", "-o", "s3://b/p", "--work-dir", work, "--output-s3-region", "eu-west-1", "--output-s3-profile", "w"}, io.Discard, command{})
-	if err != nil || o.remote == nil || o.remote.String() != "s3://b/p/" || o.outputRegion != "eu-west-1" || o.outputProfile != "w" {
+	if err != nil || o.remote == nil || o.remote.String() != "s3://b/p/" || o.outputStore.Region != "eu-west-1" || o.outputStore.Profile != "w" {
 		t.Fatalf("an s3:// -o: %v, %+v", err, o.remote)
 	}
 	// A B2 source with a dataset written elsewhere is fine.
@@ -83,7 +83,7 @@ func TestRemoteOutputRefusals(t *testing.T) {
 		t.Fatalf("a B2 source, an s3:// -o: %v", err)
 	}
 	o, _, err = parseList([]string{"s3://src", "-o", "az://acct/c/p", "--work-dir", work, "--output-azure-sas-token", "sig=x"}, io.Discard, command{})
-	if err != nil || o.remote == nil || o.remote.String() != "az://acct/c/p/" || o.outputSAS != "sig=x" {
+	if err != nil || o.remote == nil || o.remote.String() != "az://acct/c/p/" || o.outputStore.SAS != "sig=x" {
 		t.Fatalf("an az:// -o: %v, %+v", err, o.remote)
 	}
 }

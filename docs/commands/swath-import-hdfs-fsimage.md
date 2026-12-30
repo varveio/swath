@@ -60,6 +60,31 @@ To list a live namespace instead, see [HDFS](../sources/hdfs.md).
 - <a id="option-output"></a>[`-o, --output PATH`](#option-output)\
   the dataset: a local DIR, or a bucket prefix (s3://, gs://, az://)
 
+- <a id="option-output-azure-sas-token"></a>[`--output-azure-sas-token TOKEN`](#option-output-azure-sas-token)\
+  a shared access signature for an Azure -o; never recorded
+
+  Default: Entra ID (DefaultAzureCredential). The destination's own: the source's SAS, key and --anonymous never apply to it. A resumed listing needs it again, and may give another.
+
+- <a id="option-output-endpoint-url"></a>[`--output-endpoint-url URL`](#option-output-endpoint-url)\
+  the endpoint of a bucket -o (default: the provider's)
+
+  GCS's JSON API base, an S3-compatible endpoint URL, or an Azure blob service base. GCS: as the SDK takes it (https://storage.googleapis.com/storage/v1/). S3: addressed path-style; AWS_ENDPOINT_URL and AWS_ENDPOINT_URL_S3 are never applied to the destination. Azure: the account is its first path segment, as for an emulator (http://127.0.0.1:10000 serves ENDPOINT/ACCOUNT/CONTAINER). A resumed listing keeps it.
+
+- <a id="option-output-gcs-credentials-file"></a>[`--output-gcs-credentials-file FILE`](#option-output-gcs-credentials-file)\
+  credentials for a GCS -o (default: Application Default Credentials)
+
+  A service account key or authorized-user JSON, with the read-write scope. The destination's own: the source's credentials and --anonymous never apply to it. A resumed listing may give another.
+
+- <a id="option-output-s3-profile"></a>[`--output-s3-profile NAME`](#option-output-s3-profile)\
+  the shared config profile an S3 -o takes credentials (and region) from
+
+  Default: the AWS SDK chain (environment, AWS_PROFILE or default, SSO, web identity, IMDS). The destination's own: the source's credentials and --anonymous never apply to it, and its requests are always signed. A resumed listing may give another.
+
+- <a id="option-output-s3-region"></a>[`--output-s3-region NAME`](#option-output-s3-region)\
+  the region of an S3 -o
+
+  Default: AWS_REGION, AWS_DEFAULT_REGION, the --output-s3-profile's, else us-east-1. A resumed listing keeps the region resolved.
+
 - <a id="option-overwrite"></a>[`--overwrite`](#option-overwrite)\
   replace a previous dataset in a local -o
 
@@ -67,6 +92,11 @@ To list a live namespace instead, see [HDFS](../sources/hdfs.md).
   only the keys under PREFIX (default: everything the source holds)
 
   The key of a directory in the image (warehouse/logs/): the dataset holds what is under it, keyed from the root, and the manifest records it as the scope.
+
+- <a id="option-work-dir"></a>[`--work-dir DIR`](#option-work-dir)\
+  the local directory for temporary files
+
+  Default: in the output's workspace, or for a bucket -o the system's temporary directory (TMPDIR). The import makes a directory of its own there and removes it at the end: an import is not resumed.
 
 ### HDFS image
 
@@ -80,30 +110,12 @@ To list a live namespace instead, see [HDFS](../sources/hdfs.md).
 
   The import is refused when the file is of another namespace than the image.
 
-### Output store
-
-- <a id="option-output-azure-sas-token"></a>[`--output-azure-sas-token TOKEN`](#option-output-azure-sas-token)\
-  a shared access signature for an Azure -o
-
-- <a id="option-output-endpoint-url"></a>[`--output-endpoint-url URL`](#option-output-endpoint-url)\
-  the endpoint of a bucket -o (default: the provider's)
-
-- <a id="option-output-gcs-credentials-file"></a>[`--output-gcs-credentials-file FILE`](#option-output-gcs-credentials-file)\
-  credentials for a GCS -o (default: Application Default Credentials)
-
-- <a id="option-output-s3-profile"></a>[`--output-s3-profile NAME`](#option-output-s3-profile)\
-  the shared config profile an S3 -o takes credentials (and region) from
-
-- <a id="option-output-s3-region"></a>[`--output-s3-region NAME`](#option-output-s3-region)\
-  the region of an S3 -o
-
 ### Performance
 
 - <a id="option-part-size"></a>[`--part-size SIZE`](#option-part-size)\
-  the encoded size a part is cut at (default `64MiB`)
+  target size of a Parquet part (default `64MiB`)
 
-- <a id="option-scratch"></a>[`--scratch DIR`](#option-scratch)\
-  where temporary files go (default: in the output's workspace, or the system's for a bucket -o)
+  Smaller parts for readers that load whole parts, larger for fewer files on a very large dataset.
 
 - <a id="option-workers"></a>[`-j, --workers N`](#option-workers)\
   goroutines reading files, sorting and encoding at once (default: one per CPU)
@@ -111,7 +123,9 @@ To list a live namespace instead, see [HDFS](../sources/hdfs.md).
 ### Reporting
 
 - <a id="option-report"></a>[`--report FILE`](#option-report)\
-  write the import's JSON report to FILE (- for stdout)
+  write the run report (JSON) to FILE, or - for stdout, at the end
+
+  Written on success or failure, not when the command line does not parse. Refused before the import (exit 2) where swath list refuses it: a directory, a missing parent, a file of the SOURCE or of the output.
 
 <!-- flags:end -->
 

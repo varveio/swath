@@ -15,10 +15,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/aws/aws-sdk-go-v2/aws"
-	awss3 "github.com/aws/aws-sdk-go-v2/service/s3"
 	"github.com/spf13/pflag"
 
+	"github.com/varveio/swath/internal/cli"
 	"github.com/varveio/swath/internal/importer"
 	"github.com/varveio/swath/internal/source/s3/client"
 	"github.com/varveio/swath/objfile"
@@ -169,16 +168,6 @@ func schemaColumns(format, s string) ([]string, error) {
 	return cols, nil
 }
 
-// SourceOptions read an inventory in S3: the bucket's region, the shared
-// config profile, an S3-compatible endpoint (path-style), and anonymous
-// requests for a public bucket.
-type SourceOptions struct {
-	Region    string
-	Profile   string // the shared config profile the credentials (and, without Region, the region) come from
-	Endpoint  string
-	Anonymous bool
-}
-
 // manifestKey is the manifest's key for an s3:// SOURCE's key: the key of
 // a .json, else the manifest.json under the prefix it names, its bytes
 // kept as given (a "//" in it is part of S3's key, not a separator).
@@ -192,31 +181,18 @@ func manifestKey(key string) string {
 	return key + "manifest.json"
 }
 
-// openBucket opens bucket at the endpoint a listing with the same
-// flags and AWS settings would use, and as it does: path-style at a custom
-// one, one that may carry a credential refused, unquoted, and by its rules
-// for the credentials (client.SDKConfig).
-func openBucket(ctx context.Context, bucket string, o SourceOptions) (objfile.Opener, error) {
-	if o.Endpoint == "" {
-		var err error
-		if o.Endpoint, _, err = client.ConfiguredEndpoint(ctx, o.Profile, ""); err != nil {
-			return nil, fmt.Errorf("S3 configuration: %w", err)
-		}
-	}
-	base, err := client.BaseEndpoint(o.Endpoint)
-	if err != nil {
-		return nil, err
-	}
-	cfg, err := client.SDKConfig(ctx, client.Config{Endpoint: o.Endpoint, Region: o.Region, Profile: o.Profile, Anonymous: o.Anonymous})
+// openBucket opens bucket where a listing with the same flags and AWS
+// settings would, and as it does (cli.S3Access). Each file copied is checked
+// against the manifest's MD5.
+func openBucket(ctx context.Context, bucket string, a cli.S3Access) (objfile.Opener, error) {
+	cfg, err := a.Config(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("S3 configuration: %w", err)
 	}
-	c := awss3.NewFromConfig(cfg, func(so *awss3.Options) {
-		// Each file copied is checked against the manifest's MD5 itself.
-		so.ResponseChecksumValidation = aws.ResponseChecksumValidationWhenRequired
-		so.RequestChecksumCalculation = aws.RequestChecksumCalculationWhenRequired
-		so.BaseEndpoint, so.UsePathStyle = base, base != nil
-	})
+	c, err := client.SDK(ctx, cfg)
+	if err != nil {
+		return nil, err
+	}
 	return objs3.New(c, bucket), nil
 }
 

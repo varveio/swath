@@ -123,8 +123,8 @@ func TestConnectionArgs(t *testing.T) {
 		"S3.CredentialsFile":  {"s3": "--s3-credentials-file=v"},
 		"S3.Compat":           {"s3": "--s3-compat=v"},
 		"S3.RequesterPays":    {"s3": "--s3-requester-pays"},
-		"S3.FIPS":             {"s3": "--s3-fips=true"},
-		"S3.DualStack":        {"s3": "--s3-dualstack=true"},
+		"S3.FIPS":             {"s3": "--s3-fips"},
+		"S3.DualStack":        {"s3": "--s3-dualstack"},
 		"GCS.CredentialsFile": {"gs": "--gcs-credentials-file=v"},
 		"GCS.UserProject":     {"gs": "--gcs-billing-project=v"},
 		"Azure.RefuseHNS":     {"az": "--azure-refuse-hns"},
@@ -133,7 +133,7 @@ func TestConnectionArgs(t *testing.T) {
 		"HDFS.NameNodes":      {"hdfs": "--hdfs-namenode=v"},
 	}
 	// The flags a listing is given for no options at all.
-	none := map[string][]string{"s3": {"--no-s3-path-style", "--s3-fips=false", "--s3-dualstack=false"}}
+	none := map[string][]string{"s3": {"--no-s3-path-style", "--no-s3-fips", "--no-s3-dualstack"}}
 	schemes := connectionSchemes()
 	for _, scheme := range schemes {
 		if got, err := connectionArgs(t.Context(), &ListOptions{Source: scheme + "://b", Connection: &live.Options{}}); err != nil || !slices.Equal(got, none[scheme]) {
@@ -185,7 +185,7 @@ func TestConnectionArgs(t *testing.T) {
 	}{
 		// source.Open reads no credentials for an anonymous connection.
 		{"anonymous with credentials", "s3", live.Options{Anonymous: true, S3: live.S3Options{Region: "r", Profile: "p", CredentialsFile: "f"}},
-			[]string{"--s3-region=r", "--no-s3-path-style", "--s3-fips=false", "--s3-dualstack=false", "--anonymous"}},
+			[]string{"--s3-region=r", "--no-s3-path-style", "--no-s3-fips", "--no-s3-dualstack", "--anonymous"}},
 		{"anonymous with credentials", "gs", live.Options{Anonymous: true, GCS: live.GCSOptions{CredentialsFile: "f"}}, []string{"--anonymous"}},
 		{"repeated namenodes preserve order", "hdfs", live.Options{CABundle: "/ca.pem", HDFS: live.HDFSOptions{NameNodes: []string{"https://nn2.example:9871", "https://nn1.example:9871"}}},
 			[]string{"--hdfs-namenode=https://nn2.example:9871", "--hdfs-namenode=https://nn1.example:9871", "--ca-bundle=/ca.pem"}},
