@@ -10,9 +10,9 @@
 // bucket BUCKET-fill. On a store whose keys may not create buckets (an R2
 // token scoped to one bucket), -create=false creates none and
 // -marker-prefix P makes the marker the key P<sha256> in the bucket itself.
-// Keys the service refuses are counted and printed, never fatal: the
-// campaign's oracle is a listing of the bucket, not the file. The last line
-// counts every HTTP request sent, retries included.
+// Keys the service refuses are counted and printed, never fatal. The
+// campaign compares swath's listing with the whole key file, so there a
+// refused key fails it. The last line counts every HTTP request sent, retries included.
 // Credentials come from AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY.
 //
 //	go run ./bench/s3fill -endpoint http://127.0.0.1:9000 -bucket swath-durable -keys keys.txt

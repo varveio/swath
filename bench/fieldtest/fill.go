@@ -88,7 +88,7 @@ func (b *bucket) put(ctx context.Context, o object) (kept bool, err error) {
 	}
 	got, _, err := objfile.ReadObject(ctx, b, o.key, maxSize)
 	if err != nil {
-		return false, fmt.Errorf("an object stands there, and cannot be compared: %w", err)
+		return false, fmt.Errorf("an object stands there, and could not be read to compare it: %w", err)
 	}
 	if !bytes.Equal(got, body) {
 		return false, errors.New("another object stands there")

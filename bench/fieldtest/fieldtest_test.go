@@ -6,6 +6,10 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/md5"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -518,6 +522,17 @@ func TestFillStops(t *testing.T) {
 		{name: "a larger object at a key", want: "larger than the read's limit", stuck: true, store: func(t *testing.T, s *fakeStore, _ context.CancelFunc) {
 			s.add(t, key, strings.Repeat("x", maxSize+1))
 		}},
+		{name: "no permission to read", want: "an object stands there, and could not be read to compare it", store: func(t *testing.T, s *fakeStore, _ context.CancelFunc) {
+			i := slices.IndexFunc(st.objects(), func(o object) bool { return o.key == key })
+			s.add(t, key, string(st.objects()[i].body()))
+			s.before = func(_ int, w http.ResponseWriter, r *http.Request) bool {
+				if r.Method == http.MethodPut {
+					return false
+				}
+				refuse(w, http.StatusForbidden, "AccessDenied")
+				return true
+			}
+		}},
 		// One writer sends a write and its one retry.
 		{name: "retries spent", want: "the fill's retries are spent: 1, the last after", requests: 2,
 			site: func(st *site) { st.caps.fillRetries, st.caps.fillWorkers = 1, 1 }, store: func(_ *testing.T, s *fakeStore, _ context.CancelFunc) {
@@ -803,6 +818,9 @@ func TestCheckStartsNothing(t *testing.T) {
 	}
 }
 
+// awsDigest is the whole corpus's under r1/.
+const awsDigest = "a700b244e01d491cbceb660d92bc48ddf7a23183a16b7be99f4b74e7de48c471"
+
 // The corpus is what the buckets filled so far hold: a change to a suite, a
 // shape or the derivation of a size makes another corpus. Change these digests
 // only for a change that is worth new fills.
@@ -814,7 +832,7 @@ func TestCorpusPinned(t *testing.T) {
 		bytes       int64
 		digest      string
 	}{
-		{"s3://bkt/r1", "aws", 3113, 5738698, "a700b244e01d491cbceb660d92bc48ddf7a23183a16b7be99f4b74e7de48c471"},
+		{"s3://bkt/r1", "aws", 3113, 5738698, awsDigest},
 		{"s3://bkt/r1", "r2", 3010, 5576354, core},
 		{"gs://bkt/r1", "gcs", 3010, 5576354, core},
 		{"az://acct/bkt/r1", "azure", 3010, 5576354, core},
@@ -862,6 +880,34 @@ func TestCorpusPinned(t *testing.T) {
 		if longest != maxKey || atLimit != 12 {
 			t.Errorf("prefix of %d bytes: the longest key is %d bytes and %d are at the limit, want %d and 12", len(prefix), longest, atLimit, maxKey)
 		}
+	}
+}
+
+// plan -keys tells another program's test the whole corpus, each object as a
+// line of JSON whatever its key holds: what the lines say has the pinned
+// digest, and their MD5s are those of what a fill writes.
+func TestPlanKeys(t *testing.T) {
+	var out, errs bytes.Buffer
+	if code := command(context.Background(), []string{"plan", "s3://bkt/r1", "-store", "aws", "-keys"}, &out, &errs); code != 0 {
+		t.Fatalf("exit %d\n%s", code, errs.String())
+	}
+	h := sha256.New()
+	for line := range strings.Lines(out.String()) {
+		var o struct {
+			Key  string
+			Size int64
+			MD5  string
+		}
+		if err := json.Unmarshal([]byte(line), &o); err != nil {
+			t.Fatalf("%q: %v", line, err)
+		}
+		fmt.Fprintf(h, "%q %d\n", o.Key, o.Size)
+		if sum := md5.Sum(corpusObject("", o.Key).body()); o.MD5 != hex.EncodeToString(sum[:]) {
+			t.Errorf("%q has MD5 %s, want %x", o.Key, o.MD5, sum)
+		}
+	}
+	if got := hex.EncodeToString(h.Sum(nil)); got != awsDigest {
+		t.Errorf("the lines are a corpus of digest %s, want %s", got, awsDigest)
 	}
 }
 

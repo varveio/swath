@@ -35,7 +35,7 @@ workflows are in `.github/workflows/`. The one required check is `ci.yml` `ci-ga
 | S3 listing contract, local stores | `swath-s3check run --costly --junit` (a versioned bucket where the store versions) against MinIO, SILO, SeaweedFS, versitygw, LocalStack 3.8 and 4.14.0, moto, s3proxy, Garage and Apache Ozone in Docker, images pinned by digest (`scripts/ci/s3check-local.sh`), with `--expect` and the store's expectations file (`scripts/ci/s3check-expect/STORE.expect`) where it has one: a job fails when a check's outcome differs from its expectation (exit 1), on a check that could not finish or a cleanup not finished (exit 2), or a store not set up (3); a store without an expectations file passes on 0 or 1 | a pull request that changes the checker, the script, the expectations or the workflow (every store); dispatch (`stores`: all or one) | ubuntu-latest | `s3check-local.yml` `s3check (STORE)` |
 | GCS emulator checks | `SWATH_GCS_EMULATOR=http://127.0.0.1:4443 go test -race -v -run 'TestGCSEmulator' ./objfile/gcs ./objfile/remote ./internal/source/gcs/client` against `fsouza/fake-gcs-server` (pinned by digest) in Docker: metadata, `alt=media` reads, `CreateOnly` multipart and resumable uploads, conditional deletes, `STORAGE_EMULATOR_HOST` routing, and listing | pull requests and `main` pushes changing `objfile/gcs/`, `objfile/remote/`, `objfile/internal/ranged/`, `internal/source/gcs/`, or the workflow; dispatch | ubuntu-latest | `gcs-emulator.yml` `fake-gcs-server` |
 | Opt-in Go tiers | full-scale laws, fuzzing, replay load, the durable spill campaign, `verify.py`, the replay oracle against Java | manual only | a contributor's or a benchmark host | none ([opt-in tiers](#opt-in-tiers)) |
-| Field tests (`bench/fieldtest`) | the built binary lists a known corpus in a real bucket exactly: rows, totals, the refusal without credentials ([field tests](#field-tests)) | manual only | any host, on the runner's own bucket | none |
+| Field tests (`bench/fieldtest`) | standing buckets on AWS, R2, GCS and Azure with a corpus that any test can regenerate; the built binary lists it exactly: rows, totals, the refusal without credentials ([field tests](#field-tests)) | manual only | any host, on the runner's own bucket | none |
 | Live buckets and benchmark sweeps | behavior and performance on real providers | manual only, never scheduled | cloud batch hosts | none ([live runs](#live-runs)) |
 | Script self-tests | the OSV image policy's self-test, the provider-conformance tools' tests and the replay benchmark runners' tests | PR, main, dispatch | ubuntu-latest | `ci.yml` `scripts` |
 | OSV scan | the `swath` and `swath-replay` images (`Dockerfile`), not [`swath-import`](dependencies.md#the-import-image-is-not-scanned): the Go version and modules linked into each binary, and the lister base's packages, against published advisories | nightly; dispatch `jobs=all` or `osv-scan` | ubuntu-latest | `nightly.yml` `osv-scan` |
@@ -659,8 +659,9 @@ only the two named.
 | `UPDATE=1` | rewrites the goldens: the option blocks of `docs/commands/` and `docs/internals/diagnostics.md`, the log events of `docs/reference/log-events.md`, the completion scripts in `internal/command/testdata`, `docs/internals/counters.md`, the report schema, the `swath-s3check` report | `internal/command`, `internal/source/s3`, `internal/inventory`, `cmd/swath-s3check` | never; the comparisons run in the default suite |
 | `-fuzz`, `-bench` | the fuzz targets and benchmarks | [fuzzing](#fuzzing) | never; seed corpora and `testdata/fuzz` run as tests in the default suite |
 
-Two checks against real stores are commands rather than gated tests: [`bench/fieldtest`](#field-tests) and
-`cmd/swath-s3check` ([store conformance](providers/s3.md#store-conformance)).
+Two checks against real stores are commands rather than gated tests: [`bench/fieldtest`](#field-tests) checks `swath`, and
+`cmd/swath-s3check` ([store conformance](providers/s3.md#store-conformance)) checks the store.
+[fieldtest.md](fieldtest.md) tells these and the neighboring tools apart.
 
 The heap tier exists because the full arms allocate hundreds of MiB and measure the live heap, which `-race`
 distorts and slows (over three of the inventory package's six and a half minutes under `-race` at two
@@ -678,8 +679,9 @@ against `bench/s3fake`.
 
 ### Field tests
 
-`bench/fieldtest` fills a prefix of a private bucket with a known corpus and checks that a built `swath` binary lists
-it row for row ([fieldtest.md](fieldtest.md)). Anyone can run it by hand on a bucket of their own. Its tests are in the default suite:
+`bench/fieldtest` keeps a known corpus in a private bucket, as standing data for integration tests, and checks that a
+built `swath` binary lists it row for row ([fieldtest.md](fieldtest.md)). Anyone can run it by hand on a bucket of their
+own. Its tests are in the default suite:
 the real binary, built once (`-short` skips those), against a store of each kind with its whole corpus in it. S3 is gofakes3
 behind a handler that adds what gofakes3 lacks (URL-encoded listings, a refusal of unsigned requests). GCS and Azure join two
 fakes over the same objects: `objfile`'s for the writes and the providers' own listing fakes.

@@ -82,11 +82,11 @@ _outside-build:
     GOWORK=off go build ./...
     GOWORK=off go mod tidy -diff
 
-# The field tests run swath against a bucket of yours that holds a known corpus:
+# The field tests keep a known corpus in a bucket of yours, for any test to list, and check swath against it:
 # docs/internals/fieldtest.md. Each recipe passes its arguments on, the bucket first:
 #   just fieldtest-plan s3://BUCKET/PREFIX -store aws
 
-# Print what a fill writes and what a check asks, without a request
+# Print what a fill writes and what a check asks, or with -keys every object, without a request
 [positional-arguments]
 fieldtest-plan *ARGS:
     go run ./bench/fieldtest plan "$@"

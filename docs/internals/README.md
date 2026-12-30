@@ -21,7 +21,7 @@ How Swath works, what it promises and how that is tested and measured. The user'
    [trace.md](trace.md) for the run trace's schema.
 11. [dependencies.md](dependencies.md): the modules Swath depends on and why.
 12. [testing.md](testing.md): test tiers, CI jobs, stress repeats, fixtures;
-   [fieldtest.md](fieldtest.md) for the checks against real stores.
+   [fieldtest.md](fieldtest.md) for standing test buckets and the check of `swath` against them.
 13. [measurements.md](measurements.md): the evidence, by run and date.
 
 The replay server (`cmd/swath-replay`: a recorded listing served through the S3, GCS and Azure APIs for tests

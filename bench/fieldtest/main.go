@@ -5,8 +5,9 @@
 // right, against a known corpus in a bucket of the caller's
 // (docs/internals/fieldtest.md).
 //
-//	fieldtest plan SOURCE -store KIND
-//	                 what a fill writes and a check asks; sends nothing
+//	fieldtest plan SOURCE -store KIND [-keys]
+//	                 what a fill writes and a check asks, or every object of
+//	                 it as a line of JSON; sends nothing
 //	fieldtest fill SOURCE -store KIND
 //	                 write the corpus under SOURCE's prefix; again, to go on after a stop
 //	fieldtest check SOURCE -store KIND -swath BIN [-filled FROM/TO] [-out DIR]
@@ -22,7 +23,9 @@
 package main
 
 import (
+	"bufio"
 	"context"
+	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
@@ -33,7 +36,7 @@ import (
 	"syscall"
 )
 
-const usage = `usage: fieldtest plan SOURCE -store KIND
+const usage = `usage: fieldtest plan SOURCE -store KIND [-keys]
        fieldtest fill SOURCE -store KIND [options]
        fieldtest check SOURCE -store KIND -swath BIN [-filled FROM/TO] [-out DIR] [options]
 SOURCE: s3://BUCKET/PREFIX, gs://BUCKET/PREFIX or az://ACCOUNT/CONTAINER/PREFIX
@@ -62,6 +65,7 @@ func command(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		fs.PrintDefaults()
 	}
 	var kind, endpoint, region, filled, bin, dir string
+	var keys bool
 	fs.StringVar(&kind, "store", "", "the `KIND` of store the bucket is on")
 	switch args[0] {
 	case "check":
@@ -73,6 +77,7 @@ func command(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		fs.StringVar(&endpoint, "endpoint-url", "", "the store's endpoint, for the tool and for swath (default: the provider's own)")
 		fs.StringVar(&region, "s3-region", "", "the bucket's region, for the tool and for swath (default: auto for r2, else as the AWS SDK finds it, else us-east-1)")
 	case "plan":
+		fs.BoolVar(&keys, "keys", false, "print each object of the corpus instead, as a JSON line of its key, size and MD5")
 	default:
 		fmt.Fprint(stderr, usage)
 		return 2
@@ -99,7 +104,11 @@ func command(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		return refuse(err)
 	}
 	if args[0] == "plan" {
-		plan(s, stdout)
+		if !keys {
+			plan(s, stdout)
+		} else if err := printKeys(s, stdout); err != nil {
+			return refuse(err)
+		}
 		return 0
 	}
 
@@ -163,6 +172,24 @@ func emptyDir(dir string) (string, error) {
 		err = fmt.Errorf("%s is not empty", dir)
 	}
 	return dir, err
+}
+
+// printKeys prints the corpus of s for other programs' tests: a JSON object a
+// line, in unsigned byte order of the key. JSON, as a key may hold line breaks.
+func printKeys(s site, out io.Writer) error {
+	b := bufio.NewWriter(out)
+	enc := json.NewEncoder(b)
+	enc.SetEscapeHTML(false)
+	for _, r := range expected(s.objects()) {
+		if err := enc.Encode(struct {
+			Key  string `json:"key"`
+			Size int64  `json:"size"`
+			MD5  string `json:"md5"`
+		}{r.key, r.size, r.md5}); err != nil {
+			return err
+		}
+	}
+	return b.Flush()
 }
 
 // plan prints, without a request, what a fill of s writes and what a check asks.
