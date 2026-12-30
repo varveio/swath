@@ -23,15 +23,12 @@ type rowShape struct {
 	model   reader.EntryModel
 	columns []string
 	// Slot indices into columns; -1 when the schema has no such column.
-	modified, class            int
+	size, modified, class      int
 	kind, links, inode, device int
 	allocated, linkTarget      int
 	sizeRequired               bool
 	modifiedRequired           bool
 	kinds                      map[string]listing.Kind
-	// noValues says that columns hold no value of an Entry but its kind
-	// (names).
-	noValues bool
 }
 
 // hierarchical reports whether the schema models a hierarchy of typed
@@ -40,40 +37,34 @@ func (s rowShape) hierarchical() bool {
 	return s.model == reader.EntryLocal || s.model == reader.EntryTree
 }
 
+// noSlots is the shape of a model's rows with no column projected.
+func noSlots(model reader.EntryModel) rowShape {
+	return rowShape{model: model, size: -1, modified: -1, class: -1, kind: -1, links: -1, inode: -1, device: -1, allocated: -1, linkTarget: -1}
+}
+
 // names is the shape that reads an Entry's key and kind alone: no column
 // for objects, which are all of one kind.
 func (s rowShape) names() rowShape {
-	n := rowShape{model: s.model, kinds: s.kinds, noValues: true,
-		modified: -1, class: -1, kind: -1, links: -1, inode: -1, device: -1, allocated: -1, linkTarget: -1}
+	n := noSlots(s.model)
 	if s.hierarchical() {
-		n.kind, n.columns = 0, []string{"kind"}
+		n.kind, n.columns, n.kinds = 0, []string{"kind"}, s.kinds
 	}
 	return n
 }
 
-// slotSize is the size's slot in every shape but one of names.
+// slotSize is the size's slot in every fold.
 const slotSize = 0
 
 func shapeOf(spec reader.SchemaSpec) rowShape {
 	size, _ := spec.Column("size")
-	shape := rowShape{
-		model:        spec.EntryModel,
-		columns:      []string{"size"},
-		modified:     -1,
-		class:        -1,
-		kind:         -1,
-		links:        -1,
-		inode:        -1,
-		device:       -1,
-		allocated:    -1,
-		linkTarget:   -1,
-		sizeRequired: size.Required,
-	}
+	shape := noSlots(spec.EntryModel)
+	shape.sizeRequired = size.Required
 	add := func(name string) int {
 		slot := len(shape.columns)
 		shape.columns = append(shape.columns, name)
 		return slot
 	}
+	shape.size = add("size")
 	if modified, ok := spec.Column("last_modified"); ok {
 		shape.modifiedRequired = modified.Required
 		shape.modified = add("last_modified")
@@ -172,8 +163,8 @@ func (d *decoder) entry(r row) (listing.Entry, error) {
 	}
 	e := listing.Entry{Key: r.key, Kind: listing.KindObject}
 	var err error
-	if !d.rows.noValues {
-		if e.Size, err = d.size(r, slotSize); err != nil {
+	if d.rows.size >= 0 {
+		if e.Size, err = d.size(r, d.rows.size); err != nil {
 			return listing.Entry{}, err
 		}
 	}
@@ -194,7 +185,7 @@ func (d *decoder) entry(r row) (listing.Entry, error) {
 	if e.Kind, err = d.kind(r); err != nil {
 		return listing.Entry{}, err
 	}
-	if e.Kind == listing.KindHardlink && !d.rows.noValues {
+	if e.Kind == listing.KindHardlink && d.rows.size >= 0 {
 		if e.Size != nil {
 			*e.Size = 0
 		} else {
@@ -254,7 +245,7 @@ func (d *decoder) fault(r row, kind reader.Kind, slot int, reason string) error 
 
 // size reads a byte count, which is never negative.
 func (d *decoder) size(r row, slot int) (*int64, error) {
-	v, ok, err := d.value(r, slot, seekparquet.KindInt64, slot == slotSize && d.rows.sizeRequired)
+	v, ok, err := d.value(r, slot, seekparquet.KindInt64, slot == d.rows.size && d.rows.sizeRequired)
 	if !ok {
 		return nil, err
 	}

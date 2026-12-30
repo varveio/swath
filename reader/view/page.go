@@ -78,7 +78,7 @@ func (inv *Inventory) Page(ctx context.Context, req listing.PageRequest) (listin
 		}
 	}
 	page.Entries = make([]listing.Entry, len(entries))
-	counts, err := inv.rowCounts(ctx, entries)
+	counts, err := inv.subtreeEntries(ctx, entries)
 	if err != nil {
 		return listing.Page{}, failed(ctx, err)
 	}
@@ -160,44 +160,46 @@ func (s rowShape) listedEntry(le seekparquet.ListEntry) (*listing.Entry, error) 
 	return prefixEntry(le.CommonPrefix, listing.KindDir)
 }
 
-// rowCounts returns Entry.SubtreeEntries of each of a page's entries: nil
+// subtreeEntries returns Entry.SubtreeEntries of each of a page's entries: nil
 // for one that is no common prefix, and for one whose rows the listing did
 // not find both ends of, or that a part no read has checked holds rows of.
 // It reads nothing.
-func (inv *Inventory) rowCounts(ctx context.Context, entries []seekparquet.ListEntry) ([]*int64, error) {
+func (inv *Inventory) subtreeEntries(ctx context.Context, entries []seekparquet.ListEntry) ([]*int64, error) {
 	counts := make([]*int64, len(entries))
-	var spans []seekparquet.RowSpan
 	var at []int
 	for i, le := range entries {
 		if le.Row == nil && established(le.Rows) {
-			spans, at = append(spans, le.Rows), append(at, i)
+			at = append(at, i)
 		}
 	}
-	if len(spans) == 0 {
-		return counts, nil
-	}
-	// A plan of no column reads nothing, and knows whether every part its
-	// rows lie in is checked; most often one tells for them all.
-	plan, err := inv.sp.PlanRows(ctx, spans, nil, nil)
-	if err != nil {
-		return nil, err
-	}
-	_, checked := plan.Count()
-	for j, span := range spans {
-		if !checked {
-			if plan, err = inv.sp.PlanRows(ctx, spans[j:j+1], nil, nil); err != nil {
-				return nil, err
-			}
-			if _, exact := plan.Count(); !exact {
-				continue
-			}
+	// Each question looks at every part. One answers for them all when their
+	// parts are checked, as they mostly are; else ask of each half.
+	var count func(at []int) error
+	count = func(at []int) error {
+		spans := make([]seekparquet.RowSpan, len(at))
+		for j, i := range at {
+			spans[j] = entries[i].Rows
 		}
-		start, _ := span.Start.Ordinal()
-		end, _ := span.End.Ordinal()
-		n := end - start
-		counts[at[j]] = &n
+		checked, err := inv.checked(ctx, spans)
+		switch {
+		case err != nil:
+			return err
+		case checked:
+			for j, i := range at {
+				start, _ := spans[j].Start.Ordinal()
+				end, _ := spans[j].End.Ordinal()
+				n := end - start
+				counts[i] = &n
+			}
+		case len(at) > 1:
+			if err := count(at[:len(at)/2]); err != nil {
+				return err
+			}
+			return count(at[len(at)/2:])
+		}
+		return nil
 	}
-	return counts, nil
+	return counts, count(at)
 }
 
 // prefixEntry is the entry of a common prefix with no row of its own, a
@@ -232,7 +234,7 @@ func (inv *Inventory) emptyLevel(ctx context.Context, prefix []byte, first bool)
 func (inv *Inventory) missingDirectory(ctx context.Context, prefix []byte) error {
 	name := prefix[:len(prefix)-1]
 	names := inv.ancestors(prefix) // the names on the way to it, then name
-	found, err := inv.entries(ctx, names)
+	found, err := inv.entries(ctx, names, inv.rows.names())
 	switch {
 	case err != nil:
 		return err

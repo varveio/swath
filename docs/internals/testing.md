@@ -1300,20 +1300,21 @@ response bytes. `TestAdmissionRounds` separately checks concurrent admission:
 channel barriers hold all four footer reads, then all eight first/last key-page
 reads, until the entire phase has arrived. The stack without the adapter also
 has a four-request metadata phase. `TestSummarizeRounds` pins the requests and rounds of a cold
-`Summarize`, and that `TrustKeyOrder` lowers its bytes and not its totals: in a `testing/synctest` bubble its transport
-answers the requests in flight only once nothing goes on without an answer. It runs the count a second time over objects
-that hide `objfile.ConcurrentPinner`, whose parts' heads and tails take a round each. Neither counts nor concurrency assertions use
-elapsed time or timestamp overlap; a deadline fails a stalled barrier. Browse lists a page as
-`reader/view` does, a SeekParquet `List` of one entry more than the page with the size/time
-projection, then counts its prefixes with `PlanRows` and `Plan.Count` (counts on) and sums them
+`Summarize` over S3: in a `testing/synctest` bubble its handler answers the requests in flight only
+once nothing goes on without an answer. It runs the count a second time over objects that hide
+`objfile.ConcurrentPinner`, whose parts' heads and tails take a round each. Neither counts nor
+concurrency assertions use elapsed time or timestamp overlap; a deadline fails a stalled barrier.
+Browse lists a page as `reader/view` does, a SeekParquet `List` of one entry more than the page with
+the size/time projection, then counts its prefixes with `PlanRows` and `Plan.Count` (counts on) and sums them
 with `FoldRows` under a 4 MiB value budget (and the large fixture's 64 KiB case), with counts on
 and off. Point lookup uses `Rows`; the one-part scan uses `Dataset.Scan`; prefix and whole counts
 resolve the selection with `Plan`, then count its span with `PlanRows` and `Plan.Count`; prefix
 sums fold that span with `FoldRows`. The same tables pin `reader/view`'s `Inventory` through its
 own entry points and settings: the browsed tenant's first page (one entry for Self and one beyond
-the page), the same page with `OmitValues`, the page after it from that page's token, and `Summarize` of the tenant, of the first
-page's folders and of every key (locating the targets, reading their own entries, then one fold
-with `CheckKeys` and `GOMAXPROCS` workers; the counts were the same with one, two and six).
+the page), the same page with `OmitValues`, the page after it from that page's token, and
+`Summarize` of the tenant, of the first page's folders and of every key (locating the targets,
+reading their own entries, then one fold with `CheckKeys` and `GOMAXPROCS` workers; the counts were
+the same with one, two and six).
 `CheckSchema` remains in the thin reader.
 SeekParquet owns the generic scan, listing and fold behavior tests.
 `TestCallerBulkCacheBypass` in `internal/readbudget` marks bulk reader calls with

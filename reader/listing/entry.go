@@ -19,8 +19,8 @@ const (
 	KindObject Kind = iota + 1
 	// KindPrefix is a common prefix of an object store's delimiter listing:
 	// a synthetic entry standing for the keys that begin with it. It is not
-	// an object, says nothing about an object at exactly its key but in
-	// its Entry's Self, and is never counted.
+	// an object and is never counted; on an inventory's Page an object at
+	// exactly its key is its Entry's Self.
 	KindPrefix
 	// KindFile is a regular file.
 	KindFile
@@ -66,9 +66,8 @@ func (k Kind) String() string {
 }
 
 // Entry is one listed entry. An optional value is a pointer: nil is
-// unknown, never zero; Self, which is no value, says what its nil means.
-// A file with several hard links is one Entry per directory entry;
-// nothing is deduplicated.
+// unknown, never zero. A file with several hard links is one Entry per
+// directory entry; nothing is deduplicated.
 type Entry struct {
 	// Key is the entry's key. A KindDir's and a KindPrefix's end in "/".
 	Key []byte
@@ -99,18 +98,13 @@ type Entry struct {
 	// nil when the inventory has none, and always on a live source, which
 	// reads no link.
 	LinkTarget []byte
-	// Self, of a KindPrefix entry on an inventory's Page, is the object
-	// whose key is exactly Key, such as a folder marker "a/": what the page
-	// of that prefix returns as its Self. Nil there says that the inventory
-	// lists no such object. On every other entry it is nil and says nothing;
-	// a KindDir entry holds its directory's own values itself. Self.Key and
-	// Key may share their bytes: change neither in place.
+	// Self is the object whose key is exactly Key, such as a folder marker
+	// "a/", on a KindPrefix entry of an inventory's Page; nil there means the
+	// inventory lists none. It is nil on every other entry.
 	Self *Entry
-	// SubtreeEntries, of a KindPrefix or KindDir entry on an inventory's
-	// Page, is how many entries the inventory lists under Key, at any depth
-	// and of every kind, the one at Key itself included; common prefixes are
-	// not entries. Nil is unknown, never zero: the page sets it only where
-	// the reads that listed it established the count, and reads nothing more
-	// for it, so a child spanning a part that no read has checked has none.
+	// SubtreeEntries is how many entries the inventory lists under Key, at any
+	// depth and of every kind, the one at Key included, on a KindPrefix or
+	// KindDir entry of an inventory's Page. It is nil unless the page's own
+	// reads established it: no read is made for it.
 	SubtreeEntries *int64
 }

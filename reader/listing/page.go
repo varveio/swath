@@ -19,25 +19,18 @@ type PageRequest struct {
 	// page to page. Tokens are not signed; a caller that hands them to
 	// others signs its own.
 	Token string
-	// After starts the page after a child, by its key: the last key of an
-	// earlier page, for a caller that cannot keep a Token. Nil and empty
-	// mean unset. After a key that ends in "/" the page goes on past
-	// everything under it. The key need not name a child any more, but it
-	// must have a child's form: Prefix, then one name, which a "/" may end.
-	// Any other key, and After with a Token, are ErrInvalidRequest. After is
-	// bound to no inventory: used on a later version of one, it misses
-	// children added since that sort before it. Such a page has no Self.
-	// Only an inventory takes After: a live source continues from its
-	// store's own token, and answers ErrUnsupported.
+	// After, when not empty, starts the page after the child with this key, for
+	// a caller that cannot keep a Token: past everything under it when it ends
+	// in "/". The child need not exist, but the key must have a child's form:
+	// Prefix, then one name, which a "/" may end. Any other key, and After with
+	// a Token, are ErrInvalidRequest. Unlike a Token it is bound to no
+	// inventory. The page has no Self. A live source answers ErrUnsupported.
 	After []byte
-	// OmitValues asks an inventory for keys and kinds alone, to count a
-	// level's names or collect its child prefixes. It neither reads nor
-	// checks the other columns, and sets none of the values they hold, on
-	// the children, on Page.Self or on an Entry.Self. The children, their
-	// order, which Selfs are present, SubtreeEntries and the tokens are the
-	// same as without it, and a level may be paged with and without it by
-	// turns. A live source may still return the values its store's answer
-	// holds: this saves reads, and hides nothing.
+	// OmitValues lists an inventory's keys and kinds alone: the other columns
+	// are neither read nor checked, and the values they hold are nil. Children,
+	// Selfs, SubtreeEntries and tokens are the same as without it, so a level
+	// may be paged with it and without it by turns. A live source may still
+	// return values.
 	OmitValues bool
 	// Limit is the most children the page returns. It must be positive.
 	// The page's Self, the entry at exactly Prefix, is not a child and

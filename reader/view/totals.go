@@ -79,7 +79,11 @@ func (inv *Inventory) fold(ctx context.Context, spans []seekparquet.RowSpan, sel
 		// Without the key check SeekParquet leaves a span unknown while it
 		// covers a part no read has checked, whose rows only the manifest
 		// counts: planning the values checks every part they lie in.
-		if err := inv.checkParts(ctx, spans, f.Columns); err != nil {
+		checked, err := inv.checked(ctx, spans)
+		if err == nil && !checked {
+			_, err = inv.sp.PlanRows(ctx, spans, f.Columns, nil)
+		}
+		if err != nil {
 			return nil, err
 		}
 	}
@@ -98,19 +102,15 @@ func (inv *Inventory) fold(ctx context.Context, spans []seekparquet.RowSpan, sel
 	return out, nil
 }
 
-// checkParts has every part that holds a row of spans checked, footer and
-// row counts, by planning to read columns of those rows; it reads nothing
-// when earlier reads have checked them all.
-func (inv *Inventory) checkParts(ctx context.Context, spans []seekparquet.RowSpan, columns []string) error {
+// checked reports whether an earlier read has checked every part that holds a
+// row of spans, so that their positions count them. It reads nothing.
+func (inv *Inventory) checked(ctx context.Context, spans []seekparquet.RowSpan) (bool, error) {
 	plan, err := inv.sp.PlanRows(ctx, spans, nil, nil)
 	if err != nil {
-		return err
+		return false, err
 	}
-	if _, exact := plan.Count(); exact {
-		return nil
-	}
-	_, err = inv.sp.PlanRows(ctx, spans, columns, nil)
-	return err
+	_, exact := plan.Count()
+	return exact, nil
 }
 
 // objectFold counts an object inventory's rows, checking every row as the

@@ -12,6 +12,8 @@ import (
 	"strings"
 	"testing"
 
+	seekparquet "github.com/varveio/seekparquet/go"
+
 	"github.com/varveio/swath/reader"
 	"github.com/varveio/swath/reader/listing"
 )
@@ -186,9 +188,17 @@ func TestPageTokens(t *testing.T) {
 			t.Errorf("%s: %v, want ErrInvalidToken", name, err)
 		}
 	}
-	// A cursor outside the level, bound as a real token is: refused.
-	if _, err := decodeToken([]byte("a/"), inv.binding([]byte("a/")), tokenVersion+"."+inv.binding([]byte("a/"))+".spc1.r.Yg.0"); !errors.Is(err, listing.ErrInvalidToken) {
-		t.Errorf("cursor outside the level: %v", err)
+	// A cursor outside the level or below a child of it, whose rest it would
+	// list, bound as a real token is: refused.
+	bind := inv.binding([]byte("a/"))
+	for _, c := range []*seekparquet.Cursor{seekparquet.RowCursor([]byte("b"), 0), seekparquet.RowCursor([]byte("a/c/d"), 0), seekparquet.PrefixCursor([]byte("a/c/e/"))} {
+		token, err := encodeToken(bind, c)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := decodeToken([]byte("a/"), bind, token); !errors.Is(err, listing.ErrInvalidToken) {
+			t.Errorf("cursor %+v: %v, want ErrInvalidToken", c, err)
+		}
 	}
 }
 

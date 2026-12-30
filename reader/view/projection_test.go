@@ -242,6 +242,13 @@ func TestRegisteredProjections(t *testing.T) {
 		if got := shapeOf(spec); !ok || !reflect.DeepEqual(got, expected) {
 			t.Errorf("%s: projection %+v, want %+v (known %t)", id, got, expected, ok)
 		}
+		var names []string // a page without values
+		if expected.kind >= 0 {
+			names = []string{"kind"}
+		}
+		if got := shapeOf(spec).names().columns; !slices.Equal(got, names) {
+			t.Errorf("%s: projection of names %v, want %v", id, got, names)
+		}
 	}
 }
 

@@ -259,7 +259,7 @@ func (s *summary) read(ctx context.Context, spans []seekparquet.RowSpan) (map[st
 	if err != nil {
 		return nil, err
 	}
-	return s.inv.read(ctx, plan)
+	return s.inv.read(ctx, plan, s.inv.rows)
 }
 
 // count sets the totals and groups of the subtrees still open, counted

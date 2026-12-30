@@ -252,4 +252,7 @@ func TestPageAfterUnsupported(t *testing.T) {
 	if _, err := src.Page(context.Background(), listing.PageRequest{After: []byte("a"), Limit: 1}); !errors.Is(err, listing.ErrUnsupported) {
 		t.Fatalf("a page after a key: %v, want ErrUnsupported", err)
 	}
+	if _, err := src.Page(context.Background(), listing.PageRequest{After: []byte("a"), Token: "t", Limit: 1}); !errors.Is(err, listing.ErrInvalidRequest) {
+		t.Fatalf("a page after a key and a token: %v, want ErrInvalidRequest", err)
+	}
 }

@@ -156,15 +156,14 @@ Notable changes per release. The human summary of the current release is in the
   unchanged and has no DuckDB. Its licenses are in `/licenses/DUCKDB_NOTICES`.
 - `SWATH_DUCKDB_EXTENSION_DIR` names the directory `swath import` has `duckdb` load its extensions from, in place of the
   one in the home directory.
-- `listing.SummaryOptions.TrustKeyOrder`: `Summarize` counts an inventory's folders without reading their keys to check
-  their order, which can be most of the bytes a count reads where keys compress badly. A dataset whose keys are out of
-  order then gives wrong totals instead of an error; one whose every key an earlier read checked loses nothing. The
-  default still checks.
+- `listing.SummaryOptions.TrustKeyOrder` (experimental): `Summarize` counts an inventory's folders without reading their
+  keys to check them, which can be most of the bytes a count reads where keys compress badly. A dataset whose keys are
+  out of order then gives wrong totals instead of an error. The default still checks.
 - `objfile.ConcurrentPinner`: an `Object` that says it can prove reads sent together before it is pinned. The S3, GCS and
   Azure objects do, and objfile's wrappers pass it on; any other object is read one request at a time until pinned.
 - `listing.Entry.SubtreeEntries` and `listing.Entry.Self` (experimental): a page of an inventory gives each child prefix
   or directory the count of entries listed under it, nil where the page's own reads did not establish it, and each child
-  prefix the object at exactly its key. Neither costs a read, and a caller need not ask `Summarize` for them again.
+  prefix the object at exactly its key. Neither costs a read.
 - `listing.PageRequest.OmitValues` (experimental): a page of keys and kinds alone, which reads no value of an
   inventory's objects.
 - `listing.PageRequest.After` (experimental): a page of an inventory that starts after a child's key, for a caller that
@@ -228,7 +227,7 @@ Notable changes per release. The human summary of the current release is in the
 - The first reads of an S3, GCS or Azure object opened by its size (`OpenSized`) are sent together instead of one ahead of
   the rest, so a dataset part's head and tail take one round trip. Every answer must name the same object, or the read
   fails with `ErrObjectChanged`, and every later request is conditioned on it. A missing or replaced object is now asked
-  for as many times as the batch has requests.
+  for once for each request of the batch. A first answer with neither a version id nor an ETag now fails the read.
 - A page token of an inventory whose cursor lies below a child of the level is refused with `ErrInvalidToken`. No page
   issues one; a made-up one listed part of that child.
 

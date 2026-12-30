@@ -333,17 +333,11 @@ func (staticCreds) Retrieve(context.Context) (aws.Credentials, error) {
 	return aws.Credentials{AccessKeyID: "AKIDBUDGET", SecretAccessKey: "secret", Source: "budget"}, nil
 }
 
-// served serves h over HTTP and returns its URL and a client of it.
-func served(t *testing.T, h http.Handler) (string, *http.Client) {
-	srv := httptest.NewServer(h)
-	t.Cleanup(srv.Close)
-	return srv.URL, &http.Client{Transport: http.DefaultTransport.(*http.Transport).Clone()}
-}
+func stores(t *testing.T, dir string) []store {
+	transport := func() *http.Client {
+		return &http.Client{Transport: http.DefaultTransport.(*http.Transport).Clone()}
+	}
 
-func stores(t *testing.T, dir string) []store { return storesOver(t, dir, served) }
-
-// storesOver are the fake stores holding dir, each reached as connect says.
-func storesOver(t *testing.T, dir string, connect func(*testing.T, http.Handler) (string, *http.Client)) []store {
 	s3rec := &recorder{classify: func(r *http.Request) kind {
 		if r.Method == http.MethodHead {
 			return metadata
@@ -352,9 +346,11 @@ func storesOver(t *testing.T, dir string, connect func(*testing.T, http.Handler)
 	}}
 	s3f := s3fake.New("budget")
 	upload(t, dir, func(n string, b []byte) { s3f.Put(n, b) })
-	s3url, hc := connect(t, s3rec.wrap(s3f))
+	s3srv := httptest.NewServer(s3rec.wrap(s3f))
+	t.Cleanup(s3srv.Close)
+	hc := transport()
 	hc.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
-	s3c := awss3.New(awss3.Options{BaseEndpoint: aws.String(s3url), UsePathStyle: true, Region: "us-east-1",
+	s3c := awss3.New(awss3.Options{BaseEndpoint: aws.String(s3srv.URL), UsePathStyle: true, Region: "us-east-1",
 		Credentials: aws.NewCredentialsCache(staticCreds{}), HTTPClient: hc})
 
 	gcsrec := &recorder{classify: func(r *http.Request) kind {
@@ -365,10 +361,11 @@ func storesOver(t *testing.T, dir string, connect func(*testing.T, http.Handler)
 	}}
 	gcsf := gcsfake.New("budget")
 	upload(t, dir, func(n string, b []byte) { gcsf.Put(n, b) })
-	gcsurl, gcshc := connect(t, gcsrec.wrap(gcsf))
+	gcssrv := httptest.NewServer(gcsrec.wrap(gcsf))
+	t.Cleanup(gcssrv.Close)
 	gcsc, err := gcs.NewClient(gcs.ClientOptions{
-		Endpoint:   gcsurl + "/storage/v1/",
-		HTTPClient: gcshc,
+		Endpoint:   gcssrv.URL + "/storage/v1/",
+		HTTPClient: transport(),
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -383,9 +380,10 @@ func storesOver(t *testing.T, dir string, connect func(*testing.T, http.Handler)
 	}}
 	azf := azfake.New("acct", "ctr")
 	upload(t, dir, func(n string, b []byte) { azf.Put(n, b) })
-	azurl, azhc := connect(t, azrec.wrap(azf))
-	azc, err := azsdk.NewClientWithNoCredential(azurl+"/acct/", &azsdk.ClientOptions{ClientOptions: azcore.ClientOptions{
-		Transport: azhc, Retry: policy.RetryOptions{MaxRetries: 1, RetryDelay: time.Millisecond, MaxRetryDelay: time.Millisecond}}})
+	azsrv := httptest.NewServer(azrec.wrap(azf))
+	t.Cleanup(azsrv.Close)
+	azc, err := azsdk.NewClientWithNoCredential(azsrv.URL+"/acct/", &azsdk.ClientOptions{ClientOptions: azcore.ClientOptions{
+		Transport: transport(), Retry: policy.RetryOptions{MaxRetries: 1, RetryDelay: time.Millisecond, MaxRetryDelay: time.Millisecond}}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -601,9 +599,9 @@ func operations(t *testing.T, dir string, g *geometry) []operation {
 // inventoryOperations are the browsed tenant's pages and summaries as
 // reader/view's Inventory answers them, with the settings it lists and
 // folds with: a first page of a prefix lists one entry for Self and one
-// beyond the page, with values or names alone, and Summarize locates its targets, reads their own
-// entries and folds the rows under them with CheckKeys and GOMAXPROCS
-// workers.
+// beyond the page, with values or names alone, and Summarize locates its
+// targets, reads their own entries and folds the rows under them with
+// CheckKeys and GOMAXPROCS workers.
 func inventoryOperations(t *testing.T, dir string, g *geometry) []operation {
 	ctx := context.Background()
 	browse := []byte(g.tenant(g.browse))

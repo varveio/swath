@@ -55,6 +55,9 @@ func (s *Source) checkPage(req listing.PageRequest) error {
 	if req.Limit < 1 {
 		return invalid("a page's Limit is positive")
 	}
+	if req.Token != "" && len(req.After) > 0 {
+		return invalid("a page continues from a Token or an After, not both")
+	}
 	if len(req.After) > 0 {
 		return fmt.Errorf("%w: a live source continues a page from its Token, not from After", listing.ErrUnsupported)
 	}

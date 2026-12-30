@@ -42,17 +42,14 @@ type SummaryOptions struct {
 	// widest column, so the option is off by default. A local inventory, which has no folder
 	// marker, reads nothing more.
 	CountFolderMarkers bool
-	// TrustKeyOrder counts an inventory's subtree targets without checking
-	// that its keys are in order. Keys that are not can then put entries in
-	// the wrong target's totals, or in none, and nothing says so; by default
-	// they fail the count. The keys, which the check reads and a total does
-	// not need, stay unread but for the few that find each target's ends.
-	// The manifest, footers, row counts and values read are checked as ever.
-	// It gives up nothing where an earlier read has checked every key, such
-	// as a Walk of the whole inventory or a Summarize of its root without
-	// this option; reader.Dataset.CheckSchema checks only some.
-	// CountFolderMarkers still reads the keys, but does not check their
-	// order.
+	// TrustKeyOrder counts an inventory's subtree targets without reading its
+	// keys to check them: their order, their form (non-empty, and UTF-8 where
+	// the column is text) and the bounds their pages declare. If they are out
+	// of order the totals are wrong and nothing says so; by default the count
+	// fails. The manifest, footers, row counts and values read are still
+	// checked. Nothing is lost once an earlier read has checked every key, as a
+	// Walk of the whole inventory does. CountFolderMarkers still reads the
+	// keys, without checking them.
 	TrustKeyOrder bool
 	// Workers is the most workers that count the entries under the subtree
 	// targets at once, each decoding its own pages, so that it also bounds
