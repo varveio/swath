@@ -156,6 +156,10 @@ Notable changes per release. The human summary of the current release is in the
   unchanged and has no DuckDB. Its licenses are in `/licenses/DUCKDB_NOTICES`.
 - `SWATH_DUCKDB_EXTENSION_DIR` names the directory `swath import` has `duckdb` load its extensions from, in place of the
   one in the home directory.
+- `listing.SummaryOptions.SkipKeyCheck`: `Summarize` counts an inventory's folders without reading their keys to check
+  their order, which can be most of the bytes a count reads where keys compress badly. A dataset whose keys are out of
+  order then gives wrong totals instead of an error; one whose every key an earlier read checked loses nothing. The
+  default still checks.
 - `objfile.ConcurrentPinner`: an `Object` that says it can prove reads sent together before it is pinned. The S3, GCS and
   Azure objects do, and objfile's wrappers pass it on; any other object is read one request at a time until pinned.
 

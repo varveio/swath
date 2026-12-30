@@ -213,6 +213,9 @@ overflows; beside it, `KnownBytes` and `KnownAllocatedBytes` add the values the 
 missing value. `SummaryOptions.OmitNewest` leaves every `Newest` nil, and the fold then reads no modification time.
 `SummaryOptions.CountFolderMarkers` also counts, in `FolderMarkers`, the counted objects whose key ends in `/` and
 whose size is 0, which the fold then reads the keys' values to find; a local inventory has none.
+`SummaryOptions.SkipKeyCheck` leaves the keys unread that a count otherwise reads only to check their order, which
+can be most of the bytes it reads where keys compress badly: the manifest, footers and values are still checked, but a dataset whose
+keys are out of order then gives wrong totals instead of an error, unless an earlier read checked every key.
 `SummaryOptions.Workers` bounds the fold's workers, each of which decodes its own pages; zero is one for each processor.
 A local or tree inventory (`swath/local-entries/v1`, `swath/hdfs-entries/v1` and `swath/external-entries/v1`) has no storage class; a tree inventory also has no space on disk (`AllocatedBytes` and `KnownAllocatedBytes` are always nil, even when zero entries are counted) and no local mount boundaries. A walk or summary sets no limit: a caller stops it by cancelling
 its context. An object store's prefix may be any key prefix; a local or tree one is empty, the inventory's own prefix scope, or a

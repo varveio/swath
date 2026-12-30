@@ -61,7 +61,8 @@ var errUnknownTotal = wrap(listing.ErrUnsupported, "an aggregation left a total 
 
 // fold counts the rows of the selection's kinds in each span into their
 // groups, in one fold of opts.Workers workers that reads every value it
-// needs and checks the order of every key it counts.
+// needs and, unless opts.SkipKeyCheck, checks the order of every key it
+// counts.
 func (inv *Inventory) fold(ctx context.Context, spans []seekparquet.RowSpan, sel selection, opts listing.SummaryOptions) ([]tallies, error) {
 	var f seekparquet.Fold[tallies]
 	if inv.rows.hierarchical() {
@@ -73,7 +74,15 @@ func (inv *Inventory) fold(ctx context.Context, spans []seekparquet.RowSpan, sel
 	if workers == 0 {
 		workers = runtime.GOMAXPROCS(0)
 	}
-	opt := seekparquet.FoldOptions{Workers: workers, CheckKeys: true}
+	opt := seekparquet.FoldOptions{Workers: workers, CheckKeys: !opts.SkipKeyCheck}
+	if opts.SkipKeyCheck {
+		// Without the key check SeekParquet leaves a span unknown while it
+		// covers a part no read has checked, whose rows only the manifest
+		// counts: planning the values checks every part they lie in.
+		if err := inv.checkParts(ctx, spans, f.Columns); err != nil {
+			return nil, err
+		}
+	}
 	results, err := seekparquet.FoldRows(ctx, inv.sp, spans, f, opt, nil)
 	if err != nil {
 		return nil, err
@@ -87,6 +96,21 @@ func (inv *Inventory) fold(ctx context.Context, spans []seekparquet.RowSpan, sel
 		out[i] = r.Value
 	}
 	return out, nil
+}
+
+// checkParts has every part that holds a row of spans checked, footer and
+// row counts, by planning to read columns of those rows; it reads nothing
+// when earlier reads have checked them all.
+func (inv *Inventory) checkParts(ctx context.Context, spans []seekparquet.RowSpan, columns []string) error {
+	plan, err := inv.sp.PlanRows(ctx, spans, nil, nil)
+	if err != nil {
+		return err
+	}
+	if _, exact := plan.Count(); exact {
+		return nil
+	}
+	_, err = inv.sp.PlanRows(ctx, spans, columns, nil)
+	return err
 }
 
 // objectFold counts an object inventory's rows, checking every row as the
