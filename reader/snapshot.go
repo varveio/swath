@@ -50,7 +50,8 @@ func OpenSnapshot(ctx context.Context, src seekparquet.Source, manifestSHA256 st
 // every part through it, as seekparquet.OpenDir reads a directory, so a
 // directory put at dir's path meanwhile is never read; the directory
 // stays open until Close. A dir that does not exist is fs.ErrNotExist
-// too.
+// too. As with OpenDir, opt.Read.MetadataPrefetchBytes defaults to 64 KiB;
+// a value the caller sets is kept.
 func OpenDirSnapshot(ctx context.Context, dir, manifestSHA256 string, opt seekparquet.OpenOptions) (*Dataset, error) {
 	if err := checkSnapshotRequest(manifestSHA256, opt); err != nil {
 		return nil, err
@@ -60,7 +61,7 @@ func OpenDirSnapshot(ctx context.Context, dir, manifestSHA256 string, opt seekpa
 		return nil, err
 	}
 
-	d, err := openSnapshot(ctx, rootSource{root}, manifestSHA256, opt)
+	d, err := openSnapshot(ctx, rootSource{root}, manifestSHA256, localReads(opt))
 	if err != nil {
 		return nil, errors.Join(err, root.Close())
 	}
