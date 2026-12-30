@@ -60,7 +60,7 @@ func OpenDirSnapshot(ctx context.Context, dir, manifestSHA256 string, opt seekpa
 		return nil, err
 	}
 
-	d, err := openSnapshot(ctx, rootSource{root}, manifestSHA256, opt)
+	d, err := openSnapshot(ctx, rootSource{root}, manifestSHA256, localReads(opt))
 	if err != nil {
 		return nil, errors.Join(err, root.Close())
 	}

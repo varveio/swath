@@ -182,6 +182,7 @@ Notable changes per release. The human summary of the current release is in the
 
 ### Fixed
 
+- `reader.OpenDirSnapshot` reads 64 KiB of a part's end to check it, as `OpenDir` does, not 2 MiB.
 - Parquet parts are byte-identical on every platform for one build. On amd64 with AVX2, parquet-go encoded some
   repeated values in dictionary columns differently from other machines; v0.34.1 fixes that. The rows were and are the
   same. Resuming a run an earlier version left can, after a crash at the wrong moment, refuse with `the journal's last
