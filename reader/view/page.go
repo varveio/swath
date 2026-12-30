@@ -33,7 +33,13 @@ func (inv *Inventory) Page(ctx context.Context, req listing.PageRequest) (listin
 		return listing.Page{}, errOutOfScope
 	}
 	bind := inv.binding(req.Prefix)
-	cursor, err := decodeToken(req.Prefix, bind, req.Token)
+	var cursor *seekparquet.Cursor
+	var err error
+	if len(req.After) > 0 {
+		cursor, err = cursorAfter(req.Prefix, req.After)
+	} else {
+		cursor, err = decodeToken(req.Prefix, bind, req.Token)
+	}
 	if err != nil {
 		return listing.Page{}, err
 	}
@@ -42,7 +48,7 @@ func (inv *Inventory) Page(ctx context.Context, req listing.PageRequest) (listin
 		rows = rows.names()
 	}
 
-	first := req.Token == ""
+	first := cursor == nil
 	limit := req.Limit
 	if first && len(req.Prefix) > 0 {
 		// One more, which is Self when the prefix has an entry.
@@ -121,6 +127,9 @@ func (inv *Inventory) checkPage(req listing.PageRequest) error {
 	}
 	if req.Limit < 1 || req.Limit >= math.MaxInt-1 {
 		return invalid("a page's Limit is positive")
+	}
+	if req.Token != "" && len(req.After) > 0 {
+		return invalid("a page continues from a Token or an After, not both")
 	}
 	return nil
 }

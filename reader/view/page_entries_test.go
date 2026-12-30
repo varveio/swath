@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -188,6 +189,63 @@ func TestPageOmitValues(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// TestPageAfter: a page after a child's key is the rest of the level, as a
+// token gives it, whether or not the child is still there, and has no Self;
+// its own token goes on from there.
+func TestPageAfter(t *testing.T) {
+	for _, id := range []reader.SchemaID{reader.S3ObjectsV1, reader.LocalV1} {
+		rs, isLocal := append(markerObjects(), rec{key: "q//x", size: ptr(int64(1))}), false
+		if id == reader.LocalV1 {
+			rs, isLocal = tree(), true
+		}
+		slices.SortFunc(rs, func(a, b rec) int { return strings.Compare(a.key, b.key) })
+		inv := open(t, write(t, fixture{id: id, rows: rs, groupRows: 32}))
+		for _, prefix := range scopes(rs, isLocal) {
+			_, want := level(t, inv, prefix, 1000)
+			kinds := map[listing.Kind]bool{}
+			for i, e := range want {
+				if kinds[e.Kind] && i != len(want)-1 {
+					continue // the first child, the last and one of each kind
+				}
+				kinds[e.Kind] = true
+				for _, limit := range []int{1, 1000} {
+					var got []listing.Entry
+					req := listing.PageRequest{Prefix: []byte(prefix), After: e.Key, Limit: limit}
+					for {
+						p, err := inv.Page(t.Context(), req)
+						if err != nil || p.Self != nil {
+							t.Fatalf("%q after %q: Self %v, %v", prefix, e.Key, p.Self, err)
+						}
+						got = append(got, p.Entries...)
+						if p.Next == "" {
+							break
+						}
+						req.After, req.Token, req.Limit = nil, p.Next, 1000
+					}
+					if len(got) != len(want)-i-1 || len(got) > 0 && !reflect.DeepEqual(got, want[i+1:]) {
+						t.Fatalf("%q after %q by %d: %d entries, want the last %d", prefix, e.Key, limit, len(got), len(want)-i-1)
+					}
+				}
+			}
+		}
+		if isLocal {
+			continue
+		}
+		// A child that is gone, by either form of key.
+		_, root := level(t, inv, "", 1000)
+		for _, after := range []string{"b", "b/", "~"} {
+			p, err := inv.Page(t.Context(), listing.PageRequest{After: []byte(after), Limit: 1000})
+			i := slices.IndexFunc(root, func(e listing.Entry) bool { return string(e.Key) > after })
+			if i < 0 {
+				i = len(root)
+			}
+			if err != nil || len(p.Entries) != len(root)-i {
+				t.Errorf("after the absent %q: %d entries, %v; want %d", after, len(p.Entries), err, len(root)-i)
+			}
+		}
 	}
 }
 

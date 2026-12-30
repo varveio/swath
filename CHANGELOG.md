@@ -161,6 +161,8 @@ Notable changes per release. The human summary of the current release is in the
   prefix the object at exactly its key. Neither costs a read.
 - `listing.PageRequest.OmitValues` (experimental): a page of keys and kinds alone, which reads no value of an
   inventory's objects.
+- `listing.PageRequest.After` (experimental): a page of an inventory that starts after a child's key, for a caller that
+  cannot keep a token. A live source refuses it.
 
 ### Changed
 
@@ -217,6 +219,8 @@ Notable changes per release. The human summary of the current release is in the
   `--anonymous=false`, `--no-anonymous` and `--endpoint-url=` for `vercel://`, and `--seed-from=` for a local source, were
   let through. An interrupted run recorded with one of them cannot be resumed by this version: finish it with the one that
   started it, or start over with `--overwrite`. A resume refused for such an option leaves the run's `error.json` as it was.
+- A page token of an inventory whose cursor lies below a child of the level is refused with `ErrInvalidToken`. No page
+  issues one; a made-up one listed part of that child.
 
 ### Fixed
 

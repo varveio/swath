@@ -197,7 +197,8 @@ inventory, which `Close` closes; `view.Open(d)` takes a `Dataset` the caller ope
 refuse a dataset of versions, whose keys repeat, and one whose manifest records no scope, with
 `listing.ErrUnsupported`. `Page` is SeekParquet's delimited `List`, with opaque tokens bound to the manifest
 digest (that of the dataset's `manifest.json`, `initial_manifest_sha256`, on a later snapshot, so a token continues
-by key from one snapshot to a later one) and the prefix. Each child prefix or directory carries in `SubtreeEntries` how many entries the
+by key from one snapshot to a later one) and the prefix, or, where a token cannot be kept, continued after a
+child's key (`PageRequest.After`). Each child prefix or directory carries in `SubtreeEntries` how many entries the
 inventory lists under it, where listing the page established that (nil is unknown, never zero), and a child prefix in
 `Self` the object at exactly its key; neither costs a read. `PageRequest.OmitValues` reads keys and kinds alone, to
 count a level's names or collect its child prefixes. `Lookup` reads the key's row; `Walk` is a range scan, in parallel

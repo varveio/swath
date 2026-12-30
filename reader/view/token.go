@@ -62,13 +62,34 @@ func decodeToken(prefix []byte, bind, token string) (*seekparquet.Cursor, error)
 	if err != nil {
 		return nil, badToken("its cursor does not parse")
 	}
-	switch {
-	case c.Key != nil && (c.Offset != 0 || !bytes.HasPrefix(c.Key, prefix)):
-		return nil, badToken("its cursor is after no entry of the level")
-	case c.Prefix != nil && (len(c.Prefix) <= len(prefix) || !bytes.HasPrefix(c.Prefix, prefix) || c.Prefix[len(c.Prefix)-1] != '/'):
+	row := c.Key != nil && c.Offset == 0 && (bytes.Equal(c.Key, prefix) || isChild(prefix, c.Key) && !isDir(c.Key))
+	if !row && !(isChild(prefix, c.Prefix) && isDir(c.Prefix)) {
 		return nil, badToken("its cursor is after no entry of the level")
 	}
 	return c, nil
+}
+
+// isChild reports whether key has the form of a child of prefix: one name
+// after it, which a "/" may end and which an object store lets be empty
+// before one ("a//" in "a/").
+func isChild(prefix, key []byte) bool {
+	name, ok := bytes.CutPrefix(key, prefix)
+	return ok && len(name) > 0 && bytes.IndexByte(name[:len(name)-1], '/') < 0
+}
+
+// isDir reports whether a child's key is a common prefix's or a directory's.
+func isDir(key []byte) bool { return key[len(key)-1] == '/' }
+
+// cursorAfter returns the cursor after the child of prefix whose key is key
+// (PageRequest.After), past every key under it when it ends in "/".
+func cursorAfter(prefix, key []byte) (*seekparquet.Cursor, error) {
+	switch {
+	case !isChild(prefix, key) || bytes.IndexByte(key, 0) >= 0:
+		return nil, invalid("a page's After is not the key of a child of its Prefix")
+	case isDir(key):
+		return seekparquet.PrefixCursor(key), nil
+	}
+	return seekparquet.RowCursor(key, 0), nil
 }
 
 func badToken(reason string) error {

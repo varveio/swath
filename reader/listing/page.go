@@ -11,13 +11,21 @@ type PageRequest struct {
 	// empty, for the root, or a directory's key.
 	Prefix []byte
 	// Token continues the level after an earlier page: that page's Next,
-	// unchanged. Empty starts the level. A token is opaque and versioned:
-	// it carries the backend's resume state, the last key returned, and a
-	// fingerprint of the source (an inventory's manifest digest) and of
-	// Prefix. A token that does not match them is ErrInvalidToken, refused
-	// before any request. Limit may change from page to page. Tokens are
-	// not signed; a caller that hands them to others signs its own.
+	// unchanged. Empty starts the level, unless After is set. A token is
+	// opaque and versioned: it carries the backend's resume state, the last
+	// key returned, and a fingerprint of the source (an inventory's manifest
+	// digest) and of Prefix. A token that does not match them is
+	// ErrInvalidToken, refused before any request. Limit may change from
+	// page to page. Tokens are not signed; a caller that hands them to
+	// others signs its own.
 	Token string
+	// After, when not empty, starts the page after the child with this key, for
+	// a caller that cannot keep a Token: past everything under it when it ends
+	// in "/". The child need not exist, but the key must have a child's form:
+	// Prefix, then one name, which a "/" may end. Any other key, and After with
+	// a Token, are ErrInvalidRequest. Unlike a Token it is bound to no
+	// inventory. The page has no Self. A live source answers ErrUnsupported.
+	After []byte
 	// OmitValues lists an inventory's keys and kinds alone: the other columns
 	// are neither read nor checked, and the values they hold are nil. Children,
 	// Selfs, SubtreeEntries and tokens are the same as without it, so a level
