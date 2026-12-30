@@ -28,8 +28,8 @@ import (
 	"github.com/varveio/swath/internal/inventory"
 	"github.com/varveio/swath/internal/journal"
 	"github.com/varveio/swath/internal/shapes/shaperun"
-	"github.com/varveio/swath/internal/source"
 	"github.com/varveio/swath/internal/source/s3/s3test"
+	"github.com/varveio/swath/internal/units"
 	store "github.com/varveio/swath/source"
 )
 
@@ -91,12 +91,12 @@ func TestListArgs(t *testing.T) {
 		SortBuffer: 1 << 30, Overwrite: true, NoSort: true,
 	})
 	want := []string{"--output=-o.tsv", "--overwrite", "--no-sort", "--include=a/*", "--include=-b", "--min-size=0", "--max-size=0", "--modified-since=2026-01-02T03:04:05.000000006+01:00",
-		"--sort-buffer=1073741824", "--stall-timeout=" + source.FormatDuration(time.Hour), "--verbose", "--verbose", "--no-progress", "--stats",
+		"--sort-buffer=1073741824", "--stall-timeout=" + units.FormatDuration(time.Hour), "--verbose", "--verbose", "--no-progress", "--stats",
 		"--s3-fetch-owner", "--", "-dir"}
 	if !slices.Equal(got, want) {
 		t.Errorf("args\n got %q\nwant %q", got, want)
 	}
-	if d, err := source.ParseDuration(source.FormatDuration(90 * time.Second)); err != nil || d != 90*time.Second {
+	if d, err := units.ParseDuration(units.FormatDuration(90 * time.Second)); err != nil || d != 90*time.Second {
 		t.Errorf("a duration does not survive its flag: %v %v", d, err)
 	}
 	if got := listArgs(&ListOptions{}); len(got) != 0 {

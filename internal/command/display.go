@@ -90,7 +90,7 @@ func (t *termOptions) register(f *pflag.FlagSet) {
 	cli.Define(f, cli.Flag{Name: "no-progress", Value: triFlag{&t.progress, true}, Group: g, Usage: "no live progress on stderr"})
 	cli.Define(f, cli.Flag{Name: "progress-interval", Value: cli.Duration(&t.interval), Metavar: "DURATION", Group: g,
 		Usage: "how often progress is printed (at least 1s); implies --progress",
-		Long:  "Default 1s while the line redraws on a terminal, 30s for appended records."})
+		Long:  "Default 1s while the line redraws on a terminal, 30s for appended records." + cli.DurationUnits})
 	cli.Define(f, cli.Flag{Name: "stats", Value: triFlag{&t.stats, false}, Group: g,
 		Usage: "print the closing lines on stderr, with the run's statistics",
 		Long:  "The closing lines (the verdict, the count, the time, where the output went, what to run next) print by default for runs over 1.5 s, runs that write output, and runs that do not complete; not with -q, nor after a closed downstream pipe. --stats prints them always, followed by the requests, in flight, throttles, retries, the estimate and the peak RSS."})

@@ -64,10 +64,7 @@ func define(f *pflag.FlagSet) importer.RunFunc {
 	cli.Define(f, cli.Flag{Name: "snapshot", Value: cli.Text(&o.Snapshot), Metavar: "ID",
 		Usage: "the table's snapshot to read (default: the current one)",
 		Long:  "The current one or one it was made from: another is refused, as AWS stages unfinished work beside the table's main branch. AWS expires a table's snapshots, so an ID an earlier import recorded may be gone; the import then fails."})
-	cli.Define(f, cli.Flag{Name: "s3-region", Familiar: []string{"region"}, Value: cli.Text(&o.Region), Metavar: "NAME",
-		Usage: "the region of an s3:// SOURCE's bucket", Long: cli.S3RegionLong})
-	cli.Define(f, cli.Flag{Name: "s3-profile", Familiar: []string{"profile"}, Value: cli.Text(&o.Profile), Metavar: "NAME",
-		Usage: cli.S3ProfileUsage, Long: cli.S3ProfileLong})
+	cli.DefineAll(f, nil, o.Read.IdentityFlags()...)
 	sorted.DefineSeedFrom(f, &o.SeedFrom)
 	sorted.DefineDuckDB(f, &o.DuckDB, "It also reads the table, with its iceberg extension; s3://BUCKET needs 2.0 or later, with httpfs and aws too.")
 	return func(ctx context.Context, source string, c importer.Common) (importer.Report, error) {

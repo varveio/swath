@@ -53,7 +53,9 @@ in all and for each query.
 The credentials are those of `--gcs-credentials-file` or Application Default Credentials, as `swath list` takes
 them for `gs://`. They need the right to run BigQuery jobs in the billing project (`bigquery.jobs.create`, as in
 BigQuery Job User) and to read the linked dataset (as BigQuery Data Viewer can). They need no access to the bucket imported.
-The jobs run in SOURCE's project unless `--billing-project` names another.
+The jobs run in SOURCE's project unless `--bigquery-billing-project` names another. An option that is BigQuery's own where
+`swath list` has one for Cloud Storage starts with `--bigquery-`: `--bigquery-billing-project` is not `--gcs-billing-project`,
+and `--bigquery-endpoint-url` does not move the bucket of `--staging`.
 
 ## Large buckets
 
@@ -125,6 +127,31 @@ generations with the next.
 - <a id="option-output"></a>[`-o, --output PATH`](#option-output)\
   the dataset: a local DIR, or a bucket prefix (s3://, gs://, az://)
 
+- <a id="option-output-azure-sas-token"></a>[`--output-azure-sas-token TOKEN`](#option-output-azure-sas-token)\
+  a shared access signature for an Azure -o; never recorded
+
+  Default: Entra ID (DefaultAzureCredential). The destination's own: the source's SAS, key and --anonymous never apply to it.
+
+- <a id="option-output-endpoint-url"></a>[`--output-endpoint-url URL`](#option-output-endpoint-url)\
+  the endpoint of a bucket -o (default: the provider's)
+
+  GCS's JSON API base, an S3-compatible endpoint URL, or an Azure blob service base. GCS: as the SDK takes it (https://storage.googleapis.com/storage/v1/). S3: addressed path-style; AWS_ENDPOINT_URL and AWS_ENDPOINT_URL_S3 are never applied to the destination. Azure: the account is its first path segment, as for an emulator (http://127.0.0.1:10000 serves ENDPOINT/ACCOUNT/CONTAINER).
+
+- <a id="option-output-gcs-credentials-file"></a>[`--output-gcs-credentials-file FILE`](#option-output-gcs-credentials-file)\
+  credentials for a GCS -o (default: Application Default Credentials)
+
+  A service account key or authorized-user JSON, with the read-write scope. The destination's own: the source's credentials and --anonymous never apply to it.
+
+- <a id="option-output-s3-profile"></a>[`--output-s3-profile NAME`](#option-output-s3-profile)\
+  the shared config profile an S3 -o takes credentials (and region) from
+
+  Default: the AWS SDK chain (environment, AWS_PROFILE or default, SSO, web identity, IMDS). The destination's own: the source's credentials and --anonymous never apply to it, and its requests are always signed.
+
+- <a id="option-output-s3-region"></a>[`--output-s3-region NAME`](#option-output-s3-region)\
+  the region of an S3 -o
+
+  Default: AWS_REGION, AWS_DEFAULT_REGION, the --output-s3-profile's, else us-east-1.
+
 - <a id="option-overwrite"></a>[`--overwrite`](#option-overwrite)\
   replace a previous dataset in a local -o
 
@@ -133,6 +160,11 @@ generations with the next.
 
   A name prefix (logs/): the dataset holds the names that start with it, and the manifest records it as the scope. Do not count on it to lower what BigQuery bills.
 
+- <a id="option-work-dir"></a>[`--work-dir DIR`](#option-work-dir)\
+  the local directory for a run's working files, never the dataset
+
+  A listing's lock, journal and spill, or an import's copies of files and spill. A dataset directory holds its own, where swath resume looks for them, so swath list takes this with a bucket -o (GCS, S3 or Azure Blob) alone, and needs it there: swath resume DIR continues the run. swath import, which is not resumed, takes it with any -o, makes a directory of its own there and removes it at the end; its default is the output's workspace, or for a bucket -o the system's temporary directory (TMPDIR). Size it for the spill budget and a reserve.
+
 ### GCS Storage Insights
 
 - <a id="option-all-versions"></a>[`--all-versions`](#option-all-versions)\
@@ -140,18 +172,23 @@ generations with the next.
 
   Soft-deleted generations are left out with it too.
 
-- <a id="option-billing-project"></a>[`--billing-project NAME`](#option-billing-project)\
+- <a id="option-bigquery-billing-project"></a>[`--bigquery-billing-project NAME`](#option-bigquery-billing-project)\
   run the BigQuery jobs in this project, which pays (default: SOURCE's)
+
+- <a id="option-bigquery-endpoint-url"></a>[`--bigquery-endpoint-url URL`](#option-bigquery-endpoint-url)\
+  the BigQuery API's base URL, in place of Google's
+
+  Such as a private endpoint's: https://HOST/bigquery/v2/. It is sent the credentials' token. It does not move Cloud Storage's, where --staging is.
 
 - <a id="option-bucket"></a>[`--bucket NAME`](#option-bucket)\
   the bucket to import (required)
 
   Its name alone, without gs://. A Storage Insights dataset can cover many buckets; a Swath dataset holds one.
 
-- <a id="option-endpoint-url"></a>[`--endpoint-url URL`](#option-endpoint-url)\
-  the BigQuery API's base URL, in place of Google's
+- <a id="option-ca-bundle"></a>[`--ca-bundle FILE`](#option-ca-bundle)\
+  trust the certificates in this PEM file besides the system's
 
-  Such as a private endpoint's: https://HOST/bigquery/v2/. It is sent the credentials' token.
+  For a service behind a private certificate authority. S3: default AWS_CA_BUNDLE.
 
 - <a id="option-gcs-credentials-file"></a>[`--gcs-credentials-file FILE`](#option-gcs-credentials-file)\
   a service-account or authorized-user JSON file (default: ADC)
@@ -166,27 +203,15 @@ generations with the next.
 
   It caps the import's queries together, by BigQuery's estimate of each, which can be many times the bill.
 
+- <a id="option-no-verify-ssl"></a>[`--no-verify-ssl`](#option-no-verify-ssl)\
+  do not verify the service's TLS certificate (warns)
+
+  For a test endpoint only.
+
 - <a id="option-staging"></a>[`--staging gs://BUCKET/PREFIX`](#option-staging)\
   have BigQuery export the rows as Parquet files under this prefix, and import those: for large buckets
 
   The files go to a directory of their own, and swath deletes what it finds there afterward. The bucket must be in the dataset's location.
-
-### Output store
-
-- <a id="option-output-azure-sas-token"></a>[`--output-azure-sas-token TOKEN`](#option-output-azure-sas-token)\
-  a shared access signature for an Azure -o
-
-- <a id="option-output-endpoint-url"></a>[`--output-endpoint-url URL`](#option-output-endpoint-url)\
-  the endpoint of a bucket -o (default: the provider's)
-
-- <a id="option-output-gcs-credentials-file"></a>[`--output-gcs-credentials-file FILE`](#option-output-gcs-credentials-file)\
-  credentials for a GCS -o (default: Application Default Credentials)
-
-- <a id="option-output-s3-profile"></a>[`--output-s3-profile NAME`](#option-output-s3-profile)\
-  the shared config profile an S3 -o takes credentials (and region) from
-
-- <a id="option-output-s3-region"></a>[`--output-s3-region NAME`](#option-output-s3-region)\
-  the region of an S3 -o
 
 ### Performance
 
@@ -196,10 +221,9 @@ generations with the next.
   With --staging, for exported files that cannot be merged.
 
 - <a id="option-part-size"></a>[`--part-size SIZE`](#option-part-size)\
-  the encoded size a part is cut at (default `64MiB`)
+  target size of a Parquet part (default `64MiB`)
 
-- <a id="option-scratch"></a>[`--scratch DIR`](#option-scratch)\
-  where temporary files go (default: in the output's workspace, or the system's for a bucket -o)
+  Smaller parts for readers that load whole parts, larger for fewer files on a very large dataset.
 
 - <a id="option-workers"></a>[`-j, --workers N`](#option-workers)\
   goroutines reading files, sorting and encoding at once (default: one per CPU)
@@ -207,7 +231,9 @@ generations with the next.
 ### Reporting
 
 - <a id="option-report"></a>[`--report FILE`](#option-report)\
-  write the import's JSON report to FILE (- for stdout)
+  write the run report (JSON) to FILE, or - for stdout, at the end
+
+  Written on success or failure, not when the command line does not parse. Refused before the import (exit 2) where swath list refuses it: a directory, a missing parent, a file of the SOURCE or of the output.
 
 <!-- flags:end -->
 
@@ -236,7 +262,7 @@ Billed to another project, at most 5 GiB:
 
 <!-- import-billing:begin -->
 ```sh
-swath import gcs-insights bq://my-project.my_insights --bucket logs -o logs-inventory --billing-project analytics --max-bytes-billed 5GiB
+swath import gcs-insights bq://my-project.my_insights --bucket logs -o logs-inventory --bigquery-billing-project analytics --max-bytes-billed 5GiB
 ```
 <!-- import-billing:end -->
 

@@ -61,24 +61,11 @@ type auth struct {
 // sent. Once a lookup has succeeded, each request's signing refreshes them,
 // a transient refresh failure retried (then the range requeued).
 func loadAuth(ctx context.Context, cfg Config, opts ...func(*config.LoadOptions) error) (*auth, error) {
-	// The trust the listing has (--ca-bundle over AWS_CA_BUNDLE,
-	// --no-verify-ssl) is the credential chain's too: STS, SSO, web
-	// identity.
-	tc, err := cfg.Trust.Config()
+	trust, err := trustOptions(cfg.Trust)
 	if err != nil {
 		return nil, err
 	}
-	if tc != nil {
-		opts = append(opts, config.WithHTTPClient(awshttp.NewBuildableClient().WithTransportOptions(func(t *http.Transport) { t.TLSClientConfig = tc })))
-	}
-	if cfg.Trust.CABundle != "" && !cfg.Trust.NoVerify {
-		// Given, it replaces the SDK's own read of AWS_CA_BUNDLE.
-		pem, err := os.ReadFile(cfg.Trust.CABundle)
-		if err != nil {
-			return nil, source.Unsupported(fmt.Errorf("CA bundle: %w", err))
-		}
-		opts = append(opts, config.WithCustomCABundle(bytes.NewReader(pem)))
-	}
+	opts = append(opts, trust...)
 	// The SDK's cache keeps no window of its own (it has 5 minutes for
 	// container credentials): objs3.RefreshAhead refreshes ahead.
 	opts = append(opts, config.WithCredentialsCacheOptions(func(o *aws.CredentialsCacheOptions) { o.ExpiryWindow = 0 }))
@@ -126,6 +113,29 @@ func loadAuth(ctx context.Context, cfg Config, opts ...func(*config.LoadOptions)
 	}
 	a.credentials, a.source = creds, c.Source
 	return a, nil
+}
+
+// trustOptions make t the trust of the client the SDK's configuration has:
+// the credential chain's (STS, SSO, web identity), and that of a client built
+// from the configuration (SDK).
+func trustOptions(t source.Trust) ([]func(*config.LoadOptions) error, error) {
+	tc, err := t.Config()
+	if err != nil {
+		return nil, err
+	}
+	var opts []func(*config.LoadOptions) error
+	if tc != nil {
+		opts = append(opts, config.WithHTTPClient(awshttp.NewBuildableClient().WithTransportOptions(func(t *http.Transport) { t.TLSClientConfig = tc })))
+	}
+	if t.CABundle != "" && !t.NoVerify {
+		// Given, it replaces the SDK's own read of AWS_CA_BUNDLE.
+		pem, err := os.ReadFile(t.CABundle)
+		if err != nil {
+			return nil, source.Unsupported(fmt.Errorf("CA bundle: %w", err))
+		}
+		opts = append(opts, config.WithCustomCABundle(bytes.NewReader(pem)))
+	}
+	return opts, nil
 }
 
 // loadSDK is the SDK's configuration under swath's rules for the credentials
@@ -212,9 +222,14 @@ func foreignKeys(store string) error {
 
 // SDKConfig is the SDK's configuration for a client of its own that reads S3
 // objects as a Client of cfg would: by the same rules for the credentials
-// (loadSDK, foreign), and in cfg.Region where it is set.
+// (loadSDK, foreign) and the trust, and in cfg.Region where it is set.
 func SDKConfig(ctx context.Context, cfg Config) (aws.Config, error) {
-	ac, err := loadSDK(ctx, cfg)
+	cfg.defaults()
+	opts, err := trustOptions(cfg.Trust)
+	if err != nil {
+		return aws.Config{}, err
+	}
+	ac, err := loadSDK(ctx, cfg, opts...)
 	if err != nil {
 		return aws.Config{}, err
 	}

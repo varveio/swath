@@ -62,7 +62,7 @@ func define(f *pflag.FlagSet) importer.RunFunc {
 	cli.Define(f, cli.Flag{Name: "hdfs-nameservice", Value: cli.Text(&o.Nameservice), Metavar: "NAME",
 		Usage: "the namespace's name, for the dataset's source, hdfs://NAME (required)",
 		Long:  "A label: an image does not record it, and Swath does not resolve or contact it. Letters, digits, '.', '-', '_' and ':'."})
-	cli.Define(f, cli.Flag{Name: "hdfs-version-file", Value: cli.Text(&o.VersionFile), Metavar: "FILE",
+	cli.Define(f, cli.Flag{Name: "hdfs-version-file", Shown: cli.ShownPlace, Value: cli.File(&o.VersionFile), Metavar: "FILE",
 		Usage: "the VERSION file beside the image, whose cluster and block pool IDs the manifest records",
 		Long:  "The import is refused when the file is of another namespace than the image."})
 	return func(ctx context.Context, source string, c importer.Common) (importer.Report, error) {

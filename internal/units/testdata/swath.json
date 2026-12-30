@@ -1,0 +1,36 @@
+{
+ "now": "2026-12-07T12:00:00Z",
+ "timeouts": [
+  {"text": "500ms", "nanoseconds": "500000000"},
+  {"text": "0.5ms", "nanoseconds": "500000"},
+  {"text": "100us", "nanoseconds": "100000"},
+  {"text": "100\u00b5s", "nanoseconds": "100000"},
+  {"text": "100\u03bcs", "nanoseconds": "100000"},
+  {"text": "7ns", "nanoseconds": "7"},
+  {"text": "1s 500ms", "nanoseconds": "1500000000"},
+  {"text": "20 ms", "nanoseconds": "20000000"},
+  {"text": "0", "refused": true},
+  {"text": "0s", "refused": true},
+  {"text": "0ms", "refused": true},
+  {"text": "0.4ns", "refused": true},
+  {"text": "500MS", "refused": true},
+  {"text": "5m s", "refused": true},
+  {"text": "-1s", "refused": true},
+  {"text": " 5ms", "refused": true},
+  {"text": "5ms ", "refused": true},
+  {"text": ".5ms", "refused": true}
+ ],
+ "bounds": [
+  {"text": "7d", "at": "2026-11-30T12:00:00Z", "relative": true},
+  {"text": "1.5h", "at": "2026-12-07T10:30:00Z", "relative": true},
+  {"text": "1d 4h", "at": "2026-12-06T08:00:00Z", "relative": true},
+  {"text": "0", "refused": true},
+  {"text": "0s", "refused": true},
+  {"text": "+5m", "refused": true},
+  {"text": "-7d", "refused": true},
+  {"text": "500ms", "refused": true},
+  {"text": "now-500ms", "refused": true},
+  {"text": " 7d", "refused": true},
+  {"text": "106752d", "refused": true}
+ ]
+}

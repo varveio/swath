@@ -11,6 +11,8 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+
+	"github.com/varveio/swath/internal/source"
 )
 
 // Identity is what must not change between a run and its resume: anything
@@ -256,11 +258,10 @@ func redactEndpoint(value string) string {
 // which Azure queries are signatures is the provider's job; a display can
 // afford to hide a literal '?' in an Azure prefix instead.
 func redactSource(value string) string {
-	scheme, rest, ok := strings.Cut(value, "://")
-	authority, _, _ := strings.Cut(rest, "/")
-	if ok && strings.ContainsAny(authority, "@?#") {
-		return scheme + "://[redacted]"
+	if shown := source.RedactRoot(value); shown != value {
+		return shown
 	}
+	scheme, _, _ := strings.Cut(value, "://")
 	if i := strings.IndexAny(value, "?#"); i >= 0 && scheme != "s3" && scheme != "gs" {
 		return value[:i+1] + "[redacted]"
 	}

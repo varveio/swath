@@ -5,6 +5,7 @@ package objfile
 
 import (
 	"fmt"
+	"regexp"
 	"strings"
 )
 
@@ -26,6 +27,10 @@ func (l Location) String() string {
 	return l.Scheme + "://" + l.Container + "/" + l.Prefix
 }
 
+// escapedRe is an escape of a character that sets off user information, a query
+// or a fragment, once or more encoded: what follows may be a secret.
+var escapedRe = regexp.MustCompile(`%(?:25)*(?:23|3[Aa]|3[Ff]|40)`)
+
 // ParseLocation parses a dataset root URI. The prefix is literal (nothing is
 // decoded) and a dataset root: a "/" is added when it lacks one, and its path
 // must be one CheckPath accepts. Bucket, account and container names are
@@ -34,9 +39,12 @@ func (l Location) String() string {
 func ParseLocation(raw string) (Location, error) {
 	scheme, rest, ok := strings.Cut(raw, "://")
 	shown := raw
-	authority, _, _ := strings.Cut(rest, "/")
-	// Without "://" there is no authority to judge: an @ anywhere may follow a credential.
-	if strings.ContainsAny(raw, "?#") || strings.ContainsAny(authority, "@:") || !ok && strings.Contains(raw, "@") {
+	authority, _, _ := strings.Cut(strings.TrimLeft(rest, "/"), "/") // s3:///u:SECRET@b has one too many
+	// Without "://" there is no authority to judge: an @, or a : but for the scheme's of
+	// s3:/b/p, may be a credential's.
+	_, after, colon := strings.Cut(raw, ":")
+	loose := !ok && (strings.Contains(raw, "@") || colon && (strings.Contains(after, ":") || !strings.HasPrefix(after, "/")))
+	if strings.ContainsAny(raw, "?#") || escapedRe.MatchString(raw) || strings.ContainsAny(authority, "@:%") || loose {
 		shown = "[redacted]"
 	}
 	fail := func(why string) (Location, error) {

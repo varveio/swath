@@ -24,6 +24,7 @@ import (
 
 	"github.com/varveio/swath/internal/inventory"
 	"github.com/varveio/swath/internal/jsontime"
+	"github.com/varveio/swath/internal/registry"
 	"github.com/varveio/swath/internal/source"
 	"github.com/varveio/swath/internal/source/objhttp"
 	"github.com/varveio/swath/internal/textout"
@@ -276,8 +277,9 @@ const shortAttempt = 8
 // src is made absolute, as the provider opens it (the report's
 // invocation.source, the manifest's source.uri).
 func startOf(src string, local bool, o options, dir string) startFields {
+	dir = registry.RedactPlace(dir)
 	if abs, err := filepath.Abs(src); local && err == nil {
-		src = abs
+		src = registry.RedactPlace(abs)
 	}
 	switch {
 	case o.totals != nil:
@@ -287,7 +289,7 @@ func startOf(src string, local bool, o options, dir string) startFields {
 	case o.text != nil && o.text.Path == "":
 		return startFields{src, modeRows, "-"}
 	case o.text != nil:
-		return startFields{src, modeFile, o.text.Path}
+		return startFields{src, modeFile, registry.RedactPlace(o.text.Path)}
 	}
 	return startFields{src, modeDataset, dir}
 }

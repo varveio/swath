@@ -109,15 +109,7 @@ var CommandHTTPClient *http.Client
 
 // ParseURL splits s3://bucket/prefix.
 func ParseURL(u string) (bucket, prefix string, err error) {
-	rest, ok := strings.CutPrefix(u, "s3://")
-	if !ok || rest == "" {
-		return "", "", fmt.Errorf("not an s3://bucket[/prefix] URL: %q", source.RedactRoot(u))
-	}
-	bucket, prefix, _ = strings.Cut(rest, "/")
-	if bucket == "" {
-		return "", "", fmt.Errorf("no bucket in %q", source.RedactRoot(u))
-	}
-	return bucket, prefix, nil
+	return source.ParseBucketURL(u, "s3")
 }
 
 // Stats is what a listing did: the counter snapshot (Counters, the one

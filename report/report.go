@@ -24,6 +24,7 @@ import (
 	"time"
 
 	storesource "github.com/varveio/swath/internal/source"
+	"github.com/varveio/swath/internal/units"
 	"github.com/varveio/swath/reader"
 	"github.com/varveio/swath/reader/listing"
 	"github.com/varveio/swath/source"
@@ -186,13 +187,16 @@ func Lookup(name string) (Format, bool) {
 // all refused unless explicitly enabled.
 //
 // Treat AllowLocal as full operator-level trust on the runner host: it permits
-// local filesystem paths (source paths, seed_from, gcs_credentials_file,
-// hdfs_version_file), executable selection (duckdb), and GCS Insights'
-// endpoint_url (which receives the credentials' OAuth bearer token).
+// local filesystem paths (source paths, seed_from, ca_bundle,
+// gcs_credentials_file, s3_credentials_file, hdfs_version_file), executable
+// selection (duckdb), reading without verifying the service (no_verify_ssl),
+// and Google endpoints, which receive the credentials' OAuth bearer token
+// (gcs-inventory endpoint_url, gcs-insights bigquery_endpoint_url).
 type ValidationPolicy struct {
 	// AllowLocal allows local filesystem source paths and ClassLocal options
-	// (duckdb, seed_from, gcs_credentials_file, hdfs_version_file, and
-	// gcs-insights endpoint_url).
+	// (duckdb, seed_from, ca_bundle, no_verify_ssl, gcs_credentials_file,
+	// s3_credentials_file, hdfs_version_file, gcs-inventory endpoint_url and
+	// gcs-insights bigquery_endpoint_url).
 	AllowLocal bool
 	// AllowAllVersions allows enabling EnablesVersions options (all_versions=true).
 	AllowAllVersions bool
@@ -318,8 +322,19 @@ func Validate(formatName, src string, options map[string]string, policy Validati
 }
 
 func validateCrossOptions(formatName string, local bool, values map[string]string) error {
-	if values["anonymous"] == "true" && values["s3_profile"] != "" {
-		return &OptionError{Option: "anonymous", Err: errors.New("cannot be combined with s3_profile")}
+	if values["anonymous"] == "true" {
+		for _, name := range []string{"gcs_credentials_file", "s3_credentials_file", "s3_profile"} {
+			if values[name] != "" {
+				return &OptionError{Option: "anonymous", Err: errors.New("cannot be combined with " + name)}
+			}
+		}
+	}
+	if values["endpoint_url"] != "" {
+		for _, name := range []string{"s3_dualstack", "s3_fips"} {
+			if values[name] == "true" {
+				return &OptionError{Option: name, Err: errors.New("cannot be combined with endpoint_url: it selects among AWS's own endpoints")}
+			}
+		}
 	}
 	if values["mode"] == "stream" && values["seed_from"] != "" {
 		return &OptionError{Option: "seed_from", Err: errors.New("cannot be combined with mode=stream")}
@@ -327,31 +342,26 @@ func validateCrossOptions(formatName string, local bool, values map[string]strin
 	if !local {
 		return nil
 	}
-	switch formatName {
-	case reader.OriginS3Inventory:
-		for _, optName := range []string{"anonymous", "endpoint_url", "s3_profile", "s3_region"} {
-			if optName == "anonymous" {
-				if values[optName] == "true" {
-					return &OptionError{Option: optName, Err: errors.New("only valid for an s3:// source")}
-				}
-				continue
-			}
-			if values[optName] != "" {
-				return &OptionError{Option: optName, Err: errors.New("only valid for an s3:// source")}
-			}
-		}
-	case reader.OriginS3Metadata:
-		for _, optName := range []string{"s3_profile", "s3_region"} {
-			if values[optName] != "" {
-				return &OptionError{Option: optName, Err: errors.New("only valid for an s3:// source")}
-			}
-		}
-	case reader.OriginGCSInventory:
-		if values["gcs_credentials_file"] != "" {
-			return &OptionError{Option: "gcs_credentials_file", Err: errors.New("only valid for a gs:// source")}
+	remote := map[string]string{reader.OriginS3Inventory: "an s3://", reader.OriginS3Metadata: "an s3://", reader.OriginGCSInventory: "a gs://"}[formatName]
+	if remote == "" {
+		return nil // a format of local sources alone has no option of a store's
+	}
+	for _, name := range slices.Sorted(maps.Keys(values)) {
+		if storeOption(name) && values[name] != "false" {
+			return &OptionError{Option: name, Err: errors.New("only valid for " + remote + " source")}
 		}
 	}
 	return nil
+}
+
+// storeOption reports whether the option called name says how the store a
+// remote source is in is reached.
+func storeOption(name string) bool {
+	switch name {
+	case "anonymous", "ca_bundle", "endpoint_url", "no_verify_ssl":
+		return true
+	}
+	return strings.HasPrefix(name, "s3_") || strings.HasPrefix(name, "gcs_")
 }
 
 func validateSource(f Format, src string, policy ValidationPolicy) (bool, error) {
@@ -366,11 +376,11 @@ func validateSource(f Format, src string, policy ValidationPolicy) (bool, error)
 		if len(f.Location.Schemes) == 0 {
 			return false, fmt.Errorf("%w: format %s accepts only local paths, not remote URIs", listing.ErrInvalidRequest, f.Name)
 		}
-		if !slices.Contains(f.Location.Schemes, scheme) {
+		if !slices.Contains(f.Location.Schemes, strings.ToLower(scheme)) {
 			return false, fmt.Errorf("%w: format %s does not accept scheme %s (want %s)",
 				listing.ErrInvalidRequest, f.Name, formatSchemeForError(scheme), formatAllowedSchemes(f.Location.Schemes))
 		}
-		if err := validateRemoteSourceURI(f.Name, scheme, src); err != nil {
+		if err := validateRemoteSourceURI(f.Name, strings.ToLower(scheme), src); err != nil {
 			return false, fmt.Errorf("%w: %w", listing.ErrInvalidRequest, err)
 		}
 		return false, nil
@@ -392,10 +402,10 @@ func validateRemoteSourceURI(formatName, scheme, raw string) error {
 		_, _, err := storesource.ParseBQSource(raw)
 		return err
 	case reader.OriginS3Inventory:
-		_, _, err := storesource.ParseBucketURI(raw, "s3")
+		_, _, err := storesource.ParseObjectURI(raw, "s3")
 		return err
 	case reader.OriginS3Metadata:
-		_, key, err := storesource.ParseBucketURI(raw, "s3")
+		_, key, err := storesource.ParseObjectURI(raw, "s3")
 		if err != nil {
 			return err
 		}
@@ -404,7 +414,7 @@ func validateRemoteSourceURI(formatName, scheme, raw string) error {
 		}
 		return nil
 	case reader.OriginGCSInventory:
-		_, key, err := storesource.ParseBucketURI(raw, "gs")
+		_, key, err := storesource.ParseObjectURI(raw, "gs")
 		if err != nil {
 			return err
 		}
@@ -413,7 +423,7 @@ func validateRemoteSourceURI(formatName, scheme, raw string) error {
 		}
 		return nil
 	default:
-		_, _, err := storesource.ParseBucketURI(raw, scheme)
+		_, _, err := storesource.ParseObjectURI(raw, scheme)
 		return err
 	}
 }
@@ -468,7 +478,7 @@ func validateOptionValue(formatName string, opt Option, val string, policy Valid
 		if opt.EnablesVersions && !policy.AllowAllVersions {
 			return errors.New("versioned output is not allowed by policy")
 		}
-		if err := validateStructuredOption(formatName, opt.Name, val); err != nil {
+		if err := validateStructuredOption(opt.Name, val); err != nil {
 			return err
 		}
 	default:
@@ -479,18 +489,19 @@ func validateOptionValue(formatName string, opt Option, val string, policy Valid
 
 // validateStructuredOption checks format-specific structured string values
 // without ever quoting raw input values in error messages.
-func validateStructuredOption(formatName, optName, val string) error {
+func validateStructuredOption(optName, val string) error {
 	switch optName {
+	case "bigquery_endpoint_url":
+		if _, ok := storesource.HTTPURL(val); !ok {
+			return errors.New("want http(s)://host[:port]/bigquery/v2/ without user information, a query or a fragment")
+		}
 	case "endpoint_url":
 		if _, ok := storesource.HTTPURL(val); !ok {
-			if formatName == reader.OriginGCSInsights {
-				return errors.New("want http(s)://host[:port]/bigquery/v2/ without user information, a query or a fragment")
-			}
 			return errors.New("want http(s)://host[:port][/path] without user information, a query or a fragment")
 		}
 	case "staging":
-		bucket, key, err := storesource.ParseBucketURI(val, "gs")
-		if err != nil || !storesource.ValidGCSBucketName(bucket) || strings.Contains(key, "*") || !validStagingPrefix(key) {
+		_, key, err := storesource.ParseObjectURI(val, "gs")
+		if err != nil || strings.Contains(key, "*") || !validStagingPrefix(key) {
 			return errors.New("want gs://BUCKET[/PREFIX] without a wildcard, user information, a query or a fragment")
 		}
 	case "source_uri":
@@ -513,9 +524,9 @@ func validateStructuredOption(formatName, optName, val string) error {
 		if err != nil || id <= 0 || strings.HasPrefix(val, "+") {
 			return errors.New("want a positive decimal snapshot ID")
 		}
-	case "billing_project":
+	case "bigquery_billing_project", "gcs_billing_project":
 		if !storesource.ValidBQProject(val) {
-			return errors.New("want a BigQuery project ID")
+			return errors.New("want a Google Cloud project ID")
 		}
 	case "location":
 		if !storesource.ValidBQLocation(val) {
@@ -534,15 +545,15 @@ func validateStructuredOption(formatName, optName, val string) error {
 			return errors.New("want letters, digits, '.', '-', '_' and ':'")
 		}
 	case "listed_at":
-		at, err := time.Parse(time.RFC3339, val)
+		at, err := units.ParseTime(val, time.Now())
 		if err != nil {
-			return errors.New("want a time in RFC 3339, such as 2026-12-01T00:00:00Z")
+			return errors.New("want a time such as 2026-12-01, 2026-12-01T12:00:00Z or now-2h")
 		}
-		if at.Unix() < 0 || at.UTC().Year() > 9999 {
+		if at.Start.Unix() < 0 {
 			return errors.New("want a time from 1970 to 9999")
 		}
 	case "max_bytes_billed":
-		n, err := storesource.ParseSize(val)
+		n, _, err := units.ParseSize(val)
 		if err != nil || n <= 0 {
 			return errors.New("want a positive byte size, such as 20GiB")
 		}
@@ -628,26 +639,42 @@ func optDuckDB(help string) Option {
 	}
 }
 
+// The options of how an S3 bucket is reached, those of swath list's flags of
+// the same names; their classes are package source's for them.
+
 func optS3Region() Option {
-	return Option{
-		Name:        "s3_region",
-		Type:        source.OptionString,
-		Label:       "S3 region",
-		Help:        "The region of an s3:// source bucket",
-		Class:       source.ClassPlain,
-		Destination: true,
-	}
+	return Option{Name: "s3_region", Type: source.OptionString, Label: "S3 region", Class: source.ClassPlain, Destination: true,
+		Help: "The region of an s3:// source bucket"}
 }
 
 func optS3Profile() Option {
-	return Option{
-		Name:        "s3_profile",
-		Type:        source.OptionString,
-		Label:       "AWS profile",
-		Help:        "A profile in the AWS shared configuration for credentials and region",
-		Class:       source.ClassCredentialRef,
-		Destination: true,
-	}
+	return Option{Name: "s3_profile", Type: source.OptionString, Label: "AWS profile", Class: source.ClassCredentialRef, Destination: true,
+		Help: "A profile in the AWS shared configuration for credentials and region"}
+}
+
+func optS3CredentialsFile() Option {
+	return Option{Name: "s3_credentials_file", Type: source.OptionString, Label: "AWS credentials file", Class: source.ClassLocal, Destination: true,
+		Help: "A shared credentials file read in place of ~/.aws/credentials"}
+}
+
+// optS3Switch is a switch that chooses where S3 is asked. Left out, the AWS
+// settings of the environment decide; given as false, it turns them off.
+func optS3Switch(name, label, help string) Option {
+	return Option{Name: name, Type: source.OptionBool, Label: label, Class: source.ClassPlain, Destination: true, Help: help}
+}
+
+func optAnonymous(help string) Option {
+	return Option{Name: "anonymous", Type: source.OptionBool, Label: "Anonymous access", Class: source.ClassPlain, Help: help}
+}
+
+func optCABundle() Option {
+	return Option{Name: "ca_bundle", Type: source.OptionString, Label: "CA bundle", Class: source.ClassLocal,
+		Help: "A PEM file of certificates trusted besides the system's"}
+}
+
+func optNoVerifySSL() Option {
+	return Option{Name: "no_verify_ssl", Type: source.OptionBool, Label: "Skip TLS verification", Class: source.ClassLocal,
+		Help: "Do not verify the service's TLS certificate (a test endpoint only)"}
 }
 
 func optGCSCredentialsFile(help string) Option {
@@ -691,25 +718,27 @@ var formats = []Format{
 				Class:           source.ClassPlain,
 				EnablesVersions: true,
 			},
-			{
-				Name:  "anonymous",
-				Type:  source.OptionBool,
-				Label: "Anonymous access",
-				Help:  "Read an s3:// source unsigned (a public bucket)",
-				Class: source.ClassPlain,
-			},
+			optAnonymous("Read an s3:// source unsigned (a public bucket)"),
+			optCABundle(),
 			optDuckDB("The duckdb command line (1.5 or later) for range sorting and ORC reports"),
 			{
 				Name:        "endpoint_url",
 				Type:        source.OptionString,
 				Label:       "Endpoint URL",
-				Help:        "An S3-compatible endpoint URL for an s3:// source (path-style)",
+				Help:        "An S3-compatible endpoint URL for an s3:// source",
 				Class:       source.ClassEndpoint,
 				Destination: true,
 			},
 			optMode(),
+			optNoVerifySSL(),
+			optS3CredentialsFile(),
+			optS3Switch("s3_dualstack", "Dual-stack endpoint", "Use the dual-stack (IPv6) endpoint of an s3:// source"),
+			optS3Switch("s3_fips", "FIPS endpoint", "Use the FIPS endpoint of an s3:// source"),
+			optS3Switch("s3_path_style", "Path-style addressing", "Address an s3:// source's bucket in the path (default with endpoint_url)"),
 			optS3Profile(),
 			optS3Region(),
+			{Name: "s3_requester_pays", Type: source.OptionBool, Label: "Requester pays", Class: source.ClassPlain, Costs: true,
+				Help: "Accept the request charges of a requester-pays bucket"},
 			optSeedFrom(),
 		},
 	},
@@ -742,6 +771,7 @@ var formats = []Format{
 				EnablesVersions: true,
 			},
 			optDuckDB("The duckdb command line that reads the Iceberg table and sorts by range"),
+			optS3CredentialsFile(),
 			optS3Profile(),
 			optS3Region(),
 			optSeedFrom(),
@@ -783,12 +813,20 @@ var formats = []Format{
 				EnablesVersions: true,
 			},
 			{
-				Name:  "billing_project",
+				Name:  "bigquery_billing_project",
 				Type:  source.OptionString,
-				Label: "Billing project",
+				Label: "BigQuery billing project",
 				Help:  "Google Cloud project that runs and pays for BigQuery jobs (default: source project)",
 				Class: source.ClassPlain,
 				Costs: true,
+			},
+			{
+				Name:        "bigquery_endpoint_url",
+				Type:        source.OptionString,
+				Label:       "BigQuery endpoint URL",
+				Help:        "BigQuery API base URL in place of Google's; receives the credentials' bearer token",
+				Class:       source.ClassLocal,
+				Destination: true,
 			},
 			{
 				Name:     "bucket",
@@ -798,15 +836,8 @@ var formats = []Format{
 				Class:    source.ClassPlain,
 				Required: true,
 			},
+			optCABundle(),
 			optDuckDB("The duckdb command line for sorting staging exports that cannot be merged"),
-			{
-				Name:        "endpoint_url",
-				Type:        source.OptionString,
-				Label:       "BigQuery endpoint URL",
-				Help:        "BigQuery API base URL in place of Google's; receives the credentials' bearer token",
-				Class:       source.ClassLocal,
-				Destination: true,
-			},
 			optGCSCredentialsFile("Service-account or authorized-user JSON file (default: Application Default Credentials)"),
 			{
 				Name:  "location",
@@ -824,6 +855,7 @@ var formats = []Format{
 				Class:   source.ClassPlain,
 				Costs:   true,
 			},
+			optNoVerifySSL(),
 			{
 				Name:          "staging",
 				Type:          source.OptionString,
@@ -854,9 +886,28 @@ var formats = []Format{
 			Note:        "Used for range-sorting reports whose shards overlap beyond the in-memory threshold.",
 		},
 		Options: []Option{
+			optAnonymous("Read a gs:// manifest without credentials (a public bucket)"),
+			optCABundle(),
 			optDuckDB("The duckdb command line (1.5 or later) that sorts by range"),
+			{
+				Name:        "endpoint_url",
+				Type:        source.OptionString,
+				Label:       "Endpoint URL",
+				Help:        "Cloud Storage JSON API base URL in place of Google's; receives the credentials' bearer token",
+				Class:       source.ClassLocal,
+				Destination: true,
+			},
+			{
+				Name:  "gcs_billing_project",
+				Type:  source.OptionString,
+				Label: "Billing project",
+				Help:  "Google Cloud project billed for a requester-pays bucket's requests",
+				Class: source.ClassPlain,
+				Costs: true,
+			},
 			optGCSCredentialsFile("Service-account or authorized-user JSON file for a gs:// manifest (default: ADC)"),
 			optMode(),
+			optNoVerifySSL(),
 			optSeedFrom(),
 		},
 	},
@@ -914,7 +965,7 @@ var formats = []Format{
 				Name:  "listed_at",
 				Type:  source.OptionString,
 				Label: "Listed at",
-				Help:  "When the source was listed, in RFC 3339 (default: not recorded)",
+				Help:  "When the source was listed: an RFC 3339 time, a date (its start in UTC) or now-DURATION (default: not recorded)",
 				Class: source.ClassPlain,
 			},
 			optMode(),

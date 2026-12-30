@@ -277,7 +277,9 @@ func TestResumeCannotPlaceSource(t *testing.T) {
 
 // TestResumeReplacementOfUnknownSource: the dataset is complete, but the
 // last run to replace it stopped without naming its source: the resume
-// says complete, and its report replaces no file that run may have listed.
+// replaces no file that run may have listed with its report, and so exits 1,
+// as whenever a report asked for is not written: exit 0 beside that file would
+// pass it off as this resume's report. Without --report it says complete.
 func TestResumeReplacementOfUnknownSource(t *testing.T) {
 	stderr := captureStderr(t)
 	for _, tc := range []struct {
@@ -310,7 +312,10 @@ func TestResumeReplacementOfUnknownSource(t *testing.T) {
 				t.Fatal(err)
 			}
 			tc.stop(t, src, out)
-			if err := checkReportSkipped(t, stderr, out, item); err != nil {
+			if err := checkReportSkipped(t, stderr, out, item); exitOf(err) != exitFatal || err.Error() != "the report is not written: give --report a new name" {
+				t.Errorf("got %v, want exit 1 for the report", err)
+			}
+			if err := resume(context.Background(), []string{out}, io.Discard); err != nil {
 				t.Errorf("got %v, want complete", err)
 			}
 		})

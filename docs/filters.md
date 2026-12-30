@@ -52,7 +52,7 @@ selected: complete
 ```
 
 - Size bounds accept binary units (`1M`, `1MiB`) and decimal units (`1MB`). An S3 delete marker never matches a size bound.
-- Time bounds accept dates or timestamps in local time (`TZ`), explicit offsets or UTC, and durations such as `7d` before the invocation. A row with no modification time passes a time bound. A resumable listing keeps the resolved instant even if resumed in another zone.
+- Time bounds accept a date (`2026-01-01`, the whole day in UTC), a time with `Z` or an offset, and `now-7d`, counted back from the invocation. [Every form](commands/swath.md#times). A row with no modification time passes a time bound. A resumable listing keeps the instant a bound came to.
 - A comma-separated or repeated storage class matches without regard to case. Use it for S3 or GCS classes or Azure Blob access tiers such as `Hot`, `Cool`, `Cold` and `Archive`. A missing class never matches.
 
 For local rows, bounds use each entry's own length and time, including a directory's own metadata. Size and time filters still descend into directories. For a size total with either filter, Swath leaves out directories' own allocated blocks and counts the selected files. [File size and space on disk](concepts/sizes.md).

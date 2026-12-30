@@ -63,7 +63,11 @@ type Config struct {
 	Deliver func(ctx context.Context) error
 	// Attempt, if set, identifies this invocation in its report.
 	Attempt *Attempt
-	Warn    func(code, msg string) // one-time warnings for the user, code a source.Warn* (nil: dropped)
+	// Misplaced, if set, reports that err says the source is not where the
+	// run looked: a run that saved nothing then removes its files, since only
+	// another command can do better (runJournal.discardUnanswered).
+	Misplaced func(err error) bool
+	Warn      func(code, msg string) // one-time warnings for the user, code a source.Warn* (nil: dropped)
 	// Progress, if set, is updated while the run goes (watchdog, progress
 	// file); Progress.Owned says whether this run owns the output.
 	Progress *Progress
@@ -803,7 +807,7 @@ func run(ctx context.Context, cfg Config) (Report, error) {
 	if argv == nil {
 		argv = []string{}
 	}
-	sum.Invocation = Invocation{Argv: argv, Source: registry.Redact(cfg.Source.URI), Narrowing: cfg.Source.Narrowing, Out: cfg.Output.final(), Resume: cfg.Output.Resume, Workers: cfg.Limits.Workers,
+	sum.Invocation = Invocation{Argv: argv, Source: registry.Redact(cfg.Source.URI), Narrowing: cfg.Source.Narrowing, Out: registry.RedactPlace(cfg.Output.final()), Resume: cfg.Output.Resume, Workers: cfg.Limits.Workers,
 		Encoders: cfg.Limits.Encoders, RowBudgetBytes: cfg.Limits.RowBudget, PartSizeBytes: cfg.Limits.PartSize}
 	sum.SortBuffer = cfg.Limits.rowBudgetWhy
 	if h := cfg.Source.Held; h != nil {

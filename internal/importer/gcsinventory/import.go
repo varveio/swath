@@ -23,6 +23,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/varveio/swath/internal/cli"
 	"github.com/varveio/swath/internal/dataset"
 	"github.com/varveio/swath/internal/importer"
 	"github.com/varveio/swath/internal/importer/gcsobject"
@@ -30,6 +31,8 @@ import (
 	"github.com/varveio/swath/internal/jsontime"
 	"github.com/varveio/swath/internal/registry"
 	"github.com/varveio/swath/internal/schema"
+	"github.com/varveio/swath/internal/source"
+	"github.com/varveio/swath/internal/source/gcs/client"
 	"github.com/varveio/swath/objfile"
 	"github.com/varveio/swath/objfile/remote"
 	"github.com/varveio/swath/reader"
@@ -45,11 +48,11 @@ type (
 // kind's own.
 type Options struct {
 	importer.Common
-	Source          string // the manifest: a local path or gs://BUCKET/KEY
-	CredentialsFile string // of a gs:// Source; "": Application Default Credentials
-	Mode            string // sorted.ModeAuto when ""
-	SeedFrom        string // a prior dataset of the bucket: the range path's splitters
-	DuckDB          string // the duckdb command (default "duckdb" on PATH)
+	Source   string        // the manifest: a local path or gs://BUCKET/KEY
+	Read     cli.GCSAccess // how a gs:// Source is reached
+	Mode     string        // sorted.ModeAuto when ""
+	SeedFrom string        // a prior dataset of the bucket: the range path's splitters
+	DuckDB   string        // the duckdb command (default "duckdb" on PATH)
 }
 
 // Report is an import's account, the --report file. Places are redacted
@@ -103,7 +106,15 @@ func Run(ctx context.Context, opt Options) (*Report, error) {
 	im := &job{opt: opt, rep: rep}
 	if bucket != "" {
 		im.root = scheme + bucket
-		store, err := remote.OpenWith(ctx, im.root, remote.Options{CredentialsFile: opt.CredentialsFile})
+		tls, err := opt.Read.Trust.Config()
+		if err != nil {
+			return rep, err
+		}
+		if opt.Read.NoVerify && opt.Warn != nil {
+			opt.Warn(source.WarnTLSUnverified, source.NoVerifyWarning)
+		}
+		store, err := remote.OpenWith(ctx, im.root, remote.Options{Anonymous: opt.Read.Anonymous, CredentialsFile: opt.Read.CredentialsFile,
+			Endpoint: opt.Read.Endpoint, TLS: tls, UserProject: opt.Read.UserProject})
 		if err != nil {
 			return rep, err
 		}
@@ -124,17 +135,23 @@ func (opt *Options) check() (bucket string, err error) {
 	if err := sorted.CheckMode(opt.Mode, opt.SeedFrom); err != nil {
 		return "", err
 	}
+	if err := opt.Read.Check(); err != nil {
+		return "", err
+	}
 	switch {
-	case strings.HasPrefix(opt.Source, scheme):
-		bucket, key, err := importer.SplitURI(opt.Source)
+	case importer.HasScheme(opt.Source, "gs"):
+		if _, err := client.Endpoint(opt.Read.Endpoint); err != nil {
+			return "", fmt.Errorf("--endpoint-url: %w", err)
+		}
+		bucket, key, err := source.ParseObjectURL(opt.Source, "gs")
 		if err == nil && key == "" {
-			err = fmt.Errorf("MANIFEST %s: want gs://BUCKET/PATH, the report's _manifest.json", opt.Source)
+			err = fmt.Errorf("MANIFEST %s: want gs://BUCKET/PATH, the report's _manifest.json", registry.RedactPlace(opt.Source))
 		}
 		return bucket, err
 	case strings.Contains(opt.Source, "://"):
 		return "", fmt.Errorf("MANIFEST %s: want a local path or gs://BUCKET/PATH", registry.RedactPlace(opt.Source))
-	case opt.CredentialsFile != "":
-		return "", errors.New("--gcs-credentials-file is for a gs:// MANIFEST")
+	case opt.Read != cli.GCSAccess{}:
+		return "", errors.New("--anonymous, --endpoint-url, --ca-bundle, --no-verify-ssl and the --gcs-* options are for a gs:// MANIFEST")
 	}
 	return "", nil
 }

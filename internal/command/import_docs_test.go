@@ -112,12 +112,12 @@ func TestDocsImportInsights(t *testing.T) {
 	docBlock(t, page, "import-bucket", "sh", gcsinsights.Kind.Help.Examples[0]+"\n"+
 		"swath list gs://logs --seed-from logs-inventory -o logs-listing\n")
 	docBlock(t, page, "import-generations", "sh", gcsinsights.Kind.Help.Examples[1]+"\n")
-	docBlock(t, page, "import-billing", "sh", "swath import gcs-insights bq://my-project.my_insights --bucket logs -o logs-inventory --billing-project analytics --max-bytes-billed 5GiB\n")
+	docBlock(t, page, "import-billing", "sh", "swath import gcs-insights bq://my-project.my_insights --bucket logs -o logs-inventory --bigquery-billing-project analytics --max-bytes-billed 5GiB\n")
 	docBlock(t, page, "import-staging", "sh", "swath import gcs-insights bq://my-project.my_insights --bucket logs --staging gs://my-staging/tmp -o gs://my-inventories/logs\n")
 
 	s := insightsServer(t, "a", "b")
 	t.Chdir(t.TempDir())
-	docImport(t, gcsinsights.Kind.Help.Examples[0], "--endpoint-url", s.Endpoint(), "--gcs-credentials-file", s.CredentialsFile())
+	docImport(t, gcsinsights.Kind.Help.Examples[0], "--bigquery-endpoint-url", s.Endpoint(), "--gcs-credentials-file", s.CredentialsFile())
 	keys, err := shaperun.DatasetKeys("logs-inventory")
 	if err != nil {
 		t.Fatal(err)

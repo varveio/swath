@@ -23,7 +23,8 @@ including inside the output directory. This applies to every local operand, incl
 the recorded source even on an already committed dataset, and after an interrupted local run.
 Where nothing tells it what the run listed (a text output, a run an earlier version left, a
 damaged progress file), it leaves an existing file as it is, without a report, and warns
-(`report_unwritten`). Its message and exit code stay the same. A new name is still written.
+(`report_unwritten`). Its message and exit code stay the same, but a resume that would exit 0 exits 1: the file there can
+be an earlier attempt's report. A new name is still written.
 
 Swath renames a temporary file over a regular report file. It writes directly to devices,
 descriptors and named pipes, so `/dev/stderr` can carry a report while stdout carries rows.

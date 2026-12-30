@@ -441,7 +441,7 @@ func TestRefused(t *testing.T) {
 			s.Polls = 1
 		}, is: errResources, want: "BigQuery could not sort", early: true},
 		"result too large":  {set: refuse("query", "objects", 0, &bigquerytest.Refusal{Status: 403, Reason: "responseTooLarge", Message: "Response too large to return."}), is: errTooLarge, want: "with --staging gs://BUCKET/PREFIX", early: true},
-		"no right to query": {set: refuse("query", "objects", 0, bigquerytest.AccessDenied), want: "--billing-project", early: true},
+		"no right to query": {set: refuse("query", "objects", 0, bigquerytest.AccessDenied), want: "--bigquery-billing-project", early: true},
 		"a page refused":    {set: refuse("getQueryResults", "objects", 4, bigquerytest.AccessDenied), want: "the rows from 4 on of job job_1: BigQuery 403 accessDenied", emitted: 4},
 		"a page not served": {set: refuse("getQueryResults", "objects", 2, bigquerytest.Unavailable), want: "the rows from 2 on of job job_1: after 3 attempts: BigQuery 503 backendError"},
 		"too few bytes":     {opt: Options{MaxBytesBilled: 5 << 20}, is: errBytesBilled, want: "--max-bytes-billed", early: true},
@@ -858,9 +858,9 @@ func TestUsage(t *testing.T) {
 	for want, set := range map[string]func(*Options){
 		"--bucket NAME is required":    func(o *Options) { o.Bucket = "" },
 		"want a bucket's name alone":   func(o *Options) { o.Bucket = "gs://logs" },
-		"--billing-project":            func(o *Options) { o.BillingProject = "a/b" },
+		"--bigquery-billing-project":   func(o *Options) { o.BillingProject = "a/b" },
 		"--location":                   func(o *Options) { o.Location = "US&x=1" },
-		"--endpoint-url":               func(o *Options) { o.Endpoint = "https://user:pw@host/" },
+		"--bigquery-endpoint-url":      func(o *Options) { o.Endpoint = "https://user:pw@host/" },
 		"cannot be negative":           func(o *Options) { o.MaxBytesBilled = -1 },
 		"SOURCE gs://logs: want bq://": func(o *Options) { o.Source = "gs://logs" },
 	} {
