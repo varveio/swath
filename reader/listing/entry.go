@@ -19,8 +19,8 @@ const (
 	KindObject Kind = iota + 1
 	// KindPrefix is a common prefix of an object store's delimiter listing:
 	// a synthetic entry standing for the keys that begin with it. It is not
-	// an object, says nothing about an object at exactly its key, and is
-	// never counted.
+	// an object, says nothing about an object at exactly its key but in
+	// its Entry's Self, and is never counted.
 	KindPrefix
 	// KindFile is a regular file.
 	KindFile
@@ -98,4 +98,17 @@ type Entry struct {
 	// nil when the inventory has none, and always on a live source, which
 	// reads no link.
 	LinkTarget []byte
+	// Self, of a KindPrefix entry on an inventory's Page, is the object
+	// whose key is exactly Key, such as a folder marker "a/": what the
+	// page of that prefix returns as its Self. Nil there says that the
+	// inventory lists none. Everywhere else it is nil and says nothing;
+	// a KindDir entry holds its directory's own values itself.
+	Self *Entry
+	// Rows, of a KindPrefix or KindDir entry on an inventory's Page, is how
+	// many entries the inventory lists under Key, at any depth, the one at
+	// Key itself included: what Summarize counts under it with every kind.
+	// Nil is unknown, never zero: the page sets it only where the reads
+	// that listed it established the count, and reads nothing more for
+	// it, so a child spanning a part that no read has checked has none.
+	Rows *int64
 }

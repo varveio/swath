@@ -244,3 +244,12 @@ func TestPageRepeatRefused(t *testing.T) {
 		t.Errorf("three children at Limit 1: %v, want ErrInvalidPage", err)
 	}
 }
+
+// TestPageAfterUnsupported: a live source continues only from a token, and
+// says so before any request.
+func TestPageAfterUnsupported(t *testing.T) {
+	src := NewSource(answering{}, false)
+	if _, err := src.Page(context.Background(), listing.PageRequest{After: []byte("a"), Limit: 1}); !errors.Is(err, listing.ErrUnsupported) {
+		t.Fatalf("a page after a key: %v, want ErrUnsupported", err)
+	}
+}

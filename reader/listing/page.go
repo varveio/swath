@@ -18,6 +18,23 @@ type PageRequest struct {
 	// before any request. Limit may change from page to page. Tokens are
 	// not signed; a caller that hands them to others signs its own.
 	Token string
+	// After starts the page after the child whose key it is, the last key
+	// of an earlier page, where a Token cannot be kept: it is bound to no
+	// inventory. The key need not be a child any more, but it has a
+	// child's form: Prefix and one name, which a "/" may end, and which
+	// then leaves out everything under it. Such a page has no Self. After
+	// goes without a Token, and only an inventory takes it: a live source,
+	// which continues from its store's own token, refuses it with
+	// ErrUnsupported.
+	After []byte
+	// OmitValues asks for keys and kinds alone, to count or walk a level's
+	// names: an inventory reads no other column, and so checks none, and
+	// leaves every other value of the page's entries, its Self's
+	// and their own Selfs', nil. Rows is set as without it. The entries,
+	// their order and the tokens are the same, and a level may be paged
+	// with and without it by turns. A live source's entries keep the
+	// values the store's answer holds, which cost no request.
+	OmitValues bool
 	// Limit is the most children the page returns. It must be positive.
 	// The page's Self, the entry at exactly Prefix, is not a child and
 	// does not count. A page may hold fewer: a store's own answer may be
@@ -39,7 +56,8 @@ type PageRequest struct {
 type Page struct {
 	// Entries are the children, at most the request's Limit. A child
 	// object-store prefix is a KindPrefix entry; an object at exactly a
-	// child's key comes back inside that child's own level, as its Self.
+	// child's key comes back inside that child's own level, as its Self,
+	// and on an inventory as the child's Entry.Self too.
 	Entries []Entry
 	// Self is the entry whose key is exactly the request's Prefix, such as
 	// an object "a/" in the level of "a/", on the one page of the level

@@ -162,6 +162,13 @@ Notable changes per release. The human summary of the current release is in the
   default still checks.
 - `objfile.ConcurrentPinner`: an `Object` that says it can prove reads sent together before it is pinned. The S3, GCS and
   Azure objects do, and objfile's wrappers pass it on; any other object is read one request at a time until pinned.
+- `listing.Entry.Rows` and `listing.Entry.Self` (experimental): a page of an inventory gives each child prefix or
+  directory the count of entries listed under it, nil where the page's own reads did not establish it, and each child
+  prefix the object at exactly its key. Neither costs a read, and a caller need not ask `Summarize` for them again.
+- `listing.PageRequest.OmitValues` (experimental): a page of keys and kinds alone, which reads no value of an
+  inventory's objects.
+- `listing.PageRequest.After` (experimental): a page of an inventory that starts after a child's key, for a caller that
+  cannot keep a token. A live source refuses it.
 
 ### Changed
 
@@ -183,6 +190,8 @@ Notable changes per release. The human summary of the current release is in the
   the rest, so a dataset part's head and tail take one round trip. Every answer must name the same object, or the read
   fails with `ErrObjectChanged`, and every later request is conditioned on it. A missing or replaced object is now asked
   for as many times as the batch has requests.
+- A page token of an inventory whose cursor lies below a child of the level is refused with `ErrInvalidToken`. No page
+  issues one; a made-up one listed part of that child.
 
 ### Fixed
 

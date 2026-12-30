@@ -1300,7 +1300,7 @@ and off. Point lookup uses `Rows`; the one-part scan uses `Dataset.Scan`; prefix
 resolve the selection with `Plan`, then count its span with `PlanRows` and `Plan.Count`; prefix
 sums fold that span with `FoldRows`. The same tables pin `reader/view`'s `Inventory` through its
 own entry points and settings: the browsed tenant's first page (one entry for Self and one beyond
-the page), the page after it from that page's token, and `Summarize` of the tenant, of the first
+the page), the same page with `OmitValues`, the page after it from that page's token, and `Summarize` of the tenant, of the first
 page's folders and of every key (locating the targets, reading their own entries, then one fold
 with `CheckKeys` and `GOMAXPROCS` workers; the counts were the same with one, two and six).
 `CheckSchema` remains in the thin reader.

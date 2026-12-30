@@ -29,6 +29,9 @@ type rowShape struct {
 	sizeRequired               bool
 	modifiedRequired           bool
 	kinds                      map[string]listing.Kind
+	// noValues says that columns hold no value of an Entry but its kind
+	// (names).
+	noValues bool
 }
 
 // hierarchical reports whether the schema models a hierarchy of typed
@@ -37,6 +40,18 @@ func (s rowShape) hierarchical() bool {
 	return s.model == reader.EntryLocal || s.model == reader.EntryTree
 }
 
+// names is the shape that reads an Entry's key and kind alone: no column
+// for objects, which are all of one kind.
+func (s rowShape) names() rowShape {
+	n := rowShape{model: s.model, kinds: s.kinds, noValues: true,
+		modified: -1, class: -1, kind: -1, links: -1, inode: -1, device: -1, allocated: -1, linkTarget: -1}
+	if s.hierarchical() {
+		n.kind, n.columns = 0, []string{"kind"}
+	}
+	return n
+}
+
+// slotSize is the size's slot in every shape but one of names.
 const slotSize = 0
 
 func shapeOf(spec reader.SchemaSpec) rowShape {
@@ -157,8 +172,10 @@ func (d *decoder) entry(r row) (listing.Entry, error) {
 	}
 	e := listing.Entry{Key: r.key, Kind: listing.KindObject}
 	var err error
-	if e.Size, err = d.size(r, slotSize); err != nil {
-		return listing.Entry{}, err
+	if !d.rows.noValues {
+		if e.Size, err = d.size(r, slotSize); err != nil {
+			return listing.Entry{}, err
+		}
 	}
 	if d.rows.modified >= 0 {
 		if e.LastModified, err = d.modified(r); err != nil {
@@ -177,7 +194,7 @@ func (d *decoder) entry(r row) (listing.Entry, error) {
 	if e.Kind, err = d.kind(r); err != nil {
 		return listing.Entry{}, err
 	}
-	if e.Kind == listing.KindHardlink {
+	if e.Kind == listing.KindHardlink && !d.rows.noValues {
 		if e.Size != nil {
 			*e.Size = 0
 		} else {
