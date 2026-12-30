@@ -11,7 +11,6 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
-	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -20,7 +19,6 @@ import (
 	pq "github.com/parquet-go/parquet-go"
 	"github.com/parquet-go/parquet-go/encoding/thrift"
 	"github.com/parquet-go/parquet-go/format"
-	"golang.org/x/sys/cpu"
 
 	seekparquet "github.com/varveio/seekparquet/go"
 
@@ -37,37 +35,22 @@ import (
 type partDigests struct{ Data, Meta, Offsets, Values, Keys string }
 
 // footerOnlyGolden are the digests of the parts footerOnlyScenarios write,
-// a frozen golden on linux/amd64 with AVX2: Data stays byte-identical to
+// a frozen golden for every platform: Data stays byte-identical to
 // the 2026-11-05 layout (a1177c7f, parquet-go v0.32.0, klauspost/compress
 // v1.19.1, swath/parquet-r4); Offsets, Meta and long.Values reflect
 // parquet-go v0.34.0 (unencoded_byte_array_data_bytes in offset indexes,
 // is_min/max_value_exact in statistics, and column-index ordering fixes).
+// The grouped part is what every platform but amd64 with AVX2 wrote before
+// parquet-go v0.34.1, which fixed its AVX2 kernel that ends a bit-packed
+// run of dictionary indexes (#305).
 var footerOnlyGolden = map[string][]partDigests{
 	"unique": {
 		{Data: "cf04179756b286dae6b6fb637daad103943731c3562aed0d9890e953921cd8b8", Meta: "cd33601593dd52486492b92a3b26a7f87c554499ce11fb8b0767d60f009356d8", Offsets: "96f9ea186e200e543533f7a3f2b428279effc060b46cf0900e0509cea9639921", Values: "0bf0f8858dc591df5a10068543f218217565156794dea437af2363ad1b2975d3", Keys: "ed8e65dd97f16aa43ed9210936b012a947a5ee861776d6d00e75d9de8de9e35c"},
 		{Data: "2aada266be78d9f1eb668c59401e3db733be4f6a48ff8eb261d7c9a6a206b172", Meta: "98a1574058dbcbfb213c5ef8dc1d0f04da99bc91301a92a84afd5ea4fb963f3d", Offsets: "035acab783ea3886b378a63a87967d9d63a7b7a300bc2872ff721b474b272b96", Values: "a497c6dd0e323ba87d947fdfc2548d6e453fef5c5106afb9d254106d866632ba", Keys: "7a33dbf04cc2655e548d1c50bf64b4bf17c7ea07fe6522b8965a0e504de70b47"},
 	},
-	"grouped": {{Data: "9629f3b0012c4c3caa9b29e6d892f359d43241d82f33f0af619233e2995503cf", Meta: "572a7fc8ee8b5ca12d18ce37010952ede077cc906ad985eceaeb1d4b1f495e00", Offsets: "e7b83bc6bddde4120511b7479404404176d616db0677734cd730c405ef83d731", Values: "090823997d879c764370a4bf56853645ef4465d5eb279a76a1ce5d005a26e63e", Keys: "a33f329a55148003782ad9791913f4898943f88bb8bc143f1ee2756c47773353"}},
+	"grouped": {{Data: "a3efd2cbe7558aa86cb32dad5cedb7d0dcddbe50b6e539a271ea982714bcbbed", Meta: "e2bde66af0ac242762e9ef77c9e33e53478cd313da2e533aa339bdb1d8376760", Offsets: "df1dc301433bb669e74ffb09b13d3df071e289f6952aaf43aec5da2d37350db5", Values: "090823997d879c764370a4bf56853645ef4465d5eb279a76a1ce5d005a26e63e", Keys: "a33f329a55148003782ad9791913f4898943f88bb8bc143f1ee2756c47773353"}},
 	"long":    {{Data: "75918583c245d092240a5771882b587ffc9dd16ab3027f5984d33e9ec7b842f9", Meta: "ae3a0d11fff38081ad0bb7eed13b62b8ac843d7e9660dfb57a81d088fba4e087", Offsets: "cf2349b345f153f32a9d1f88bfff381e7047765f6235955345b5c2c09574d383", Values: "fb76e66e78ca247b6d53c135cad14aa42f28fba0b9177bfd7e0174c83679ffdb", Keys: "158a647bdd1ebdc4702f242f45572402e657b0079def7cb557c22c28e0b3fc3e"}},
 }
-
-// footerOnlyGeneric are the grouped part's digests on parquet-go's generic
-// RLE path: every platform but amd64 with AVX2 (darwin/arm64, linux/arm64,
-// and amd64 without AVX2 or built with the purego tag; CI #305). parquet-go
-// v0.32.0's AVX2 kernel that ends a bit-packed run
-// (encodeInt32IndexEqual8ContiguousAVX2) broadcasts each 128-bit lane's
-// first value (VPSHUFD on a YMM register), so it also stops at a group of
-// eight dictionary indexes whose two halves are each uniform; the generic
-// code and the SSE kernel stop only at eight equal ones. Both encodings
-// are valid and decode to the same values; the dictionary-encoded kind
-// column of the grouped rows meets such a group, the other scenarios do
-// not. Only the data pages and what locates them differ: Data, Meta (the
-// chunk sizes and offsets) and Offsets.
-var footerOnlyGeneric = partDigests{Data: "a3efd2cbe7558aa86cb32dad5cedb7d0dcddbe50b6e539a271ea982714bcbbed", Meta: "e2bde66af0ac242762e9ef77c9e33e53478cd313da2e533aa339bdb1d8376760", Offsets: "df1dc301433bb669e74ffb09b13d3df071e289f6952aaf43aec5da2d37350db5", Values: "090823997d879c764370a4bf56853645ef4465d5eb279a76a1ce5d005a26e63e", Keys: "a33f329a55148003782ad9791913f4898943f88bb8bc143f1ee2756c47773353"}
-
-// rleAVX2 reports whether parquet-go encodes dictionary indexes with its
-// AVX2 kernels here (its rle_amd64.go).
-var rleAVX2 = runtime.GOARCH == "amd64" && cpu.X86.HasAVX2 && !puregoBuild
 
 // footerOnlyScenarios write short string keys (unique and repeated) and
 // binary keys longer than 1,024 bytes, some beginning with more than
@@ -188,9 +171,6 @@ func TestFooterOnlyChange(t *testing.T) {
 		}
 		for i := range got {
 			g, w := got[i], want[i]
-			if name == "grouped" && !rleAVX2 {
-				w = footerOnlyGeneric
-			}
 			if name == "long" {
 				g.Keys, w.Keys = "", "" // keys over 1,024 bytes: the bounds are now exact (exactKeyBounds)
 			}

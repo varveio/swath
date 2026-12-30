@@ -208,7 +208,7 @@ type RunInfo struct {
 // (a resume refused on its journal): what was asked, and the failure.
 func Unstarted(argv []string, out string, attempt *Attempt, err error) Report {
 	r := Report{ReportVersion: ReportVersion, Build: buildinfo.Read(), Attempt: attempt,
-		Invocation: Invocation{Argv: registry.RedactArgv(argv), Out: out}, Outcome: Outcome{Status: StatusFailed}}
+		Invocation: Invocation{Argv: registry.RedactArgv(argv), Out: registry.RedactPlace(out)}, Outcome: Outcome{Status: StatusFailed}}
 	if err != nil {
 		r.Outcome.Error = err.Error()
 	}

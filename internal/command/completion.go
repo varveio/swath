@@ -518,22 +518,24 @@ func fishScript(b *strings.Builder, ctxs []compContext) {
 	}
 	b.WriteString("complete -c swath -n '__swath_cmd \"completion\"' -a " + fishQuote(strings.Join(completionShells, " ")) + "\n\n")
 
-	// A flag is declared once, for the commands that take it.
-	var order []string
-	byFlag := map[string]compFlag{}
-	takers := map[string][]string{}
+	// A flag is declared once for the commands in which it says the same.
+	type said struct{ long, kind, words, usage string }
+	var order []said
+	byFlag := map[said]compFlag{}
+	takers := map[said][]string{}
 	for _, c := range ctxs {
 		for _, f := range c.flags {
-			if _, ok := byFlag[f.long]; !ok {
-				order = append(order, f.long)
-				byFlag[f.long] = f
+			k := said{f.long, string(f.kind), f.words(), f.usage}
+			if _, ok := byFlag[k]; !ok {
+				order = append(order, k)
+				byFlag[k] = f
 			}
-			takers[f.long] = append(takers[f.long], fishKey(c.key))
+			takers[k] = append(takers[k], fishKey(c.key))
 		}
 	}
-	for _, long := range order {
-		f := byFlag[long]
-		fmt.Fprintf(b, "complete -c swath -n '__swath_cmd %s' -l %s", strings.Join(takers[long], " "), f.long)
+	for _, k := range order {
+		f := byFlag[k]
+		fmt.Fprintf(b, "complete -c swath -n '__swath_cmd %s' -l %s", strings.Join(takers[k], " "), f.long)
 		if f.short != "" {
 			fmt.Fprintf(b, " -s %s", f.short)
 		}

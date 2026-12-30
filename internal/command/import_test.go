@@ -349,7 +349,7 @@ func TestImportReportRemoteSource(t *testing.T) {
 			if len(files) == 0 {
 				t.Fatal("no file")
 			}
-			err := dispatch(context.Background(), []string{"import", c.kind, c.source, "-o", "ds", "--report", files[0], "--mode", "bogus"}, &bytes.Buffer{})
+			err := dispatch(context.Background(), []string{"import", c.kind, c.source, "-o", "ds", "--report", "." + string(filepath.Separator) + files[0], "--mode", "bogus"}, &bytes.Buffer{})
 			if err == nil || !strings.Contains(err.Error(), `--mode "bogus"`) {
 				t.Errorf("%v, want --mode refused alone", err)
 			}

@@ -210,6 +210,115 @@ func TestDirectory(t *testing.T) {
 	})
 }
 
+// TestDirectoryNested: a .parquet file below the directory, at any depth and
+// beside others or not, is refused by name, for its rows would be missed. A
+// subdirectory without one is left out, and named.
+func TestDirectoryNested(t *testing.T) {
+	for name, top := range map[string]bool{"alone": false, "beside another": true} {
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+			if top {
+				write(t, filepath.Join(dir, "1.parquet"), keyed{"a"})
+			}
+			deep := filepath.Join(dir, "p=1", "q=2")
+			if err := errors.Join(os.MkdirAll(deep, 0o755), os.Mkdir(filepath.Join(dir, "notes"), 0o755)); err != nil {
+				t.Fatal(err)
+			}
+			nested := write(t, filepath.Join(deep, "2.parquet"), keyed{"b"})
+			out, _, err := run(t, dir, Options{})
+			if u := (importer.UsageError{}); !errors.As(err, &u) || !strings.Contains(err.Error(), nested) {
+				t.Errorf("%v, want a usage error naming %s", err, nested)
+			}
+			if _, err := os.Stat(out); !errors.Is(err, os.ErrNotExist) {
+				t.Errorf("the output is made (%v)", err)
+			}
+			if err := os.Remove(nested); err != nil {
+				t.Fatal(err)
+			}
+			_, rep, err := run(t, dir, Options{})
+			if want := []string{"notes/", "p=1/"}; top && (err != nil || !slices.Equal(rep.Skipped, want)) {
+				t.Errorf("%v, left out %q, want %q", err, rep.Skipped, want)
+			} else if !top && err == nil {
+				t.Error("a directory without a .parquet file was imported")
+			}
+		})
+	}
+}
+
+// TestDirectoryHoldsOutput: an -o below the directory, itself or through a
+// link, is not part of the listing: --overwrite replaces the dataset there,
+// and what a killed import left.
+func TestDirectoryHoldsOutput(t *testing.T) {
+	for at, left := range map[string][]string{"out": {}, "made/out": {"made/"}} {
+		t.Run(at, func(t *testing.T) {
+			dir := t.TempDir()
+			write(t, filepath.Join(dir, "1.parquet"), keyed{"a"})
+			out := filepath.Join(dir, at)
+			o := Options{Source: dir, URI: uri, DuckDB: "no-duckdb"}
+			o.Out = out
+			o.Common = importertest.Completed(t, o.Common)
+			if _, err := Run(t.Context(), o); err != nil {
+				t.Fatal(err)
+			}
+			o.Overwrite = true
+			again := func(what string) {
+				t.Helper()
+				if rep, err := Run(t.Context(), o); err != nil || rep.Rows != 1 || !dataset.Committed(out) || !slices.Equal(rep.Skipped, left) {
+					t.Errorf("%s: %v, %d rows, left out %q", what, err, rep.Rows, rep.Skipped)
+				}
+			}
+			again("over the dataset")
+			parts := dataset.ImportParts(out)
+			if err := errors.Join(os.RemoveAll(out), os.MkdirAll(parts, 0o755), os.Mkdir(filepath.Join(out, dataset.DataDir), 0o755),
+				os.WriteFile(filepath.Join(out, dataset.Workspace, dataset.LockName), nil, 0o644)); err != nil {
+				t.Fatal(err)
+			}
+			write(t, filepath.Join(parts, "part-00000.parquet"), keyed{"b"})
+			again("over a killed import")
+			if runtime.GOOS == "windows" {
+				return // a link takes a privilege there
+			}
+			o.Out = filepath.Join(t.TempDir(), "link")
+			if err := os.Symlink(out, o.Out); err != nil {
+				t.Fatal(err)
+			}
+			again("through a link")
+		})
+	}
+}
+
+// TestDirectoryHoldsEarlierOutput: the dataset an earlier import made below the
+// directory is not part of the listing either, under any name.
+func TestDirectoryHoldsEarlierOutput(t *testing.T) {
+	dir := t.TempDir()
+	write(t, filepath.Join(dir, "1.parquet"), keyed{"a"})
+	for _, name := range []string{"out-1", "out-2"} {
+		o := Options{Source: dir, URI: uri, DuckDB: "no-duckdb"}
+		o.Out = filepath.Join(dir, name)
+		o.Common = importertest.Completed(t, o.Common)
+		if rep, err := Run(t.Context(), o); err != nil || rep.Rows != 1 || name == "out-2" && !slices.Equal(rep.Skipped, []string{"out-1/"}) {
+			t.Fatalf("%s: %v, %d rows, left out %q", name, err, rep.Rows, rep.Skipped)
+		}
+	}
+}
+
+// TestDirectoryHidden: a subdirectory whose name starts with _ or . holds a
+// table's or a tool's own files, and is left out by name whatever is in it.
+func TestDirectoryHidden(t *testing.T) {
+	dir := t.TempDir()
+	write(t, filepath.Join(dir, "1.parquet"), keyed{"a"})
+	for _, sub := range []string{"_delta_log", ".cache", "more/_temporary"} {
+		if err := os.MkdirAll(filepath.Join(dir, sub), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		write(t, filepath.Join(dir, sub, "2.parquet"), keyed{"b"})
+	}
+	_, rep, err := run(t, dir, Options{})
+	if want := []string{".cache/", "_delta_log/", "more/"}; err != nil || rep.Rows != 1 || !slices.Equal(rep.Skipped, want) {
+		t.Errorf("%v, %d rows, left out %q, want %q", err, rep.Rows, rep.Skipped, want)
+	}
+}
+
 // TestToBucket: a listing is imported into a bucket, whose manifest names
 // the parts uploaded.
 func TestToBucket(t *testing.T) {

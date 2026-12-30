@@ -61,6 +61,7 @@ the current attempt.
 | `encoders_limited` | Requested encoders or compression jobs exceed the estimated memory or descriptor capacity. |
 | `run_report_unwritten`, `cuts_unwritten` | The dataset committed, but its run report or cut file could not be written. |
 | `commit_marker_unwritten`, `aftermath_unfinished` | The bucket dataset committed, but the local commit record, orphan cleanup or report is unfinished. |
+| `source_files_skipped` | `swath import listing` left out what its directory holds besides `.parquet` files. The message names up to five; the `--report` file's `skipped` has all. |
 | `replaced_not_removed` | Overwrite installed the replacement. Files of the old dataset could not be removed. |
 | `tree_listing`, `range_listing_unordered` | R2 endpoint or compatibility mode selected the folder walk, or a diagnostic invocation (or its resume) used key ranges on unordered R2 results. See [Cloudflare R2](../sources/s3-endpoints.md#cloudflare-r2). |
 

@@ -734,6 +734,37 @@ func Cleanup(out string) {
 	_ = os.RemoveAll(filepath.Join(out, Workspace, PartsDir))
 }
 
+// importRun is the run of an import's parts in PartsDir.
+const importRun = "import"
+
+// ImportParts is the directory an import into out encodes its parts in: the
+// mark of an import that runs or was interrupted there (InterruptedImport).
+func ImportParts(out string) string { return filepath.Join(out, Workspace, PartsDir, importRun) }
+
+// InterruptedImport reports whether out holds what an import left that was
+// killed before it committed or cleaned up, or what one has made that still
+// runs (journal.Locked tells).
+func InterruptedImport(out string) bool {
+	fi, err := os.Lstat(ImportParts(out))
+	return err == nil && fi.IsDir() && !Committed(out)
+}
+
+// Discard is Cleanup of an import that failed in an out Prepare made ready for
+// it: also the parts it moved into data/, the first moved, go, and data/ when
+// nothing else is in it, so that out holds no run and can be written again.
+// A dataset that was committed all the same is left.
+func Discard(out string, moved int) {
+	Cleanup(out)
+	if Committed(out) {
+		return
+	}
+	data := filepath.Join(out, DataDir)
+	for i := range moved {
+		_ = os.Remove(filepath.Join(data, PartName(i)))
+	}
+	_ = os.Remove(data)
+}
+
 // isUnder reports whether path is strictly below dir (cleaned absolute paths).
 func isUnder(path, dir string) bool {
 	rel, err := filepath.Rel(dir, path)

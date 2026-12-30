@@ -89,3 +89,20 @@ func (t *gcsAuthTransport) CloseIdleConnections() {
 		c.CloseIdleConnections()
 	}
 }
+
+// billedTo has every request billed to project: userProject is the JSON API's
+// parameter for a requester-pays bucket, and the header keeps the
+// credentials' own quota project from being named beside it.
+type billedTo struct {
+	next    http.RoundTripper
+	project string
+}
+
+func (t billedTo) RoundTrip(req *http.Request) (*http.Response, error) {
+	req = req.Clone(req.Context())
+	q := req.URL.Query()
+	q.Set("userProject", t.project)
+	req.URL.RawQuery = q.Encode()
+	req.Header.Set(quotaProjectHeader, t.project)
+	return t.next.RoundTrip(req)
+}

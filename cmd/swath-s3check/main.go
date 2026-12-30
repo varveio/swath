@@ -461,7 +461,7 @@ func runFlags(o *options, fs *flag.FlagSet) {
 // switch and warn of it.
 const (
 	noVerifyFlag    = "no-verify-ssl"
-	noVerifyWarning = "--no-verify-ssl: TLS certificates are not verified; anyone on the network path can read and alter the listing"
+	noVerifyWarning = "--no-verify-ssl: TLS certificates are not verified; anyone on the network path can read and alter what swath reads"
 )
 
 // resolve fills the defaults that come from the environment: the region

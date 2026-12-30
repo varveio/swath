@@ -7,7 +7,9 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -42,7 +44,8 @@ func listingFile(t *testing.T, path string) string {
 // TestListingReadBack: swath show and swath du read an imported listing: a
 // directory adds no bytes, a hard link its name alone, and a size not known
 // is counted as missing. Both the import and show say when it was made;
-// one imported with --partial is partial, and no failure.
+// one imported with --partial is partial, exit 3, as a listing that lacks
+// entries is.
 func TestListingReadBack(t *testing.T) {
 	stderr := captureStderr(t)
 	from := "from a listing another tool made, as of " + localTime(time.Date(2026, 11, 30, 10, 0, 0, 0, time.UTC))
@@ -77,12 +80,41 @@ func TestListingReadBack(t *testing.T) {
 		t.Errorf("totals %v", got)
 	}
 	stderr.Reset()
-	do("import", "listing", listingFile(t, filepath.Join(t.TempDir(), "l.parquet")), "--source-uri", "https://example.org/pub/", "--partial", "-o", out, "--overwrite", "--report", "-")
+	stdout.Reset()
+	err := dispatch(context.Background(), []string{"import", "listing", listingFile(t, filepath.Join(t.TempDir(), "l.parquet")), "--source-uri", "https://example.org/pub/", "--partial", "-o", out, "--overwrite", "--report", "-"}, &stdout)
+	if exitOf(err) != exitIncomplete || err.Error() != "the dataset is partial: it lacks entries of the source (source_partial)" {
+		t.Errorf("--partial: exit %d: %v", exitOf(err), err)
+	}
 	if !strings.HasPrefix(stderr.String(), "  partial: imported as lacking entries of the source; 4 entries in ") {
 		t.Errorf("--partial: %s", stderr)
 	}
 	var rep struct{ Outcome inventory.Outcome }
-	if err := json.Unmarshal(stdout.Bytes(), &rep); err != nil || rep.Outcome.Complete || rep.Outcome.StopReason != "source_partial" || rep.Outcome.Status != inventory.StatusCommitted || rep.Outcome.ExitCode != exitOK {
+	if err := json.Unmarshal(stdout.Bytes(), &rep); err != nil || rep.Outcome.Complete || rep.Outcome.StopReason != "source_partial" || rep.Outcome.Status != inventory.StatusCommitted || rep.Outcome.ExitCode != exitIncomplete || rep.Outcome.Class != inventory.ClassIncomplete {
 		t.Errorf("--partial: outcome %+v (%v)", rep.Outcome, err)
+	}
+}
+
+// TestListingSkipped: what a directory holds besides its .parquet files is
+// named, in a warning and in the report.
+func TestListingSkipped(t *testing.T) {
+	stderr := captureStderr(t)
+	dir := t.TempDir()
+	listingFile(t, filepath.Join(dir, "1.parquet"))
+	for _, name := range []string{"2.csv", "3.csv", "4.csv", "5.csv", "6.csv", "README"} {
+		if err := os.WriteFile(filepath.Join(dir, name), nil, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var stdout bytes.Buffer
+	args := []string{"import", "listing", dir, "--source-uri", "https://example.org/", "-o", filepath.Join(t.TempDir(), "ds"), "--report", "-", "--log-format", "json"}
+	if err := dispatch(context.Background(), args, &stdout); err != nil {
+		t.Fatal(err)
+	}
+	var rep struct{ Skipped []string }
+	if err := json.Unmarshal(stdout.Bytes(), &rep); err != nil || !slices.Equal(rep.Skipped, []string{"2.csv", "3.csv", "4.csv", "5.csv", "6.csv", "README"}) {
+		t.Errorf("the report's skipped: %q (%v)", rep.Skipped, err)
+	}
+	if s := stderr.String(); !strings.Contains(s, `"code":"source_files_skipped"`) || !strings.Contains(s, "2.csv, 3.csv, 4.csv, 5.csv, 6.csv and 1 more") {
+		t.Errorf("stderr %s", s)
 	}
 }

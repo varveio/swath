@@ -249,8 +249,8 @@ func TestS3PathStyleFlag(t *testing.T) {
 		fs.SetOutput(io.Discard)
 		opt := factory(t, "s3://bkt").RegisterFlags(fs, false).(*s3Flagged)
 		err := fs.Parse(c.args)
-		if (err != nil) != c.bad || opt.PathStyle != c.value || opt.pathStyleSet != c.set {
-			t.Errorf("%q: value=%v set=%v err=%v", c.args, opt.PathStyle, opt.pathStyleSet, err)
+		if (err != nil) != c.bad || opt.access.pathStyle.on != c.value || opt.access.pathStyle.set != c.set {
+			t.Errorf("%q: value=%v set=%v err=%v", c.args, opt.access.pathStyle.on, opt.access.pathStyle.set, err)
 		}
 		// Both spellings are switches: the help shows neither =true nor
 		// =false.

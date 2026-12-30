@@ -11,12 +11,13 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"os"
 	"testing"
 	"time"
 )
 
-// TestUnreachable: a real refused connection and a host not found are
-// deterministic connect failures; a temporary DNS failure, a timeout, a
+// TestUnreachable: a real refused connection, a host not found and a resolver
+// with no route to its server are deterministic connect failures; a temporary DNS failure, a timeout, a
 // cut connection and a refused certificate are not.
 func TestUnreachable(t *testing.T) {
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
@@ -32,6 +33,12 @@ func TestUnreachable(t *testing.T) {
 	}
 	defer held.Close()
 	_, refused := http.Get("http://" + held.LocalAddr().String() + "/") // the platform's own error, wrapped as a client sees it
+	// The resolver cannot reach its server: the error of a real lookup, which
+	// keeps the cause as text only.
+	resolver := net.Resolver{PreferGo: true, Dial: func(context.Context, string, string) (net.Conn, error) {
+		return nil, &net.OpError{Op: "dial", Net: "udp", Err: os.NewSyscallError("connect", noRouteErrnos[0])}
+	}}
+	_, noRoute := resolver.LookupHost(t.Context(), "bucket.example.com")
 	dial := func(err error) error {
 		return &url.Error{Op: "Get", URL: "http://h/", Err: &net.OpError{Op: "dial", Net: "tcp", Err: err}}
 	}
@@ -43,6 +50,7 @@ func TestUnreachable(t *testing.T) {
 		{"refused", refused, true},
 		{"host not found", dial(&net.DNSError{Err: "no such host", Name: "nohost.invalid", IsNotFound: true}), true},
 		{"dns timeout", dial(&net.DNSError{Err: "i/o timeout", Name: "h", IsTimeout: true}), false},
+		{"dns no route", noRoute, true},
 		{"dns temporary", dial(&net.DNSError{Err: "server misbehaving", Name: "h", IsTemporary: true}), false},
 		{"deadline", dial(context.DeadlineExceeded), false},
 		{"cut", dial(io.ErrUnexpectedEOF), false},

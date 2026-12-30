@@ -49,7 +49,7 @@ type auth struct {
 	anonymous   bool
 	bearer      *tokensource.Shared // --s3-bearer-token-command: sent instead of a signature
 	note        string              // a one-time warning for the user, or ""
-	tigris      bool                // the endpoint is Tigris's (foreign)
+	store       string              // the store at the endpoint, if its keys are never Amazon's (ownKeys)
 	discovered  bool                // the chain found the credentials on its own (discovers)
 }
 
@@ -61,24 +61,11 @@ type auth struct {
 // sent. Once a lookup has succeeded, each request's signing refreshes them,
 // a transient refresh failure retried (then the range requeued).
 func loadAuth(ctx context.Context, cfg Config, opts ...func(*config.LoadOptions) error) (*auth, error) {
-	// The trust the listing has (--ca-bundle over AWS_CA_BUNDLE,
-	// --no-verify-ssl) is the credential chain's too: STS, SSO, web
-	// identity.
-	tc, err := cfg.Trust.Config()
+	trust, err := trustOptions(cfg.Trust)
 	if err != nil {
 		return nil, err
 	}
-	if tc != nil {
-		opts = append(opts, config.WithHTTPClient(awshttp.NewBuildableClient().WithTransportOptions(func(t *http.Transport) { t.TLSClientConfig = tc })))
-	}
-	if cfg.Trust.CABundle != "" && !cfg.Trust.NoVerify {
-		// Given, it replaces the SDK's own read of AWS_CA_BUNDLE.
-		pem, err := os.ReadFile(cfg.Trust.CABundle)
-		if err != nil {
-			return nil, source.Unsupported(fmt.Errorf("CA bundle: %w", err))
-		}
-		opts = append(opts, config.WithCustomCABundle(bytes.NewReader(pem)))
-	}
+	opts = append(opts, trust...)
 	// The SDK's cache keeps no window of its own (it has 5 minutes for
 	// container credentials): objs3.RefreshAhead refreshes ahead.
 	opts = append(opts, config.WithCredentialsCacheOptions(func(o *aws.CredentialsCacheOptions) { o.ExpiryWindow = 0 }))
@@ -120,12 +107,35 @@ func loadAuth(ctx context.Context, cfg Config, opts ...func(*config.LoadOptions)
 	case err != nil:
 		return nil, &objhttp.CredentialError{Source: src, Discovered: a.discovered, Err: err}
 	}
-	a.tigris = source.Tigris(cfg.Endpoint)
+	a.store = ownKeys(cfg.Endpoint)
 	if err := a.foreign(src, c); err != nil {
 		return nil, err
 	}
 	a.credentials, a.source = creds, c.Source
 	return a, nil
+}
+
+// trustOptions make t the trust of the client the SDK's configuration has:
+// the credential chain's (STS, SSO, web identity), and that of a client built
+// from the configuration (SDK).
+func trustOptions(t source.Trust) ([]func(*config.LoadOptions) error, error) {
+	tc, err := t.Config()
+	if err != nil {
+		return nil, err
+	}
+	var opts []func(*config.LoadOptions) error
+	if tc != nil {
+		opts = append(opts, config.WithHTTPClient(awshttp.NewBuildableClient().WithTransportOptions(func(t *http.Transport) { t.TLSClientConfig = tc })))
+	}
+	if t.CABundle != "" && !t.NoVerify {
+		// Given, it replaces the SDK's own read of AWS_CA_BUNDLE.
+		pem, err := os.ReadFile(t.CABundle)
+		if err != nil {
+			return nil, source.Unsupported(fmt.Errorf("CA bundle: %w", err))
+		}
+		opts = append(opts, config.WithCustomCABundle(bytes.NewReader(pem)))
+	}
+	return opts, nil
 }
 
 // loadSDK is the SDK's configuration under swath's rules for the credentials
@@ -141,6 +151,9 @@ func loadSDK(ctx context.Context, cfg Config, opts ...func(*config.LoadOptions) 
 		opts = append(opts, config.WithSharedConfigProfile(cfg.Profile))
 	}
 	if cfg.CredentialsFile != "" {
+		if err := checkCredentialsFile(cfg.CredentialsFile); err != nil {
+			return aws.Config{}, err
+		}
 		opts = append(opts, config.WithSharedCredentialsFiles([]string{cfg.CredentialsFile}))
 	}
 	if cfg.Anonymous || cfg.Bearer != nil {
@@ -161,32 +174,71 @@ func loadSDK(ctx context.Context, cfg Config, opts ...func(*config.LoadOptions) 
 	return ac, nil
 }
 
-// foreign refuses Amazon's keys at Tigris's endpoint, before a request
-// carries their id there: the first ones, and any a refresh returns (ready).
-func (a *auth) foreign(src string, c aws.Credentials) error {
-	if !a.tigris || !awsKey(c.AccessKeyID) {
-		return nil
+// checkCredentialsFile refuses a credentials file that cannot be opened, or is
+// a directory: the SDK passes over it, and the next source of its chain would
+// sign.
+func checkCredentialsFile(path string) error {
+	f, err := os.Open(path)
+	if err != nil {
+		return source.Unsupported(fmt.Errorf("--s3-credentials-file: %w", err))
 	}
-	return &objhttp.CredentialError{Source: src, Err: errForeignKeys}
+	defer f.Close()
+	if fi, err := f.Stat(); err == nil && fi.IsDir() {
+		return source.Unsupported(fmt.Errorf("--s3-credentials-file: %s is a directory", path))
+	}
+	return nil
 }
 
-var errForeignKeys = errors.New("these are Amazon's keys, so they were not sent to Tigris: " +
-	"set a Tigris access key and secret in the profile, or in AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY")
+// ownKeys names the store at endpoint if it issues its own keys, which never
+// look like Amazon's (awsKey): Tigris's start with tid_, and a Backblaze B2 key
+// id (b2KeyID) and a Cloudflare R2 one, its API token's id, are hexadecimal.
+// It is "" for any other endpoint: some emulators take any key.
+func ownKeys(endpoint string) string {
+	switch {
+	case source.Tigris(endpoint):
+		return "Tigris"
+	case source.Backblaze(endpoint):
+		return "Backblaze B2"
+	case source.CloudflareR2(endpoint):
+		return "Cloudflare R2"
+	}
+	return ""
+}
+
+// foreign refuses Amazon's keys at another store's endpoint (ownKeys), before
+// a request carries their id there: the first ones, and any a refresh returns
+// (ready).
+func (a *auth) foreign(src string, c aws.Credentials) error {
+	if a.store == "" || !awsKey(c.AccessKeyID) {
+		return nil
+	}
+	return &objhttp.CredentialError{Source: src, Err: foreignKeys(a.store)}
+}
+
+func foreignKeys(store string) error {
+	return fmt.Errorf("these are Amazon's keys, so they were not sent to %s: "+
+		"set a %[1]s access key and secret in the profile, or in AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY", store)
+}
 
 // SDKConfig is the SDK's configuration for a client of its own that reads S3
 // objects as a Client of cfg would: by the same rules for the credentials
-// (loadSDK, foreign), and in cfg.Region where it is set.
+// (loadSDK, foreign) and the trust, and in cfg.Region where it is set.
 func SDKConfig(ctx context.Context, cfg Config) (aws.Config, error) {
-	ac, err := loadSDK(ctx, cfg)
+	cfg.defaults()
+	opts, err := trustOptions(cfg.Trust)
+	if err != nil {
+		return aws.Config{}, err
+	}
+	ac, err := loadSDK(ctx, cfg, opts...)
 	if err != nil {
 		return aws.Config{}, err
 	}
 	ac.Region = cmp.Or(cfg.Region, ac.Region)
-	if chain := ac.Credentials; chain != nil && !cfg.Anonymous && source.Tigris(cfg.Endpoint) {
+	if chain, store := ac.Credentials, ownKeys(cfg.Endpoint); chain != nil && !cfg.Anonymous && store != "" {
 		ac.Credentials = aws.CredentialsProviderFunc(func(ctx context.Context) (aws.Credentials, error) {
 			c, err := chain.Retrieve(ctx)
 			if err == nil && awsKey(c.AccessKeyID) {
-				return aws.Credentials{}, errForeignKeys
+				return aws.Credentials{}, foreignKeys(store)
 			}
 			return c, err
 		})

@@ -247,7 +247,7 @@ func TestUploadedAsEncoded(t *testing.T) {
 		}
 		dst.ServeHTTP(w, r)
 	})
-	rep, err := remoteRun(t.Context(), t, h, func(o *Options) { o.Source, o.Scratch = src, scratch })
+	rep, err := remoteRun(t.Context(), t, h, func(o *Options) { o.Source, o.WorkDir = src, scratch })
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -306,7 +306,7 @@ func TestUploadsRecordUnreadable(t *testing.T) {
 		}
 		dst.ServeHTTP(w, r)
 	})
-	rep, err := remoteRun(t.Context(), t, h, func(o *Options) { o.Scratch = scratch })
+	rep, err := remoteRun(t.Context(), t, h, func(o *Options) { o.WorkDir = scratch })
 	if err != nil {
 		t.Fatal(err)
 	}

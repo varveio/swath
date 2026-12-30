@@ -53,6 +53,7 @@ import (
 	"github.com/varveio/swath/internal/dataset"
 	"github.com/varveio/swath/internal/faults"
 	"github.com/varveio/swath/internal/filter"
+	"github.com/varveio/swath/internal/importer"
 	"github.com/varveio/swath/internal/inventory"
 	"github.com/varveio/swath/internal/journal"
 	"github.com/varveio/swath/internal/jsontime"
@@ -62,6 +63,7 @@ import (
 	"github.com/varveio/swath/internal/source/localfs"
 	"github.com/varveio/swath/internal/textout"
 	"github.com/varveio/swath/internal/totals"
+	"github.com/varveio/swath/internal/units"
 	"github.com/varveio/swath/objfile"
 	readerlisting "github.com/varveio/swath/reader/listing"
 )
@@ -188,7 +190,7 @@ func Main(ctx context.Context, hostName string, args []string, stdout, stderr io
 			exitAfterGrace(code, sig.String())
 		}
 	}()
-	statusOnSignal()
+	statusOnce.Do(statusOnSignal)
 	return conclude(dispatch(ctx, args, stdout))
 }
 
@@ -551,45 +553,46 @@ func killMarker(id, spec string) string { return "swath-test-kill " + id + " " +
 func hangMarker(spec string) string { return "swath-test-hang " + spec }
 
 type options struct {
-	diag                   bool // swath diag list or count: the diagnostic flags too
-	out                    string
-	overwrite              bool
-	countOnly              bool           // swath du or swath diag count: rows counted, none written
-	du                     bool           // swath du: the per-prefix totals
-	report                 string         // --report: a file, or - for stdout
-	trace                  string         // --trace: the run trace's file, resolved (checkSidePaths)
-	parsed                 bool           // command parsed enough to report an early refusal
-	argv                   []string       // the command line as recorded: canonical flags, then SOURCE
-	alias                  string         // SOURCE as given, when it is an alias (resolveAlias)
-	flags                  *pflag.FlagSet // the command line's, with alias
-	saveFlags              []string       // argv's flags the hint of a live swath du repeats (saveFlags)
-	cpuProfile, memProfile string         // SWATH_CPUPROFILE, SWATH_MEMPROFILE, resolved (checkSidePaths)
-	memProfileRate         int            // SWATH_MEMPROFILERATE, with memProfile
-	maxDuration, stall     time.Duration
-	spillWait              time.Duration // --spill-wait-timeout
-	partInterval           time.Duration
-	workers, encoders      int
-	partSize, rowBudget    size
-	spillBudget            zsize
-	spillReserve           zsize
-	resume, noJournal      bool
-	noSpill, spillCompress bool
-	spillPlain             bool
-	sources                map[string]any      // each provider's options value, by scheme
-	owners                 map[string][]string // a provider flag's name: the schemes it applies to
-	allVersions            *pflag.Flag         // --all-versions (nil without a provider on the range engine)
-	term                   termOptions
-	format                 string
-	columns                []string        // --columns
-	noHeader               bool            // --no-header
-	noSort                 bool            // --no-sort: text rows as they are listed (textout.Config.Unordered)
-	text                   *textout.Config // resolved: a text run's destination
-	held                   bool            // a held directory is listed: a local -o is made absolute once
-	localSources           []string        // resolved candidate local sources, including extra operands
-	localSourceInfo        os.FileInfo     // held directory identity, without resolving a path
-	filter                 filter.Spec
-	partMaxRows            int64
-	seedFrom               string
+	diag                      bool // swath diag list or count: the diagnostic flags too
+	out                       string
+	overwrite                 bool
+	workDir                   string
+	outputStore               cli.OutputStore
+	countOnly                 bool           // swath du or swath diag count: rows counted, none written
+	du                        bool           // swath du: the per-prefix totals
+	report                    string         // --report: a file, or - for stdout
+	trace                     string         // --trace: the run trace's file, resolved (checkSidePaths)
+	parsed                    bool           // command parsed enough to report an early refusal
+	argv                      []string       // the command line as recorded: canonical flags, then SOURCE
+	alias                     string         // SOURCE as given, when it is an alias (resolveAlias)
+	flags                     *pflag.FlagSet // the command line's, with alias
+	saveFlags                 []string       // argv's flags the hint of a live swath du repeats (saveFlags)
+	cpuProfile, memProfile    string         // SWATH_CPUPROFILE, SWATH_MEMPROFILE, resolved (checkSidePaths)
+	memProfileRate            int            // SWATH_MEMPROFILERATE, with memProfile
+	maxDuration, stall        time.Duration
+	spillWait                 time.Duration // --spill-wait-timeout
+	partInterval              time.Duration
+	workers, encoders         int
+	partSize, rowBudget       int64
+	spillBudget, spillReserve int64
+	resume, noJournal         bool
+	noSpill, spillCompress    bool
+	spillPlain                bool
+	sources                   map[string]any      // each provider's options value, by scheme
+	owners                    map[string][]string // a provider flag's name: the schemes it applies to
+	allVersions               *pflag.Flag         // --all-versions (nil without a provider on the range engine)
+	term                      termOptions
+	format                    string
+	columns                   []string        // --columns
+	noHeader                  bool            // --no-header
+	noSort                    bool            // --no-sort: text rows as they are listed (textout.Config.Unordered)
+	text                      *textout.Config // resolved: a text run's destination
+	held                      bool            // a held directory is listed: a local -o is made absolute once
+	localSources              []string        // resolved candidate local sources, including extra operands
+	localSourceInfo           os.FileInfo     // held directory identity, without resolving a path
+	filter                    filter.Spec
+	partMaxRows               int64
+	seedFrom                  string
 	// swath du's per-prefix totals: --depth, --max-prefixes,
 	// --apparent-size, and the local --allocated, --count-links and
 	// --max-inodes; totals is their output, resolved.
@@ -602,13 +605,7 @@ type options struct {
 	// SOURCE the totals are restricted to, as given ("": the dataset's
 	// scope).
 	fromDataset, datasetSource string
-	// A bucket -o (gs://, s3:// or az://): its work directory, its
-	// credentials, region and endpoint (--work-dir,
-	// --output-gcs-credentials-file, --output-s3-profile,
-	// --output-azure-sas-token, --output-s3-region, --output-endpoint-url),
-	// and the location, resolved (nil for any other output).
-	workDir, outputCreds, outputEndpoint, outputProfile, outputSAS, outputRegion string
-	remote                                                                       *objfile.Location
+	remote                     *objfile.Location // a bucket -o (gs://, s3:// or az://), resolved; nil for any other output
 }
 
 // swath du's --sort orders.
@@ -876,8 +873,11 @@ func runDu(ctx context.Context, args []string, stdout io.Writer) error {
 // takes the diagnostic flags, and its source is told it serves a
 // diagnostic command (registry.Request.Diag), so a run that swath diag
 // list started continues.
+//
+// resumed is set for swath resume: the command line is what a run recorded.
 type command struct {
 	diag, count, du bool
+	resumed         bool
 	embed           *embedding
 }
 
@@ -944,6 +944,7 @@ func parseList(args []string, stdout io.Writer, cmd command) (o options, root st
 	}()
 	f := newFlags(&o, cmd.diag)
 	o.countOnly, o.du = cmd.count, cmd.du
+	o.filter.Recorded = cmd.resumed
 	p, err := parseFlags(f, cmd.name(), args, nil)
 	setLog(o.term, "")
 	if errors.Is(err, pflag.ErrHelp) {
@@ -968,6 +969,9 @@ func parseList(args []string, stdout io.Writer, cmd command) (o options, root st
 	}
 	o.parsed = err == nil
 	o.depthSet, o.sortSet = f.Changed("depth") || f.Changed("max-depth"), f.Changed("sort")
+	if err == nil && len(p.operands) == 1 && o.fromDataset == "" {
+		cli.AcceptTenant(f, p.operands[0])
+	}
 	o.argv = commandLine(cmd.name(), p, p.operands...)
 	o.protectLocalOperands(p.operands)
 	switch {
@@ -1004,6 +1008,9 @@ func parseList(args []string, stdout io.Writer, cmd command) (o options, root st
 	if _, err := registry.Lookup(root); err != nil {
 		return o, "", usageError{err}
 	}
+	if err := cli.CheckLocal("--seed-from", o.seedFrom); err != nil {
+		return o, "", usageError{err}
+	}
 	if err := rateFitsStall(f, o.stall); err != nil {
 		return o, "", usageError{err}
 	}
@@ -1036,7 +1043,7 @@ func parseList(args []string, stdout io.Writer, cmd command) (o options, root st
 		o.filter.Base = h.Prefix // the held directory's keys start with its prefix
 	}
 	if f.Changed("sort-buffer") && o.rowBudget < inventory.MinRowBudget {
-		return o, "", usageError{fmt.Errorf("--sort-buffer %q: want at least %s", sizeText(int64(o.rowBudget)), sizeText(inventory.MinRowBudget))}
+		return o, "", usageError{fmt.Errorf("--sort-buffer %q: want at least %s", units.FormatSize(o.rowBudget), units.FormatSize(inventory.MinRowBudget))}
 	}
 	o.held = cmd.held() != nil
 	text, err := resolveOutput(&o, stdoutTerminal())
@@ -1185,12 +1192,15 @@ func runWith(ctx context.Context, cmd command, args []string, stdout io.Writer, 
 		// A text file is always replaced (written beside its name and
 		// renamed into place): --overwrite asks for what happens anyway.
 		Output: inventory.OutputConfig{Replace: o.overwrite && o.text == nil, Resume: resumed, NoJournal: o.noJournal, Text: o.text},
-		Limits: inventory.Limits{Workers: o.workers, Encoders: o.encoders, RowBudget: int64(o.rowBudget), PartSize: int64(o.partSize), PartInterval: o.partInterval, PartMaxRows: o.partMaxRows,
-			Spill: inventory.SpillLimits{Off: o.noSpill, Plain: o.spillPlain, Uncompressed: !o.spillCompress, Max: int64(o.spillBudget), Reserve: int64(o.spillReserve)}},
+		Limits: inventory.Limits{Workers: o.workers, Encoders: o.encoders, RowBudget: o.rowBudget, PartSize: o.partSize, PartInterval: o.partInterval, PartMaxRows: o.partMaxRows,
+			Spill: inventory.SpillLimits{Off: o.noSpill, Plain: o.spillPlain, Uncompressed: !o.spillCompress, Max: o.spillBudget, Reserve: o.spillReserve}},
 		Argv:    argv,
 		Attempt: att,
 		Filter:  &o.filter,
 		Warn:    func(c, m string) { elog().warn(c, m) },
+		Misplaced: func(err error) bool {
+			return pf.Classify != nil && pf.Classify(err) == source.CauseRegionRedirect
+		},
 	}
 	if t := o.totals; t != nil {
 		cfg.Totals = t.tally
@@ -1202,8 +1212,8 @@ func runWith(ctx context.Context, cmd command, args []string, stdout io.Writer, 
 		// The dataset goes to the bucket; the work directory is owned as a
 		// dataset directory is (lock, journal, spill, receipts).
 		cfg.Output.Dir = o.workDir
-		cfg.Output.Remote = &inventory.RemoteOutput{Location: o.remote.String(), Endpoint: o.outputEndpoint, CredentialsFile: o.outputCreds,
-			Profile: o.outputProfile, SAS: o.outputSAS, Region: o.outputRegion}
+		remote := importer.RemoteOutput(o.remote.String(), o.outputStore)
+		cfg.Output.Remote = &remote
 	}
 	prof, err := startProfiles(o.cpuProfile, o.memProfile, o.memProfileRate, func(m string) { elog().warn(warnProfile, m) })
 	if err != nil {
@@ -1773,42 +1783,6 @@ func checkSingleLink(f *os.File, fi os.FileInfo) error {
 	return err
 }
 
-// size is a byte count flag, positive, parsed as the size filters are
-// (filter.ParseSize: binary units, any case, an exact decimal quantity).
-type size int64
-
-// zsize is a size that may also be 0 (off).
-type zsize size
-
-func (s *zsize) String() string { return (*size)(s).String() }
-
-func (s *zsize) Set(v string) error {
-	n, err := filter.ParseSize(v)
-	if err != nil {
-		return err
-	}
-	*s = zsize(n)
-	return nil
-}
-
-func (s *size) String() string { return strconv.FormatInt(int64(*s), 10) }
-
-func (s *size) Type() string { return "size" }
-
-func (s *zsize) Type() string { return "size" }
-
-func (s *size) Set(v string) error {
-	n, err := filter.ParseSize(v)
-	if err != nil {
-		return err
-	}
-	if n <= 0 {
-		return errors.New("want a size above 0, such as 64MiB")
-	}
-	*s = size(n)
-	return nil
-}
-
 // narrowRoot is an object-store root narrowed to the logical prefix the
 // includes share (filter.Spec.NarrowPrefix), any disjoint physical fallback
 // prefixes strictly inside that logical scope (filter.Spec.DisjointPrefixes,
@@ -1837,7 +1811,7 @@ func narrowRoot(root string, f *filter.Spec) (string, []string, string) {
 	}
 	listed := root
 	if why == filter.Narrowed {
-		if r := pf.WithPrefix(root, narrowed); r != root {
+		if r := pf.WithPrefix(root, narrowed); r != root && source.RedactRoot(r) == r { // no signature is recorded, though a key has it
 			listed = r
 		} else {
 			return root, nil, filter.NarrowDeclined
@@ -1847,5 +1821,9 @@ func narrowRoot(root string, f *filter.Spec) (string, []string, string) {
 	if listed != root {
 		effective = narrowed
 	}
-	return listed, f.DisjointPrefixes(effective), why
+	apart := f.DisjointPrefixes(effective)
+	if slices.ContainsFunc(apart, func(p string) bool { return source.SignedQuery(p) >= 0 }) {
+		apart = nil // they are recorded
+	}
+	return listed, apart, why
 }

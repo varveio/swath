@@ -11,9 +11,9 @@ _swath_list() {
         '--format=[on stdout: auto is the table on a terminal, TSV otherwise]:value:(auto table tsv jsonl)' \
         '--no-header[TSV: leave out the header line of column names]' \
         '*--columns=[TSV and JSONL: these columns, in order (repeatable)]:NAME[,NAME...]: ' \
-        '--overwrite[replace a previous dataset in -o]' \
+        '--overwrite[replace a previous dataset in a local -o]' \
         '--no-sort[text rows: write each as it is listed, in no order]' \
-        '--work-dir=[with a bucket -o: the local work directory (lock, journal, spill)]:DIR:_files -/' \
+        '--work-dir=[the local directory for a run'\''s working files, never the dataset]:DIR:_files -/' \
         '--output-gcs-credentials-file=[credentials for a GCS -o (default: Application Default Credentials)]:FILE:_files' \
         '--output-s3-region=[the region of an S3 -o]:NAME: ' \
         '--output-s3-profile=[the shared config profile an S3 -o takes credentials (and region) from]:NAME: ' \
@@ -25,8 +25,8 @@ _swath_list() {
         '*--exclude-regex=[drop keys this RE2 regex matches anywhere in the key (repeatable)]:REGEX: ' \
         '--min-size=[keep objects (local: entries) of at least this size (1K, 1.5GiB)]:SIZE: ' \
         '--max-size=[keep objects or entries of at most this size]:SIZE: ' \
-        '--modified-since=[keep objects or entries modified at or after TIME (2026-01-01, 7d)]:TIME: ' \
-        '--modified-until=[keep objects or entries modified at or before this time]:TIME: ' \
+        '--modified-since=[keep objects or entries modified at or after TIME (2026-01-01, now-7d)]:TIME: ' \
+        '--modified-until=[keep objects or entries modified at or before TIME (a date: its end)]:TIME: ' \
         '*--storage-class=[keep objects in these storage classes (STANDARD,GLACIER; repeatable)]:NAME[,NAME...]: ' \
         '(-j --workers)'{-j+,--workers=}'[listing workers (normally 64; source-specific defaults may differ)]:N: ' \
         '--encoders=[Parquet encoders, or a .zst file'\''s compression jobs (default: CPUs)]:N: ' \
@@ -76,10 +76,12 @@ _swath_list() {
         '--s3-requester-pays[accept the request charges of a requester-pays bucket]' \
         '--s3-path-style[address the bucket in the path (default with --endpoint-url)]' \
         '--no-s3-path-style[address the bucket in the host name, also with --endpoint-url]' \
+        '--s3-fips[use the FIPS endpoint (s3-fips.REGION.amazonaws.com)]' \
+        '--no-s3-fips[do not use FIPS, also with AWS_USE_FIPS_ENDPOINT]' \
+        '--s3-dualstack[use the dual-stack (IPv6) endpoint]' \
+        '--no-s3-dualstack[do not use dual stack, also with AWS_USE_DUALSTACK_ENDPOINT]' \
         '--s3-bearer-token-command=[a shell command printing a bearer token, sent instead of SigV4]:COMMAND: ' \
         '--s3-bearer-token-refresh-interval=[run --s3-bearer-token-command again after this long]:DURATION: ' \
-        '--s3-fips[use the FIPS endpoint (s3-fips.REGION.amazonaws.com)]' \
-        '--s3-dualstack[use the dual-stack (IPv6) endpoint]' \
         '--s3-compat=[the S3-compatible store the bucket is on]:value:(auto s3 r2 b2)' \
         '--s3-listing=[list by key ranges (range) or folder by folder (tree)]:value:(auto range tree)' \
         '--s3-fetch-owner[fill owner_id and owner_display_name]' \
@@ -106,8 +108,8 @@ _swath_du() {
         '*--exclude-regex=[drop keys this RE2 regex matches anywhere in the key (repeatable)]:REGEX: ' \
         '--min-size=[keep objects (local: entries) of at least this size (1K, 1.5GiB)]:SIZE: ' \
         '--max-size=[keep objects or entries of at most this size]:SIZE: ' \
-        '--modified-since=[keep objects or entries modified at or after TIME (2026-01-01, 7d)]:TIME: ' \
-        '--modified-until=[keep objects or entries modified at or before this time]:TIME: ' \
+        '--modified-since=[keep objects or entries modified at or after TIME (2026-01-01, now-7d)]:TIME: ' \
+        '--modified-until=[keep objects or entries modified at or before TIME (a date: its end)]:TIME: ' \
         '*--storage-class=[keep objects in these storage classes (STANDARD,GLACIER; repeatable)]:NAME[,NAME...]: ' \
         '(-j --workers)'{-j+,--workers=}'[listing workers (normally 64; source-specific defaults may differ)]:N: ' \
         '--seed-from=[object stores: start from a previous listing'\''s key distribution]:PATH:_files' \
@@ -150,10 +152,12 @@ _swath_du() {
         '--s3-requester-pays[accept the request charges of a requester-pays bucket]' \
         '--s3-path-style[address the bucket in the path (default with --endpoint-url)]' \
         '--no-s3-path-style[address the bucket in the host name, also with --endpoint-url]' \
+        '--s3-fips[use the FIPS endpoint (s3-fips.REGION.amazonaws.com)]' \
+        '--no-s3-fips[do not use FIPS, also with AWS_USE_FIPS_ENDPOINT]' \
+        '--s3-dualstack[use the dual-stack (IPv6) endpoint]' \
+        '--no-s3-dualstack[do not use dual stack, also with AWS_USE_DUALSTACK_ENDPOINT]' \
         '--s3-bearer-token-command=[a shell command printing a bearer token, sent instead of SigV4]:COMMAND: ' \
         '--s3-bearer-token-refresh-interval=[run --s3-bearer-token-command again after this long]:DURATION: ' \
-        '--s3-fips[use the FIPS endpoint (s3-fips.REGION.amazonaws.com)]' \
-        '--s3-dualstack[use the dual-stack (IPv6) endpoint]' \
         '--s3-compat=[the S3-compatible store the bucket is on]:value:(auto s3 r2 b2)' \
         '--s3-listing=[list by key ranges (range) or folder by folder (tree)]:value:(auto range tree)' \
         '--s3-fetch-owner[fill owner_id and owner_display_name]' \
@@ -168,9 +172,9 @@ _swath_diag_list() {
         '--format=[on stdout: auto is the table on a terminal, TSV otherwise]:value:(auto table tsv jsonl)' \
         '--no-header[TSV: leave out the header line of column names]' \
         '*--columns=[TSV and JSONL: these columns, in order (repeatable)]:NAME[,NAME...]: ' \
-        '--overwrite[replace a previous dataset in -o]' \
+        '--overwrite[replace a previous dataset in a local -o]' \
         '--no-sort[text rows: write each as it is listed, in no order]' \
-        '--work-dir=[with a bucket -o: the local work directory (lock, journal, spill)]:DIR:_files -/' \
+        '--work-dir=[the local directory for a run'\''s working files, never the dataset]:DIR:_files -/' \
         '--output-gcs-credentials-file=[credentials for a GCS -o (default: Application Default Credentials)]:FILE:_files' \
         '--output-s3-region=[the region of an S3 -o]:NAME: ' \
         '--output-s3-profile=[the shared config profile an S3 -o takes credentials (and region) from]:NAME: ' \
@@ -182,8 +186,8 @@ _swath_diag_list() {
         '*--exclude-regex=[drop keys this RE2 regex matches anywhere in the key (repeatable)]:REGEX: ' \
         '--min-size=[keep objects (local: entries) of at least this size (1K, 1.5GiB)]:SIZE: ' \
         '--max-size=[keep objects or entries of at most this size]:SIZE: ' \
-        '--modified-since=[keep objects or entries modified at or after TIME (2026-01-01, 7d)]:TIME: ' \
-        '--modified-until=[keep objects or entries modified at or before this time]:TIME: ' \
+        '--modified-since=[keep objects or entries modified at or after TIME (2026-01-01, now-7d)]:TIME: ' \
+        '--modified-until=[keep objects or entries modified at or before TIME (a date: its end)]:TIME: ' \
         '*--storage-class=[keep objects in these storage classes (STANDARD,GLACIER; repeatable)]:NAME[,NAME...]: ' \
         '(-j --workers)'{-j+,--workers=}'[listing workers (normally 64; source-specific defaults may differ)]:N: ' \
         '--encoders=[Parquet encoders, or a .zst file'\''s compression jobs (default: CPUs)]:N: ' \
@@ -248,10 +252,12 @@ _swath_diag_list() {
         '--s3-requester-pays[accept the request charges of a requester-pays bucket]' \
         '--s3-path-style[address the bucket in the path (default with --endpoint-url)]' \
         '--no-s3-path-style[address the bucket in the host name, also with --endpoint-url]' \
+        '--s3-fips[use the FIPS endpoint (s3-fips.REGION.amazonaws.com)]' \
+        '--no-s3-fips[do not use FIPS, also with AWS_USE_FIPS_ENDPOINT]' \
+        '--s3-dualstack[use the dual-stack (IPv6) endpoint]' \
+        '--no-s3-dualstack[do not use dual stack, also with AWS_USE_DUALSTACK_ENDPOINT]' \
         '--s3-bearer-token-command=[a shell command printing a bearer token, sent instead of SigV4]:COMMAND: ' \
         '--s3-bearer-token-refresh-interval=[run --s3-bearer-token-command again after this long]:DURATION: ' \
-        '--s3-fips[use the FIPS endpoint (s3-fips.REGION.amazonaws.com)]' \
-        '--s3-dualstack[use the dual-stack (IPv6) endpoint]' \
         '--s3-compat=[the S3-compatible store the bucket is on]:value:(auto s3 r2 b2)' \
         '--s3-listing=[list by key ranges (range) or folder by folder (tree)]:value:(auto range tree)' \
         '--s3-fetch-owner[fill owner_id and owner_display_name]' \
@@ -268,8 +274,8 @@ _swath_diag_count() {
         '*--exclude-regex=[drop keys this RE2 regex matches anywhere in the key (repeatable)]:REGEX: ' \
         '--min-size=[keep objects (local: entries) of at least this size (1K, 1.5GiB)]:SIZE: ' \
         '--max-size=[keep objects or entries of at most this size]:SIZE: ' \
-        '--modified-since=[keep objects or entries modified at or after TIME (2026-01-01, 7d)]:TIME: ' \
-        '--modified-until=[keep objects or entries modified at or before this time]:TIME: ' \
+        '--modified-since=[keep objects or entries modified at or after TIME (2026-01-01, now-7d)]:TIME: ' \
+        '--modified-until=[keep objects or entries modified at or before TIME (a date: its end)]:TIME: ' \
         '*--storage-class=[keep objects in these storage classes (STANDARD,GLACIER; repeatable)]:NAME[,NAME...]: ' \
         '(-j --workers)'{-j+,--workers=}'[listing workers (normally 64; source-specific defaults may differ)]:N: ' \
         '--seed-from=[object stores: start from a previous listing'\''s key distribution]:PATH:_files' \
@@ -322,10 +328,12 @@ _swath_diag_count() {
         '--s3-requester-pays[accept the request charges of a requester-pays bucket]' \
         '--s3-path-style[address the bucket in the path (default with --endpoint-url)]' \
         '--no-s3-path-style[address the bucket in the host name, also with --endpoint-url]' \
+        '--s3-fips[use the FIPS endpoint (s3-fips.REGION.amazonaws.com)]' \
+        '--no-s3-fips[do not use FIPS, also with AWS_USE_FIPS_ENDPOINT]' \
+        '--s3-dualstack[use the dual-stack (IPv6) endpoint]' \
+        '--no-s3-dualstack[do not use dual stack, also with AWS_USE_DUALSTACK_ENDPOINT]' \
         '--s3-bearer-token-command=[a shell command printing a bearer token, sent instead of SigV4]:COMMAND: ' \
         '--s3-bearer-token-refresh-interval=[run --s3-bearer-token-command again after this long]:DURATION: ' \
-        '--s3-fips[use the FIPS endpoint (s3-fips.REGION.amazonaws.com)]' \
-        '--s3-dualstack[use the dual-stack (IPv6) endpoint]' \
         '--s3-compat=[the S3-compatible store the bucket is on]:value:(auto s3 r2 b2)' \
         '--s3-listing=[list by key ranges (range) or folder by folder (tree)]:value:(auto range tree)' \
         '--s3-fetch-owner[fill owner_id and owner_display_name]' \
@@ -404,28 +412,38 @@ _swath_import_s3-inventory_source() {
 _swath_import_s3-inventory() {
     _arguments \
         '--all-versions[every version and delete marker (s3-versions/v1), not the current objects]' \
-        '--anonymous[read an s3:// SOURCE unsigned (a public bucket)]' \
+        '--anonymous[send no credentials (a public bucket or container)]' \
+        '--ca-bundle=[trust the certificates in this PEM file besides the system'\''s]:FILE:_files' \
         '--color=[color progress, closing lines, the help and du'\''s view]:value:(auto always never)' \
         '--duckdb=[the duckdb command line (1.5 or later) that sorts by range]:COMMAND: ' \
-        '--endpoint-url=[an S3-compatible endpoint for an s3:// SOURCE (path-style)]:URL: ' \
+        '--endpoint-url=[the service URL in place of the provider'\''s own (emulators, MinIO)]:URL: ' \
         '--log-format=[stderr as text, or json: one JSON object per line]:value:(text json)' \
         '--mode=[how rows are put in order: auto streams, and sorts by range when it must]:value:(auto stream range)' \
+        '--no-s3-dualstack[do not use dual stack, also with AWS_USE_DUALSTACK_ENDPOINT]' \
+        '--no-s3-fips[do not use FIPS, also with AWS_USE_FIPS_ENDPOINT]' \
+        '--no-s3-path-style[address the bucket in the host name, also with --endpoint-url]' \
+        '--no-verify-ssl[do not verify the service'\''s TLS certificate (warns)]' \
         '(-o --output)'{-o+,--output=}'[the dataset: a local DIR, or a bucket prefix (s3://, gs://, az://)]:PATH:_files' \
-        '--output-azure-sas-token=[a shared access signature for an Azure -o]:TOKEN: ' \
+        '--output-azure-sas-token=[a shared access signature for an Azure -o; never recorded]:TOKEN: ' \
         '--output-endpoint-url=[the endpoint of a bucket -o (default: the provider'\''s)]:URL: ' \
         '--output-gcs-credentials-file=[credentials for a GCS -o (default: Application Default Credentials)]:FILE:_files' \
         '--output-s3-profile=[the shared config profile an S3 -o takes credentials (and region) from]:NAME: ' \
         '--output-s3-region=[the region of an S3 -o]:NAME: ' \
         '--overwrite[replace a previous dataset in a local -o]' \
-        '--part-size=[the encoded size a part is cut at]:SIZE: ' \
+        '--part-size=[target size of a Parquet part]:SIZE: ' \
         '--prefix=[only the keys under PREFIX (default: everything the source holds)]:PREFIX: ' \
         '*'{-q,--quiet}'[no warnings, no automatic progress or closing lines (-qq: no errors)]' \
-        '--report=[write the import'\''s JSON report to FILE (- for stdout)]:FILE:_files' \
+        '--report=[write the run report (JSON) to FILE, or - for stdout, at the end]:FILE:_files' \
+        '--s3-credentials-file=[read this shared credentials file in place of ~/.aws/credentials]:FILE:_files' \
+        '--s3-dualstack[use the dual-stack (IPv6) endpoint]' \
+        '--s3-fips[use the FIPS endpoint (s3-fips.REGION.amazonaws.com)]' \
+        '--s3-path-style[address the bucket in the path (default with --endpoint-url)]' \
         '--s3-profile=[the shared config profile: its credentials, region and endpoint]:NAME: ' \
-        '--s3-region=[the region of an s3:// SOURCE'\''s bucket]:NAME: ' \
-        '--scratch=[where temporary files go (default: in the output'\''s workspace, or the system'\''s for a bucket -o)]:DIR:_files -/' \
+        '--s3-region=[the bucket'\''s region]:NAME: ' \
+        '--s3-requester-pays[accept the request charges of a requester-pays bucket]' \
         '--seed-from=[a previous dataset of the bucket, a local directory, whose key distribution sets the range sort'\''s key ranges]:PATH:_files' \
         '*'{-v,--verbose}'[a start line, progress records; -vv, -vvv: the request log]' \
+        '--work-dir=[the local directory for a run'\''s working files, never the dataset]:DIR:_files -/' \
         '(-j --workers)'{-j+,--workers=}'[goroutines reading files, sorting and encoding at once (default: one per CPU)]:N: ' \
         '(-h --help)'{-h,--help}'[print help]' \
         '1:source:_swath_import_s3-inventory_source'
@@ -442,22 +460,23 @@ _swath_import_s3-metadata() {
         '--duckdb=[the duckdb command line (1.5 or later) that sorts by range]:COMMAND: ' \
         '--log-format=[stderr as text, or json: one JSON object per line]:value:(text json)' \
         '(-o --output)'{-o+,--output=}'[the dataset: a local DIR, or a bucket prefix (s3://, gs://, az://)]:PATH:_files' \
-        '--output-azure-sas-token=[a shared access signature for an Azure -o]:TOKEN: ' \
+        '--output-azure-sas-token=[a shared access signature for an Azure -o; never recorded]:TOKEN: ' \
         '--output-endpoint-url=[the endpoint of a bucket -o (default: the provider'\''s)]:URL: ' \
         '--output-gcs-credentials-file=[credentials for a GCS -o (default: Application Default Credentials)]:FILE:_files' \
         '--output-s3-profile=[the shared config profile an S3 -o takes credentials (and region) from]:NAME: ' \
         '--output-s3-region=[the region of an S3 -o]:NAME: ' \
         '--overwrite[replace a previous dataset in a local -o]' \
-        '--part-size=[the encoded size a part is cut at]:SIZE: ' \
+        '--part-size=[target size of a Parquet part]:SIZE: ' \
         '--prefix=[only the keys under PREFIX (default: everything the source holds)]:PREFIX: ' \
         '*'{-q,--quiet}'[no warnings, no automatic progress or closing lines (-qq: no errors)]' \
-        '--report=[write the import'\''s JSON report to FILE (- for stdout)]:FILE:_files' \
+        '--report=[write the run report (JSON) to FILE, or - for stdout, at the end]:FILE:_files' \
+        '--s3-credentials-file=[read this shared credentials file in place of ~/.aws/credentials]:FILE:_files' \
         '--s3-profile=[the shared config profile: its credentials, region and endpoint]:NAME: ' \
-        '--s3-region=[the region of an s3:// SOURCE'\''s bucket]:NAME: ' \
-        '--scratch=[where temporary files go (default: in the output'\''s workspace, or the system'\''s for a bucket -o)]:DIR:_files -/' \
+        '--s3-region=[the bucket'\''s region]:NAME: ' \
         '--seed-from=[a previous dataset of the bucket, a local directory, whose key distribution sets the range sort'\''s key ranges]:PATH:_files' \
         '--snapshot=[the table'\''s snapshot to read (default: the current one)]:ID: ' \
         '*'{-v,--verbose}'[a start line, progress records; -vv, -vvv: the request log]' \
+        '--work-dir=[the local directory for a run'\''s working files, never the dataset]:DIR:_files -/' \
         '(-j --workers)'{-j+,--workers=}'[goroutines reading files, sorting and encoding at once (default: one per CPU)]:N: ' \
         '(-h --help)'{-h,--help}'[print help]' \
         '1:source:_swath_import_s3-metadata_source'
@@ -470,29 +489,31 @@ _swath_import_gcs-insights_source() {
 _swath_import_gcs-insights() {
     _arguments \
         '--all-versions[live and noncurrent generations (gcs-generations/v1), not the live objects]' \
-        '--billing-project=[run the BigQuery jobs in this project, which pays (default: SOURCE'\''s)]:NAME: ' \
+        '--bigquery-billing-project=[run the BigQuery jobs in this project, which pays (default: SOURCE'\''s)]:NAME: ' \
+        '--bigquery-endpoint-url=[the BigQuery API'\''s base URL, in place of Google'\''s]:URL: ' \
         '--bucket=[the bucket to import (required)]:NAME: ' \
+        '--ca-bundle=[trust the certificates in this PEM file besides the system'\''s]:FILE:_files' \
         '--color=[color progress, closing lines, the help and du'\''s view]:value:(auto always never)' \
         '--duckdb=[the duckdb command line (1.5 or later) that sorts by range]:COMMAND: ' \
-        '--endpoint-url=[the BigQuery API'\''s base URL, in place of Google'\''s]:URL: ' \
         '--gcs-credentials-file=[a service-account or authorized-user JSON file (default: ADC)]:FILE:_files' \
         '--location=[the dataset'\''s BigQuery location (default: BigQuery finds it)]:NAME: ' \
         '--log-format=[stderr as text, or json: one JSON object per line]:value:(text json)' \
         '--max-bytes-billed=[fail rather than have BigQuery bill more bytes than this]:SIZE: ' \
+        '--no-verify-ssl[do not verify the service'\''s TLS certificate (warns)]' \
         '(-o --output)'{-o+,--output=}'[the dataset: a local DIR, or a bucket prefix (s3://, gs://, az://)]:PATH:_files' \
-        '--output-azure-sas-token=[a shared access signature for an Azure -o]:TOKEN: ' \
+        '--output-azure-sas-token=[a shared access signature for an Azure -o; never recorded]:TOKEN: ' \
         '--output-endpoint-url=[the endpoint of a bucket -o (default: the provider'\''s)]:URL: ' \
         '--output-gcs-credentials-file=[credentials for a GCS -o (default: Application Default Credentials)]:FILE:_files' \
         '--output-s3-profile=[the shared config profile an S3 -o takes credentials (and region) from]:NAME: ' \
         '--output-s3-region=[the region of an S3 -o]:NAME: ' \
         '--overwrite[replace a previous dataset in a local -o]' \
-        '--part-size=[the encoded size a part is cut at]:SIZE: ' \
+        '--part-size=[target size of a Parquet part]:SIZE: ' \
         '--prefix=[only the keys under PREFIX (default: everything the source holds)]:PREFIX: ' \
         '*'{-q,--quiet}'[no warnings, no automatic progress or closing lines (-qq: no errors)]' \
-        '--report=[write the import'\''s JSON report to FILE (- for stdout)]:FILE:_files' \
-        '--scratch=[where temporary files go (default: in the output'\''s workspace, or the system'\''s for a bucket -o)]:DIR:_files -/' \
+        '--report=[write the run report (JSON) to FILE, or - for stdout, at the end]:FILE:_files' \
         '--staging=[have BigQuery export the rows as Parquet files under this prefix, and import those: for large buckets]:gs\://BUCKET/PREFIX: ' \
         '*'{-v,--verbose}'[a start line, progress records; -vv, -vvv: the request log]' \
+        '--work-dir=[the local directory for a run'\''s working files, never the dataset]:DIR:_files -/' \
         '(-j --workers)'{-j+,--workers=}'[goroutines reading files, sorting and encoding at once (default: one per CPU)]:N: ' \
         '(-h --help)'{-h,--help}'[print help]' \
         '1:source:_swath_import_gcs-insights_source'
@@ -504,25 +525,30 @@ _swath_import_gcs-inventory_source() {
 
 _swath_import_gcs-inventory() {
     _arguments \
+        '--anonymous[send no credentials (a public bucket or container)]' \
+        '--ca-bundle=[trust the certificates in this PEM file besides the system'\''s]:FILE:_files' \
         '--color=[color progress, closing lines, the help and du'\''s view]:value:(auto always never)' \
         '--duckdb=[the duckdb command line (1.5 or later) that sorts by range]:COMMAND: ' \
+        '--endpoint-url=[the service URL in place of the provider'\''s own (emulators, MinIO)]:URL: ' \
+        '--gcs-billing-project=[bill a requester-pays bucket'\''s requests to this project]:NAME: ' \
         '--gcs-credentials-file=[a service-account or authorized-user JSON file (default: ADC)]:FILE:_files' \
         '--log-format=[stderr as text, or json: one JSON object per line]:value:(text json)' \
         '--mode=[how rows are put in order: auto streams, and sorts by range when it must]:value:(auto stream range)' \
+        '--no-verify-ssl[do not verify the service'\''s TLS certificate (warns)]' \
         '(-o --output)'{-o+,--output=}'[the dataset: a local DIR, or a bucket prefix (s3://, gs://, az://)]:PATH:_files' \
-        '--output-azure-sas-token=[a shared access signature for an Azure -o]:TOKEN: ' \
+        '--output-azure-sas-token=[a shared access signature for an Azure -o; never recorded]:TOKEN: ' \
         '--output-endpoint-url=[the endpoint of a bucket -o (default: the provider'\''s)]:URL: ' \
         '--output-gcs-credentials-file=[credentials for a GCS -o (default: Application Default Credentials)]:FILE:_files' \
         '--output-s3-profile=[the shared config profile an S3 -o takes credentials (and region) from]:NAME: ' \
         '--output-s3-region=[the region of an S3 -o]:NAME: ' \
         '--overwrite[replace a previous dataset in a local -o]' \
-        '--part-size=[the encoded size a part is cut at]:SIZE: ' \
+        '--part-size=[target size of a Parquet part]:SIZE: ' \
         '--prefix=[only the keys under PREFIX (default: everything the source holds)]:PREFIX: ' \
         '*'{-q,--quiet}'[no warnings, no automatic progress or closing lines (-qq: no errors)]' \
-        '--report=[write the import'\''s JSON report to FILE (- for stdout)]:FILE:_files' \
-        '--scratch=[where temporary files go (default: in the output'\''s workspace, or the system'\''s for a bucket -o)]:DIR:_files -/' \
+        '--report=[write the run report (JSON) to FILE, or - for stdout, at the end]:FILE:_files' \
         '--seed-from=[a previous dataset of the bucket, a local directory, whose key distribution sets the range sort'\''s key ranges]:PATH:_files' \
         '*'{-v,--verbose}'[a start line, progress records; -vv, -vvv: the request log]' \
+        '--work-dir=[the local directory for a run'\''s working files, never the dataset]:DIR:_files -/' \
         '(-j --workers)'{-j+,--workers=}'[goroutines reading files, sorting and encoding at once (default: one per CPU)]:N: ' \
         '(-h --help)'{-h,--help}'[print help]' \
         '1:source:_swath_import_gcs-inventory_source'
@@ -535,18 +561,18 @@ _swath_import_hdfs-fsimage() {
         '--hdfs-version-file=[the VERSION file beside the image, whose cluster and block pool IDs the manifest records]:FILE:_files' \
         '--log-format=[stderr as text, or json: one JSON object per line]:value:(text json)' \
         '(-o --output)'{-o+,--output=}'[the dataset: a local DIR, or a bucket prefix (s3://, gs://, az://)]:PATH:_files' \
-        '--output-azure-sas-token=[a shared access signature for an Azure -o]:TOKEN: ' \
+        '--output-azure-sas-token=[a shared access signature for an Azure -o; never recorded]:TOKEN: ' \
         '--output-endpoint-url=[the endpoint of a bucket -o (default: the provider'\''s)]:URL: ' \
         '--output-gcs-credentials-file=[credentials for a GCS -o (default: Application Default Credentials)]:FILE:_files' \
         '--output-s3-profile=[the shared config profile an S3 -o takes credentials (and region) from]:NAME: ' \
         '--output-s3-region=[the region of an S3 -o]:NAME: ' \
         '--overwrite[replace a previous dataset in a local -o]' \
-        '--part-size=[the encoded size a part is cut at]:SIZE: ' \
+        '--part-size=[target size of a Parquet part]:SIZE: ' \
         '--prefix=[only the keys under PREFIX (default: everything the source holds)]:PREFIX: ' \
         '*'{-q,--quiet}'[no warnings, no automatic progress or closing lines (-qq: no errors)]' \
-        '--report=[write the import'\''s JSON report to FILE (- for stdout)]:FILE:_files' \
-        '--scratch=[where temporary files go (default: in the output'\''s workspace, or the system'\''s for a bucket -o)]:DIR:_files -/' \
+        '--report=[write the run report (JSON) to FILE, or - for stdout, at the end]:FILE:_files' \
         '*'{-v,--verbose}'[a start line, progress records; -vv, -vvv: the request log]' \
+        '--work-dir=[the local directory for a run'\''s working files, never the dataset]:DIR:_files -/' \
         '(-j --workers)'{-j+,--workers=}'[goroutines reading files, sorting and encoding at once (default: one per CPU)]:N: ' \
         '(-h --help)'{-h,--help}'[print help]' \
         '1:file:_files'
@@ -556,24 +582,24 @@ _swath_import_listing() {
     _arguments \
         '--color=[color progress, closing lines, the help and du'\''s view]:value:(auto always never)' \
         '--duckdb=[the duckdb command line (1.5 or later) that sorts by range]:COMMAND: ' \
-        '--listed-at=[when the source was listed, in RFC 3339 (default: not recorded)]:TIME: ' \
+        '--listed-at=[when the source was listed (default: not recorded)]:TIME: ' \
         '--log-format=[stderr as text, or json: one JSON object per line]:value:(text json)' \
         '--mode=[how rows are put in order: auto streams, and sorts by range when it must]:value:(auto stream range)' \
         '(-o --output)'{-o+,--output=}'[the dataset: a local DIR, or a bucket prefix (s3://, gs://, az://)]:PATH:_files' \
-        '--output-azure-sas-token=[a shared access signature for an Azure -o]:TOKEN: ' \
+        '--output-azure-sas-token=[a shared access signature for an Azure -o; never recorded]:TOKEN: ' \
         '--output-endpoint-url=[the endpoint of a bucket -o (default: the provider'\''s)]:URL: ' \
         '--output-gcs-credentials-file=[credentials for a GCS -o (default: Application Default Credentials)]:FILE:_files' \
         '--output-s3-profile=[the shared config profile an S3 -o takes credentials (and region) from]:NAME: ' \
         '--output-s3-region=[the region of an S3 -o]:NAME: ' \
         '--overwrite[replace a previous dataset in a local -o]' \
-        '--part-size=[the encoded size a part is cut at]:SIZE: ' \
+        '--part-size=[target size of a Parquet part]:SIZE: ' \
         '--partial[record that the listing is known to lack entries of the source]' \
         '--prefix=[only the keys under PREFIX (default: everything the source holds)]:PREFIX: ' \
         '*'{-q,--quiet}'[no warnings, no automatic progress or closing lines (-qq: no errors)]' \
-        '--report=[write the import'\''s JSON report to FILE (- for stdout)]:FILE:_files' \
-        '--scratch=[where temporary files go (default: in the output'\''s workspace, or the system'\''s for a bucket -o)]:DIR:_files -/' \
+        '--report=[write the run report (JSON) to FILE, or - for stdout, at the end]:FILE:_files' \
         '--source-uri=[what was listed, which the manifest records (required)]:URI: ' \
         '*'{-v,--verbose}'[a start line, progress records; -vv, -vvv: the request log]' \
+        '--work-dir=[the local directory for a run'\''s working files, never the dataset]:DIR:_files -/' \
         '(-j --workers)'{-j+,--workers=}'[goroutines reading files, sorting and encoding at once (default: one per CPU)]:N: ' \
         '(-h --help)'{-h,--help}'[print help]' \
         '1:file:_files'

@@ -18,6 +18,7 @@ package remote
 
 import (
 	"context"
+	"crypto/tls"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -31,6 +32,7 @@ import (
 	"cloud.google.com/go/auth"
 	"cloud.google.com/go/auth/credentials"
 	"github.com/aws/aws-sdk-go-v2/aws"
+	awshttp "github.com/aws/aws-sdk-go-v2/aws/transport/http"
 	"github.com/aws/aws-sdk-go-v2/config"
 	s3sdk "github.com/aws/aws-sdk-go-v2/service/s3"
 
@@ -93,9 +95,8 @@ func OpenWith(ctx context.Context, location string, o Options) (*Store, error) {
 	if err != nil {
 		return nil, err
 	}
-	pool := http.DefaultTransport.(*http.Transport).Clone()
+	pool := o.pool()
 	sizeTransport(pool, poolRequests)
-	pool.ResponseHeaderTimeout = o.timeout()
 	// Every attempt the SDKs make, their retries included, is observed
 	// (objfile.Observer), below any check that may refuse a response.
 	observed := ranged.Observe(pool)
@@ -103,9 +104,7 @@ func OpenWith(ctx context.Context, location string, o Options) (*Store, error) {
 	var opener objfile.Opener
 	switch l.Scheme {
 	case "s3":
-		// As the SDK's own client: a redirect is the answer.
-		hc := &http.Client{Transport: observed, CheckRedirect: noRedirect}
-		opts := []func(*config.LoadOptions) error{config.WithHTTPClient(hc)}
+		opts := []func(*config.LoadOptions) error{config.WithHTTPClient(chainClient(pool))}
 		if o.Profile != "" {
 			opts = append(opts, config.WithSharedConfigProfile(o.Profile))
 		}
@@ -119,7 +118,21 @@ func OpenWith(ctx context.Context, location string, o Options) (*Store, error) {
 		if err != nil {
 			return nil, err
 		}
+		if bc, ok := cfg.HTTPClient.(*awshttp.BuildableClient); ok {
+			// The CA bundle, if one is configured, and nothing else: the
+			// SDK's own TLS configuration offers HTTP/2, which pool may not
+			// speak.
+			if tc := bc.GetTransport().TLSClientConfig; tc != nil && tc.RootCAs != nil {
+				if pool.TLSClientConfig == nil {
+					pool.TLSClientConfig = &tls.Config{MinVersion: tls.VersionTLS12}
+				}
+				pool.TLSClientConfig.RootCAs = tc.RootCAs
+			}
+		}
+		// As the SDK's own client: a redirect is the answer.
+		hc := &http.Client{Transport: observed, CheckRedirect: noRedirect}
 		client := s3sdk.NewFromConfig(cfg, func(so *s3sdk.Options) {
+			so.HTTPClient = hc
 			if o.Endpoint != "" {
 				so.BaseEndpoint, so.UsePathStyle = aws.String(o.Endpoint), true
 			}
@@ -156,6 +169,25 @@ func OpenWith(ctx context.Context, location string, o Options) (*Store, error) {
 	}
 	s.o = objfile.Root(opener, l.Prefix)
 	return s, nil
+}
+
+// chainClient is the client an S3 Store's configuration is loaded with, and
+// its credential chain keeps: the SDK's buildable one, the only kind it adds
+// a CA bundle to (AWS_CA_BUNDLE, a profile's ca_bundle; any other client
+// fails the load). It has pool's proxy, header timeout and trust, the trust
+// a copy, as the SDK adds the bundle's certificates in place. It keeps no
+// connection, since Store.Close cannot reach the SDK's copies of it.
+func chainClient(pool *http.Transport) *awshttp.BuildableClient {
+	return awshttp.NewBuildableClient().WithTransportOptions(func(t *http.Transport) {
+		t.Proxy, t.ResponseHeaderTimeout = pool.Proxy, pool.ResponseHeaderTimeout
+		t.DisableKeepAlives = true
+		if pool.TLSClientConfig != nil {
+			t.TLSClientConfig = pool.TLSClientConfig.Clone()
+			if roots := t.TLSClientConfig.RootCAs; roots != nil {
+				t.TLSClientConfig.RootCAs = roots.Clone()
+			}
+		}
+	})
 }
 
 // poolRequests is how many requests to one host the connection pool of a
@@ -230,6 +262,9 @@ func gcsClient(ctx context.Context, pool http.RoundTripper, o Options, scope str
 			return nil, err
 		}
 	}
+	if o.UserProject != "" {
+		tr = billedTo{next: tr, project: o.UserProject}
+	}
 	ep := o.Endpoint
 	if ep != "" {
 		if o.Emulator {
@@ -273,7 +308,7 @@ func gcsCredentials(o Options, scope string) (*auth.Credentials, error) {
 		}
 		return creds, nil
 	}
-	dopts.Client = &http.Client{Timeout: o.timeout(), Transport: http.DefaultTransport.(*http.Transport).Clone(), CheckRedirect: noRedirect}
+	dopts.Client = &http.Client{Timeout: o.timeout(), Transport: Options{TLS: o.TLS}.pool(), CheckRedirect: noRedirect}
 	b, err := os.ReadFile(o.CredentialsFile)
 	if err != nil {
 		return nil, fmt.Errorf("remote: credentials: %w", err)

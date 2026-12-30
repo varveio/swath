@@ -47,13 +47,14 @@ type Options struct {
 	Source          string // bq://PROJECT.DATASET
 	Bucket          string
 	AllVersions     bool
-	BillingProject  string // "": the dataset's
-	Location        string // "": BigQuery finds it
-	MaxBytesBilled  int64  // of all the import's queries; 0: DefaultMaxBytesBilled
-	CredentialsFile string // "": Application Default Credentials
-	Endpoint        string // "": DefaultEndpoint
-	Staging         string // gs://BUCKET[/PREFIX] to export the rows under; "": they are read from the query's result
-	DuckDB          string // the duckdb command (default "duckdb" on PATH), of an export sorted by range
+	BillingProject  string       // "": the dataset's
+	Location        string       // "": BigQuery finds it
+	MaxBytesBilled  int64        // of all the import's queries; 0: DefaultMaxBytesBilled
+	CredentialsFile string       // "": Application Default Credentials
+	Endpoint        string       // BigQuery's; "": DefaultEndpoint
+	Trust           source.Trust // of BigQuery's certificate, the token service's and Staging's
+	Staging         string       // gs://BUCKET[/PREFIX] to export the rows under; "": they are read from the query's result
+	DuckDB          string       // the duckdb command (default "duckdb" on PATH), of an export sorted by range
 
 	storage  string        // an emulator's URL, for Staging, "": Google; tests give one
 	retry    objhttp.Retry // zero values take the defaults; tests shorten the waits
@@ -181,7 +182,7 @@ const scheme = "bq://"
 func parseSource(src string) (DatasetID, error) {
 	project, ds, err := source.ParseBQSource(src)
 	if err != nil {
-		return DatasetID{}, fmt.Errorf("SOURCE %s: %w", source.RedactURI(src), err)
+		return DatasetID{}, fmt.Errorf("SOURCE %s: %w", registry.RedactPlace(src), err)
 	}
 	return DatasetID{Project: project, Dataset: ds, View: objectsView}, nil
 }
@@ -197,7 +198,7 @@ func (opt *Options) check() (DatasetID, error) {
 	case !source.ValidGCSBucketName(opt.Bucket):
 		return id, fmt.Errorf("--bucket %q: want a bucket's name alone (logs); --prefix keeps the names under a prefix", registry.RedactPlace(opt.Bucket))
 	case opt.BillingProject != "" && !source.ValidBQProject(opt.BillingProject):
-		return id, fmt.Errorf("--billing-project %q: want a project ID", opt.BillingProject)
+		return id, fmt.Errorf("--bigquery-billing-project %q: want a project ID", opt.BillingProject)
 	case opt.Location != "" && !source.ValidBQLocation(opt.Location):
 		return id, fmt.Errorf("--location %q: want a BigQuery location, such as US or europe-west1", opt.Location)
 	case opt.MaxBytesBilled < 0:
@@ -210,7 +211,7 @@ func (opt *Options) check() (DatasetID, error) {
 	}
 	if opt.Endpoint != "" {
 		if _, err := objhttp.ParseEndpoint(opt.Endpoint, "http(s)://host[:port]/bigquery/v2/"); err != nil {
-			return id, fmt.Errorf("--endpoint-url: %w", err)
+			return id, fmt.Errorf("--bigquery-endpoint-url: %w", err)
 		}
 	}
 	return id, nil

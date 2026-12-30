@@ -44,6 +44,7 @@ import (
 	"github.com/varveio/swath/internal/dataset"
 	"github.com/varveio/swath/internal/live"
 	"github.com/varveio/swath/internal/order"
+	storesource "github.com/varveio/swath/internal/source"
 	"github.com/varveio/swath/objfile"
 	"github.com/varveio/swath/reader"
 	"github.com/varveio/swath/reader/listing"
@@ -88,7 +89,8 @@ type Request struct {
 	// store it is any non-empty key prefix, UTF-8: "logs/2026-11", or
 	// "logs/" for a folder; it need not end at a "/". An Azure account
 	// with a hierarchical namespace lists directories: its prefix ends in
-	// "/".
+	// "/". One with the query of a signed URL ("a?X-Amz-Signature=…") is
+	// refused, since the manifest records the prefix.
 	Prefix []byte
 	// Workers is the listing's concurrency; 0 is the source's default.
 	Workers int
@@ -403,8 +405,12 @@ func admit(ctx context.Context, lr listingRequest, lister live.Lister, m reader.
 // admitPrefix is the key rule of the saved listing whose metadata is m,
 // for a read of prefix: the prefix must have the form of the rule
 // (listing.ErrInvalidRequest), and the listing's scope must hold it
-// (ErrIncompatibleDataset).
+// (ErrIncompatibleDataset). One with the query of a signed URL is refused too,
+// as the manifest would record its signature: refresh a prefix above it.
 func admitPrefix(m reader.Metadata, prefix string) (keyRule, error) {
+	if storesource.SignedQuery(prefix) >= 0 {
+		return 0, fmt.Errorf("%w: prefix %q has a signed URL's query, which a manifest would record: refresh a prefix above it", listing.ErrInvalidRequest, storesource.RedactSigned(prefix))
+	}
 	rule, err := ruleOf(m.SchemaID)
 	if err != nil {
 		return 0, err

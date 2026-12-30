@@ -20,7 +20,7 @@ type Trust struct {
 
 // NoVerifyWarning is the warning a provider gives once when --no-verify-ssl
 // is in force, a resume's replay of it included.
-const NoVerifyWarning = "--no-verify-ssl: TLS certificates are not verified; anyone on the network path can read and alter the listing"
+const NoVerifyWarning = "--no-verify-ssl: TLS certificates are not verified; anyone on the network path can read and alter what swath reads"
 
 // Config is the TLS configuration t asks for: nil for the system's own
 // (neither set). A CA bundle that cannot be read or holds no PEM

@@ -81,3 +81,33 @@ _require-new-tags +TAGS:
 _outside-build:
     GOWORK=off go build ./...
     GOWORK=off go mod tidy -diff
+
+# The field tests run swath against a bucket of yours that holds a known corpus:
+# docs/internals/fieldtest.md. Each recipe passes its arguments on, the bucket first:
+#   just fieldtest-plan s3://BUCKET/PREFIX -store aws
+
+# Print what a fill writes and what a check asks, without a request
+[positional-arguments]
+fieldtest-plan *ARGS:
+    go run ./bench/fieldtest plan "$@"
+
+# Write the corpus to a bucket, and its fill record (-record FILE)
+[positional-arguments]
+fieldtest-fill *ARGS:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    dir="$(mktemp -d)"
+    trap 'rm -rf "$dir"' EXIT
+    go build -o "$dir/fieldtest" ./bench/fieldtest
+    "$dir/fieldtest" fill "$@"
+
+# Build swath and check that it lists the bucket exactly as the fill record tells (-record FILE)
+[positional-arguments]
+fieldtest-check *ARGS:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    dir="$(mktemp -d)"
+    trap 'rm -rf "$dir"' EXIT
+    ./build.sh -o "$dir/swath"
+    go build -o "$dir/fieldtest" ./bench/fieldtest
+    "$dir/fieldtest" check "$@" -swath "$dir/swath"

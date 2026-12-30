@@ -64,8 +64,10 @@ func connectionArgs(ctx context.Context, opts *ListOptions) ([]string, error) {
 		text("s3-compat", c.S3.Compat)
 		on("s3-path-style", c.S3.PathStyle)
 		on("no-s3-path-style", !c.S3.PathStyle)
-		text("s3-fips", strconv.FormatBool(c.S3.FIPS))
-		text("s3-dualstack", strconv.FormatBool(c.S3.DualStack))
+		on("s3-fips", c.S3.FIPS)
+		on("no-s3-fips", !c.S3.FIPS)
+		on("s3-dualstack", c.S3.DualStack)
+		on("no-s3-dualstack", !c.S3.DualStack)
 		on("s3-requester-pays", c.S3.RequesterPays)
 		on("anonymous", c.Anonymous)
 	case "gs":

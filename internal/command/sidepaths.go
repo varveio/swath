@@ -10,6 +10,7 @@ import (
 	"strings"
 	"unicode"
 
+	"github.com/varveio/swath/internal/cli"
 	"github.com/varveio/swath/internal/dataset"
 	"github.com/varveio/swath/internal/registry"
 )
@@ -45,14 +46,17 @@ func checkSidePaths(o *options) error {
 		if *side.path == "" || side.what == "--report" && *side.path == "-" { // - is stdout
 			continue
 		}
+		if err := cli.CheckLocal(side.what, *side.path); err != nil {
+			return err
+		}
 		dest, err := checkSideFile(*o, *side.path, side.what != "--report")
 		if err != nil {
-			return fmt.Errorf("%s %s: %w", side.what, *side.path, err)
+			return fmt.Errorf("%s %s: %w", side.what, registry.RedactPlace(*side.path), err)
 		}
 		files = append(files, sideFile{side.what, *side.path, dest})
 		for _, ph := range side.phases {
 			if _, err = checkSideFile(*o, dest+ph, true); err != nil {
-				return fmt.Errorf("%s %s: %s: %w", side.what, *side.path, dest+ph, err)
+				return fmt.Errorf("%s %s: %s: %w", side.what, registry.RedactPlace(*side.path), registry.RedactPlace(dest+ph), err)
 			}
 			files = append(files, sideFile{side.what, *side.path + ph, dest + ph})
 		}

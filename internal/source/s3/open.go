@@ -101,6 +101,12 @@ func (o *Options) setRoot(root string) error {
 		return err
 	}
 	o.Bucket, o.Prefix = bucket, prefix
+	if o.Client != nil {
+		return nil // whose endpoint is its own
+	}
+	if err := source.AcceptTenant(bucket, o.Endpoint); err != nil {
+		return source.Unsupported(err)
+	}
 	return nil
 }
 

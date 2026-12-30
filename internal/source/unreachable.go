@@ -6,6 +6,7 @@ package source
 import (
 	"errors"
 	"net"
+	"strings"
 	"sync/atomic"
 	"time"
 )
@@ -39,7 +40,10 @@ const (
 // Unreachable reports a connection that failed deterministically before
 // any HTTP exchange: refused, the host not found, or no route to the
 // network or host. Repeating it gives the same answer until someone starts
-// the service or fixes the address. A timeout, a reset or a temporary DNS
+// the service or fixes the address. No route to the name server counts too,
+// as far as net tells: Go's own resolver (Linux) gives the last server's
+// error alone, so no route after another's timeout counts and the reverse
+// does not; the system's resolver (macOS, Windows) names no route. A timeout, a reset or a temporary DNS
 // failure is not one; a refused certificate is already not retried
 // (objhttp.Transport).
 func Unreachable(err error) bool {
@@ -50,8 +54,12 @@ func Unreachable(err error) bool {
 	if errors.As(err, &dns) && dns.IsNotFound {
 		return true
 	}
-	for _, e := range unreachableErrnos {
-		if errors.Is(err, e) {
+	if errors.Is(err, refusedErrno) {
+		return true
+	}
+	for _, e := range noRouteErrnos {
+		// Go's resolver keeps the cause as text only.
+		if errors.Is(err, e) || dns != nil && strings.HasSuffix(dns.Err, ": "+e.Error()) {
 			return true
 		}
 	}

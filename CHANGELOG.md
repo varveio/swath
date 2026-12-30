@@ -72,7 +72,8 @@ Notable changes per release. The human summary of the current release is in the
   `source.Open` could. It stands for the default file also where a profile's `endpoint_url` is read, and in the key
   `b2://` sends Backblaze.
 - `t3://BUCKET[/PREFIX]` (or `tigris://`) lists a bucket on Tigris: `s3://` with Tigris's endpoint, region and addressing,
-  all of them recorded for a resume. Amazon's keys are refused at a Tigris endpoint before any request.
+  all of them recorded for a resume. Amazon's keys are refused at a Tigris endpoint before any request, as they are at a
+  Backblaze B2 or Cloudflare R2 one.
 - `b2://BUCKET[/PREFIX]` lists a bucket on Backblaze B2, in the region `--s3-region` or a configured B2 endpoint gives.
   Without either, Swath finds the region by sending your application key and secret to Backblaze.
 - `r2://BUCKET[/PREFIX]` lists a bucket on Cloudflare R2, at a configured R2 endpoint or for the account
@@ -182,6 +183,45 @@ Notable changes per release. The human summary of the current release is in the
 
 ### Changed
 
+- **A date is its day in UTC.** `--modified-since 2026-01-01` starts at 00:00 UTC, whatever `TZ` is; it started at local
+  midnight. `--modified-until 2026-01-01` includes that whole day in UTC; it ended at the day's first instant, in local
+  time. A time of day without a zone (`2026-01-01T12:00:00`) is refused with the time to type; it was read as local time.
+  `now`, `now-7d` and a minute as `2026-01-01 12:00 UTC` are accepted beside `7d`, and count from the instant the run
+  starts; `7d` counted from the second it started in. A run in progress keeps the bounds it recorded.
+- One grammar for sizes, durations and times, on every option of every command
+  ([sizes](docs/commands/swath.md#sizes-and-durations), [times](docs/commands/swath.md#times)). Sizes take `P` and `E`
+  units, and a fraction of a byte (`1.1K`) is cut to whole bytes, or rounded up for `--min-size`, where it was refused.
+  The parts of a duration may have a space between them (`1h 30m`). A refusal shows values that are accepted.
+- Refused now, and read before: a size, duration or time with a space or a line break around it, or more than one space
+  before a unit; a number that starts or ends with its point (`.5G`, `5.G`, `.5h`); a duration with a sign (`+5m`), of
+  zero with a unit (`0s`) or of less than a nanosecond (`--max-duration 0.4ns` set no limit), where a bare `0` still
+  turns off `--max-duration`, `--stall-timeout`, `--spill-wait-timeout` and `--part-interval`; `0` for
+  `--request-timeout`, `--progress-interval` and a time; for `--modified-since` and `--modified-until`, `ms`, `us` and
+  `ns`, a space for the `T` of a time with seconds, an offset past `+23:59`, more than nine digits of a second and the year
+  0000. A run that an earlier version recorded with any of these values resumes with them, as that version read them.
+- `swath import` takes the options of `swath list` under the same names, with the same help and meaning. `s3-inventory` and
+  `gcs-inventory` read a report in a bucket with every connection option of a listing (`--ca-bundle`, `--no-verify-ssl`,
+  `--anonymous`, `--endpoint-url`, and the store's own). The options of BigQuery are `--bigquery-billing-project` and
+  `--bigquery-endpoint-url`. `--output-*` names the destination's credentials and endpoint for every kind.
+- `--no-s3-fips` and `--no-s3-dualstack` turn off what `AWS_USE_FIPS_ENDPOINT` and `AWS_USE_DUALSTACK_ENDPOINT` turned on.
+  An option of a store that is set to false (`--s3-fips=false`) is accepted with a local report, as `report.Validate` has it.
+- `--work-dir` is where a run's working files go, on `swath list` and `swath import` alike.
+  It, `--report`, `--seed-from` and every other option that takes a file refuse a URL, and a URL typed without its two
+  slashes (`s3:/b/p`, `s3:b/p`, `https:/…`), as SOURCE and `-o` do. `./` before such a name gives the local path.
+- The address of a bucket is read one way by `swath list` and `swath import`. A port, credentials or a character no bucket
+  name has is refused before any request, with the address hidden where it may hold a secret; `swath list s3://b:9/x` asked
+  a store for a bucket of that name. `s3://TENANT:BUCKET`, a bucket of a Ceph RGW's tenant, needs `--endpoint-url` or a
+  configured endpoint, and [the names Ceph allows](docs/sources/s3.md#tenants): any other `s3://NAME:SECRET` is refused with
+  the secret hidden. `swath import` takes `S3://` and `GS://` and a bucket with uppercase letters.
+- `swath list` refuses the query of a signed URL in an address (`s3://b/p?X-Amz-Signature=…`, or after `#`, or
+  percent-encoded), which it took for part of the prefix, sent to the store and recorded. Any other `?` or `#` is still a
+  character of the prefix; an import, which reads one object, still refuses both. `refresh` refuses such a prefix too, as
+  the manifest records it.
+- A run interrupted on an earlier version resumes, unless its recorded address is one refused now: a signed URL's query,
+  a port or credentials.
+- A `swath import listing --partial` that commits exits 3, class `incomplete`, as a partial listing does. The error of
+  `command.Import`, `List` and `Resume` then matches the new `command.ErrIncomplete` (experimental).
+- `objfile/remote.Options` gains `TLS` and `UserProject`.
 - `source.Options` (experimental) groups what one provider alone reads: `Region`, `PathStyle`, `Profile`, S3's
   `CredentialsFile` and `S3Compat` are now `S3.Region`, `S3.PathStyle`, `S3.Profile`, `S3.CredentialsFile` and
   `S3.Compat`; GCS's `CredentialsFile` and `UserProject` are in `GCS`; `AzureRefuseHNS` is `Azure.RefuseHNS`.
@@ -204,6 +244,24 @@ Notable changes per release. The human summary of the current release is in the
 
 ### Fixed
 
+- A secret typed in an address (the signature of a signed URL, or user information) is `[redacted]` in every message and
+  record, also where the address is refused and where it is percent-encoded: `swath show`, an address typed without its two
+  slashes (`s3:/b?X-Amz-Signature=…`), `-o`, and every option that takes a file, a directory or a URL.
+- `--min-size` and `--max-size` read a unit written with the Kelvin sign (U+212A) as `K`; it is refused.
+- A partial HDFS listing names up to five directories the user may not list, with the cause, and the report has them in
+  `source.stats.error_samples`. `swath show -v` names the first places a dataset's listing could not read, of any source.
+- `swath show` says that a listing still runs. It called it interrupted and said to resume it.
+- A listing of a bucket in another region that saved nothing removes its files, so the command with the right
+  `--s3-region` runs on the same `-o`. It was refused for the interrupted run there.
+- `swath resume DIR --report FILE` exits 1 where it would exit 0 and could not replace an existing FILE
+  (`report_unwritten`): the file there may be an earlier attempt's report.
+- `swath import listing DIR` passes over a dataset below DIR, such as an earlier import's, and names it as left out. It
+  refused DIR for the dataset's own files.
+
+- Parquet parts are byte-identical on every platform for one build. On amd64 with AVX2, parquet-go encoded some
+  repeated values in dictionary columns differently from other machines; v0.34.1 fixes that. The rows were and are the
+  same. Resuming a run an earlier version left can, after a crash at the wrong moment, refuse with `the journal's last
+  record is damaged or torn`: resume it with the version that started it.
 - `swath resume DIR --report FILE` after an interrupted listing of a local directory no longer replaces a file of that
   directory: it is refused (exit 2), as for a finished one. `.swath/progress.json` now names what the run lists
   (`source`, `source_resolved`), from before the listing starts. Where a resume cannot tell what the run listed (a text
@@ -212,6 +270,9 @@ Notable changes per release. The human summary of the current release is in the
 - An S3 listing sends its `prefix` parameter also when it is empty, for current objects and versions alike. A bucket
   whose policy allows listing by a condition on `s3:prefix` refuses a request without the parameter, so listing such a
   bucket from its root failed with `AccessDenied` although the caller was allowed to.
+- `objfile/remote.Open` and `OpenWith` read an `s3://` dataset with `AWS_CA_BUNDLE` or the profile's `ca_bundle` set, signed
+  or anonymous. Every such open failed with `unable to add custom RootCAs HTTPClient`. The bundle is trusted instead of the
+  system's certificates, as in the AWS SDK and as `OpenDestination` does.
 - A listing ends when a store's answers to one request do not parse, as when a proxy sends its error page with a 200: once
   that page has spent its 9 attempts five times (about a minute), with exit 1, cause `parse` and the parse error.
   A listing of S3, GCS or Azure Blob asked again until `--stall-timeout` ended it as `stuck` (exit 75), or for as long as
@@ -253,6 +314,24 @@ Notable changes per release. The human summary of the current release is in the
 - `swath import s3-inventory` reads a Parquet file that holds the `e_tag` its manifest names and an `etag` beside it. Of
   columns that could be one field it takes the one the manifest names, as sorting by range already did; reading the files
   in order refused the import.
+- `swath import s3-inventory` checks a local report's data files against the size and MD5 their manifest gives, as it does
+  those of an `s3://` report, and fails on one that differs. It imported a shortened file, or another one, as `complete`.
+- `swath import listing DIR` refuses a directory with a `.parquet` file in a subdirectory, which it does not read, and names
+  what else it leaves out in a warning (`source_files_skipped`) and in the `--report` file (`skipped`), a subdirectory such
+  as `_delta_log` or `.cache` included. It passed over both without a word and said `complete`.
+- `swath import` refuses an `-o` that means a text file or stdout to `swath list`, or that it refuses (`out.tsv`, `-`,
+  `x.parquet`), exit 2. It made a directory of that name. One that ends in `/` is a directory's.
+- The corrected command runs on the same local `-o` after an import that failed. It was refused as not empty, and
+  `swath show` took what was left for a killed listing. What a killed import leaves still takes `--overwrite`, as the
+  refusal now says, and `swath show` says that it is an import's and how to start it over, or that the import still runs.
+- The fish completion describes a flag of `swath import` as that command's help does. It had `swath list`'s words, so `-o`
+  offered a `.tsv` file and stdout.
+- `--s3-credentials-file` with a file that is not there, cannot be opened or is a directory is refused before any request
+  (exit 2). It was ignored, and the listing was signed with the credentials found next, such as the environment's.
+- Amazon's keys (`AKIA…`, `ASIA…`) are refused at a Backblaze B2 or Cloudflare R2 host name, before a request carries their
+  ID there. An environment set up for AWS sent it.
+- On Linux without a route to the name server, a bucket command stops as `unreachable` after 30 seconds, as documented.
+  It asked again until `--stall-timeout` (10 minutes).
 - An endpoint URL with a port and no host name (`https://:9000`) is refused as a bad `--endpoint-url`, before any request.
 - A listing no longer fails when the store lets it list the bucket and denies one folder in it, as an S3 bucket policy
   can. At its start a run asks for a few folders ahead of time, to share out the work; a denied one ended the run

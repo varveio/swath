@@ -10,7 +10,6 @@ import (
 	"errors"
 	"fmt"
 	"runtime"
-	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -19,10 +18,9 @@ import (
 
 	"github.com/varveio/swath/internal/cli"
 	"github.com/varveio/swath/internal/dataset"
-	"github.com/varveio/swath/internal/filter"
 	"github.com/varveio/swath/internal/inventory"
 	"github.com/varveio/swath/internal/parquetout"
-	"github.com/varveio/swath/internal/source"
+	"github.com/varveio/swath/internal/registry"
 )
 
 // A Kind is one kind of SOURCE swath import converts, named by its
@@ -141,60 +139,51 @@ type Common struct {
 	PartSize int64 // 0 until Complete: parquetout.DefaultPartSize
 	Report   string
 	Log      func(string)           // progress lines, if set
-	output   inventory.RemoteOutput // a bucket -o's options, Location aside
+	Warn     func(code, msg string) // warnings, by their source.Warn* code, if set
+	store    cli.OutputStore        // a bucket -o's options
 }
 
 // DefineCommon adds the shared flags to f, filling c; prefix is --prefix's
 // long help: the kind's Help.Prefix, or nothing for swath import --help.
 func DefineCommon(f *pflag.FlagSet, c *Common, prefix string) {
-	g := cli.GroupOutput
-	cli.Define(f, cli.Flag{Name: "output", Short: "o", Familiar: []string{"out"}, Shown: cli.ShownPlace, Value: cli.Text(&c.Out), Metavar: "PATH", Group: g,
-		Usage: "the dataset: a local DIR, or a bucket prefix (s3://, gs://, az://)"})
-	cli.Define(f, cli.Flag{Name: "overwrite", Familiar: []string{"force"}, Value: cli.Switch(&c.Overwrite), Group: g,
-		Usage: "replace a previous dataset in a local -o"})
-	cli.Define(f, cli.Flag{Name: "prefix", Value: cli.Text(&c.Prefix), Metavar: "PREFIX", Group: g,
-		Usage: "only the keys under PREFIX (default: everything the source holds)", Long: prefix})
+	cli.DefineAll(f, nil,
+		cli.OutputFlag(&c.Out, cli.Said{Usage: "the dataset: a local DIR, or a bucket prefix (s3://, gs://, az://)"}),
+		cli.OverwriteFlag(&c.Overwrite),
+		cli.Flag{Name: "prefix", Value: cli.Text(&c.Prefix), Metavar: "PREFIX", Group: cli.GroupOutput,
+			Usage: "only the keys under PREFIX (default: everything the source holds)", Long: prefix},
+		cli.WorkDirFlag(&c.WorkDir))
+	cli.DefineAll(f, nil, c.store.Flags()...)
+	cli.DefineAll(f, nil,
+		cli.WorkersFlag(&c.Workers, cli.Said{Usage: "goroutines reading files, sorting and encoding at once (default: one per CPU)"}),
+		cli.PartSizeFlag(&c.PartSize),
+		cli.ReportFlag(&c.Report, "Written on success or failure, not when the command line does not parse. Refused before the import (exit 2) where swath list refuses it: a directory, a missing parent, a file of the SOURCE or of the output."))
+}
 
-	g = cli.GroupOutputStore
-	cli.Define(f, cli.Flag{Name: "output-gcs-credentials-file", Value: cli.Text(&c.output.CredentialsFile), Metavar: "FILE", Group: g,
-		Usage: "credentials for a GCS -o (default: Application Default Credentials)"})
-	cli.Define(f, cli.Flag{Name: "output-s3-region", Value: cli.Text(&c.output.Region), Metavar: "NAME", Group: g, Usage: "the region of an S3 -o"})
-	cli.Define(f, cli.Flag{Name: "output-s3-profile", Value: cli.Text(&c.output.Profile), Metavar: "NAME", Group: g,
-		Usage: "the shared config profile an S3 -o takes credentials (and region) from"})
-	cli.Define(f, cli.Flag{Name: "output-azure-sas-token", Shown: cli.ShownNever, Value: cli.Text(&c.output.SAS), Metavar: "TOKEN", Group: g,
-		Usage: "a shared access signature for an Azure -o"})
-	cli.Define(f, cli.Flag{Name: "output-endpoint-url", Shown: cli.ShownURL, Value: cli.Text(&c.output.Endpoint), Metavar: "URL", Group: g,
-		Usage: "the endpoint of a bucket -o (default: the provider's)"})
-
-	g = cli.GroupPerformance
-	cli.Define(f, cli.Flag{Name: "workers", Short: "j", Value: cli.Count(&c.Workers, 1), Metavar: "N", Group: g,
-		Usage: "goroutines reading files, sorting and encoding at once (default: one per CPU)"})
-	cli.Define(f, cli.Flag{Name: "part-size", Value: Size(&c.PartSize), Metavar: "SIZE", Default: strconv.Itoa(parquetout.DefaultPartSize>>20) + "MiB", Group: g,
-		Usage: "the encoded size a part is cut at"})
-	cli.Define(f, cli.Flag{Name: "scratch", Value: cli.Text(&c.Scratch), Metavar: "DIR", Group: g,
-		Usage: "where temporary files go (default: in the output's workspace, or the system's for a bucket -o)"})
-
-	cli.Define(f, cli.Flag{Name: "report", Value: cli.Text(&c.Report), Metavar: "FILE", Group: cli.GroupReporting,
-		Usage: "write the import's JSON report to FILE (- for stdout)"})
+// RemoteOutput is the bucket at location as an output, reached as s says: a
+// listing's too.
+func RemoteOutput(location string, s cli.OutputStore) inventory.RemoteOutput {
+	return inventory.RemoteOutput{Location: location, Endpoint: s.Endpoint, CredentialsFile: s.CredentialsFile, Profile: s.Profile, SAS: s.SAS, Region: s.Region}
 }
 
 // Resolve completes c from the flags given: a bucket -o's destination
 // options, checked; the --output-* options are refused
 // with a local -o, --overwrite with a bucket -o (Destination.Check).
 func (c *Common) Resolve() error {
-	r := c.output
+	if err := cli.CheckLocal("--work-dir", c.WorkDir); err != nil {
+		return err
+	}
 	switch {
 	case strings.Contains(c.Out, "://"): // a bucket, or a scheme Check refuses
-		r.Location = c.Out
+		r := RemoteOutput(c.Out, c.store)
 		if err := r.Check(); err != nil {
-			return fmt.Errorf("-o %s: %w", source.RedactURI(c.Out), err)
+			return fmt.Errorf("-o %s: %w", registry.RedactPlace(c.Out), err)
 		}
 		c.Remote = &r
-	case r.CredentialsFile != "" || r.Region != "" || r.Profile != "" || r.SAS != "" || r.Endpoint != "":
+	case c.store != cli.OutputStore{}:
 		return errors.New("the --output-* options are for a bucket -o")
 	}
 	if err := c.Check(); err != nil { // refused before any work
-		return fmt.Errorf("-o %s: %w", source.RedactURI(c.Out), err)
+		return fmt.Errorf("-o %s: %w", registry.RedactPlace(c.Out), err)
 	}
 	return c.Complete()
 }
@@ -210,26 +199,5 @@ func (c *Common) Complete() error {
 	}
 	c.Workers = cmp.Or(c.Workers, runtime.GOMAXPROCS(0))
 	c.PartSize = cmp.Or(c.PartSize, parquetout.DefaultPartSize)
-	return nil
-}
-
-// Size is a flag's value of a number of bytes above 0, such as 64MiB, kept
-// in p.
-func Size(p *int64) pflag.Value { return (*partSize)(p) }
-
-// partSize is --part-size's value: a size such as 64MiB.
-type partSize int64
-
-func (s *partSize) String() string { return strconv.FormatInt(int64(*s), 10) }
-func (s *partSize) Type() string   { return "size" }
-func (s *partSize) Set(v string) error {
-	n, err := filter.ParseSize(v)
-	if err != nil {
-		return err
-	}
-	if n <= 0 {
-		return errors.New("want a size above 0, such as 64MiB")
-	}
-	*s = partSize(n)
 	return nil
 }

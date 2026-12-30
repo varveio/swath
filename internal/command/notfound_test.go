@@ -131,4 +131,16 @@ func TestRegionRedirectCause(t *testing.T) {
 	if o.Class != inventory.ClassFatal || o.Cause != "region_redirect" || o.Resumable || !strings.Contains(o.Error, "eu-west-2") {
 		t.Fatalf("report outcome %+v", o)
 	}
+	// Nothing was saved, and a resume could not move the run: it leaves none
+	// to refuse the corrected command.
+	if dataset.Resumable(dir) || o.Unrecorded != inventory.UnrecordedDiscarded {
+		t.Fatalf("left %v (%q)", dirNames(t, dir), o.Unrecorded)
+	}
+	ok := httptest.NewServer(s3test.Handler(s3test.Backend(t, s3test.Keys(30, 11))))
+	t.Cleanup(ok.Close)
+	args[2] = ok.URL
+	args[0] = "s3://bkt/"
+	if err := run(context.Background(), args, io.Discard, false); err != nil {
+		t.Fatalf("the corrected command: %v", err)
+	}
 }

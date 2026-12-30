@@ -74,7 +74,12 @@ Swath redacts credential arguments: `--azure-sas-token`, `--output-azure-sas-tok
 given to `-o` are `[redacted]` in errors, logs, the report and the journal. A value of `--endpoint-url`,
 `--output-endpoint-url` or `--hdfs-namenode` is shown only when it is an `http` or
 `https` URL with none of them, and is `[redacted]` whole otherwise.
-Plain paths are shown as typed.
+Plain paths are shown as typed, but for a signed URL's query in a file's name (`x.parquet?X-Amz-Signature=…`).
+
+An address with the query of a signed URL is refused (exit 2), after `?` or `#`, percent-encoded or not: `X-Amz-…`, `X-Goog-…`,
+`Signature`, `token` or a SAS's `sig`, `se`, `sp`, `sv`, `sr`. Any other `?` is part of the prefix. So is refused what an `s3://`
+address has before its bucket, or after it and a colon (`s3://NAME:SECRET/`), but for a [tenant](../sources/s3.md#tenants).
+An option that takes a local path refuses a URL, also without its slashes (`s3:b/p`, `https:/…`); write `./s3:b` for that file.
 
 `-h` prints a command's short help (the usage, the examples and the most used options), `--help` all of it.
 Both go to stdout and exit 0; `swath` alone prints its own short help. `swath list` and `swath du` refuse `-h`
@@ -96,14 +101,41 @@ Usage: swath du SOURCE [OPTIONS]
 
 ### Sizes and durations
 
-A SIZE is a decimal number and an optional unit, in any case: bytes without one (or `B`); `K`, `M`, `G`,
-`T` and `KiB`, `MiB`, `GiB`, `TiB` are binary; `KB`, `MB`, `GB`, `TB` are decimal. `64M` is 64 MiB, `64MB`
-64,000,000 bytes. `1.5G` is accepted; a size that does not come to whole bytes (`1.3B`) is refused. What Swath
-prints for people uses binary units only (`KiB`, `MiB`, `GiB`); TSV, JSONL and the reports carry exact bytes.
+Every option that takes one of these reads it the same way, on every command.
 
-A DURATION is a number with a unit: `90s`, `1h30m`, and `d` (24 hours) and `w` (7 days) besides (`2d`,
-`1d12h`). A negative duration is refused. `0` turns off `--max-duration`, `--stall-timeout` and
-`--part-interval`.
+A SIZE is a decimal number and an optional unit, in any case, with at most one space between them:
+
+| Unit | Bytes |
+|---|---|
+| none, `B` | 1 |
+| `K`, `M`, `G`, `T`, `P`, `E`, or `KiB`, `MiB`, ... `EiB` | powers of 1024 |
+| `KB`, `MB`, `GB`, `TB`, `PB`, `EB` | powers of 1000 |
+
+`64M` is 64 MiB, `64MB` 64,000,000 bytes. A size that comes to a fraction of a byte (`1.1K`, 1,126.4 bytes) is cut to
+whole bytes, and rounded up for `--min-size`, which keeps what is at least that large. What Swath prints for people uses
+powers of 1024 only (`KiB`, `MiB`, `GiB`); TSV, JSONL and the reports carry exact bytes.
+
+A DURATION is numbers with units, added: `s`, `m`, `h`, `d` (24 hours) and `w` (7 days), as `90s`, `1h30m`, `1h 30m`,
+`1.5h`, `1d12h`. The units are in lower case; there is no month or year. A duration is above zero. An option that limits or
+spaces a run's own work (`--request-timeout`, `--max-duration`) also reads `ms`, `us` and `ns`; a time does not. A bare `0`
+turns off the options whose help says so: `--max-duration`, `--stall-timeout`, `--spill-wait-timeout` and `--part-interval`.
+
+A number has a digit on both sides of its point (`0.5G`). A sign, an exponent, a comma and a space around the value are
+refused, in a SIZE, a DURATION and a TIME.
+
+### Times
+
+A TIME is one of these:
+
+| Form | Example | Means |
+|---|---|---|
+| RFC 3339 | `2026-01-01T12:00:00Z`, `2026-01-01T12:00:00+02:00` | that instant |
+| a minute in UTC | `2026-01-01 12:00 UTC` | that minute: from its first instant for `--modified-since`, to its last for `--modified-until` |
+| a date | `2026-01-01` | that day in UTC, whatever `TZ` is: from its first instant for `--modified-since`, to its last for `--modified-until` |
+| `now-DURATION`, `now` | `now-7d` | that long before the instant the run started; for `--modified-since` and `--modified-until`, `7d` alone is the same |
+
+The year is 0001 to 9999. A time of day without `Z` or an offset is refused, as it would be another instant on another machine; the message shows
+the time to type.
 
 ### stdout and stderr
 

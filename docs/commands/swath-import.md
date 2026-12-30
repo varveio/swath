@@ -40,7 +40,9 @@ listing time ([#872](https://github.com/varveio/swath/issues/872)).
 
 ## Destinations
 
-The output is a local directory, owned as `swath list -o` owns it, or a bucket prefix with no manifest. Only
+The output is a local directory, owned as `swath list -o` owns it, or a bucket prefix with no manifest. An import writes
+no text and nothing to stdout: a name that means either to `swath list` (`-`, `out.tsv`) or that it refuses (`x.parquet`)
+is a usage error. End a directory's name in `/` to keep such an ending. Only
 `--overwrite` replaces a local dataset (readable until the new one commits) or an interrupted import's remains. The
 dataset it replaces must have the same schema: write to a new directory to go from current objects to `--all-versions`.
 A local report that `duckdb` is to read cannot have `*`, `?` or `[` in its path, which `duckdb` reads as a pattern.
@@ -89,9 +91,9 @@ For a kind that has both ways, the `--report` file says which was taken (`mode_u
 ## Disk space
 
 No kind needs a bucket for temporary files, though `gcs-insights` can
-[take one](swath-import-gcs-insights.md#large-buckets) for a large bucket. `--scratch` holds a copy of each file of a
+[take one](swath-import-gcs-insights.md#large-buckets) for a large bucket. `--work-dir` holds a copy of each file of a
 report in a bucket while it is read: about as many as `--workers`, and all of those merged together. When `duckdb`
-[sorts the rows](#ordering), `--scratch` holds the whole of such a report, the rows on their way to the parts and what
+[sorts the rows](#ordering), `--work-dir` holds the whole of such a report, the rows on their way to the parts and what
 `duckdb` spills. An S3 Inventory report in ORC, local or not, also takes a Parquet copy of each file while it is read.
 An S3 Metadata table is read where it is: only its rows are copied.
 
@@ -110,36 +112,48 @@ Every kind takes these; each kind's page lists them with its own.
 - <a id="option-output"></a>[`-o, --output PATH`](#option-output)\
   the dataset: a local DIR, or a bucket prefix (s3://, gs://, az://)
 
+- <a id="option-output-azure-sas-token"></a>[`--output-azure-sas-token TOKEN`](#option-output-azure-sas-token)\
+  a shared access signature for an Azure -o; never recorded
+
+  Default: Entra ID (DefaultAzureCredential). The destination's own: the source's SAS, key and --anonymous never apply to it.
+
+- <a id="option-output-endpoint-url"></a>[`--output-endpoint-url URL`](#option-output-endpoint-url)\
+  the endpoint of a bucket -o (default: the provider's)
+
+  GCS's JSON API base, an S3-compatible endpoint URL, or an Azure blob service base. GCS: as the SDK takes it (https://storage.googleapis.com/storage/v1/). S3: addressed path-style; AWS_ENDPOINT_URL and AWS_ENDPOINT_URL_S3 are never applied to the destination. Azure: the account is its first path segment, as for an emulator (http://127.0.0.1:10000 serves ENDPOINT/ACCOUNT/CONTAINER).
+
+- <a id="option-output-gcs-credentials-file"></a>[`--output-gcs-credentials-file FILE`](#option-output-gcs-credentials-file)\
+  credentials for a GCS -o (default: Application Default Credentials)
+
+  A service account key or authorized-user JSON, with the read-write scope. The destination's own: the source's credentials and --anonymous never apply to it.
+
+- <a id="option-output-s3-profile"></a>[`--output-s3-profile NAME`](#option-output-s3-profile)\
+  the shared config profile an S3 -o takes credentials (and region) from
+
+  Default: the AWS SDK chain (environment, AWS_PROFILE or default, SSO, web identity, IMDS). The destination's own: the source's credentials and --anonymous never apply to it, and its requests are always signed.
+
+- <a id="option-output-s3-region"></a>[`--output-s3-region NAME`](#option-output-s3-region)\
+  the region of an S3 -o
+
+  Default: AWS_REGION, AWS_DEFAULT_REGION, the --output-s3-profile's, else us-east-1.
+
 - <a id="option-overwrite"></a>[`--overwrite`](#option-overwrite)\
   replace a previous dataset in a local -o
 
 - <a id="option-prefix"></a>[`--prefix PREFIX`](#option-prefix)\
   only the keys under PREFIX (default: everything the source holds)
 
-### Output store
+- <a id="option-work-dir"></a>[`--work-dir DIR`](#option-work-dir)\
+  the local directory for a run's working files, never the dataset
 
-- <a id="option-output-azure-sas-token"></a>[`--output-azure-sas-token TOKEN`](#option-output-azure-sas-token)\
-  a shared access signature for an Azure -o
-
-- <a id="option-output-endpoint-url"></a>[`--output-endpoint-url URL`](#option-output-endpoint-url)\
-  the endpoint of a bucket -o (default: the provider's)
-
-- <a id="option-output-gcs-credentials-file"></a>[`--output-gcs-credentials-file FILE`](#option-output-gcs-credentials-file)\
-  credentials for a GCS -o (default: Application Default Credentials)
-
-- <a id="option-output-s3-profile"></a>[`--output-s3-profile NAME`](#option-output-s3-profile)\
-  the shared config profile an S3 -o takes credentials (and region) from
-
-- <a id="option-output-s3-region"></a>[`--output-s3-region NAME`](#option-output-s3-region)\
-  the region of an S3 -o
+  A listing's lock, journal and spill, or an import's copies of files and spill. A dataset directory holds its own, where swath resume looks for them, so swath list takes this with a bucket -o (GCS, S3 or Azure Blob) alone, and needs it there: swath resume DIR continues the run. swath import, which is not resumed, takes it with any -o, makes a directory of its own there and removes it at the end; its default is the output's workspace, or for a bucket -o the system's temporary directory (TMPDIR). Size it for the spill budget and a reserve.
 
 ### Performance
 
 - <a id="option-part-size"></a>[`--part-size SIZE`](#option-part-size)\
-  the encoded size a part is cut at (default `64MiB`)
+  target size of a Parquet part (default `64MiB`)
 
-- <a id="option-scratch"></a>[`--scratch DIR`](#option-scratch)\
-  where temporary files go (default: in the output's workspace, or the system's for a bucket -o)
+  Smaller parts for readers that load whole parts, larger for fewer files on a very large dataset.
 
 - <a id="option-workers"></a>[`-j, --workers N`](#option-workers)\
   goroutines reading files, sorting and encoding at once (default: one per CPU)
@@ -147,7 +161,9 @@ Every kind takes these; each kind's page lists them with its own.
 ### Reporting
 
 - <a id="option-report"></a>[`--report FILE`](#option-report)\
-  write the import's JSON report to FILE (- for stdout)
+  write the run report (JSON) to FILE, or - for stdout, at the end
+
+  Written on success or failure, not when the command line does not parse. Refused before the import (exit 2) where swath list refuses it: a directory, a missing parent, a file of the SOURCE or of the output.
 
 <!-- flags:end -->
 
@@ -179,15 +195,15 @@ swath import listing mirror.parquet --source-uri https://example.org/pub/ -o mir
 
 ## Exit status
 
-The [exit codes](../reference/exit-codes.md) are a listing's, 3 aside: an import marked `--partial` exits 0. 2 is a
+The [exit codes](../reference/exit-codes.md) are a listing's. 3 is a dataset that is committed and lacks entries: that of
+a `listing` marked `--partial`. 2 is a
 usage error, which writes no report, or an output that may not be written, which does. The usage errors are a missing or
 unknown KIND, a malformed command line, and one the kind refuses: its own flags missing, conflicting or malformed, or a
 SOURCE of a form it does not read.
 
 An import that fails before it commits leaves no dataset at the destination: what it copied, spooled or
-encoded is removed, and a dataset it was to replace is left as it was. One that fails while it moves its parts
-into a new local dataset's `data/` can leave them there: the output is then an interrupted import's, which
-only `--overwrite` replaces. The `--report` file is written last, after the commit, and also when the import
+encoded is removed, and a dataset it was to replace is left as it was. The corrected command runs on the same
+`-o`, unless something else was put there, such as the `--report` file: keep that outside. The `--report` file is written last, after the commit, and also when the import
 fails (a usage error aside). So a failed import can still write its report, and a report that cannot be
 written exits 1 though the dataset is committed.
 
@@ -198,7 +214,9 @@ manifest is created only where there is none, so exactly one of the two stands, 
 earlier one, the new import fails and deletes its own parts. Once a manifest is there and no import to the destination
 runs, the parts under `data/` that it does not name can be deleted.
 
-An import killed before it can clean up leaves the parts it uploaded under `data/`, in a directory no other import uses.
+An import killed before it can clean up leaves the parts it uploaded under `data/`, in a directory no other import uses. In a
+local directory its remains are an interrupted import, which only `--overwrite` replaces. `swath show` names it, unless it
+was to replace a dataset: that one is still there, and is what `swath show` prints.
 
 An import cannot be resumed (`swath resume` continues listings only): run it again, and it starts over.
 
