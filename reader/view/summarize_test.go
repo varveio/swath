@@ -4,8 +4,10 @@
 package view
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"math"
 	"os"
 	"path/filepath"
@@ -360,5 +362,171 @@ func TestSummarizeCancelled(t *testing.T) {
 	}
 	if sums, e, err := inv.Summarize(context.Background(), nil, listing.SummaryOptions{}); err != nil || len(sums) != 0 {
 		t.Fatalf("no targets: %v, %+v, %v", sums, e, err)
+	}
+}
+
+// summarizeCold summarizes targets twice over the dataset in dir, no part of
+// it checked before: it returns the answers and the bytes each read.
+func summarizeCold(t *testing.T, dir string, targets []listing.Target, opts listing.SummaryOptions) (answers [2]answer, bytes [2]int64) {
+	t.Helper()
+	inv, src := cold(t, dir)
+	for i := range answers {
+		clear(src.read)
+		a := &answers[i]
+		if a.sums, a.evidence, a.err = inv.Summarize(t.Context(), targets, opts); a.err != nil {
+			t.Fatal(a.err)
+		}
+		for _, n := range src.read {
+			bytes[i] += n
+		}
+	}
+	return answers, bytes
+}
+
+// TestSummarizeTrustKeyOrder: a summary that does not check the keys is the
+// one that does, over parts no read had opened, for object and local
+// inventories, overlapping, repeated, exact and absent targets, any split and
+// kinds, with and without counting folder markers.
+func TestSummarizeTrustKeyOrder(t *testing.T) {
+	sub := func(key string) listing.Target { return listing.Target{Key: []byte(key), Subtree: true} }
+	exact := func(key string) listing.Target { return listing.Target{Key: []byte(key)} }
+	for _, c := range []struct {
+		id      reader.SchemaID
+		rows    []rec
+		kinds   []listing.Kind
+		targets []listing.Target
+	}{
+		{reader.S3ObjectsV1, markerObjects(), nil,
+			[]listing.Target{sub("wide/"), sub(""), sub("a/"), sub("a/"), exact("a/"), sub("a/c/"), sub("bulk/"), sub("absent/")}},
+		{reader.LocalV1, markerTree(), []listing.Kind{listing.KindFile, listing.KindDir},
+			[]listing.Target{sub("d/"), sub(""), sub("empty/"), exact("empty/")}},
+	} {
+		dir := write(t, fixture{id: c.id, rows: c.rows, groupRows: 32})
+		for _, split := range []listing.Split{{}, {StorageClass: true, SizeBounds: []int64{1, 10}}} {
+			for _, markers := range []bool{false, true} {
+				opts := listing.SummaryOptions{Kinds: c.kinds, Split: split, CountFolderMarkers: markers, Workers: 3}
+				want, _ := summarizeCold(t, dir, c.targets, opts)
+				opts.TrustKeyOrder = true
+				got, _ := summarizeCold(t, dir, c.targets, opts)
+				if !reflect.DeepEqual(got, want) {
+					t.Errorf("%s %+v:\n%s, want\n%s", c.id, opts, dump(t, got[0].sums), dump(t, want[0].sums))
+				}
+				root := want[0].sums[1].Totals
+				if root.Entries == 0 {
+					t.Fatalf("%s: the root has no entry", c.id)
+				}
+				if c.id == reader.S3ObjectsV1 && markers != (root.FolderMarkers > 0) {
+					t.Fatalf("%s %+v: the root has %d folder markers", c.id, opts, root.FolderMarkers)
+				}
+			}
+		}
+	}
+}
+
+// TestSummarizeTrustKeyOrderReads: without the key check a summary reads
+// the keys that find its targets and no more. The one with it reads
+// them all, once: a second reads none again, and then costs what the other
+// does.
+func TestSummarizeTrustKeyOrderReads(t *testing.T) {
+	rows := make([]rec, 20000)
+	for i := range rows {
+		// Digits that compress badly, so that the keys are most of the bytes.
+		rows[i] = rec{key: fmt.Sprintf("k/%06d/%016x", i, uint64(i+1)*0x9e3779b97f4a7c15), size: ptr(int64(i % 7)), modified: ptr(base)}
+	}
+	dir := write(t, fixture{id: reader.S3ObjectsV1, rows: rows, pageRows: 1000, groupRows: 5000, partBytes: 64 << 10})
+	if parts, _ := shape(t, dir); parts < 3 {
+		t.Fatalf("%d parts: the fixture needs one that holds neither end of the target", parts)
+	}
+	targets := []listing.Target{{Subtree: true}}
+	checked, checkedBytes := summarizeCold(t, dir, targets, listing.SummaryOptions{})
+	skipped, skippedBytes := summarizeCold(t, dir, targets, listing.SummaryOptions{TrustKeyOrder: true})
+	if !reflect.DeepEqual(skipped, checked) || skipped[0].sums[0].Entries != int64(len(rows)) {
+		t.Fatalf("summaries %s, want %s", dump(t, skipped[0].sums), dump(t, checked[0].sums))
+	}
+	if skippedBytes[0]*2 > checkedBytes[0] {
+		t.Errorf("a summary without the key check read %d bytes, with it %d; want less than half", skippedBytes[0], checkedBytes[0])
+	}
+	if checkedBytes[1] != skippedBytes[1] {
+		t.Errorf("a second summary read %d bytes, and %d without the key check; want the same", checkedBytes[1], skippedBytes[1])
+	}
+}
+
+// TestSummarizeTrustKeyOrderPlansOnce: a cold summary without the key check
+// reads what checking each part and then the summary do, and so plans its
+// values once.
+func TestSummarizeTrustKeyOrderPlansOnce(t *testing.T) {
+	dir := write(t, fixture{id: reader.S3ObjectsV1, rows: markerObjects(), groupRows: 32})
+	parts, _ := shape(t, dir)
+	var reads [2]int64
+	for i := range reads {
+		inv, src := cold(t, dir)
+		for part := range parts * i { // on the second, check them first
+			if _, err := inv.sp.Columns(t.Context(), part, nil); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if _, _, err := inv.Summarize(t.Context(), []listing.Target{{Subtree: true}}, listing.SummaryOptions{TrustKeyOrder: true}); err != nil {
+			t.Fatal(err)
+		}
+		for _, n := range src.read {
+			reads[i] += n
+		}
+	}
+	if parts < 2 || reads[0] != reads[1] {
+		t.Errorf("a cold summary of %d parts read %d bytes, want %d", parts, reads[0], reads[1])
+	}
+}
+
+// TestSummarizeTrustKeyOrderInvalidKey: keys in order, one of them not the
+// UTF-8 its column declares: a summary refuses them, and one that trusts the
+// keys counts them.
+func TestSummarizeTrustKeyOrderInvalidKey(t *testing.T) {
+	dir := write(t, fixture{id: reader.S3ObjectsV1, rows: []rec{{key: "a"}, {key: "b"}, {key: "c"}}})
+	// Write the part again, as no swath writer does, with "b\xff" for "b".
+	part := filepath.Join(dir, "data", "part-00000.parquet")
+	b, err := os.ReadFile(part)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f, err := parquet.OpenFile(bytes.NewReader(b), int64(len(b)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	rows := make([]parquet.Row, 3)
+	if n, err := f.RowGroups()[0].Rows().ReadRows(rows); n != 3 {
+		t.Fatalf("%d rows, %v", n, err)
+	}
+	key, _ := f.Schema().Lookup("key")
+	rows[1][key.ColumnIndex] = parquet.ByteArrayValue([]byte("b\xff")).Level(0, 0, key.ColumnIndex)
+	var out bytes.Buffer
+	w := parquet.NewWriter(&out, f.Schema(), parquet.SortingWriterConfig(parquet.SortingColumns(parquet.Ascending("key"))))
+	for _, kv := range f.Metadata().KeyValueMetadata {
+		w.SetKeyValueMetadata(kv.Key, kv.Value)
+	}
+	if _, err := w.WriteRows(rows); err != nil {
+		t.Fatal(err)
+	}
+	if err := errors.Join(w.Close(), os.WriteFile(part, out.Bytes(), 0o644)); err != nil {
+		t.Fatal(err)
+	}
+	manifest := filepath.Join(dir, "manifest.json")
+	m, err := os.ReadFile(manifest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m = bytes.Replace(m, fmt.Appendf(nil, `"bytes": %d`, len(b)), fmt.Appendf(nil, `"bytes": %d`, out.Len()), 1)
+	if err := os.WriteFile(manifest, m, 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	targets := []listing.Target{{Subtree: true}}
+	inv, _ := cold(t, dir)
+	if _, _, err := inv.Summarize(t.Context(), targets, listing.SummaryOptions{}); !errors.Is(err, listing.ErrInvalidPage) {
+		t.Errorf("checking the keys: %v, want ErrInvalidPage", err)
+	}
+	inv, _ = cold(t, dir)
+	sums, _, err := inv.Summarize(t.Context(), targets, listing.SummaryOptions{TrustKeyOrder: true})
+	if err != nil || sums[0].Entries != 3 {
+		t.Errorf("trusting them: %+v, %v; want 3 entries", sums, err)
 	}
 }

@@ -19,11 +19,15 @@ import (
 
 // cold opens the dataset in dir, no part of it checked, with the smallest
 // tail read and no read-ahead, which reads across small gaps between key
-// pages, so that it reads no page by chance.
+// pages, so that it reads no page by chance, and room to keep no value
+// column's offset index, so that each use of one is a read.
 func cold(t *testing.T, dir string) (*Inventory, *countingSource) {
 	t.Helper()
 	src := &countingSource{dir: dir, read: map[string]int64{}}
-	d, err := reader.Open(t.Context(), src, seekparquet.OpenOptions{Read: seekparquet.ReadPolicy{MetadataPrefetchBytes: 8, DisableSpeculation: true}})
+	d, err := reader.Open(t.Context(), src, seekparquet.OpenOptions{
+		Read:   seekparquet.ReadPolicy{MetadataPrefetchBytes: 8, DisableSpeculation: true},
+		Limits: seekparquet.Limits{OffsetIndexMemory: 1},
+	})
 	if err != nil {
 		t.Fatal(err)
 	}

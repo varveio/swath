@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"runtime"
+	"slices"
 
 	seekparquet "github.com/varveio/seekparquet/go"
 
@@ -61,7 +62,8 @@ var errUnknownTotal = wrap(listing.ErrUnsupported, "an aggregation left a total 
 
 // fold counts the rows of the selection's kinds in each span into their
 // groups, in one fold of opts.Workers workers that reads every value it
-// needs and checks the order of every key it counts.
+// needs and, unless opts.TrustKeyOrder, checks the order of every key it
+// counts.
 func (inv *Inventory) fold(ctx context.Context, spans []seekparquet.RowSpan, sel selection, opts listing.SummaryOptions) ([]tallies, error) {
 	var f seekparquet.Fold[tallies]
 	if inv.rows.hierarchical() {
@@ -73,7 +75,15 @@ func (inv *Inventory) fold(ctx context.Context, spans []seekparquet.RowSpan, sel
 	if workers == 0 {
 		workers = runtime.GOMAXPROCS(0)
 	}
-	opt := seekparquet.FoldOptions{Workers: workers, CheckKeys: true}
+	opt := seekparquet.FoldOptions{Workers: workers, CheckKeys: !opts.TrustKeyOrder}
+	if opts.TrustKeyOrder {
+		// Without the key check SeekParquet leaves a span unknown while it
+		// covers a part no read has checked, whose rows only the manifest
+		// counts.
+		if err := inv.checkParts(ctx, spans); err != nil {
+			return nil, err
+		}
+	}
 	results, err := seekparquet.FoldRows(ctx, inv.sp, spans, f, opt, nil)
 	if err != nil {
 		return nil, err
@@ -87,6 +97,35 @@ func (inv *Inventory) fold(ctx context.Context, spans []seekparquet.RowSpan, sel
 		out[i] = r.Value
 	}
 	return out, nil
+}
+
+// checkParts has every part that holds a row of spans checked, so that their
+// positions count their rows. It reads no page index and no page, which the
+// fold plans, and nothing at all once earlier reads have checked the parts.
+func (inv *Inventory) checkParts(ctx context.Context, spans []seekparquet.RowSpan) error {
+	checked, err := inv.checked(ctx, spans)
+	if err != nil || checked {
+		return err
+	}
+	parts := inv.sp.Metadata().Parts
+	ends := make([]int64, len(parts)) // the row after each part's last
+	var rows int64
+	for i, p := range parts {
+		rows += p.Rows
+		ends[i] = rows
+	}
+	for _, span := range spans {
+		start, _ := span.Start.Ordinal()
+		end, _ := span.End.Ordinal()
+		i, _ := slices.BinarySearch(ends, start+1) // the part of row start
+		for ; start < end; i++ {
+			if _, err := inv.sp.Columns(ctx, i, nil); err != nil {
+				return err
+			}
+			start = ends[i]
+		}
+	}
+	return nil
 }
 
 // checked reports whether an earlier read has checked every part that holds a
