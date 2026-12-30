@@ -31,6 +31,7 @@ import (
 	"cloud.google.com/go/auth"
 	"cloud.google.com/go/auth/credentials"
 	"github.com/aws/aws-sdk-go-v2/aws"
+	awshttp "github.com/aws/aws-sdk-go-v2/aws/transport/http"
 	"github.com/aws/aws-sdk-go-v2/config"
 	s3sdk "github.com/aws/aws-sdk-go-v2/service/s3"
 
@@ -103,9 +104,7 @@ func OpenWith(ctx context.Context, location string, o Options) (*Store, error) {
 	var opener objfile.Opener
 	switch l.Scheme {
 	case "s3":
-		// As the SDK's own client: a redirect is the answer.
-		hc := &http.Client{Transport: observed, CheckRedirect: noRedirect}
-		opts := []func(*config.LoadOptions) error{config.WithHTTPClient(hc)}
+		opts := []func(*config.LoadOptions) error{config.WithHTTPClient(chainClient(pool))}
 		if o.Profile != "" {
 			opts = append(opts, config.WithSharedConfigProfile(o.Profile))
 		}
@@ -119,7 +118,13 @@ func OpenWith(ctx context.Context, location string, o Options) (*Store, error) {
 		if err != nil {
 			return nil, err
 		}
+		if bc, ok := cfg.HTTPClient.(*awshttp.BuildableClient); ok {
+			pool.TLSClientConfig = bc.GetTransport().TLSClientConfig // with the CA bundle, if one is configured
+		}
+		// As the SDK's own client: a redirect is the answer.
+		hc := &http.Client{Transport: observed, CheckRedirect: noRedirect}
 		client := s3sdk.NewFromConfig(cfg, func(so *s3sdk.Options) {
+			so.HTTPClient = hc
 			if o.Endpoint != "" {
 				so.BaseEndpoint, so.UsePathStyle = aws.String(o.Endpoint), true
 			}
@@ -156,6 +161,23 @@ func OpenWith(ctx context.Context, location string, o Options) (*Store, error) {
 	}
 	s.o = objfile.Root(opener, l.Prefix)
 	return s, nil
+}
+
+// chainClient is the client an S3 Store's configuration is loaded with, and
+// its credential chain keeps: the SDK's buildable one, the only kind it adds
+// a CA bundle to (AWS_CA_BUNDLE, a profile's ca_bundle; any other client
+// fails the load). It has pool's proxy, header timeout and trust, the trust
+// a copy, as the SDK adds the bundle's certificates in place.
+func chainClient(pool *http.Transport) *awshttp.BuildableClient {
+	return awshttp.NewBuildableClient().WithTransportOptions(func(t *http.Transport) {
+		t.Proxy, t.ResponseHeaderTimeout = pool.Proxy, pool.ResponseHeaderTimeout
+		if pool.TLSClientConfig != nil {
+			t.TLSClientConfig = pool.TLSClientConfig.Clone()
+			if roots := t.TLSClientConfig.RootCAs; roots != nil {
+				t.TLSClientConfig.RootCAs = roots.Clone()
+			}
+		}
+	})
 }
 
 // poolRequests is how many requests to one host the connection pool of a
