@@ -7,7 +7,9 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -84,5 +86,30 @@ func TestListingReadBack(t *testing.T) {
 	var rep struct{ Outcome inventory.Outcome }
 	if err := json.Unmarshal(stdout.Bytes(), &rep); err != nil || rep.Outcome.Complete || rep.Outcome.StopReason != "source_partial" || rep.Outcome.Status != inventory.StatusCommitted || rep.Outcome.ExitCode != exitOK {
 		t.Errorf("--partial: outcome %+v (%v)", rep.Outcome, err)
+	}
+}
+
+// TestListingSkipped: what a directory holds besides its .parquet files is
+// named, in a warning and in the report.
+func TestListingSkipped(t *testing.T) {
+	stderr := captureStderr(t)
+	dir := t.TempDir()
+	listingFile(t, filepath.Join(dir, "1.parquet"))
+	for _, name := range []string{"2.csv", "3.csv", "4.csv", "5.csv", "6.csv", "README"} {
+		if err := os.WriteFile(filepath.Join(dir, name), nil, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var stdout bytes.Buffer
+	args := []string{"import", "listing", dir, "--source-uri", "https://example.org/", "-o", filepath.Join(t.TempDir(), "ds"), "--report", "-", "--log-format", "json"}
+	if err := dispatch(context.Background(), args, &stdout); err != nil {
+		t.Fatal(err)
+	}
+	var rep struct{ Skipped []string }
+	if err := json.Unmarshal(stdout.Bytes(), &rep); err != nil || !slices.Equal(rep.Skipped, []string{"2.csv", "3.csv", "4.csv", "5.csv", "6.csv", "README"}) {
+		t.Errorf("the report's skipped: %q (%v)", rep.Skipped, err)
+	}
+	if s := stderr.String(); !strings.Contains(s, `"code":"source_files_skipped"`) || !strings.Contains(s, "2.csv, 3.csv, 4.csv, 5.csv, 6.csv and 1 more") {
+		t.Errorf("stderr %s", s)
 	}
 }

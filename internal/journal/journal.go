@@ -347,6 +347,26 @@ func TakeLock(out string) (*Lock, error) {
 	return l, nil
 }
 
+// Locked reports whether a process holds out's lock now. It makes nothing in
+// out, and is false where it cannot tell. Its own shared lock, let go at once,
+// refuses a TakeLock in that moment.
+func Locked(out string) bool {
+	path := filepath.Join(out, LockName)
+	if fi, err := os.Lstat(path); err != nil || !fi.Mode().IsRegular() {
+		return false
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return false
+	}
+	defer f.Close()
+	held, err := shareLock(f)
+	if err == nil && !held {
+		unlockFile(f)
+	}
+	return held
+}
+
 // Release releases the lock.
 func (l *Lock) Release() {
 	if l != nil && l.f != nil {

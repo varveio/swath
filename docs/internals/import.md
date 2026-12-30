@@ -14,10 +14,11 @@ come in ([the kinds](#the-kinds)).
 | Encode: rows in one sorted stream | They are checked one by one and encoded into parts as they come. | `Encoder.Encode` |
 | Encode: files, usually in order | The [ordered pass](#the-ordered-pass) does the same for many files at once, and sorts by range when it cannot put them in order. A report in a bucket is copied to the scratch directory piece by piece, each while it is read. | `Encoder.Convert`, `sorted.Files`, `importer.Fetcher` |
 | Encode: rows in no order | They are [sorted by key range](#the-fallback) with the `duckdb` command line. | `Encoder.ByRange`, `importer.Duck` |
-| Publish | The parts are encoded into the output's workspace, or uploaded as they are encoded; then the manifest is committed, `cuts.txt` written and what is not the dataset's removed. | `importer.Publish` |
+| Publish | The parts are encoded into the output's workspace (`dataset.ImportParts`, whose presence without a manifest is how `swath show` knows a killed import), or uploaded as they are encoded; then the manifest is committed, `cuts.txt` written and what is not the dataset's removed. | `importer.Publish` |
 | Account | Rows are reconciled before the commit, and the report says what was read, made and how long it took. | `importer.Result`, `sorted.Conversion` |
 
-A run that fails before the commit leaves no dataset. A malformed row is found by reading it, which for all but
+A run that fails before the commit leaves no dataset, and a new local output holds only its lock, so the corrected command
+runs on it: `dataset.Discard` removes the parts the run moved into `data/` and nothing else there. A malformed row is found by reading it, which for all but
 `hdfs-fsimage` is after the output is made. The reconciliation is in layers. A run's parts hold the rows its `Order` handed on; the rows sorted and read
 back by range are equal, and so are those routed when there are splitters; and each kind but `s3-inventory`, whose manifest gives no row count, compares the rows
 written with those it read or was promised.
@@ -58,7 +59,9 @@ its error names the limit. `mode_used` has the way taken.
 
 Nothing else falls back: a malformed row, a key or version listed twice, a file copied from a bucket
 that changed or does not match the size or MD5 its manifest gives, and a cancellation fail the import, as sorting would
-not mend them. The files of a local S3 Inventory report are read without a check of their size or MD5.
+not mend them. So does a local S3 Inventory report's file that does not match: `load` compares the sizes before the output is
+made, and the `Fetcher` checks a file's MD5 once, just before it is first read. Of the other kinds, only `gcs-inventory` has
+a manifest that says anything of its files: their count of rows, which `ReadFooters` checks.
 
 `Encoder.ByRange` cuts the keys at splitters, from a sample or from a prior dataset's cuts (`--seed-from`). When there
 are splitters, one pass routes every row to its range's files; with none, the source is sorted as one range. Up to four

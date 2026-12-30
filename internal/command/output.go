@@ -104,6 +104,63 @@ func checkDatasetName(name string) error {
 	return nil
 }
 
+// importForms names what swath import's -o takes, for its refusals.
+const importForms = "swath import writes a dataset: -o takes a directory (any other name, or one ending in /) or a bucket prefix"
+
+// checkImportOutput refuses an -o of swath import that swath list would not
+// take for a dataset: stdout, a text file, or a file it does not write.
+func checkImportOutput(out string) error {
+	shown := registry.Redact(out)
+	if hasScheme(out) {
+		if l, err := inventory.ParseDestination(out); err != nil || l.Prefix == "" { // Resolve's to refuse
+			return nil
+		}
+		if err := checkDatasetName(out); err != nil {
+			return fmt.Errorf("-o %w", err)
+		}
+		return nil
+	}
+	if err := schemeTypo(out); err != nil {
+		return fmt.Errorf("-o %w; %s", err, importForms)
+	}
+	if err := checkDatasetName(out); err != nil {
+		return fmt.Errorf("-o %w", err)
+	}
+	if fi, err := os.Stat(strings.TrimRight(out, "/"+string(filepath.Separator))); err == nil && !fi.IsDir() {
+		return fmt.Errorf("-o %s is not a directory, and a dataset is one", shown)
+	}
+	format, _ := textDest(out)
+	switch {
+	case namesDir(out):
+		return nil
+	case out == "-":
+		return fmt.Errorf("-o -: no rows go to stdout; %s", importForms)
+	case format != "" || checkTextName(out) != nil:
+		return fmt.Errorf("-o %s names a text file; %s", shown, importForms)
+	}
+	if ext := unwrittenExt(out); ext != "" {
+		return fmt.Errorf("-o %s: swath does not write %s files; %s", shown, ext, importForms)
+	}
+	return nil
+}
+
+// namesDir reports whether an -o ends in a directory separator, which selects a
+// directory whatever its name.
+func namesDir(out string) bool {
+	return strings.HasSuffix(out, "/") || strings.HasSuffix(out, string(filepath.Separator))
+}
+
+// unwrittenExt is which of unwritten name ends in, "" for none.
+func unwrittenExt(name string) string {
+	lower := strings.ToLower(name)
+	for _, ext := range unwritten {
+		if strings.HasSuffix(lower, ext) {
+			return ext
+		}
+	}
+	return ""
+}
+
 // schemeTypo refuses a path whose first segment is a provider's scheme and
 // a colon (s3:/bkt/x): a URL typed with one slash, which would otherwise be
 // a local path. It names the URL meant, and the spelling of the local path.
@@ -199,15 +256,12 @@ func resolveText(o *options, stdoutTTY bool) (*textout.Config, error) {
 			return nil, fmt.Errorf("-o %w", err)
 		}
 		format, comp := textDest(o.out)
-		dir := strings.HasSuffix(o.out, "/") || strings.HasSuffix(o.out, string(filepath.Separator))
+		dir := namesDir(o.out)
 		if dir {
 			format = ""
 		}
-		lower := strings.ToLower(o.out)
-		for _, ext := range unwritten {
-			if format == "" && !dir && strings.HasSuffix(lower, ext) {
-				return nil, fmt.Errorf("-o %s: swath does not write %s files; %s", registry.Redact(o.out), ext, outputForms)
-			}
+		if ext := unwrittenExt(o.out); ext != "" && format == "" && !dir {
+			return nil, fmt.Errorf("-o %s: swath does not write %s files; %s", registry.Redact(o.out), ext, outputForms)
 		}
 		if !dir {
 			if err := checkTextName(o.out); err != nil {

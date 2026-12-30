@@ -7,6 +7,9 @@ package source
 
 import "syscall"
 
-// unreachableErrnos are the connect errors Unreachable reads as
+// refusedErrno and noRouteErrnos are the connect errors Unreachable reads as
 // deterministic.
-var unreachableErrnos = []error{syscall.ECONNREFUSED, syscall.ENETUNREACH, syscall.EHOSTUNREACH}
+var (
+	refusedErrno  error = syscall.ECONNREFUSED
+	noRouteErrnos       = []error{syscall.ENETUNREACH, syscall.EHOSTUNREACH}
+)
