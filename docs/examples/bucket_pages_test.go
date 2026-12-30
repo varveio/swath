@@ -21,7 +21,7 @@ import (
 	"github.com/varveio/swath/docs/internal/manual"
 	"github.com/varveio/swath/internal/dataset"
 	"github.com/varveio/swath/internal/faults"
-	"github.com/varveio/swath/internal/shapes"
+	"github.com/varveio/swath/internal/shapes/shaperun"
 	"github.com/varveio/swath/internal/source/s3/s3test"
 	"github.com/varveio/swath/objfile/s3/s3fake"
 	store "github.com/varveio/swath/source"
@@ -106,12 +106,12 @@ func TestDocsBucketPages(t *testing.T) {
 				checkPilotFigures(t, dir)
 			case "guide/repeat-a-listing":
 				out = "inventory-2"
-				replaced, err := shapes.DatasetKeys(filepath.Join(dir, "inventory"))
+				replaced, err := shaperun.DatasetKeys(filepath.Join(dir, "inventory"))
 				if err != nil || !slices.Equal(replaced, keys) {
 					t.Fatalf("replaced keys %q, want %q: %v", replaced, keys, err)
 				}
 			case "all-versions":
-				current, err := shapes.DatasetKeys(filepath.Join(dir, "current"))
+				current, err := shaperun.DatasetKeys(filepath.Join(dir, "current"))
 				if err != nil || len(current) != 0 {
 					t.Fatalf("current keys %q, want none: %v", current, err)
 				}
@@ -124,7 +124,7 @@ func TestDocsBucketPages(t *testing.T) {
 			case "resume-and-refresh":
 				compareResumedParts(t, filepath.Join(dir, "uninterrupted"), filepath.Join(dir, out))
 			}
-			got, err := shapes.DatasetKeys(filepath.Join(dir, out))
+			got, err := shaperun.DatasetKeys(filepath.Join(dir, out))
 			if err != nil || !slices.Equal(got, keys) {
 				t.Fatalf("saved keys %q, want %q: %v", got, keys, err)
 			}

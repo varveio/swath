@@ -22,7 +22,7 @@ import (
 	"github.com/varveio/swath/internal/replay/server"
 	"github.com/varveio/swath/internal/replay/store"
 	"github.com/varveio/swath/internal/replay/store/memstore"
-	"github.com/varveio/swath/internal/shapes"
+	"github.com/varveio/swath/internal/shapes/shaperun"
 	"github.com/varveio/swath/internal/source/s3/s3test"
 )
 
@@ -129,7 +129,7 @@ func savedPrefixCase() exampleCase {
 
 func checkSourceKeys(t *testing.T, dir string, want []string) {
 	t.Helper()
-	got, err := shapes.DatasetKeys(filepath.Join(dir, "inventory"))
+	got, err := shaperun.DatasetKeys(filepath.Join(dir, "inventory"))
 	if err != nil || !slices.Equal(got, want) {
 		t.Fatalf("saved keys %q, want %q: %v", got, want, err)
 	}
