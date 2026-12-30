@@ -18,6 +18,12 @@ type PageRequest struct {
 	// before any request. Limit may change from page to page. Tokens are
 	// not signed; a caller that hands them to others signs its own.
 	Token string
+	// OmitValues lists an inventory's keys and kinds alone: the other columns
+	// are neither read nor checked, and the values they hold are nil. Children,
+	// Selfs, SubtreeEntries and tokens are the same as without it, so a level
+	// may be paged with it and without it by turns. A live source may still
+	// return values.
+	OmitValues bool
 	// Limit is the most children the page returns. It must be positive.
 	// The page's Self, the entry at exactly Prefix, is not a child and
 	// does not count. A page may hold fewer: a store's own answer may be

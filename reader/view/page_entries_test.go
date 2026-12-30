@@ -4,6 +4,7 @@
 package view
 
 import (
+	"errors"
 	"fmt"
 	"reflect"
 	"strings"
@@ -139,6 +140,57 @@ func TestPageSubtreeEntriesUnknown(t *testing.T) {
 	}
 }
 
+// TestPageOmitValues: a page without values has the keys, kinds, order,
+// Self, SubtreeEntries and tokens of the page with them, and no value.
+func TestPageOmitValues(t *testing.T) {
+	bare := func(e *listing.Entry) *listing.Entry {
+		if e == nil {
+			return nil
+		}
+		return &listing.Entry{Key: e.Key, Kind: e.Kind}
+	}
+	for _, c := range []struct {
+		id   reader.SchemaID
+		rows []rec
+	}{
+		{reader.S3ObjectsV1, markerObjects()},
+		{reader.LocalV1, tree()},
+		{reader.ExternalV1, externalConformanceRows()},
+	} {
+		t.Run(string(c.id), func(t *testing.T) {
+			dir := write(t, fixture{id: c.id, rows: c.rows, groupRows: 32})
+			full, _ := cold(t, dir)
+			names, _ := cold(t, dir)
+			for _, prefix := range scopes(c.rows, c.id != reader.S3ObjectsV1) {
+				for _, limit := range []int{1, 7, 1000} {
+					req := listing.PageRequest{Prefix: []byte(prefix), Limit: limit}
+					for {
+						want, err := full.Page(t.Context(), req)
+						if err != nil {
+							t.Fatal(err)
+						}
+						want.Self = bare(want.Self)
+						for i, e := range want.Entries {
+							want.Entries[i] = *bare(&e)
+							want.Entries[i].Self, want.Entries[i].SubtreeEntries = bare(e.Self), e.SubtreeEntries
+						}
+						req.OmitValues = true
+						got, err := names.Page(t.Context(), req)
+						if err != nil || !reflect.DeepEqual(got, want) {
+							t.Fatalf("%q by %d:\n%+v, %v, want\n%+v", prefix, limit, got, err, want)
+						}
+						if got.Next == "" {
+							break
+						}
+						// Either page's token continues the other's level.
+						req.Token, req.OmitValues = got.Next, false
+					}
+				}
+			}
+		})
+	}
+}
+
 // TestSubtreeEntriesOfAFlatPage: a page with no common prefix asks nothing of
 // the dataset, which this inventory does not have.
 func TestSubtreeEntriesOfAFlatPage(t *testing.T) {
@@ -146,5 +198,23 @@ func TestSubtreeEntriesOfAFlatPage(t *testing.T) {
 	counts, err := inv.subtreeEntries(t.Context(), []seekparquet.ListEntry{{Row: &seekparquet.Row{}}})
 	if err != nil || len(counts) != 1 || counts[0] != nil {
 		t.Fatalf("%v, %v; want one nil count", counts, err)
+	}
+}
+
+// TestPageOfAFile: a page of a file as a directory is ErrNotDirectory, once
+// the file's row is checked: by its kind alone with OmitValues, else, as in
+// a walk or a scan, with its values.
+func TestPageOfAFile(t *testing.T) {
+	inv := open(t, write(t, fixture{id: reader.LocalV1, rows: []rec{{key: "file", kind: "file", size: ptr(int64(-1))}}}))
+	prefix := []byte("file/")
+	for name, c := range map[string]struct{ err, want error }{
+		"OmitValues": {second(inv.Page(t.Context(), listing.PageRequest{Prefix: prefix, Limit: 1, OmitValues: true})), listing.ErrNotDirectory},
+		"Page":       {second(inv.Page(t.Context(), listing.PageRequest{Prefix: prefix, Limit: 1})), listing.ErrInvalidPage},
+		"Scan":       {second(inv.Scan(t.Context(), listing.ScanRequest{Prefix: prefix, Limit: 1})), listing.ErrInvalidPage},
+		"Walk":       {second(inv.Walk(t.Context(), listing.WalkRequest{Prefix: prefix}, func(listing.WalkBatch) error { return nil })), listing.ErrInvalidPage},
+	} {
+		if !errors.Is(c.err, c.want) {
+			t.Errorf("%s of a file of negative size: %v, want %v", name, c.err, c.want)
+		}
 	}
 }

@@ -37,6 +37,10 @@ func (inv *Inventory) Page(ctx context.Context, req listing.PageRequest) (listin
 	if err != nil {
 		return listing.Page{}, err
 	}
+	rows := inv.rows
+	if req.OmitValues {
+		rows = rows.names()
+	}
 
 	first := req.Token == ""
 	limit := req.Limit
@@ -50,7 +54,7 @@ func (inv *Inventory) Page(ctx context.Context, req listing.PageRequest) (listin
 		Delimiter: '/',
 		Cursor:    cursor,
 		Limit:     limit + 1,
-		Columns:   inv.rows.columns,
+		Columns:   rows.columns,
 	}, nil)
 	if err != nil {
 		return listing.Page{}, failed(ctx, err)
@@ -63,7 +67,7 @@ func (inv *Inventory) Page(ctx context.Context, req listing.PageRequest) (listin
 
 	page := listing.Page{Evidence: inv.evidenceOver(req.Prefix, prefixRange(req.Prefix))}
 	if limit > req.Limit {
-		if page.Self, entries, next, err = inv.self(req.Prefix, req.Limit, entries, next); err != nil {
+		if page.Self, entries, next, err = rows.self(req.Prefix, req.Limit, entries, next); err != nil {
 			return listing.Page{}, failed(ctx, err)
 		}
 	}
@@ -73,7 +77,7 @@ func (inv *Inventory) Page(ctx context.Context, req listing.PageRequest) (listin
 		return listing.Page{}, failed(ctx, err)
 	}
 	for i := range entries {
-		e, err := inv.listedEntry(entries[i])
+		e, err := rows.listedEntry(entries[i])
 		if err != nil {
 			return listing.Page{}, failed(ctx, err)
 		}
@@ -82,7 +86,7 @@ func (inv *Inventory) Page(ctx context.Context, req listing.PageRequest) (listin
 	}
 
 	if len(page.Entries) == 0 && page.Self == nil && inv.directoryPrefix(req.Prefix) {
-		if err := inv.emptyLevel(ctx, req.Prefix, first); err != nil {
+		if err := inv.emptyLevel(ctx, req.Prefix, rows, first); err != nil {
 			return listing.Page{}, failed(ctx, err)
 		}
 	}
@@ -98,9 +102,9 @@ func (inv *Inventory) Page(ctx context.Context, req listing.PageRequest) (listin
 // level, listed with one entry more than limit for it: Self when the
 // first entry is it, else the page cut to limit, continuing after its
 // last entry.
-func (inv *Inventory) self(prefix []byte, limit int, entries []seekparquet.ListEntry, next *seekparquet.Cursor) (*listing.Entry, []seekparquet.ListEntry, *seekparquet.Cursor, error) {
+func (s rowShape) self(prefix []byte, limit int, entries []seekparquet.ListEntry, next *seekparquet.Cursor) (*listing.Entry, []seekparquet.ListEntry, *seekparquet.Cursor, error) {
 	if len(entries) > 0 && entries[0].Row != nil && bytes.Equal(entries[0].Row.Key, prefix) {
-		self, err := inv.listedEntry(entries[0])
+		self, err := s.listedEntry(entries[0])
 		return self, entries[1:], next, err
 	}
 	if len(entries) > limit {
@@ -126,13 +130,13 @@ func (inv *Inventory) checkPage(req listing.PageRequest) error {
 // object at its key when the listing paired it; a local or tree
 // inventory's is its directory, from the directory's own row when the
 // listing paired it (ListEntry.Exact), else its key alone.
-func (inv *Inventory) listedEntry(le seekparquet.ListEntry) (*listing.Entry, error) {
-	d := decoder{rows: inv.rows}
+func (s rowShape) listedEntry(le seekparquet.ListEntry) (*listing.Entry, error) {
+	d := decoder{rows: s}
 	switch {
 	case le.Row != nil:
 		e, err := d.entry(ownedRow(le.Row))
 		return &e, err
-	case !inv.rows.hierarchical():
+	case !s.hierarchical():
 		e, err := prefixEntry(le.CommonPrefix, listing.KindPrefix)
 		if err != nil || le.Exact == nil {
 			return e, err
@@ -206,25 +210,26 @@ func prefixEntry(key []byte, kind listing.Kind) (*listing.Entry, error) {
 // (missingDirectory); on a continuation, which a token may carry from an
 // earlier snapshot of the dataset, the same when the level holds no entry
 // at all in this snapshot, its own row included, and nothing when it does.
-func (inv *Inventory) emptyLevel(ctx context.Context, prefix []byte, first bool) error {
+func (inv *Inventory) emptyLevel(ctx context.Context, prefix []byte, rows rowShape, first bool) error {
 	if !first {
 		entries, err := inv.sp.List(ctx, seekparquet.ListQuery{Prefix: prefix, Delimiter: '/', Limit: 1}, nil)
 		if err != nil || len(entries) > 0 {
 			return err
 		}
 	}
-	return inv.missingDirectory(ctx, prefix)
+	return inv.missingDirectory(ctx, prefix, rows)
 }
 
 // missingDirectory explains a hierarchical directory key with no row and
 // nothing under it: nothing when its name or an ancestor is an entry of
 // unknown kind, ErrNotDirectory when an ancestor is a symbolic link or the
 // inventory has its name as another kind, ErrNotFound when the inventory
-// proves it absent, else nothing.
-func (inv *Inventory) missingDirectory(ctx context.Context, prefix []byte) error {
+// proves it absent, else nothing. The entries it finds are read and checked
+// as rows says.
+func (inv *Inventory) missingDirectory(ctx context.Context, prefix []byte, rows rowShape) error {
 	name := prefix[:len(prefix)-1]
 	names := inv.ancestors(prefix) // the names on the way to it, then name
-	found, err := inv.entries(ctx, names)
+	found, err := inv.entries(ctx, names, rows)
 	switch {
 	case err != nil:
 		return err

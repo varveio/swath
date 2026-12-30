@@ -159,6 +159,8 @@ Notable changes per release. The human summary of the current release is in the
 - `listing.Entry.SubtreeEntries` and `listing.Entry.Self` (experimental): a page of an inventory gives each child prefix
   or directory the count of entries listed under it, nil where the page's own reads did not establish it, and each child
   prefix the object at exactly its key. Neither costs a read.
+- `listing.PageRequest.OmitValues` (experimental): a page of keys and kinds alone, which reads no value of an
+  inventory's objects.
 
 ### Changed
 
