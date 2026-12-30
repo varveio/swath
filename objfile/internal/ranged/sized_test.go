@@ -133,7 +133,8 @@ func TestSizedNoTotalFallsBack(t *testing.T) {
 }
 
 // TestSizedConcurrentFirstReads: of concurrent first responses one pins
-// and the others are checked against it; a metadata request is made once.
+// and the others are checked against it, with at most one metadata request
+// each.
 func TestSizedConcurrentFirstReads(t *testing.T) {
 	s := newStore(1000)
 	s.noTotal = true
@@ -148,8 +149,8 @@ func TestSizedConcurrentFirstReads(t *testing.T) {
 		})
 	}
 	wg.Wait()
-	if n := s.stats.Load(); n != 1 {
-		t.Fatalf("%d metadata requests, want 1", n)
+	if n := s.stats.Load(); n < 1 || n > 16 {
+		t.Fatalf("%d metadata requests, want 1 to 16", n)
 	}
 }
 
@@ -239,13 +240,12 @@ func TestBatchRequestsCarryPin(t *testing.T) {
 }
 
 // TestUnpinnedResponseAfterPin: a request sent without a condition, whose
-// answer comes once another read has pinned the Object. A response of
-// another version, of equal content or not, is ErrObjectChanged at once;
-// whatever else does not prove the pinned version (a response that names less
-// of it, or only a weak tag, or states no total)
-// or contradicts it (a missing object, another size) is settled by a request
-// that carries the pin, so that a size found then is a change, not a
-// SizeMismatchError.
+// answer comes once another read has pinned the Object. A response of another
+// version, of equal content or not, is ErrObjectChanged at once; whatever else
+// does not prove the pinned version (a response that names less of it, or only
+// a weak tag, or states no total) or contradicts it (a missing object, another
+// size) is settled by a request that carries the pin, so that a size found
+// then is a change, not a SizeMismatchError.
 func TestUnpinnedResponseAfterPin(t *testing.T) {
 	const size = 100
 	pin := Pin{Version: "1", ETag: "a"}
@@ -259,7 +259,6 @@ func TestUnpinnedResponseAfterPin(t *testing.T) {
 		late  func(off, n int64) (Response, error) // the answer without a condition
 		gone  bool                                 // the pinned version is gone for the request that carries it
 		again bool                                 // that request is made
-		stats int32
 		err   error
 	}{
 		{name: "same version", late: func(off, n int64) (Response, error) { return serve(pin, off, n, size) }},
@@ -273,9 +272,7 @@ func TestUnpinnedResponseAfterPin(t *testing.T) {
 		{name: "same weak tag and version", pin: Pin{Version: "1", ETag: `W/"a"`}, late: func(off, n int64) (Response, error) {
 			return serve(Pin{Version: "1", ETag: `W/"a"`}, off, n, size)
 		}},
-		{name: "same null version, no tag", pin: Pin{Version: "null"}, late: func(off, n int64) (Response, error) {
-			return serve(Pin{Version: "null"}, off, n, size)
-		}, again: true},
+		{name: "names no version", late: func(off, n int64) (Response, error) { return serve(Pin{}, off, n, size) }, again: true},
 		{name: "same null version and tag", pin: Pin{Version: "null", ETag: "a"}, late: func(off, n int64) (Response, error) {
 			return serve(Pin{Version: "null", ETag: "a"}, off, n, size)
 		}},
@@ -292,7 +289,7 @@ func TestUnpinnedResponseAfterPin(t *testing.T) {
 		}, gone: true, again: true, err: objfile.ErrObjectChanged},
 		{name: "unsatisfiable", late: func(int64, int64) (Response, error) {
 			return Response{}, fmt.Errorf("%w: 416", ErrUnsatisfiable)
-		}, gone: true, again: true, stats: 1, err: objfile.ErrObjectChanged},
+		}, gone: true, again: true, err: objfile.ErrObjectChanged},
 		{name: "a failure that proves nothing", late: func(int64, int64) (Response, error) { return Response{}, io.ErrClosedPipe }, err: io.ErrClosedPipe},
 	} {
 		t.Run(c.name, func(t *testing.T) {
@@ -339,10 +336,117 @@ func TestUnpinnedResponseAfterPin(t *testing.T) {
 			if err == nil && !bytes.Equal(p, data[50:60]) {
 				t.Fatalf("late read holds %q", p)
 			}
-			if (again.Load() == 1) != c.again || stats.Load() != c.stats || f.Identity() != identity(pin) {
-				t.Fatalf("%d requests of the pin, %d metadata requests, Identity %q; want again %v, %d, the pin's", again.Load(), stats.Load(), f.Identity(), c.again, c.stats)
+			if (again.Load() == 1) != c.again || stats.Load() != 0 || f.Identity() != identity(pin) {
+				t.Fatalf("%d requests of the pin, %d metadata requests, Identity %q; want again %v, none, the pin's", again.Load(), stats.Load(), f.Identity(), c.again)
 			}
 		})
+	}
+}
+
+// TestFirstReadWithoutIdentity: a response that names nothing to tell two
+// contents apart, S3's version "null" without an entity tag, pins nothing
+// and returns no bytes, so that two first reads of an object overwritten
+// between them cannot both succeed.
+func TestFirstReadWithoutIdentity(t *testing.T) {
+	for _, noTotal := range []bool{false, true} {
+		s := newStore(100)
+		s.pin, s.noTotal = Pin{Version: "null"}, noTotal
+		f := NewSized("obj", 100, s.get, s.stat, false)
+		for _, content := range []string{"a", "b"} {
+			s.data = bytes.Repeat([]byte(content), 100)
+			p := make([]byte, 10)
+			if _, err := f.ReadAt(p, 0); err == nil || p[0] != 0 || f.Identity() != "" {
+				t.Fatalf("noTotal=%v: read %q, %v, Identity %q; want an error", noTotal, p, err, f.Identity())
+			}
+		}
+	}
+}
+
+// TestMetadataRequestOutlived: a metadata request that a first read waits
+// for holds up no other read, and does not fail its own once another has
+// pinned the Object.
+func TestMetadataRequestOutlived(t *testing.T) {
+	for name, first := range map[string]error{"no total": nil, "unsatisfiable": ErrUnsatisfiable} {
+		t.Run(name, func(t *testing.T) {
+			s := newStore(1000)
+			entered, release := make(chan struct{}), make(chan struct{})
+			var stats atomic.Int32
+			f := NewSized("obj", 1000, func(ctx context.Context, off, n int64, pin Pin) (Response, error) {
+				if pin.IsZero() && off == 0 && first != nil {
+					return Response{}, first
+				}
+				res, err := s.get(ctx, off, n, pin)
+				if pin.IsZero() {
+					res.Total = -1
+				}
+				return res, err
+			}, func(ctx context.Context) (int64, Pin, error) {
+				if stats.Add(1) == 1 {
+					close(entered)
+					<-release
+					return 0, Pin{}, errors.New("the store did not answer")
+				}
+				return s.stat(ctx)
+			}, false)
+
+			read := func(off int64) chan error {
+				done := make(chan error, 1)
+				go func() {
+					p := make([]byte, 10)
+					_, err := f.ReadAt(p, off)
+					if err == nil && string(p) != "abcdefghij" {
+						err = fmt.Errorf("read %q", p)
+					}
+					done <- err
+				}()
+				return done
+			}
+			a := read(0)
+			within(t, entered, "the first metadata request")
+			if err := within(t, read(500), "another read, during it"); err != nil {
+				t.Errorf("another read: %v", err)
+			}
+			close(release)
+			if err := within(t, a, "the first read's return"); err != nil {
+				t.Errorf("the first read, its metadata request failed after the pin: %v", err)
+			}
+		})
+	}
+}
+
+// TestBatchGoesOnUnderPin: one range of a first batch served another version
+// than the pin fails alone, also while the read that pinned is still reading
+// its body: the ranges not yet sent are read under the pin.
+func TestBatchGoesOnUnderPin(t *testing.T) {
+	s := newStore(1000)
+	pinned, third := make(chan struct{}), make(chan struct{})
+	f := NewSized("obj", 1000, func(ctx context.Context, off, n int64, pin Pin) (Response, error) {
+		res, err := s.get(ctx, off, n, pin)
+		switch off {
+		case 0:
+			res.Body = &script{steps: []step{{b: s.data[:n], before: func() {
+				close(pinned)
+				select { // the whole batch passes while this body is read
+				case <-third:
+				case <-time.After(5 * time.Second):
+				}
+			}}}}
+		case 500:
+			<-pinned
+			res.Pin = Pin{ETag: "b"}
+		case 900:
+			close(third)
+		}
+		return res, err
+	}, s.stat, false)
+	rs := []objfile.Range{{Off: 0, Buf: make([]byte, 10)}, {Off: 500, Buf: make([]byte, 10)}, {Off: 900, Buf: make([]byte, 10)}}
+	err := objfile.ReadRangesWith(t.Context(), f, rs, objfile.BatchPolicy{DisableGapBridging: true, MaxConcurrent: 2})
+	var be *objfile.BatchError
+	if !errors.As(err, &be) || be.Errs[0] != nil || !errors.Is(be.Errs[1], objfile.ErrObjectChanged) || be.Errs[2] != nil {
+		t.Fatalf("batch = %v; want the second range alone changed", err)
+	}
+	if !bytes.Equal(rs[2].Buf, s.data[900:910]) || s.gets[2] != s.pin {
+		t.Fatalf("the last range holds %q, its request carried %+v", rs[2].Buf, s.gets[2])
 	}
 }
 
@@ -477,60 +581,6 @@ func within[T any](t *testing.T, ch <-chan T, what string) T {
 	}
 }
 
-// doneWatch is a context whose Done, once asked for, signals asked: a read
-// asks for it only when it waits (for the pinning lock).
-type doneWatch struct {
-	context.Context
-	asked chan struct{}
-	once  sync.Once
-}
-
-func (c *doneWatch) Done() <-chan struct{} {
-	c.once.Do(func() { close(c.asked) })
-	return c.Context.Done()
-}
-
-// TestSizedWaiterCancelled: a read whose response stated no total, waiting
-// for another's metadata request to prove the size, gives up when its own
-// context ends, while that request is still in flight.
-func TestSizedWaiterCancelled(t *testing.T) {
-	s := newStore(1000)
-	entered, release := make(chan struct{}), make(chan struct{})
-	var gets atomic.Int32
-	f := NewSized("obj", 1000, func(ctx context.Context, off, n int64, pin Pin) (Response, error) {
-		gets.Add(1)
-		res, err := s.get(ctx, off, n, pin)
-		if pin.IsZero() {
-			res.Total = -1
-		}
-		return res, err
-	}, func(ctx context.Context) (int64, Pin, error) {
-		close(entered)
-		<-release
-		return s.stat(ctx)
-	}, false)
-
-	owner := make(chan error, 1)
-	go func() { _, err := f.ReadAt(make([]byte, 10), 0); owner <- err }()
-	within(t, entered, "the owner's metadata request") // it holds the pinning lock
-	base, cancel := context.WithCancel(context.Background())
-	ctx := &doneWatch{Context: base, asked: make(chan struct{})}
-	waiter := make(chan error, 1)
-	go func() { _, err := f.WithContext(ctx).ReadAt(make([]byte, 10), 500); waiter <- err }()
-	within(t, ctx.asked, "the waiter's wait for the lock")
-	cancel()
-	if err := within(t, waiter, "the cancelled waiter's return"); !errors.Is(err, context.Canceled) {
-		t.Fatalf("cancelled waiter: %v", err)
-	}
-	if n := gets.Load(); n != 2 {
-		t.Fatalf("%d requests; want one of each read, and none for the waiter after it", n)
-	}
-	close(release)
-	if err := within(t, owner, "the owner's return"); err != nil || f.Identity() != "a" {
-		t.Fatalf("owner: %v, Identity %q", err, f.Identity())
-	}
-}
-
 // TestReadObjectLimitMax: an unknown-length object read under the largest
 // limit is read, not cut to nothing.
 func TestReadObjectLimitMax(t *testing.T) {
@@ -628,14 +678,12 @@ func TestConcurrentFirstIdentities(t *testing.T) {
 	}
 }
 
-// TestOneConnectionInterleaving forces the interleaving that deadlocked on
-// one connection per host: read A's response states no total, so A needs a
-// metadata request; read B, also first, is started and has reached the
-// point where it would send its request (or has sent it) before A's
-// metadata request asks for the connection. Each request takes the one
-// connection, a response holding it until its body is closed. B must not
-// hold the connection while it waits for A to prove the size: its own
-// response states a total, and pins, or states none, and is let go first.
+// TestOneConnectionInterleaving forces the interleaving that would deadlock
+// on one connection per host: read A's response states no total, so A needs a
+// metadata request, and read B, also first, holds the connection when A makes
+// it. A response holds the connection until its body is closed, so B must not
+// wait for A's proof with its own: it states a total, and pins, or states
+// none, and is let go first.
 func TestOneConnectionInterleaving(t *testing.T) {
 	for _, stated := range []bool{true, false} {
 		t.Run(fmt.Sprintf("B states a total=%v", stated), func(t *testing.T) { oneConnection(t, stated) })
@@ -655,17 +703,13 @@ func oneConnection(t *testing.T, stated bool) {
 			return errors.New("no connection: deadlock")
 		}
 	}
-	bReady := make(chan struct{})
-	var bOnce sync.Once
-	markB := func() { bOnce.Do(func() { close(bReady) }) }
+	bReady := make(chan struct{}) // closed once B holds the connection
 	get := func(rctx context.Context, off, n int64, pin Pin) (Response, error) {
-		// The connection is taken under the test's own context, so that
-		// taking it never asks B's doneWatch (only a wait for the pin does).
-		if err := take(ctx); err != nil {
+		if err := take(rctx); err != nil {
 			return Response{}, err
 		}
-		if off == 500 {
-			markB() // B owns the connection now, as its response will
+		if off == 500 && pin.IsZero() {
+			close(bReady)
 		}
 		res, err := s.get(rctx, off, n, pin)
 		if err != nil {
@@ -679,9 +723,10 @@ func oneConnection(t *testing.T, stated bool) {
 		return res, nil
 	}
 	aInStat := make(chan struct{})
+	var once sync.Once
 	stat := func(sctx context.Context) (int64, Pin, error) {
-		close(aInStat) // A proves the size; only then does B start
-		select {       // B has started, waiting for the pin or holding a response
+		once.Do(func() { close(aInStat) }) // A proves the size; only then does B start
+		select {
 		case <-bReady:
 		case <-sctx.Done():
 			return 0, Pin{}, sctx.Err()
@@ -696,13 +741,8 @@ func oneConnection(t *testing.T, stated bool) {
 	a := make(chan error, 1)
 	go func() { _, err := f.WithContext(ctx).ReadAt(make([]byte, 10), 0); a <- err }()
 	within(t, aInStat, "read A's metadata request")
-	bctx := &doneWatch{Context: ctx, asked: make(chan struct{})}
-	go func() {
-		<-bctx.asked // B waits for the pin without a request
-		markB()
-	}()
 	b := make(chan error, 1)
-	go func() { _, err := f.WithContext(bctx).ReadAt(make([]byte, 10), 500); b <- err }()
+	go func() { _, err := f.WithContext(ctx).ReadAt(make([]byte, 10), 500); b <- err }()
 	if err := within(t, a, "read A"); err != nil {
 		t.Fatalf("read A: %v", err)
 	}

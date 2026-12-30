@@ -37,7 +37,7 @@ func (p Pin) IsZero() bool { return p == Pin{} }
 // that they are equivalent.
 func (p Pin) strong() bool {
 	id := identity(p)
-	return id != "" && (id != p.ETag || !strings.HasPrefix(id, "W/"))
+	return id != "" && !strings.HasPrefix(id, "W/")
 }
 
 // Response is a ranged read's body and what its headers said: the version
@@ -86,7 +86,7 @@ func New(name string, size int64, pin Pin, get Getter, observed bool) objfile.Ob
 }
 
 func newFile(name string, size int64, pin Pin, get Getter, stat Stat, observed bool) *file {
-	return &file{name: name, size: size, pin: pin, get: get, stat: stat, observed: observed, establish: make(chan struct{}, 1)}
+	return &file{name: name, size: size, pin: pin, get: get, stat: stat, observed: observed}
 }
 
 // NewSized returns the Object of the object name, expected to be size bytes,
@@ -119,12 +119,6 @@ type file struct {
 	// observed: the store's transport reports the requests (Observing).
 	observed bool
 
-	// establish is a lock (a token in a channel of one) held around the
-	// metadata request that proves the size of an unpinned file (prove), so
-	// that concurrent first responses stating no total make one; a waiter
-	// for it gives up when its own context ends.
-	establish chan struct{}
-
 	mu  sync.Mutex
 	pin Pin
 }
@@ -135,9 +129,8 @@ func (f *file) Size() int64 { return f.size }
 // (objfile.IOReporter).
 func (f *file) ReportsIO() bool { return f.observed }
 
-// PinsConcurrently is true: requests sent before the file is pinned return
-// no byte until their response is checked against the pin
-// (objfile.ConcurrentPinner).
+// PinsConcurrently is true: every response is checked against the pin before
+// a byte of it is returned (objfile.ConcurrentPinner).
 func (f *file) PinsConcurrently() bool { return true }
 
 // Identity is the pinned version's (see identity), "" before the file is
@@ -375,31 +368,14 @@ func (f *file) mismatch(actual int64) error {
 	return &objfile.SizeMismatchError{Name: f.name, Expected: f.size, Actual: actual}
 }
 
-// lock takes the establish lock, or fails when ctx ends first.
-func (f *file) lock(ctx context.Context) error {
-	select {
-	case f.establish <- struct{}{}:
-		return nil
-	case <-ctx.Done():
-		return ctx.Err()
-	}
-}
-
-func (f *file) unlock() { <-f.establish }
-
-// openUnpinned makes the request for [off, off+n) of an unpinned file,
-// without a condition, and returns the body of a response proved to be of
-// the version the file is pinned to: it pins the file, or another has and
-// it names the same version. The pin is settled from the response's headers,
-// once they show the range asked for, its length and the object's size, and
-// so before any byte of the body is read into the caller's buffer (or, from
-// there, a cache); a body then cut short is resumed under the pin. Without
-// a body or an error the file is pinned now but the response did not prove
-// as much: the range is to be requested of the pin.
+// openUnpinned requests [off, off+n) without a condition and returns the body
+// if the response's headers prove it to be of the pinned version, pinning the
+// file if nothing has. With neither a body nor an error the file is pinned but
+// the response did not prove its version: request the range of the pin.
 //
-// Any number of these may be in flight. None waits, for the pin, a lock or
-// another request, while it holds a response, whose connection the metadata
-// request a proof needs may be waiting for.
+// Any number may run at once. None waits for another, and none makes a request
+// while it holds a response: the metadata request a proof needs may be waiting
+// for that connection.
 func (f *file) openUnpinned(ctx context.Context, obs objfile.Observer, off, n int64, retry bool) (io.ReadCloser, *report, error) {
 	res, done, err := f.request(ctx, obs, off, n, Pin{}, retry)
 	if err != nil {
@@ -409,13 +385,16 @@ func (f *file) openUnpinned(ctx context.Context, obs objfile.Observer, off, n in
 			// The transport refused a range clipped by a shorter object;
 			// its stated total is the evidence.
 			return nil, nil, f.mismatch(st.Total)
-		case errors.Is(err, ErrUnsatisfiable) && f.stat != nil:
+		case errors.Is(err, ErrUnsatisfiable) && f.stat != nil && f.pinned().IsZero():
 			// A range the store cannot serve: the size given may be
 			// wrong (the object is shorter), which a metadata request
-			// tells.
-			if size, _, serr := f.statObserved(ctx, obs); serr != nil {
+			// tells, unless another read has pinned the file by then.
+			size, _, serr := f.statObserved(ctx, obs)
+			switch {
+			case !f.pinned().IsZero():
+			case serr != nil:
 				return nil, nil, serr
-			} else if size != f.size {
+			case size != f.size:
 				return nil, nil, f.mismatch(size)
 			}
 		}
@@ -429,11 +408,6 @@ func (f *file) openUnpinned(ctx context.Context, obs objfile.Observer, off, n in
 		return nil, nil, err
 	}
 	if err := rangeServed(res, off, n); err != nil {
-		finish(err)
-		return nil, nil, err
-	}
-	if res.Pin.IsZero() {
-		err := errors.New("the response names no version to pin")
 		finish(err)
 		return nil, nil, err
 	}
@@ -452,22 +426,20 @@ func (f *file) openUnpinned(ctx context.Context, obs objfile.Observer, off, n in
 	return res.Body, done, nil
 }
 
-// prove pins the file by a metadata request, which must give its size and
-// the version served, that of a response that stated no total. A file
-// pinned meanwhile needs none.
+// prove pins the file, unless another read has, by a metadata request, which
+// must give its size and the version served, that of a response that stated
+// no total.
 func (f *file) prove(ctx context.Context, obs objfile.Observer, served Pin) error {
-	if f.stat == nil {
-		return fmt.Errorf("the response states no total size to check the size %d against", f.size)
-	}
-	if err := f.lock(ctx); err != nil {
-		return err
-	}
-	defer f.unlock()
 	if !f.pinned().IsZero() {
 		return nil
 	}
+	if f.stat == nil {
+		return fmt.Errorf("the response states no total size to check the size %d against", f.size)
+	}
 	size, live, err := f.statObserved(ctx, obs)
 	switch {
+	case !f.pinned().IsZero():
+		return nil
 	case err != nil:
 		return err
 	case size != f.size:
@@ -480,17 +452,18 @@ func (f *file) prove(ctx context.Context, obs objfile.Observer, served Pin) erro
 	return err
 }
 
-// settle pins the file to got, the version a response or a metadata request
-// proved to be of the file's size, unless it is pinned already. It fails
-// with ErrObjectChanged when got is another version than the pin, and
-// reports whether got is proved to be the pin's version: it is what pinned
-// the file, or names the same and strongly. A response sent without a
-// condition that names less of a version than the pin does (an ETag without
-// the version id), or only a weak ETag, is not proved to be of it.
+// settle pins the file to got unless it is pinned already, and reports
+// whether got is proved to be the pinned version. Another version is
+// ErrObjectChanged; one that names less than the pin, or only a weak ETag, is
+// neither proved nor an error. A version without an identity pins nothing: a
+// later response naming the same could be of other content.
 func (f *file) settle(got Pin) (same bool, err error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if f.pin.IsZero() {
+		if identity(got) == "" {
+			return false, errors.New("the response names no version to pin")
+		}
 		f.pin = got
 		return true, nil
 	}

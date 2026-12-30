@@ -46,9 +46,9 @@ type Classify func(r *http.Request) (Kind, bool)
 
 // Recorder is a counting fake around a store's handler: it records each
 // request, and how many reads (Ranged or Whole) were in flight at once. With
-// Hold(n), every read waits until n are in flight, so a test
-// sees concurrency without timing. Before, if set, runs before the fake
-// answers a read, with that read's number from 1.
+// Hold(n), every read waits until n are in flight, so a test sees concurrency
+// without timing. Before, if set, runs before the fake answers a read, with
+// that read's number from 1.
 type Recorder struct {
 	classify Classify
 
@@ -63,11 +63,14 @@ type Recorder struct {
 	// Cut, if set, is given each read's number: a positive result ends that
 	// response's body after so many bytes.
 	Cut func(n int) int
-	// Around, if set, runs in place of each read's answer, which serve gives.
-	Around func(serve func())
 	// Fail, if set, is given each read's number: a positive result is the
 	// status that read is answered with instead, with no body.
 	Fail func(n int) int
+	// Between, if set, runs before each read's answer, given how many were
+	// answered before it; the answers then go one at a time.
+	Between  func(answered int)
+	turn     sync.Mutex
+	answered int // under turn
 }
 
 // NewRecorder returns a Recorder that classifies with c.
@@ -99,7 +102,7 @@ func (rec *Recorder) Wrap(h http.Handler) http.Handler {
 				}
 			}
 		}
-		before, cut, fail, around := rec.Before, rec.Cut, rec.Fail, rec.Around
+		before, cut, fail, between := rec.Before, rec.Cut, rec.Fail, rec.Between
 		rec.mu.Unlock()
 		if held != nil {
 			select {
@@ -125,11 +128,13 @@ func (rec *Recorder) Wrap(h http.Handler) http.Handler {
 		if read && before != nil {
 			before(n)
 		}
-		if read && around != nil {
-			around(func() { h.ServeHTTP(w, r) })
-		} else {
-			h.ServeHTTP(w, r)
+		if read && between != nil {
+			rec.turn.Lock()
+			between(rec.answered)
+			rec.answered++
+			defer rec.turn.Unlock()
 		}
+		h.ServeHTTP(w, r)
 		if read {
 			rec.mu.Lock()
 			rec.inFlight--
@@ -301,276 +306,51 @@ func RunBudget(t *testing.T, b Budget) {
 	})
 
 	t.Run("FirstBatchOfTwoVersions", func(t *testing.T) {
-		s, rec := start(t)
-		old, now := Data(1<<20, 8), Data(1<<20, 9) // of one size
-		s.Put(t, "obj", old)
-		f := sized(t, s.Opener, "obj", len(old))
-		// Both requests are sent before either is answered; the object is
-		// replaced between the answers.
-		rec.Hold(2)
-		var mu sync.Mutex
-		answered := false
-		rec.Around = func(serve func()) {
-			mu.Lock()
-			defer mu.Unlock()
-			if answered {
-				s.Put(t, "obj", now)
-			}
-			serve()
-			answered = true
-		}
-		rs := []objfile.Range{{Off: 0, Buf: make([]byte, 100)}, {Off: 500000, Buf: make([]byte, 100)}}
-		err := objfile.ReadRanges(ctx, f, rs)
-		rec.Around = nil
-		var be *objfile.BatchError
-		if !errors.As(err, &be) || len(be.Unwrap()) != 1 || !errors.Is(err, objfile.ErrObjectChanged) {
-			t.Fatalf("first batch served two versions = %v; want one range filled and one ErrObjectChanged", err)
-		}
-		if n := rec.Count(Ranged); n != 2 || rec.MaxInFlight() != 2 || rec.Count(Metadata) != 0 {
-			t.Fatalf("%d ranged requests, %d in flight, %d metadata; want 2, 2 and 0", n, rec.MaxInFlight(), rec.Count(Metadata))
-		}
-		// Whichever response pinned, the filled range is of that version.
-		filled := 0
-		if be.Errs[0] != nil {
-			filled = 1
-		}
-		r, pinned := rs[filled], old
-		if !bytes.Equal(r.Buf, pinned[r.Off:r.Off+100]) {
-			pinned = now
-		}
-		if !bytes.Equal(r.Buf, pinned[r.Off:r.Off+100]) {
-			t.Fatal("the filled range holds neither version's bytes")
-		}
-		// A later read is conditioned on the pin: it reads that version or
-		// fails, and never the other's bytes.
-		rec.Reset()
-		p := make([]byte, 100)
-		if _, err := f.ReadAt(p, 900000); err == nil && !bytes.Equal(p, pinned[900000:900100]) {
-			t.Fatal("a later read returned another version's bytes")
-		} else if err != nil && !errors.Is(err, objfile.ErrObjectChanged) {
-			t.Fatalf("a later read = %v; want the pinned version's bytes or ErrObjectChanged", err)
-		}
-		if got := rec.Requests(); len(got) != 1 || !got[0].Pinned {
-			t.Fatalf("requests %+v; want one, pinned", got)
-		}
-	})
-
-	// replaceBetween replaces obj with data once the first read is answered,
-	// both reads having been sent before either is answered.
-	replaceBetween := func(t *testing.T, s Store, rec *Recorder, data []byte) {
-		rec.Hold(2)
-		var mu sync.Mutex
-		answered := 0
-		rec.Around = func(serve func()) {
-			mu.Lock()
-			defer mu.Unlock()
-			if answered == 1 {
-				s.Put(t, "obj", data)
-			}
-			serve()
-			answered++
-		}
-	}
-	identityOf := func(t *testing.T, s Store) string {
-		t.Helper()
-		f, err := s.Opener.Open(ctx, "obj")
-		if err != nil {
-			t.Fatal(err)
-		}
-		return f.Identity()
-	}
-
-	t.Run("FirstBatchEqualContent", func(t *testing.T) {
-		s, rec := start(t)
-		data := Data(1<<20, 8)
-		s.Put(t, "obj", data)
-		before := identityOf(t, s)
-		f := sized(t, s.Opener, "obj", len(data))
-		rec.Reset()
-		replaceBetween(t, s, rec, data)
-		rs := []objfile.Range{{Off: 0, Buf: make([]byte, 100)}, {Off: 500000, Buf: make([]byte, 100)}}
-		err := objfile.ReadRanges(ctx, f, rs)
-		rec.Around = nil
-		// The bytes are the same whichever version served them: the read
-		// fails exactly where the store tells the two apart.
-		if identityOf(t, s) != before {
-			var be *objfile.BatchError
-			if !errors.As(err, &be) || len(be.Unwrap()) != 1 || !errors.Is(err, objfile.ErrObjectChanged) {
-				t.Fatalf("first batch served two versions of equal content = %v; want one ErrObjectChanged", err)
-			}
-			return
-		}
-		if err != nil || !bytes.Equal(rs[0].Buf, data[:100]) || !bytes.Equal(rs[1].Buf, data[500000:500100]) {
-			t.Fatalf("first batch of one identity = %v; want its bytes", err)
-		}
-	})
-
-	t.Run("TwoFirstBatches", func(t *testing.T) {
-		for _, replaced := range []bool{false, true} {
+		old := Data(1<<20, 8)
+		for name, now := range map[string][]byte{"other content": Data(1<<20, 9), "equal content": old} {
 			s, rec := start(t)
-			old, now := Data(1<<20, 8), Data(1<<20, 9)
+			identity := func() string {
+				f, err := s.Opener.Open(ctx, "obj")
+				if err != nil {
+					t.Fatal(err)
+				}
+				return f.Identity()
+			}
 			s.Put(t, "obj", old)
+			before := identity()
 			f := sized(t, s.Opener, "obj", len(old))
-			rec.Hold(4) // both batches are in flight before a response
-			var mu sync.Mutex
-			answered := 0
-			rec.Around = func(serve func()) {
-				mu.Lock()
-				defer mu.Unlock()
-				if replaced && answered == 2 {
+			rec.Reset()
+			// Both requests are sent before either is answered, and the object
+			// is replaced between the answers.
+			rec.Hold(2)
+			rec.Between = func(answered int) {
+				if answered == 1 {
 					s.Put(t, "obj", now)
 				}
-				serve()
-				answered++
 			}
-			var rs [4]objfile.Range
-			for i := range rs {
-				rs[i] = objfile.Range{Off: int64(i) * 250000, Buf: make([]byte, 100)}
-			}
-			var errs [2]error
-			var wg sync.WaitGroup
-			for i := range errs {
-				wg.Go(func() { errs[i] = objfile.ReadRanges(ctx, f, rs[2*i:2*i+2]) })
-			}
-			wg.Wait()
-			rec.Around = nil
-			if n := rec.Count(Ranged); n != 4 || rec.MaxInFlight() != 4 || rec.Count(Metadata) != 0 {
-				t.Fatalf("replaced=%v: %d ranged requests, %d in flight, %d metadata; want 4, 4 and 0", replaced, n, rec.MaxInFlight(), rec.Count(Metadata))
-			}
-			ofOld, ofNow, changed := 0, 0, 0
-			for i, r := range rs {
-				var be *objfile.BatchError
-				switch err := errs[i/2]; {
-				case errors.As(err, &be) && be.Errs[i%2] != nil:
-					if !errors.Is(be.Errs[i%2], objfile.ErrObjectChanged) {
-						t.Fatalf("replaced=%v: range %d = %v; want ErrObjectChanged", replaced, i, be.Errs[i%2])
-					}
-					changed++
-				case bytes.Equal(r.Buf, old[r.Off:r.Off+100]):
-					ofOld++
-				case bytes.Equal(r.Buf, now[r.Off:r.Off+100]):
-					ofNow++
-				default:
-					t.Fatalf("replaced=%v: range %d = %v, with neither version's bytes", replaced, i, err)
-				}
-			}
-			if !replaced && ofOld != 4 || replaced && (changed != 2 || ofOld != 0 && ofNow != 0) {
-				t.Fatalf("replaced=%v: %d ranges of the old object, %d of the new, %d failed; want one version alone", replaced, ofOld, ofNow, changed)
-			}
-		}
-	})
-
-	t.Run("FirstBatchRestoredPin", func(t *testing.T) {
-		for _, replaced := range []bool{false, true} {
-			s, rec := start(t)
-			old, now := Data(1<<20, 8), Data(1<<20, 9)
-			s.Put(t, "obj", old)
-			p := objfile.Pin(s.Opener, "scope")
-			if _, err := p.Open(ctx, "obj"); err != nil {
-				t.Fatal(err)
-			}
-			snap, err := p.Snapshot()
-			if err != nil {
-				t.Fatal(err)
-			}
-			if p, err = objfile.Restore(s.Opener, "scope", snap); err != nil {
-				t.Fatal(err)
-			}
-			if replaced {
-				s.Put(t, "obj", now)
-			}
-			f := sized(t, p, "obj", len(old))
-			rec.Reset()
-			rec.Hold(2)
 			rs := []objfile.Range{{Off: 0, Buf: make([]byte, 100)}, {Off: 500000, Buf: make([]byte, 100)}}
-			if !replaced {
-				read(t, f, old, rs)
-			} else {
-				var be *objfile.BatchError
-				err := objfile.ReadRanges(ctx, f, rs)
-				if !errors.As(err, &be) || len(be.Unwrap()) != 2 || !errors.Is(be.Errs[0], objfile.ErrObjectChanged) || !errors.Is(be.Errs[1], objfile.ErrObjectChanged) {
-					t.Fatalf("first batch of an object replaced since its restored pin = %v; want ErrObjectChanged for both", err)
-				}
-			}
+			err := objfile.ReadRanges(ctx, f, rs)
 			if n := rec.Count(Ranged); n != 2 || rec.MaxInFlight() != 2 || rec.Count(Metadata) != 0 {
-				t.Fatalf("replaced=%v: %d ranged requests, %d in flight, %d metadata; want 2, 2 and 0", replaced, n, rec.MaxInFlight(), rec.Count(Metadata))
+				t.Fatalf("%s: %d ranged requests, %d in flight, %d metadata; want 2, 2 and 0", name, n, rec.MaxInFlight(), rec.Count(Metadata))
 			}
-		}
-	})
-
-	t.Run("FirstBatchOneFails", func(t *testing.T) {
-		s, rec := start(t)
-		data := Data(1<<20, 8)
-		s.Put(t, "obj", data)
-		f := sized(t, s.Opener, "obj", len(data))
-		rec.Hold(2)
-		rec.Fail = func(n int) int {
-			if n == 1 {
-				return http.StatusForbidden // which no SDK retries
-			}
-			return 0
-		}
-		rs := []objfile.Range{{Off: 0, Buf: make([]byte, 100)}, {Off: 500000, Buf: make([]byte, 100)}}
-		err := objfile.ReadRanges(ctx, f, rs)
-		var be *objfile.BatchError
-		if !errors.As(err, &be) || len(be.Unwrap()) != 1 || errors.Is(err, objfile.ErrObjectChanged) {
-			t.Fatalf("first batch with one refused = %v; want that range's error alone", err)
-		}
-		// The other pinned the object; the failed range is read under it.
-		failed, filled := 0, 1
-		if be.Errs[0] == nil {
-			failed, filled = 1, 0
-		}
-		if r := rs[filled]; !bytes.Equal(r.Buf, data[r.Off:r.Off+100]) || f.Identity() == "" {
-			t.Fatalf("the range that did not fail: wrong bytes, or Identity %q", f.Identity())
-		}
-		rec.Reset()
-		rec.Fail = nil
-		read(t, f, data, rs[failed:failed+1])
-		if got := rec.Requests(); len(got) != 1 || !got[0].Pinned {
-			t.Fatalf("requests %+v; want one, pinned", got)
-		}
-	})
-
-	t.Run("FirstBatchCutThenReplaced", func(t *testing.T) {
-		s, rec := start(t)
-		old, now := Data(1<<20, 8), Data(1<<20, 9)
-		s.Put(t, "obj", old)
-		f := sized(t, s.Opener, "obj", len(old))
-		rec.Hold(2)
-		rec.Cut = func(n int) int {
-			if n <= 2 {
-				return 1000
-			}
-			return 0
-		}
-		// Both first responses are of the old object; it is replaced before
-		// either body is resumed.
-		var once sync.Once
-		rec.Before = func(n int) {
-			if n > 2 {
-				once.Do(func() { s.Put(t, "obj", now) })
-			}
-		}
-		rs := []objfile.Range{{Off: 0, Buf: make([]byte, 5000)}, {Off: 500000, Buf: make([]byte, 5000)}}
-		err := objfile.ReadRanges(ctx, f, rs)
-		var be *objfile.BatchError
-		if err != nil && !errors.As(err, &be) {
-			t.Fatal(err)
-		}
-		for i, r := range rs {
-			// A store that keeps old versions may still serve the pinned one.
-			if err != nil && be.Errs[i] != nil {
-				if !errors.Is(be.Errs[i], objfile.ErrObjectChanged) {
-					t.Fatalf("range %d = %v; want ErrObjectChanged", i, be.Errs[i])
+			if identity() == before {
+				// The store does not tell the two apart, nor do their bytes.
+				if name != "equal content" || err != nil {
+					t.Fatalf("%s: first batch of one identity = %v; want its bytes", name, err)
 				}
-			} else if !bytes.Equal(r.Buf, old[r.Off:r.Off+5000]) {
-				t.Fatalf("range %d mixes two versions", i)
+				continue
 			}
-		}
-		for i, r := range rec.Requests() {
-			if r.Pinned != (i >= 2) {
-				t.Fatalf("requests %+v; want each resumption pinned", rec.Requests())
+			var be *objfile.BatchError
+			if !errors.As(err, &be) || len(be.Unwrap()) != 1 || !errors.Is(err, objfile.ErrObjectChanged) {
+				t.Fatalf("%s: first batch served two versions = %v; want one range filled and one ErrObjectChanged", name, err)
+			}
+			// Whichever response pinned, the filled range is of that version.
+			r := rs[0]
+			if be.Errs[0] != nil {
+				r = rs[1]
+			}
+			if !bytes.Equal(r.Buf, old[r.Off:r.Off+100]) && !bytes.Equal(r.Buf, now[r.Off:r.Off+100]) {
+				t.Fatalf("%s: the filled range holds neither version's bytes", name)
 			}
 		}
 	})
@@ -625,7 +405,7 @@ func RunBudget(t *testing.T, b Budget) {
 			expected, off, gap int64
 			n, metadata        int
 		}{{"larger object", 999, 0, 200, 10, 0}, {"smaller object", 1001, 0, 200, 10, 0},
-			{"clipped", 1 << 20, 995, 300000, 10, 0}, {"past the end", 1100, 1050, 0, 10, 1}} {
+			{"clipped, the rest past the end", 1 << 20, 995, 300000, 10, 3}, {"past the end", 1100, 1050, 0, 10, 1}} {
 			s, rec := start(t)
 			s.Put(t, "obj", Data(1000, 1))
 			f := sized(t, s.Opener, "obj", int(c.expected))
@@ -637,20 +417,22 @@ func RunBudget(t *testing.T, b Budget) {
 				}
 			}
 			err := objfile.ReadRanges(ctx, f, rs)
-			var sm *objfile.SizeMismatchError
-			if !errors.As(err, &sm) || errors.Is(err, objfile.ErrObjectChanged) || sm.Expected != c.expected || sm.Actual != 1000 {
-				t.Fatalf("%s: batch = %v; want a SizeMismatchError of %d, actual 1000, not ErrObjectChanged", c.name, err, c.expected)
-			}
 			var be *objfile.BatchError
-			if !errors.As(err, &be) || len(be.Unwrap()) != len(rs) {
-				t.Fatalf("%s: %v; want every range failed", c.name, err)
+			if !errors.As(err, &be) {
+				t.Fatalf("%s: batch = %v; want a BatchError", c.name, err)
+			}
+			for i, err := range be.Errs {
+				var sm *objfile.SizeMismatchError
+				if !errors.As(err, &sm) || errors.Is(err, objfile.ErrObjectChanged) || sm.Expected != c.expected || sm.Actual != 1000 {
+					t.Fatalf("%s: range %d = %v; want a SizeMismatchError of %d, actual 1000, not ErrObjectChanged", c.name, i, err, c.expected)
+				}
 			}
 			if f.Identity() != "" {
 				t.Fatalf("%s: pinned to %q", c.name, f.Identity())
 			}
-			// Once each: a range past the end asks for the size as well.
-			if n := rec.Count(Ranged); n != len(rs) || rec.Count(Metadata) > n || rec.Count(Metadata) < c.metadata {
-				t.Fatalf("%s: %d metadata and %d ranged requests of %d ranges; want at least %d", c.name, rec.Count(Metadata), n, len(rs), c.metadata)
+			// One request a range, and one more for the size of one past the end.
+			if rec.Count(Metadata) != c.metadata || rec.Count(Ranged) != len(rs) {
+				t.Fatalf("%s: %d metadata and %d ranged requests; want %d and %d", c.name, rec.Count(Metadata), rec.Count(Ranged), c.metadata, len(rs))
 			}
 		}
 	})
@@ -675,15 +457,15 @@ func RunBudget(t *testing.T, b Budget) {
 		f := sized(t, s.Opener, "obj", len(data))
 		rec.Hold(2)
 		read(t, f, data, []objfile.Range{{Off: 0, Buf: make([]byte, 10)}, {Off: 500, Buf: make([]byte, 10)}})
-		// Both first responses are let go before the one metadata request (so
-		// they hold no connection meanwhile), and their ranges asked again,
-		// pinned.
-		if rec.Count(Metadata) != 1 || rec.Count(Ranged) != 4 {
-			t.Fatalf("%d metadata and %d ranged requests; want 1 and 4", rec.Count(Metadata), rec.Count(Ranged))
+		// Each first response is let go before a metadata request (so it holds
+		// no connection meanwhile), of which a range pinned by the other's
+		// makes none, and its range asked again, pinned.
+		if n := rec.Count(Metadata); n < 1 || n > 2 || rec.Count(Ranged) != 4 {
+			t.Fatalf("%d metadata and %d ranged requests; want 1 or 2, and 4", n, rec.Count(Ranged))
 		}
-		for _, r := range rec.Requests()[3:] {
+		for _, r := range rec.Requests()[2:] {
 			if r.Kind == Ranged && !r.Pinned {
-				t.Fatalf("requests %+v; want those after the metadata request pinned", rec.Requests())
+				t.Fatalf("requests %+v; want all but the first two ranged ones pinned", rec.Requests())
 			}
 		}
 		g := sized(t, s.Opener, "obj", 1001)

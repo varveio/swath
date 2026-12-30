@@ -679,6 +679,31 @@ func TestCompositionRestoredMismatch(t *testing.T) {
 	}
 }
 
+// TestBatchKeepsItsCause: the ranges a cancelled batch did not send fail with
+// the cancellation's cause, whatever the requests in flight then end with.
+func TestBatchKeepsItsCause(t *testing.T) {
+	o := newCounting(4096)
+	o.pinFirst, o.together = true, true
+	release := make(chan struct{})
+	o.fail = func(int64, int64) error { <-release; return objfile.ErrObjectChanged }
+	ctx, cancel := context.WithCancelCause(context.Background())
+	cause := errors.New("no longer wanted")
+	waits := 0
+	ctx = objfile.WithBatchWait(ctx, func(int) {
+		switch waits++; waits {
+		case 1:
+			cancel(cause) // with two requests in flight
+		case 2:
+			close(release) // the scheduler has seen it
+		}
+	})
+	err := objfile.ReadRangesWith(ctx, o, ranges(0, 10, 1000, 10, 2000, 10), objfile.BatchPolicy{DisableGapBridging: true, MaxConcurrent: 2})
+	var be *objfile.BatchError
+	if !errors.As(err, &be) || !errors.Is(be.Errs[0], objfile.ErrObjectChanged) || !errors.Is(be.Errs[2], cause) {
+		t.Fatalf("cancelled batch = %v; want the unsent range to fail with the cause", err)
+	}
+}
+
 func TestBatchErrorText(t *testing.T) {
 	err := &objfile.BatchError{Errs: []error{nil, io.ErrUnexpectedEOF, io.ErrUnexpectedEOF}}
 	if got := err.Error(); got != fmt.Sprintf("objfile: 2 of 3 ranges failed; range 1: %v", io.ErrUnexpectedEOF) {

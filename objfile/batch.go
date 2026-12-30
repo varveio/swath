@@ -44,19 +44,13 @@ type RangeReader interface {
 	ReadRanges(ctx context.Context, ranges []Range) error
 }
 
-// ConcurrentPinner is an Object that can permit ReadRangesWith to send
-// its first requests together, before a read has pinned it.
-// PinsConcurrently returns true only if each read of the unpinned Object
-// checks its own response, and returns bytes only when they are of the
-// version the Object is pinned to (one of another version is
-// ErrObjectChanged). False, or no such method, is the safe answer: the
-// requests then go one at a time until one has pinned the Object.
-//
-// The store packages' Objects permit it, and this package's wrappers pass
-// their answer on. A wrapper of your own that embeds Object does not have
-// the method: to keep the first requests together it must forward it, and
-// may return true only if it keeps the check of each response.
+// ConcurrentPinner optionally describes an Object whose first reads, before
+// it is pinned, may be sent together. Every wrapper of this package reports
+// what the Object it wraps reports; an Object that does not say is read one
+// request at a time until pinned.
 type ConcurrentPinner interface {
+	// PinsConcurrently reports whether each read made before the pin returns
+	// bytes only if its own response is of the version then pinned.
 	PinsConcurrently() bool
 }
 
@@ -460,7 +454,7 @@ func (b *batch) run(ctx context.Context, f Object, p BatchPolicy) {
 		stop           error // set: send nothing more; the unsent spans fail with it
 		cancelled      = ctx.Done()
 		unpinned       = f.Identity() == ""
-		together       = !unpinned || pinsConcurrently(f) // else one at a time until the Object is pinned
+		serial         = !pinsConcurrently(f) // one at a time until the Object is pinned
 	)
 	for next < len(b.spans) || inFlight > 0 {
 		if stop == nil && ctx.Err() != nil {
@@ -468,7 +462,7 @@ func (b *batch) run(ctx context.Context, f Object, p BatchPolicy) {
 		}
 		if next < len(b.spans) && stop == nil {
 			n := b.spans[next].end - b.spans[next].off
-			if (inFlight == 0 || together && inFlight < p.MaxConcurrent) && inBytes+n <= p.MaxInFlightBytes {
+			if (inFlight == 0 || !(unpinned && serial) && inFlight < p.MaxConcurrent) && inBytes+n <= p.MaxInFlightBytes {
 				k := next
 				next++
 				inFlight++
@@ -489,11 +483,14 @@ func (b *batch) run(ctx context.Context, f Object, p BatchPolicy) {
 			inFlight--
 			inBytes -= b.spans[res.k].end - b.spans[res.k].off
 			if unpinned {
+				pinned := f.Identity() != ""
 				switch {
-				case res.err != nil && terminal(res.err):
-					stop = res.err // the object is not the one expected: no more requests
-				case res.err == nil || f.Identity() != "":
-					unpinned, together = false, true // pinned (or never will be): the rest at once
+				case res.err != nil && terminal(res.err) && (serial || !pinned):
+					if stop == nil {
+						stop = res.err // the object is not the one expected: no more requests
+					}
+				case res.err == nil || pinned:
+					unpinned = false // or never will be pinned: the rest at once
 				}
 			}
 		case <-cancelled:

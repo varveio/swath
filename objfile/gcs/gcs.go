@@ -5,22 +5,21 @@
 // the GCS JSON API. New supplies an objfile.Opener; NewWriter supplies an
 // objfile.Writer. Open learns the object's size and generation from its JSON
 // metadata; OpenSized takes the generation from its first range request (of
-// size 0, from metadata: objfile.OpenEmpty; the reads that begin before it
-// answers name no generation, and must be answered from the same one), and
-// ReadObject from its one media request of the whole object, with no Range.
-// Every request after that is a ranged media request of one byte range of
-// that generation, of the stored bytes (Accept-Encoding: gzip, no
-// decompressive transcoding): one for each ReadAt, and one for each merged
-// span of a ReadRanges batch, sent concurrently. A read of a generation
-// that no longer exists, or one finding another size, fails with
-// objfile.ErrObjectChanged. Before a pin (a first sized read, a
-// whole-object read), a missing object is an error wrapping fs.ErrNotExist;
-// a first sized read (OpenSized) that finds another size is an
+// size 0, from metadata: objfile.OpenEmpty), and ReadObject from its one media
+// request of the whole object, with no Range. Every request after that is a
+// ranged media request of one byte range of that generation, of the stored
+// bytes (Accept-Encoding: gzip, no decompressive transcoding): one for each
+// ReadAt, and one for each merged span of a ReadRanges batch, sent
+// concurrently. A read of a generation that no longer exists, or one finding
+// another size, fails with objfile.ErrObjectChanged. Before a pin (a first
+// sized read, a whole-object read), a missing object is an error wrapping
+// fs.ErrNotExist; a first sized read (OpenSized) that finds another size is an
 // objfile.SizeMismatchError. A whole-object read has no size to expect: one
-// over its limit is objfile.ErrTooLarge. One served from another offset
-// fails. A whole-object read is read to the body's end, where the client
-// verifies the object's CRC32C when X-Goog-Hash provides it; ranged reads
-// carry no full-object checksum.
+// over its limit is objfile.ErrTooLarge. One served from another offset fails.
+// A whole-object read is read to the body's end, where the client verifies the
+// object's CRC32C when X-Goog-Hash provides it; ranged reads carry no
+// full-object checksum.
+// First reads made together carry no condition; see objfile.Object.
 //
 // Responses are validated directly by this package (status, Content-Range,
 // Content-Length, and lack of transport decompression), and cut bodies are

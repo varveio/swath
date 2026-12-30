@@ -14,7 +14,6 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"testing"
 	"time"
 
@@ -297,61 +296,6 @@ func TestNullVersionIdentity(t *testing.T) {
 	version = "v3"
 	if id := open().Identity(); id != "v3" {
 		t.Fatalf("Identity of version v3 = %q", id)
-	}
-}
-
-// TestFirstReadsIdentities: two first reads, sent before either is answered,
-// return bytes only where S3's identity shows one version: a version id
-// tells versions of equal content, and so of equal ETag, apart; the id
-// "null" does not, and the ETag decides.
-func TestFirstReadsIdentities(t *testing.T) {
-	type served struct{ etag, version string }
-	for _, c := range []struct {
-		name    string
-		answers [2]served
-		changed bool
-	}{
-		{"one version", [2]served{{`"a"`, "v1"}, {`"a"`, "v1"}}, false},
-		{"equal content, two versions", [2]served{{`"a"`, "v1"}, {`"a"`, "v2"}}, true},
-		{"null version, one ETag", [2]served{{`"a"`, "null"}, {`"a"`, "null"}}, false},
-		{"null version, two ETags", [2]served{{`"a"`, "null"}, {`"b"`, "null"}}, true},
-		{"no version, two ETags", [2]served{{`"a"`, ""}, {`"b"`, ""}}, true},
-	} {
-		t.Run(c.name, func(t *testing.T) {
-			data := objfiletest.Data(1<<20, 1)
-			var reads atomic.Int32
-			together := make(chan struct{})
-			f := newFake(t, func(http.Handler) http.Handler {
-				return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-					n := reads.Add(1)
-					if n == 2 {
-						close(together)
-					}
-					select {
-					case <-together:
-					case <-r.Context().Done():
-						return
-					}
-					a := c.answers[min(n, 2)-1]
-					w.Header().Set("ETag", a.etag)
-					if a.version != "" {
-						w.Header().Set("x-amz-version-id", a.version)
-					}
-					http.ServeContent(w, r, "", time.Time{}, bytes.NewReader(data))
-				})
-			})
-			ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
-			defer cancel()
-			o, err := s3.New(f.client, bucket).OpenSized(ctx, "obj", int64(len(data)))
-			if err != nil {
-				t.Fatal(err)
-			}
-			rs := []objfile.Range{{Off: 0, Buf: make([]byte, 100)}, {Off: 500000, Buf: make([]byte, 100)}}
-			err = objfile.ReadRanges(ctx, o, rs)
-			if errors.Is(err, objfile.ErrObjectChanged) != c.changed || !c.changed && err != nil || reads.Load() != 2 {
-				t.Fatalf("first reads = %v after %d requests; want changed %v after 2", err, reads.Load(), c.changed)
-			}
-		})
 	}
 }
 

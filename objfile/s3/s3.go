@@ -5,22 +5,21 @@
 // New supplies an objfile.Opener; NewWriter supplies an objfile.Writer.
 // Open learns the object's size, ETag and, in a versioned bucket, its version
 // id with HeadObject; OpenSized takes them from its first ranged GetObject (of
-// size 0, from HeadObject: objfile.OpenEmpty; the reads that begin before it
-// answers go without a condition, and must be answered from the same
-// object), and ReadObject from its one GetObject of the whole object, with
-// no Range. Every request after that is a GetObject of one byte range, with
-// If-Match on that ETag and, when there is one, that version id: one for
-// each ReadAt, and one for each merged span of a ReadRanges batch, sent
-// concurrently. Once pinned, a 412, a 404, or a response naming another
-// ETag, version or size fails the read with objfile.ErrObjectChanged.
-// Before a pin (a first sized read, a whole-object read), a 404 is an error
-// wrapping fs.ErrNotExist and a 412 (no condition was sent) is the store's
-// error; a first sized read (OpenSized) that finds another size is an
-// objfile.SizeMismatchError. A whole-object read has no size to expect: one
-// over its limit is objfile.ErrTooLarge. Without a non-null version id,
-// separate creations with the same ETag and size cannot be distinguished.
-// The service must honor If-Match on reads and conditional deletes, and
-// If-None-Match on creation.
+// size 0, from HeadObject: objfile.OpenEmpty), and ReadObject from its one
+// GetObject of the whole object, with no Range. Every request after that is a
+// GetObject of one byte range, with If-Match on that ETag and, when there is
+// one, that version id: one for each ReadAt, and one for each merged span of
+// a ReadRanges batch, sent concurrently. Once pinned, a 412, a 404, or a
+// response naming another ETag, version or size fails the read with
+// objfile.ErrObjectChanged. Before a pin (a first sized read, a whole-object
+// read), a 404 is an error wrapping fs.ErrNotExist and a 412 (no condition
+// was sent) is the store's error; a first sized read (OpenSized) that finds
+// another size is an objfile.SizeMismatchError. A whole-object read has no
+// size to expect: one over its limit is objfile.ErrTooLarge.
+// Without a non-null version id, separate creations with the same ETag and
+// size cannot be distinguished. The service must honor If-Match on reads
+// and conditional deletes, and If-None-Match on creation.
+// First reads made together carry no condition; see objfile.Object.
 package s3
 
 import (

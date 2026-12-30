@@ -44,13 +44,14 @@ import (
 // validate each response's range offset, and its total size and length when
 // the response states them; an Object from OpenSized is not pinned until a
 // response, or a metadata request after one that states none, has shown its
-// total size. Requests sent before then, together or not, carry no condition,
-// and each returns bytes only once its response is found to be of the version
-// the Object is pinned to; later ones are conditioned on that version. A
-// wrong range fails with an error; a changed identity or size
-// fails with ErrObjectChanged. A short response body is requested again from
-// where it stopped, at most twice for each request, in addition to the SDK's
-// request retries. The GCS package documents the transport required for this
+// total size. Any number of requests may be sent before then, without a
+// condition: the first proved pins, and any other returns bytes only if its
+// response is proved to be of the pinned version. One that proves less is
+// requested again of that version, as every later request is. A wrong range
+// fails with an error; another identity or size than the pinned one fails with
+// ErrObjectChanged. A short response body is requested again from where it
+// stopped, at most twice for each request, in addition to the SDK's request
+// retries. The GCS package documents the transport required for this
 // validation with its SDK.
 //
 // An Object the store packages open is also a RangeReader.
@@ -94,8 +95,6 @@ type Opener interface {
 	// Object never read makes no request and so proves nothing. Size 0 is
 	// the exception: no read of an empty object reaches the store, so
 	// OpenSized(..., 0) proves it at once by a metadata request (OpenEmpty).
-	// Of reads made together before the pin, the first proved pins; one
-	// served another version fails with ErrObjectChanged.
 	OpenSized(ctx context.Context, name string, size int64) (Object, error)
 }
 

@@ -94,15 +94,11 @@ are finished. A missing object wraps `fs.ErrNotExist`; reads after an object's
 Each object pins the identity learned by `Open`: an S3 version id and ETag, a GCS
 generation, or an Azure ETag. Reads check the returned identity and offset, and the
 size and length a response states. A changed or deleted pinned object yields `ErrObjectChanged`; an invalid
-range response yields an error. S3 objects without a unique version id (including
-`"null"`) use the ETag as `Identity`: a replacement with the same ETag and size
-cannot be distinguished. Pinning does not provide a dataset-wide snapshot.
-
-What a pin proves differs by store. An S3 version id (other than `"null"`) and a GCS generation name one stored
-version: two of equal content are told apart. An Azure ETag changes with every write, and tells them apart too. An S3
-ETag alone names the content, by a digest of it for most uploads, and not the write: replacing an object with the same
-bytes goes unseen. A weak ETag (`W/"..."`), or a response that names less of a version than the pin, never shows two
-responses to be of one version; the range is then requested again on the condition of the pin.
+range response yields an error. An S3 version id and a GCS generation name one stored
+version, and an Azure ETag changes with every write. S3 objects without a unique
+version id (including `"null"`) use the ETag as `Identity`: a replacement with the
+same ETag and size cannot be distinguished. A weak ETag (`W/"..."`) never shows two
+responses to be of one version. Pinning does not provide a dataset-wide snapshot.
 
 `objfile/gcs` validates every ranged response (status, `Content-Range`, `Content-Length`,
 and lack of transport decompression) directly and never silently reopens a cut body;
@@ -160,17 +156,14 @@ a larger one, or a range outside the object, fails whole before any request.
 Empty ranges, through the object's end, need none. The buffers of one batch must
 not share memory. While an `OpenSized` object is not yet pinned, its reads, of a
 batch or not, are sent together without a condition, so that a cold part's head
-and tail cost one round trip. The first response that proves its size pins the
-version; another returns bytes only if it names that same version, and otherwise
-fails with `ErrObjectChanged` (one that names less, or states no total, is let go
-and its range requested again of the pinned version). Every later request is
-conditioned on the pin. No request waits while it holds a response, whose
-connection a metadata request may need. A response that shows the object missing,
-changed or of another size before any has pinned it ends a batch: the ranges not
-yet sent fail with it. Through `Pinned`, each of a batch's requests is checked
-against the recorded pin as it ends. An `Object` of your own is read one request at
-a time until it is pinned, unless it says it can prove each response
-(`ConcurrentPinner`).
+and tail cost one round trip: the first response that proves its size pins the
+version, and every other must be of it (`Object` says how).
+
+A response that shows the object missing, changed or of another size before any has
+pinned it ends a batch: the ranges not yet sent fail with it. Through `Pinned`, each
+of a batch's requests is checked against the recorded pin as it ends. An `Object` of
+your own is read one request at a time until it is pinned, unless it says it can
+prove each response (`ConcurrentPinner`).
 
 `ReadObject` reads a small object, such as a manifest, whole in one request with
 no metadata request first, refusing one larger than its limit (`ErrTooLarge`,

@@ -5,8 +5,7 @@
 // the azblob SDK. New supplies an objfile.Opener; NewWriter supplies an
 // objfile.Writer. Open learns the blob's size and ETag from its
 // properties; OpenSized takes the ETag from its first ranged download (of
-// size 0, from the properties: objfile.OpenEmpty; the reads that begin before
-// it answers go without a condition, and must be answered from the same blob), and
+// size 0, from the properties: objfile.OpenEmpty), and
 // ReadObject from its one download of the whole blob, with no range. Every
 // request after that is a download of one byte range with If-Match on that
 // ETag: one for each ReadAt, and one for each merged span of a ReadRanges
@@ -17,6 +16,7 @@
 // first sized read (OpenSized) that finds another size is an
 // objfile.SizeMismatchError. A whole-object read has no size to expect: one
 // over its limit is objfile.ErrTooLarge.
+// First reads made together carry no condition; see objfile.Object.
 //
 // Reads use the current blob's ETag; Azure snapshots and version-id reads are
 // not exposed. The service must honor If-Match and If-None-Match conditions.
