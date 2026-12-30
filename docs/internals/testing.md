@@ -680,8 +680,9 @@ against `bench/s3fake`.
 
 `bench/fieldtest` fills a prefix of a private bucket with a known corpus and checks that a built `swath` binary lists
 it row for row ([fieldtest.md](fieldtest.md)). Anyone can run it by hand on a bucket of their own. Its tests are in the default suite:
-the real binary, built once (`-short` skips those), against gofakes3 behind a handler that adds what gofakes3
-lacks (URL-encoded listings, storage classes, upload ETags, refusals), with the whole corpus in it.
+the real binary, built once (`-short` skips those), against a store of each kind with its whole corpus in it. S3 is gofakes3
+behind a handler that adds what gofakes3 lacks (URL-encoded listings, a refusal of unsigned requests). GCS and Azure join two
+fakes over the same objects: `objfile`'s for the writes and the providers' own listing fakes.
 
 ## Invariant tests
 

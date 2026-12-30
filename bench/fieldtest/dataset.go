@@ -5,6 +5,8 @@ package main
 
 import (
 	"context"
+	"encoding/base64"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -22,7 +24,9 @@ import (
 // digest, swath's schema, a complete coverage verdict) and returns its rows
 // as they are stored: the manifest's parts in the manifest's order, each
 // file's rows in the file's, decoded by parquet-go alone.
-func readDataset(ctx context.Context, dir string) ([]row, error) {
+// The schema must be s's; the content's MD5 is taken from the column that
+// holds it there, and is "" for a row without one.
+func readDataset(ctx context.Context, dir string, s store) ([]row, error) {
 	for _, level := range []seekparquet.ValidationLevel{seekparquet.LevelFull, seekparquet.LevelDigest} {
 		rep, err := seekparquet.ValidateDir(ctx, dir, seekparquet.ValidateOptions{Level: level, Limits: reader.Limits()})
 		if err != nil {
@@ -46,8 +50,8 @@ func readDataset(ctx context.Context, dir string) ([]row, error) {
 		return nil, err
 	}
 	m := ds.Metadata()
-	if m.SchemaID != reader.S3ObjectsV1 {
-		return nil, fmt.Errorf("the dataset's schema is %s, want %s", m.SchemaID, reader.S3ObjectsV1)
+	if m.SchemaID != s.schema {
+		return nil, fmt.Errorf("the dataset's schema is %s, want %s", m.SchemaID, s.schema)
 	}
 	if c := m.Coverage; c == nil || c.Complete == nil || !*c.Complete {
 		return nil, errors.New("the dataset's coverage is not complete")
@@ -58,15 +62,16 @@ func readDataset(ctx context.Context, dir string) ([]row, error) {
 		if p.Sliced() {
 			return nil, fmt.Errorf("%s: a listing's manifest names a slice of a part", p.File.Path)
 		}
-		if rows, err = partRows(filepath.Join(dir, filepath.FromSlash(p.File.Path)), rows); err != nil {
+		if rows, err = partRows(filepath.Join(dir, filepath.FromSlash(p.File.Path)), s.md5, rows); err != nil {
 			return nil, fmt.Errorf("%s: %w", p.File.Path, err)
 		}
 	}
 	return rows, nil
 }
 
-// partRows appends the rows of one part to rows.
-func partRows(path string, rows []row) ([]row, error) {
+// partRows appends the rows of one part to rows. The column md5 holds the
+// content's MD5: "etag" in hex, any other in Base64.
+func partRows(path, md5 string, rows []row) ([]row, error) {
 	f, err := os.Open(path)
 	if err != nil {
 		return nil, err
@@ -80,7 +85,7 @@ func partRows(path string, rows []row) ([]row, error) {
 	if err != nil {
 		return nil, err
 	}
-	names := [...]string{"key", "size", "last_modified", "etag", "storage_class"}
+	names := [...]string{"key", "size", "last_modified", md5}
 	var col [len(names)]int
 	for i, n := range names {
 		leaf, ok := pf.Schema().Lookup(n)
@@ -97,12 +102,18 @@ func partRows(path string, rows []row) ([]row, error) {
 		for _, values := range buf[:n] {
 			var v [len(names)]parquet.Value
 			for i := range names {
-				if v[i] = values[col[i]]; v[i].IsNull() {
+				if v[i] = values[col[i]]; v[i].IsNull() && names[i] != md5 {
 					return nil, fmt.Errorf("row %d has no %s", len(rows)+1, names[i])
 				}
 			}
-			rows = append(rows, row{key: string(v[0].ByteArray()), size: v[1].Int64(), modified: time.UnixMicro(v[2].Int64()).UTC(),
-				etag: string(v[3].ByteArray()), class: string(v[4].ByteArray())})
+			r := row{key: string(v[0].ByteArray()), size: v[1].Int64(), modified: time.UnixMicro(v[2].Int64()).UTC()}
+			if !v[3].IsNull() {
+				r.md5 = string(v[3].ByteArray())
+			}
+			if sum, err := base64.StdEncoding.DecodeString(r.md5); err == nil && md5 != "etag" {
+				r.md5 = hex.EncodeToString(sum)
+			}
+			rows = append(rows, r)
 		}
 		if errors.Is(err, io.EOF) {
 			return rows, nil

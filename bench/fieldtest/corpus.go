@@ -10,9 +10,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
-	"unicode/utf8"
 
-	"github.com/varveio/swath/internal/plains3"
 	"github.com/varveio/swath/internal/shapes"
 )
 
@@ -20,8 +18,8 @@ import (
 const maxKey = 1024
 
 // A suite is a disjoint part of the corpus: the keys under
-// PREFIX/NAME/. A store takes a suite whole, refuses it whole or does
-// without it, so keys that some stores treat apart have a suite of their own.
+// PREFIX/NAME/. A store takes a suite whole or does without it, so keys that
+// some stores treat apart have a suite of their own.
 type suite struct {
 	name string
 	what string
@@ -31,7 +29,8 @@ type suite struct {
 }
 
 // suites is the corpus. A change here, or to a shape it names, is a new
-// corpus: every bucket filled before needs a new fill (TestCorpusPinned).
+// corpus: every bucket filled before needs a new fill, under another prefix
+// (TestCorpusPinned).
 var suites = []suite{
 	{"core", "portable keys: pagination, folders, hashes, multi-byte names, '%', near-equal siblings", coreKeys},
 	{"cases/markers", "folder-marker objects ('x/') beside their folders' keys", func(p string) []string {
@@ -110,47 +109,33 @@ func coreKeys(prefix string) []string {
 	return out
 }
 
+// maxSize is the largest object of the corpus, in bytes.
+const maxSize = 4096
+
 // object is one object of the corpus: what fill writes, and what a listing
 // must then show of it.
 type object struct {
-	key       string
-	size      int64
-	multipart bool
-	suite     string
+	key   string
+	size  int64
+	suite string
 }
 
 // corpusObject derives an object from its key alone: about one in ten is empty (a
-// folder marker always), the rest 1 byte to 4 KiB, and about one in 250 is
-// written as a one-part multipart upload, if an upload can carry its key.
+// folder marker always), the rest 1 byte to maxSize.
 func corpusObject(suite, key string) object {
 	h := sha256.Sum256([]byte(key))
-	n, m := binary.BigEndian.Uint32(h[:4]), binary.BigEndian.Uint32(h[4:8])
+	n := binary.BigEndian.Uint32(h[:4])
 	o := object{key: key, suite: suite}
 	if n%10 != 0 && !strings.HasSuffix(key, "/") {
-		o.size, o.multipart = int64(1+n/10%4096), m%250 == 0 && xmlCarries(key)
+		o.size = int64(1 + n/10%maxSize)
 	}
 	return o
 }
 
-// xmlCarries reports whether an XML 1.0 document can hold key. S3 answers the
-// start and the end of a multipart upload with the key in XML, and offers no
-// encoding for it there as a listing does (encoding-type=url): AWS sends a
-// control character as it is, and the answer cannot be parsed.
-func xmlCarries(key string) bool {
-	for _, r := range key {
-		switch {
-		case r == '\t', r == '\n', r == '\r':
-		case r < 0x20, r == utf8.RuneError, r == 0xFFFE, r == 0xFFFF:
-			return false
-		}
-	}
-	return true
-}
-
-// write is the object as the writer takes it: its key's digest, repeated.
-func (o object) write() plains3.Object {
+// body is the object's content: its key's digest, repeated.
+func (o object) body() []byte {
 	h := sha256.Sum256([]byte(o.key))
-	return plains3.Object{Key: o.key, Body: bytes.Repeat(h[:], int(o.size)/len(h)+1)[:o.size], Multipart: o.multipart}
+	return bytes.Repeat(h[:], int(o.size)/len(h)+1)[:o.size]
 }
 
 // corpus is every object under prefix, which ends in '/', in unsigned byte order of the key.

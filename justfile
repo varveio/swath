@@ -91,7 +91,7 @@ _outside-build:
 fieldtest-plan *ARGS:
     go run ./bench/fieldtest plan "$@"
 
-# Write the corpus to a bucket, and its fill record (-record FILE)
+# Write the corpus to a bucket; again, to go on after a stop
 [positional-arguments]
 fieldtest-fill *ARGS:
     #!/usr/bin/env bash
@@ -101,7 +101,7 @@ fieldtest-fill *ARGS:
     go build -o "$dir/fieldtest" ./bench/fieldtest
     "$dir/fieldtest" fill "$@"
 
-# Build swath and check that it lists the bucket exactly as the fill record tells (-record FILE)
+# Build swath and check that it lists the corpus in the bucket exactly
 [positional-arguments]
 fieldtest-check *ARGS:
     #!/usr/bin/env bash

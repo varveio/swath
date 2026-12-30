@@ -4,136 +4,157 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
 	"io"
-	"net/http"
 	"os"
-	"slices"
-	"sync"
+	"sync/atomic"
 	"time"
 
-	"github.com/aws/smithy-go"
-	smithyhttp "github.com/aws/smithy-go/transport/http"
+	"github.com/aws/aws-sdk-go-v2/aws"
+	"github.com/aws/aws-sdk-go-v2/config"
+	s3sdk "github.com/aws/aws-sdk-go-v2/service/s3"
+	"github.com/aws/smithy-go/logging"
+	"golang.org/x/sync/errgroup"
 
-	"github.com/varveio/swath/internal/plains3"
+	"github.com/varveio/swath/objfile"
+	"github.com/varveio/swath/objfile/azblob"
+	"github.com/varveio/swath/objfile/gcs"
+	"github.com/varveio/swath/objfile/remote"
+	"github.com/varveio/swath/objfile/s3"
 )
 
-// client is a plain S3 client for s, which is resolved: one attempt a call, at most max requests.
-func (s site) client(ctx context.Context, max int64) (*plains3.Client, error) {
-	return plains3.New(ctx, plains3.Options{Endpoint: s.endpoint, Region: s.region, Credentials: s.credentials,
-		MaxRequests: max, NoRetries: true})
+// bucket is a site's bucket or container, its objects named by their whole
+// keys.
+type bucket struct {
+	objfile.Opener
+	w     objfile.Writer
+	close func() error
 }
 
-// walk lists the corpus's prefix the plain way.
-func (s site) walk(ctx context.Context, client *plains3.Client) ([]row, error) {
-	entries, err := plains3.Walk{Client: client, Bucket: s.bucket, Owner: s.owner, Prefix: s.prefix}.All(ctx)
-	rows := make([]row, len(entries))
-	for i, e := range entries {
-		rows[i] = row{e.Key, e.Size, e.ETag, e.Class, e.Modified}
+// open is the site's bucket, with the credentials of the provider's standard
+// environment. retried is told of each write sent again.
+func (s site) open(ctx context.Context, retried func(op string, err error)) (*bucket, error) {
+	at := s.at
+	at.Prefix = ""
+	if s.scheme == "s3" {
+		return s.openS3(ctx, retried)
 	}
-	return rows, err
+	o := remote.Options{Endpoint: s.endpoint, SAS: os.Getenv("AZURE_STORAGE_SAS_TOKEN"),
+		GCSWrite: gcs.WriteOptions{Retried: retried}, AzureWrite: azblob.WriteOptions{Retried: retried}}
+	if s.scheme == "gs" && o.Endpoint == "" {
+		o.Endpoint = gcs.DefaultEndpoint // and not an emulator that the environment names
+	}
+	d, err := remote.OpenDestination(ctx, at.String(), o)
+	if err != nil {
+		return nil, err
+	}
+	return &bucket{Opener: d, w: d.Writer(), close: d.Close}, nil
 }
 
-// fill writes the corpus under the site's prefix, which must be empty, reads it
-// back with an independent listing and, only when that shows exactly what
-// was written, writes the fill record. Whatever it did not expect stops it:
-// an answer other than the spec's for a refused key, an accepted one, a
-// failure whose write may or may not have landed. What it wrote then stays,
-// and the prefix is spent. The caller caps its time (timed). The error is a
-// notBegun if no request was sent.
-func fill(ctx context.Context, s site, record string, out io.Writer) (err error) {
-	var client *plains3.Client
-	defer func() {
-		if err != nil && (client == nil || client.Sent() == 0) {
-			err = notBegun{err}
+// openS3 is open for S3. It is not remote's destination, which refuses the
+// keys that are no path: markers, empty and dot segments, control characters.
+func (s site) openS3(ctx context.Context, retried func(op string, err error)) (*bucket, error) {
+	opts := []func(*config.LoadOptions) error{config.WithDefaultRegion("us-east-1"), config.WithLogger(logging.Nop{})}
+	if s.region != "" {
+		opts = append(opts, config.WithRegion(s.region))
+	}
+	cfg, err := config.LoadDefaultConfig(ctx, opts...)
+	if err != nil {
+		return nil, err
+	}
+	client := s3sdk.NewFromConfig(cfg, func(o *s3sdk.Options) {
+		// Never an endpoint of the environment's, which swath is kept from too.
+		if o.BaseEndpoint = nil; s.endpoint != "" {
+			o.BaseEndpoint, o.UsePathStyle = aws.String(s.endpoint), true
 		}
-	}()
-	if _, err := os.Stat(record); err == nil {
-		return fmt.Errorf("%s exists: a fill writes a record of its own", record)
+	})
+	w, err := s3.NewWriter(client, s.at.Container, s3.WriteOptions{Retried: retried})
+	if err != nil {
+		return nil, err
 	}
-	if err := writable(record); err != nil {
-		return fmt.Errorf("the fill record could not be written: %w", err)
+	return &bucket{Opener: s3.New(client, s.at.Container), w: w, close: func() error { return nil }}, nil
+}
+
+// put creates o. An object that stands at its key already and holds the same
+// bytes is o, kept: an earlier fill's, or this write's own whose answer was
+// lost. Nothing is ever written over.
+func (b *bucket) put(ctx context.Context, o object) (kept bool, err error) {
+	body := o.body()
+	if _, err := b.w.PutIfAbsent(ctx, o.key, body); !errors.Is(err, objfile.ErrExists) {
+		return false, err
 	}
-	accept, refuse := s.objects()
-	var bytes int64
-	suites := map[string]string{}
-	for _, o := range slices.Concat(accept, refuse) {
-		bytes += o.size
-		suites[o.key] = o.suite
+	got, _, err := objfile.ReadObject(ctx, b, o.key, maxSize)
+	if err != nil {
+		return false, fmt.Errorf("an object stands there, and cannot be compared: %w", err)
 	}
-	if bytes > s.caps.fillBytes {
-		return fmt.Errorf("the corpus is %d bytes, over the cap of %d", bytes, s.caps.fillBytes)
+	if !bytes.Equal(got, body) {
+		return false, errors.New("another object stands there")
 	}
-	if client, err = s.client(ctx, s.caps.fillRequests); err != nil {
-		return err
+	return true, nil
+}
+
+// errRetries ends a fill that the store keeps turning away.
+var errRetries = errors.New("the fill's retries are spent")
+
+// fill writes the corpus under the site's prefix, each object created and
+// none replaced. The first write that fails for good stops it; the same
+// command then goes on from there. The caller caps its time (timed).
+func fill(ctx context.Context, s site, out io.Writer) error {
+	objects := s.objects()
+	if n := size(objects); n > s.caps.fillBytes {
+		return fmt.Errorf("the corpus is %d bytes, over the cap of %d", n, s.caps.fillBytes)
 	}
-	// Past the time cap, or after a signal, each request fails with an error
-	// of its own: what ended them is the fill's.
-	defer func() {
-		if ctx.Err() != nil && err != nil && !errors.Is(err, context.Cause(ctx)) {
-			err = fmt.Errorf("%w: %w", context.Cause(ctx), err)
+	ctx, stop := context.WithCancelCause(ctx)
+	defer stop(nil)
+	var written, kept, retries atomic.Int64
+	b, err := s.open(ctx, func(_ string, err error) {
+		if retries.Add(1) > s.caps.fillRetries {
+			stop(fmt.Errorf("%w: %d, the last after %w", errRetries, s.caps.fillRetries, err))
 		}
-	}()
-	err = plains3.Walk{Client: client, Bucket: s.bucket, Owner: s.owner, Prefix: s.prefix, MaxKeys: 1}.Each(ctx, func(p plains3.Page) error {
-		if len(p.Entries) > 0 {
-			return fmt.Errorf("%s already holds %q; %s", s.source(), p.Entries[0].Key, s.spent())
-		}
-		return nil // an empty page may be followed by others
 	})
 	if err != nil {
+		if ctx.Err() != nil {
+			err = fmt.Errorf("%w: %w", context.Cause(ctx), err)
+		}
 		return err
 	}
+	defer b.close()
 
-	w := filling{site: s, suites: suites, etags: map[string]string{},
-		w: plains3.Writer{Client: client, Bucket: s.bucket, Owner: s.owner, Class: standard, CreateOnly: true}}
-	// The refusals first: they are few, and a store that takes one has spent
-	// the prefix.
-	for _, objects := range [][]object{refuse, accept} {
-		if err := w.write(ctx, objects); err != nil {
-			requests := fmt.Sprint(client.Sent())
-			if over := client.Sent() - s.caps.fillRequests; over > 0 {
-				requests += fmt.Sprintf(" (%d past the cap of %d, to abort uploads)", over, s.caps.fillRequests)
+	when := window{from: time.Now().Add(-clockSkew)}
+	var writes errgroup.Group
+	writes.SetLimit(s.caps.fillWorkers)
+	for _, o := range objects {
+		if ctx.Err() != nil {
+			break
+		}
+		writes.Go(func() error {
+			switch found, err := b.put(ctx, o); {
+			case err != nil:
+				stop(fmt.Errorf("write %q: %w", o.key, err)) // the first cause stands
+			case found:
+				kept.Add(1)
+			default:
+				written.Add(1)
 			}
-			return fmt.Errorf("the fill stopped after %s requests, without a record (%s): %w", requests, s.spent(), err)
-		}
+			return nil
+		})
 	}
-
-	want := make([]row, len(accept))
-	for i, o := range accept {
-		want[i] = row{key: o.key, size: o.size, etag: w.etags[o.key], class: standard}
+	writes.Wait()
+	when.to = time.Now().Add(clockSkew)
+	if ctx.Err() != nil {
+		return fmt.Errorf("the fill stopped with %d of %d objects in place; the same command goes on from there: %w",
+			written.Load()+kept.Load(), len(objects), context.Cause(ctx))
 	}
-	got, err := s.walk(ctx, client)
-	if err != nil {
-		return fmt.Errorf("read back, without a record (%s): %w", s.spent(), err)
+	fmt.Fprintf(out, "%s: %d objects written, %d there already, %d retries\n", s.source(), written.Load(), kept.Load(), retries.Load())
+	fmt.Fprintf(out, "check the times with -filled %s\n", when)
+	if kept.Load() > 0 {
+		fmt.Fprintln(out, "  (from the first fill's FROM, if an earlier one wrote the objects that were there)")
 	}
-	if d := compare(want, got); d.Count > 0 {
-		for _, line := range d.Sample {
-			fmt.Fprintln(out, " ", line)
-		}
-		return fmt.Errorf("the store lists something else than was written, in %d places; %s", d.Count, s.spent())
-	}
-	// A check could not hold a listing to such a row.
-	for _, g := range got {
-		if g.etag == "" || g.modified.IsZero() {
-			return fmt.Errorf("the store lists %q with ETag %q and time %s, and a record needs both; %s", g.key, g.etag, g.modified, s.spent())
-		}
-	}
-	h := s.header()
-	h.FilledAt, h.Requests, h.Accepted, h.Refused = time.Now().UTC().Truncate(time.Second), client.Sent(), len(accept), len(refuse)
-	if err := writeRecord(record, h, got); err != nil {
-		return fmt.Errorf("the fill is whole but has no record (%s): %w", s.spent(), err)
-	}
-	fmt.Fprintf(out, "%s: %d objects, %d refused as expected, %d requests; the record is %s\n",
-		s.source(), len(accept), len(refuse), client.Sent(), record)
 	return nil
 }
-
-// notBegun is why a fill sent no request.
-type notBegun struct{ error }
-
-func (e notBegun) Unwrap() error { return e.error }
 
 // timed is ctx with the time cap of a fill or a check of s, which holds from
 // before the credentials are looked for.
@@ -148,73 +169,4 @@ func (s site) timed(ctx context.Context, command string) (context.Context, conte
 // withTimeCap ends ctx, for the cause why, once limit has passed.
 var withTimeCap = func(ctx context.Context, limit time.Duration, why error) (context.Context, context.CancelFunc) {
 	return context.WithTimeoutCause(ctx, limit, why)
-}
-
-// filling is one fill's writes.
-type filling struct {
-	site   site
-	w      plains3.Writer
-	suites map[string]string // each key's
-	mu     sync.Mutex
-	etags  map[string]string // of the accepted objects, as the store answered each write
-}
-
-func (f *filling) write(ctx context.Context, objects []object) error {
-	return plains3.Fill(ctx, func(yield func(plains3.Object) bool) {
-		for _, o := range objects {
-			if !yield(o.write()) {
-				return
-			}
-		}
-	}, f.site.caps.fillWorkers, f.put)
-}
-
-// put writes one object and judges the answer. Only a throttle is retried:
-// the store says it did nothing. If it did all the same, the retry finds the
-// object there (If-None-Match) and that stops the fill.
-func (f *filling) put(ctx context.Context, o plains3.Object) error {
-	refusal, refused := f.site.refuses[f.suites[o.Key]]
-	for try := 0; ; try++ {
-		etag, err := f.w.Put(ctx, o)
-		if err == nil {
-			if refused {
-				return fmt.Errorf("the store accepted %q, which it was to %s", o.Key, refusal)
-			}
-			f.mu.Lock()
-			f.etags[o.Key] = etag
-			f.mu.Unlock()
-			return nil
-		}
-		// An upload left in the bucket (plains3.UnabortedUpload) shows neither
-		// status nor code, so whatever began it, it is fatal below.
-		status, code := answer(err)
-		switch {
-		case refused && status == refusal.status && code == refusal.code:
-			return nil
-		case (status == http.StatusServiceUnavailable || status == http.StatusTooManyRequests) && try < f.site.caps.fillRetries:
-			select {
-			case <-time.After(f.site.caps.retryWait << try):
-			case <-ctx.Done():
-				return context.Cause(ctx)
-			}
-		case refused:
-			return fmt.Errorf("%q was to %s: %w", o.Key, refusal, err)
-		default:
-			return fmt.Errorf("write %q: %w", o.Key, err)
-		}
-	}
-}
-
-// answer is the status and code of the store's error answer; zero when it
-// gave none, and whether the write landed is then unknown.
-func answer(err error) (status int, code string) {
-	var re *smithyhttp.ResponseError
-	if errors.As(err, &re) {
-		status = re.HTTPStatusCode()
-	}
-	var api smithy.APIError
-	if errors.As(err, &api) {
-		code = api.ErrorCode()
-	}
-	return status, code
 }
