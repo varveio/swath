@@ -113,6 +113,7 @@ func stubSwath(t *testing.T) string {
 	if err := os.WriteFile(bin, b, 0o755); err != nil {
 		t.Fatal(err)
 	}
+	t.Setenv("GORACE", "atexit_sleep_ms=0") // a binary built with -race else sleeps a second as it ends
 	return bin
 }
 
@@ -513,6 +514,39 @@ func testCheckBudget(t *testing.T, s *fakeStore, st site, checked checkFunc) {
 	})
 }
 
+// capFrom has the time cap run, for real, only from the first call of start:
+// a test calls it where it holds the work, so that no slow machine spends the
+// cap before. start reports whether a cap was asked for by then; without one,
+// the test must end the held work itself. The cap is the real one again at
+// the test's end.
+func capFrom(t *testing.T) (start func() bool) {
+	real := withTimeCap
+	t.Cleanup(func() { withTimeCap = real })
+	var capped atomic.Bool
+	started := make(chan struct{})
+	withTimeCap = func(ctx context.Context, limit time.Duration, why error) (context.Context, context.CancelFunc) {
+		capped.Store(true)
+		ctx, cancel := context.WithCancelCause(ctx)
+		go func() {
+			select {
+			case <-started:
+			case <-ctx.Done():
+				return
+			}
+			running, stop := real(ctx, limit, why)
+			defer stop()
+			<-running.Done()
+			cancel(context.Cause(running))
+		}()
+		return ctx, func() { cancel(nil) }
+	}
+	var once sync.Once
+	return func() bool {
+		once.Do(func() { close(started) })
+		return capped.Load()
+	}
+}
+
 // Whatever a fill did not expect stops it, and a fill that stopped leaves no
 // record: the prefix is then spent, and a second fill refuses it.
 func TestFillStops(t *testing.T) {
@@ -530,12 +564,12 @@ func TestFillStops(t *testing.T) {
 	for _, tc := range []struct {
 		name     string
 		site     func(*site)
-		store    func(*fakeStore, context.CancelFunc)
+		store    func(*testing.T, *fakeStore, context.CancelFunc)
 		want     string
 		clean    bool // nothing landed: the prefix is as it was
 		requests int  // the most the store may see, if above 0; -1: none
 	}{
-		{name: "unexpected refusal", want: fmt.Sprintf("write %q:", key), store: func(s *fakeStore, _ context.CancelFunc) {
+		{name: "unexpected refusal", want: fmt.Sprintf("write %q:", key), store: func(_ *testing.T, s *fakeStore, _ context.CancelFunc) {
 			s.before = func(_ int, w http.ResponseWriter, r *http.Request) bool {
 				if keyOf(r) != key {
 					return false
@@ -555,7 +589,7 @@ func TestFillStops(t *testing.T) {
 		}},
 		{name: "request cap", want: "the request cap is reached", site: func(st *site) { st.caps.fillRequests = 50 }, requests: 50},
 		{name: "byte cap", want: "over the cap of 1000", site: func(st *site) { st.caps.fillBytes = 1000 }, clean: true, requests: -1},
-		{name: "interrupted", want: "context canceled", store: func(s *fakeStore, cancel context.CancelFunc) {
+		{name: "interrupted", want: "context canceled", store: func(_ *testing.T, s *fakeStore, cancel context.CancelFunc) {
 			s.before = func(n int, _ http.ResponseWriter, _ *http.Request) bool {
 				if n == 100 {
 					cancel()
@@ -563,18 +597,10 @@ func TestFillStops(t *testing.T) {
 				return false
 			}
 		}},
-		// The first write of an accepted key lands, and only then does the
-		// clock of the cap start; every other request is held until it is up.
-		{name: "time cap", want: "the fill took longer than 10ms", site: func(st *site) { st.caps.fillTime = 10 * time.Millisecond }, store: func(s *fakeStore, _ context.CancelFunc) {
-			landed := make(chan struct{})
-			withTimeCap = func(ctx context.Context, limit time.Duration, why error) (context.Context, context.CancelFunc) {
-				ctx, cancel := context.WithCancelCause(ctx)
-				go func() {
-					<-landed
-					time.AfterFunc(limit, func() { cancel(why) })
-				}()
-				return ctx, func() { cancel(nil) }
-			}
+		// The first write of an accepted key lands, and only then does the cap
+		// start to run; every other request is held until it is up.
+		{name: "time cap", want: "the fill took longer than 10ms", site: func(st *site) { st.caps.fillTime = 10 * time.Millisecond }, store: func(t *testing.T, s *fakeStore, cancel context.CancelFunc) {
+			start := capFrom(t)
 			var first atomic.Bool
 			s.before = func(_ int, w http.ResponseWriter, r *http.Request) bool {
 				key := keyOf(r)
@@ -585,15 +611,23 @@ func TestFillStops(t *testing.T) {
 					return hold(r)
 				}
 				s.handler.ServeHTTP(w, r)
-				close(landed)
+				if !start() {
+					cancel()
+				}
 				return true
 			}
 		}},
 		{name: "time cap before the first write", want: "the fill took longer than 10ms", clean: true, requests: 1,
-			site: func(st *site) { st.caps.fillTime = 10 * time.Millisecond }, store: func(s *fakeStore, _ context.CancelFunc) {
-				s.before = func(_ int, _ http.ResponseWriter, r *http.Request) bool { return hold(r) }
+			site: func(st *site) { st.caps.fillTime = 10 * time.Millisecond }, store: func(t *testing.T, s *fakeStore, cancel context.CancelFunc) {
+				start := capFrom(t)
+				s.before = func(_ int, _ http.ResponseWriter, r *http.Request) bool {
+					if !start() {
+						cancel()
+					}
+					return hold(r)
+				}
 			}},
-		{name: "no ETag", want: `with ETag ""`, store: func(s *fakeStore, _ context.CancelFunc) {
+		{name: "no ETag", want: `with ETag ""`, store: func(_ *testing.T, s *fakeStore, _ context.CancelFunc) {
 			s.before = func(_ int, w http.ResponseWriter, r *http.Request) bool {
 				if keyOf(r) != key {
 					return false
@@ -610,14 +644,14 @@ func TestFillStops(t *testing.T) {
 				}
 			}
 		}},
-		{name: "no time", want: "and time 0001-01-01", store: func(s *fakeStore, _ context.CancelFunc) {
+		{name: "no time", want: "and time 0001-01-01", store: func(_ *testing.T, s *fakeStore, _ context.CancelFunc) {
 			s.listed = func(page []*gofakes3.Content) {
 				for _, c := range page {
 					c.LastModified = gofakes3.ContentTime{}
 				}
 			}
 		}},
-		{name: "another storage class", want: "the store lists something else than was written", store: func(s *fakeStore, _ context.CancelFunc) {
+		{name: "another storage class", want: "the store lists something else than was written", store: func(_ *testing.T, s *fakeStore, _ context.CancelFunc) {
 			s.before = func(_ int, _ http.ResponseWriter, r *http.Request) bool {
 				if keyOf(r) == key {
 					r.Header.Set("X-Amz-Storage-Class", "STANDARD_IA")
@@ -629,10 +663,6 @@ func TestFillStops(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			s, st := serve(t)
 			intact := st
-			defer func(old func(context.Context, time.Duration, error) (context.Context, context.CancelFunc)) {
-				withTimeCap = old
-			}(withTimeCap)
-			real := withTimeCap
 			st.refuses = maps.Clone(st.refuses)
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
@@ -640,7 +670,7 @@ func TestFillStops(t *testing.T) {
 				tc.site(&st)
 			}
 			if tc.store != nil {
-				tc.store(s, cancel)
+				tc.store(t, s, cancel)
 			}
 			record := filepath.Join(t.TempDir(), "record.jsonl")
 			var out bytes.Buffer
@@ -676,7 +706,6 @@ func TestFillStops(t *testing.T) {
 			}
 			// The writes the stopped fill canceled may still land; the second
 			// fill's requests are told by their credentials.
-			withTimeCap = real
 			const again = "AKIDAGAIN"
 			intact.credentials = static(again)
 			var sent atomic.Int64
@@ -1535,42 +1564,40 @@ func TestCommand(t *testing.T) {
 		}
 	}
 
-	// A report that cannot be written: a pass is then none, and a failure
-	// still one, with its differences. A directory takes the report's name
-	// while the check runs.
-	unreported := func(dir string) (int, string) {
+	// The owner reaches the tool's requests, and only those. The report of this
+	// check cannot be written, as a directory takes its name while the check
+	// runs: the pass is then not taken for one.
+	var owned atomic.Int64
+	unreported := func(dir string, more ...string) (int, string) {
 		t.Helper()
-		s.hook(func(int, http.ResponseWriter, *http.Request) bool {
-			if err := os.MkdirAll(filepath.Join(dir, "report.json"), 0o755); err != nil {
-				t.Error(err)
+		s.hook(func(_ int, _ http.ResponseWriter, r *http.Request) bool {
+			if r.Header.Get("X-Amz-Expected-Bucket-Owner") == "123456789012" {
+				owned.Add(1)
+			}
+			// Once swath runs: a request that an earlier check's swath left
+			// behind may still come, before this check has looked at dir.
+			if _, err := os.Stat(filepath.Join(dir, "list-w1.log")); err == nil {
+				if err := os.MkdirAll(filepath.Join(dir, "report.json"), 0o755); err != nil {
+					t.Error(err)
+				}
 			}
 			return false
 		})
 		defer s.hook(nil)
-		return run(with("check", "-swath", bin, "-record", record, "-out", dir)...)
+		return run(with("check", append(more, "-swath", bin, "-record", record, "-out", dir)...)...)
 	}
-	if code, out := unreported("unreported-pass"); code != 2 || !strings.Contains(out, "s3://bkt/r1/: pass, ") || !strings.Contains(out, "the report could not be written") {
-		t.Errorf("a pass without its report: exit %d\n%s", code, out)
-	}
-
-	// The owner reaches the tool's requests, and only those.
-	var owned atomic.Int64
-	s.hook(func(_ int, _ http.ResponseWriter, r *http.Request) bool {
-		if r.Header.Get("X-Amz-Expected-Bucket-Owner") == "123456789012" {
-			owned.Add(1)
-		}
-		return false
-	})
-	if code, out := run(with("check", "-swath", bin, "-record", record, "-out", "owned", "-verify-store", "-expected-bucket-owner", "123456789012")...); code != 0 || owned.Load() != 4 {
-		t.Errorf("a check with an owner: exit %d, %d requests that name it, want the 4 pages of the store's listing\n%s", code, owned.Load(), out)
+	if code, out := unreported("pass", "-verify-store", "-expected-bucket-owner", "123456789012"); code != 2 || !strings.Contains(out, "s3://bkt/r1/: pass, ") || !strings.Contains(out, "the report could not be written") || owned.Load() != 4 {
+		t.Errorf("a check with an owner and without its report: exit %d, %d requests that name the owner, want exit 2 and the 4 pages of the store's listing\n%s", code, owned.Load(), out)
 	}
 
-	// A failed check is exit 1, an incomplete one exit 2.
+	// A failed check is exit 1, an incomplete one exit 2. The cap is enough for
+	// the first case, whose failure stands though the next is cut short.
 	s.add(t, "r1/core/extra")
+	kind.caps.checkRequests = 100
 	if code, out := run(with("check", "-swath", bin, "-record", record)...); code != 1 || !strings.Contains(out, `"r1/core/extra" is extra`) || !strings.Contains(out, "s3://bkt/r1/: fail, ") || !strings.Contains(out, "the report is in "+filepath.Join(temp, "swath-fieldtest-check-")) {
 		t.Errorf("a check of a changed store: exit %d\n%s", code, out)
 	}
-	if code, out := unreported("unreported-fail"); code != 1 || !strings.Contains(out, `"r1/core/extra" is extra`) || !strings.Contains(out, "the report could not be written") {
+	if code, out := unreported("fail"); code != 1 || !strings.Contains(out, `"r1/core/extra" is extra`) || !strings.Contains(out, "the report could not be written") {
 		t.Errorf("a failure without its report: exit %d\n%s", code, out)
 	}
 	kind.caps.checkRequests = 3
@@ -1589,32 +1616,22 @@ func TestTimeCapHoldsFromTheStart(t *testing.T) {
 		env  string // the variable that leads to the server that never answers
 		want string
 	}{
-		{"credentials", "AWS_CONTAINER_CREDENTIALS_FULL_URI", "the check took longer than 10m0s: no credentials: "},
-		{"version", stubHang, "version: the check took longer than 10m0s"},
+		{"credentials", "AWS_CONTAINER_CREDENTIALS_FULL_URI", "the check took longer than 10ms: no credentials: "},
+		{"version", stubHang, "version: the check took longer than 10ms"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			s, st := serve(t)
+			st.caps.checkTime = 10 * time.Millisecond
 			useStores(t, st)
 			record, _ := recorded(t, st)
-			// The cap runs out once the server is asked. If it does not hold by
+			// The cap runs from when the server is asked. If there is none by
 			// then, the test ends the command itself.
 			ctx, cancel := context.WithCancelCause(context.Background())
 			defer cancel(nil)
-			var expire atomic.Pointer[func()]
-			defer func(real func(context.Context, time.Duration, error) (context.Context, context.CancelFunc)) {
-				withTimeCap = real
-			}(withTimeCap)
-			withTimeCap = func(ctx context.Context, _ time.Duration, why error) (context.Context, context.CancelFunc) {
-				ctx, cancel := context.WithCancelCause(ctx)
-				up := func() { cancel(why) }
-				expire.Store(&up)
-				return ctx, func() { cancel(nil) }
-			}
+			start := capFrom(t)
 			over := make(chan struct{})
 			hang := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
-				if up := expire.Load(); up != nil {
-					(*up)()
-				} else {
+				if !start() {
 					cancel(errors.New("no time cap holds"))
 				}
 				select {
