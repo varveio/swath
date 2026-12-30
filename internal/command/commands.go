@@ -139,6 +139,9 @@ func resumeWith(ctx context.Context, args []string, stdout io.Writer, embed *emb
 	if err == nil {
 		err = st.Resumable()
 	}
+	if pe := (*os.PathError)(nil); errors.As(err, &pe) && registry.RedactPlace(dir) != dir {
+		err = fmt.Errorf("journal: %s: %w", registry.RedactPlace(dir), pe.Err) // a URL, no name of a file on Windows
+	}
 	if err != nil {
 		return stop(err)
 	}
@@ -443,11 +446,11 @@ func show(args []string, stdout io.Writer) error {
 		return usageError{err}
 	}
 	dir := p.operands[0]
-	if _, err := os.Stat(dir); errors.Is(err, os.ErrNotExist) {
+	if _, err := os.Stat(dir); errors.Is(err, os.ErrNotExist) || err != nil && registry.RedactPlace(dir) != dir {
 		if err := schemeTypo(dir); err != nil {
 			return err
 		}
-		return fmt.Errorf("%s: no such file or directory", registry.RedactPlace(dir)) // a URL, say
+		return fmt.Errorf("%s: no such file or directory", registry.RedactPlace(dir)) // a URL, say, which Windows calls no name of a file
 	}
 	if fi, err := os.Stat(dir); err == nil && !fi.IsDir() {
 		return fmt.Errorf("%s holds neither a dataset nor an interrupted run", dir) // a file (a text listing, say)

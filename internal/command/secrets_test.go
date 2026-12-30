@@ -11,6 +11,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -99,11 +100,19 @@ func TestSecretsInAddresses(t *testing.T) {
 		}
 		sources = append(sources, c, append(slices.Clone(c), "--log-format", "json"))
 	}
+	blocked := false // a file s3: is in the directory: what is below it is no name of a file, as on Windows
 	check := func(c []string, address string) {
 		dir := t.TempDir()
 		t.Chdir(dir)
 		if err := os.MkdirAll("src/a", 0o755); err != nil {
 			t.Fatal(err)
+		}
+		if blocked {
+			for _, scheme := range []string{"s3:", "gs:"} {
+				if err := os.WriteFile(scheme, nil, 0o644); err != nil {
+					t.Skip(err)
+				}
+			}
 		}
 		args := slices.Clone(c)
 		args[slices.Index(args, "ADDRESS")] = address
@@ -138,6 +147,14 @@ func TestSecretsInAddresses(t *testing.T) {
 	for _, a := range saved {
 		for _, c := range sources {
 			check(c, a)
+		}
+	}
+	if runtime.GOOS != "windows" {
+		blocked = true
+		for _, a := range addresses {
+			for _, c := range commands {
+				check(c, a)
+			}
 		}
 	}
 	if sent := requests(); strings.Contains(sent, canary) {

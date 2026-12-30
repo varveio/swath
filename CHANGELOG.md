@@ -194,7 +194,6 @@ Notable changes per release. The human summary of the current release is in the
 - A `swath import listing --partial` that commits exits 3, class `incomplete`, as a partial listing does. The error of
   `command.Import`, `List` and `Resume` then matches the new `command.ErrIncomplete` (experimental).
 - `objfile/remote.Options` gains `TLS` and `UserProject`.
-
 - `source.Options` (experimental) groups what one provider alone reads: `Region`, `PathStyle`, `Profile`, S3's
   `CredentialsFile` and `S3Compat` are now `S3.Region`, `S3.PathStyle`, `S3.Profile`, `S3.CredentialsFile` and
   `S3.Compat`; GCS's `CredentialsFile` and `UserProject` are in `GCS`; `AzureRefuseHNS` is `Azure.RefuseHNS`.

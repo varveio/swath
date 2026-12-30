@@ -55,8 +55,8 @@ func WorkDirFlag(p *string) Flag {
 func CheckLocal(flag, path string) error {
 	_, typo := registry.MistypedURL(path)
 	if typo {
-		_, err := os.Stat(filepath.Dir(path))
-		typo = err != nil
+		fi, err := os.Stat(filepath.Dir(path))
+		typo = err != nil || !fi.IsDir()
 	}
 	if typo || strings.Contains(path, "://") {
 		return fmt.Errorf("%s %s: want a local path", flag, registry.RedactPlace(path))
