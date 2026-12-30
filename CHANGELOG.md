@@ -45,7 +45,25 @@ Notable changes per release. The human summary of the current release is in the
   code for each: the first describes the linked providers' addresses and options (name, type, help,
   how sensitive a value is, and whether it can move requests to another host), the second turns option values given as
   text into `source.Options`. An option's name is the command's flag without a provider's prefix, with underscores:
-  `region` for `--s3-region`.
+  `region` for `--s3-region`. `Protocol.Capabilities` says whether a protocol can be listed, read live and refreshed, and
+  `source.Options.CanRefresh` whether a connection can be refreshed. An option that may be given more than once
+  (`Option.Repeated`) is decoded by `source.DecodeOptionValues`.
+- `source/hdfs` (experimental), which `source/all` imports, adds HDFS to `source.Protocols` as a protocol that can be listed
+  only: its options (`source.Options.HDFS`) are decoded and taken by `command.ListOptions.Connection`, and `source.Open`
+  refuses the address with `listing.ErrUnsupported`.
+- `source.ExpandAlias` and `source.ResolveAlias` (experimental) turn a `b2://`, `r2://`, `t3://` or `tigris://` address into
+  the `s3://` address and options it stands for, as the command does. The first reads no environment, file or network and
+  says when more is needed (`ExpandedAlias.Pending`); the second then finds the endpoint or region.
+  `source.Protocol.Aliases` lists the addresses.
+- `command.Import` (experimental) runs `swath import` from Go, as `command.List` runs a listing. `ImportResult.Committed`
+  says whether the dataset was committed, also when a later step, such as writing the `--report` file, failed.
+- `report` (experimental), a new package that links no cloud SDK, describes the `swath import` kinds and their options
+  (`Formats`, `Lookup`), and checks a request that comes from someone else (`Validate`). Its zero `ValidationPolicy`
+  refuses local paths, endpoints, named credentials, staging buckets and every version; `command.Import` applies it.
+- `swath-replay --head-object` answers `HEAD` on the S3 route: HeadObject from the fixture, and HeadBucket. Without it a
+  `HEAD` is still 405.
+- `swath-replay --list-index-max-changes-per-page` sets how many directory changes a key page may hold and still be in the
+  listing index (default 8, as before).
 - `listing.SummaryOptions.Workers` (experimental) bounds the workers of an inventory's `Summarize`, each of which decodes
   its own pages, as `listing.WalkRequest.Workers` bounds a walk's. Zero is one for each processor, as before.
 - `source.Options` gains what only listings had: a requester-pays, FIPS or dual-stack S3 bucket, an Azure account taken
@@ -131,14 +149,20 @@ Notable changes per release. The human summary of the current release is in the
   `--hdfs-nameservice` names the source, `hdfs://NAME`; `--hdfs-version-file` checks the image against the NameNode's
   VERSION file and records its cluster and block pool. The import indexes the whole namespace in memory, some 350 bytes
   for each inode. The manifest's `origin` (`reader.OriginHDFSImage`) records the image's last transaction, and there is
-  no `source_time`: an image states none. `reader/view` does not read the schema yet.
+  no `source_time`: an image states none.
 - `swath import` to a bucket uploads each part as it is encoded, as `swath list` does, and keeps none on disk.
   The `--report` file counts the uploads it could not delete (`orphans_left`) or prove its own (`orphans_unproven`).
 - `swath import listing` (experimental) converts a listing another tool made, in Parquet, of a source Swath does not list.
   Its datasets have a new schema, `swath/external-entries/v1`: a path and a kind, with a size, time and link target where
-  known, and the listing's other columns kept as typed extra columns that the manifest names. `swath show` and
-  `swath du --from-dataset` read them; `reader/view` and refresh refuse them. In Go, `reader.ExternalV1` and
+  known, and the listing's other columns kept as typed extra columns that the manifest names. `swath show`,
+  `swath du --from-dataset` and `reader/view` read them; refresh refuses them. In Go, `reader.ExternalV1` and
   `reader.DecodeExternalEntry`.
+- `reader/view` (experimental) reads the inventories of `swath/hdfs-entries/v1` and `swath/external-entries/v1` as trees:
+  files, directories and links, with no space on disk (`AllocatedBytes` and `KnownAllocatedBytes` are always nil). A hard
+  link of an external listing is the new kind `listing.KindHardlink`, of 0 bytes, with the name it links to in
+  `LinkTarget`; a folder that has no row of its own is still a child of its parent's page. `reader.SchemaSpec` gains
+  `EntryModel` (`EntryObject`, `EntryLocal` or `EntryTree`), `SourceKind` and `RowsAreCurrentObjects`, which is false where
+  the manifest's row count is not a count of objects.
 - Every `swath import` kind ends and reports as `swath list` does:
   - the closing lines are a listing's result line and what the dataset was made from, in place of
     `imported N rows into OUT`, and `-v` prints a start line; the `start` and `outcome` events of `--log-format json` have
@@ -172,6 +196,11 @@ Notable changes per release. The human summary of the current release is in the
   `--anonymous=false`, `--no-anonymous` and `--endpoint-url=` for `vercel://`, and `--seed-from=` for a local source, were
   let through. An interrupted run recorded with one of them cannot be resumed by this version: finish it with the one that
   started it, or start over with `--overwrite`. A resume refused for such an option leaves the run's `error.json` as it was.
+- parquet-go moves from 0.33.0 to 0.34.0, so parts are not byte for byte those 0.6.0 wrote for the same rows. The rows are
+  the same. Where a run was killed while it recorded a part, a resume must write that part again byte for byte, and can
+  refuse a run 0.6.0 started: finish it with 0.6.0. The other Go dependencies move to current versions.
+- `swath-replay` fails the request in which reading its fixture fails (500 `InternalError`), also when the error does not
+  recur. A failed read-ahead was dropped before, and the bytes read again.
 
 ### Fixed
 
