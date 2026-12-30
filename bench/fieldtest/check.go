@@ -23,7 +23,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/varveio/swath/internal/plains3"
+	"github.com/varveio/swath/objfile"
 )
 
 // Verdicts. A run that a cap, a signal or the store cut short proves nothing
@@ -41,10 +41,10 @@ type report struct {
 	Reason   string    `json:"reason,omitempty"`
 	Store    string    `json:"store"`
 	Source   string    `json:"source"`
-	Endpoint string    `json:"endpoint,omitempty"` // "": the provider's own for Region
-	Region   string    `json:"region"`
+	Endpoint string    `json:"endpoint,omitempty"` // "": the provider's own
+	Region   string    `json:"region,omitempty"`   // "": as the AWS SDK finds it, or none
 	Digest   string    `json:"corpus_sha256"`
-	Record   string    `json:"record_sha256"`
+	Filled   string    `json:"filled"` // the times held to, FROM/TO
 	Swath    string    `json:"swath_version"`
 	Binary   string    `json:"swath_sha256"`
 	Started  time.Time `json:"started_at"`
@@ -74,21 +74,19 @@ type checker struct {
 	bin    string // the swath binary
 	dir    string // absolute; for the datasets, swath's reports and logs, and the report
 	want   []row
+	when   window
 	report report
 }
 
 // check lists the site with the swath binary bin, as a user would, and
-// compares each answer with the fill record. What it leaves is in dir, or in
-// a new temporary directory for "". The caller caps its time (timed). Without
-// a report, the error is why it could not begin; with one, whose verdict
-// stands, why report.json could not be written.
-func check(ctx context.Context, s site, bin, record, dir string, verifyStore bool) (*report, error) {
-	want, sum, err := readRecord(record, s)
-	if err != nil {
-		return nil, err
-	}
-	k := &checker{site: s, want: want, report: report{Version: 1, Store: s.kind, Source: s.source(), Endpoint: s.endpoint, Region: s.region,
-		Digest: s.digest(), Record: sum, Started: time.Now().UTC(), Cap: s.caps.checkRequests}}
+// compares each answer with the corpus, its times with when. What it leaves
+// is in dir, or in a new temporary directory for "". The caller caps its time
+// (timed). Without a report, the error is why it could not begin; with one,
+// whose verdict stands, why report.json could not be written.
+func check(ctx context.Context, s site, bin, dir string, when window) (*report, error) {
+	var err error
+	k := &checker{site: s, want: expected(s.objects()), when: when, report: report{Version: 2, Store: s.kind, Source: s.source(), Endpoint: s.endpoint, Region: s.region,
+		Digest: s.digest(), Filled: when.String(), Started: time.Now().UTC(), Cap: s.caps.checkRequests}}
 	if k.bin, err = filepath.Abs(bin); err != nil {
 		return nil, err
 	}
@@ -119,9 +117,6 @@ func check(ctx context.Context, s site, bin, record, dir string, verifyStore boo
 		func(ctx context.Context) run { return k.list(ctx, 64) },
 		k.du,
 		k.anonymous,
-	}
-	if verifyStore {
-		cases = slices.Insert(cases, 0, k.store)
 	}
 	for _, f := range cases {
 		r := f(ctx)
@@ -157,7 +152,7 @@ func (r *report) conclude() {
 }
 
 // list writes the listing to a dataset at one worker count and holds its
-// physical rows to the record.
+// physical rows to the corpus.
 func (k *checker) list(ctx context.Context, workers int) run {
 	name := fmt.Sprintf("list-w%d", workers)
 	out := filepath.Join(k.dir, name)
@@ -165,7 +160,7 @@ func (k *checker) list(ctx context.Context, workers int) run {
 	if r.Verdict != "" || !s.complete(&r) {
 		return r
 	}
-	rows, err := readDataset(ctx, out)
+	rows, err := readDataset(ctx, out, k.site.store)
 	if ctx.Err() != nil {
 		return r.cut(context.Cause(ctx))
 	}
@@ -173,31 +168,30 @@ func (k *checker) list(ctx context.Context, workers int) run {
 		return r.failed("%v", err)
 	}
 	r.Rows = len(rows)
-	return r.compared(compare(k.want, rows))
+	return r.compared(compare(k.want, rows, k.when))
 }
 
 // total is one row of swath du's JSON lines for a bucket
 // (docs/reference/du-rows.md): every field but dirs, which a bucket's rows
-// do not have.
+// do not have, and max_last_modified, which the corpus does not tell.
 type total struct {
-	RowType          string    `json:"row_type"`
-	Depth            int       `json:"depth"`
-	Prefix           string    `json:"prefix"`
-	Objects          int64     `json:"objects"`
-	Size             int64     `json:"size"`
-	SizeMissing      int64     `json:"size_missing"`
-	Allocated        *int64    `json:"allocated_bytes"` // null: a bucket has none
-	AllocatedMissing int64     `json:"allocated_bytes_missing"`
-	Modified         time.Time `json:"max_last_modified"`
-	Primary          string    `json:"primary"`
-	Sort             string    `json:"sort"`
-	LinksOnce        bool      `json:"links_once"`
+	RowType          string `json:"row_type"`
+	Depth            int    `json:"depth"`
+	Prefix           string `json:"prefix"`
+	Objects          int64  `json:"objects"`
+	Size             int64  `json:"size"`
+	SizeMissing      int64  `json:"size_missing"`
+	Allocated        *int64 `json:"allocated_bytes"` // null: a bucket has none
+	AllocatedMissing int64  `json:"allocated_bytes_missing"`
+	Primary          string `json:"primary"`
+	Sort             string `json:"sort"`
+	LinksOnce        bool   `json:"links_once"`
 }
 
 // duDepth reaches each suite's folder.
 const duDepth = 2
 
-// totals are the rows swath du is to print for the record's objects.
+// totals are the rows swath du is to print for the objects.
 func totals(root string, want []row) []total {
 	at := map[string]*total{}
 	for _, w := range want {
@@ -212,9 +206,6 @@ func totals(root string, want []row) []total {
 				at[prefix] = s
 			}
 			s.Objects, s.Size, s.AllocatedMissing = s.Objects+1, s.Size+w.size, s.AllocatedMissing+1
-			if w.modified.After(s.Modified) {
-				s.Modified = w.modified
-			}
 			i := strings.IndexByte(w.key[len(prefix):], '/')
 			if i < 0 || depth == duDepth {
 				break
@@ -230,13 +221,13 @@ func totals(root string, want []row) []total {
 	return out
 }
 
-// du holds swath du's totals, and its rows' order, to the record.
+// du holds swath du's totals, and its rows' order, to the corpus.
 func (k *checker) du(ctx context.Context) run {
 	r, s := k.swath(ctx, "du", "du", k.site.source(), "--depth", strconv.Itoa(duDepth), "--format", "jsonl")
 	if r.Verdict != "" || !s.complete(&r) {
 		return r
 	}
-	rows, d, err := compareTotals(totals(k.site.prefix, k.want), s.stdout)
+	rows, d, err := compareTotals(totals(k.site.at.Prefix, k.want), s.stdout, k.when)
 	if r.Rows = rows; err != nil {
 		return r.failed("row %d of the totals: %v", rows+1, err)
 	}
@@ -244,9 +235,9 @@ func (k *checker) du(ctx context.Context) run {
 }
 
 // compareTotals holds the JSON lines swath du printed to want, field by
-// field: a field that is absent or null is not one that is zero. It returns
-// how many rows it read.
-func compareTotals(want []total, stdout []byte) (rows int, d differences, err error) {
+// field, and each row's latest time to when: a field that is absent or null is
+// not one that is zero. It returns how many rows it read.
+func compareTotals(want []total, stdout []byte, when window) (rows int, d differences, err error) {
 	dec := json.NewDecoder(bytes.NewReader(stdout))
 	dec.UseNumber()
 	for ; ; rows++ {
@@ -271,16 +262,18 @@ func compareTotals(want []total, stdout []byte) (rows int, d differences, err er
 			return rows, d, err
 		}
 		for _, name := range slices.Sorted(maps.Keys(fields)) {
-			g, ok := got[name]
-			if name == "max_last_modified" {
-				s, _ := g.(string)
-				if at, err := time.Parse(time.RFC3339Nano, s); err == nil && micros(at).Equal(micros(want[rows].Modified)) {
-					continue
-				}
-			} else if ok && g == fields[name] {
-				continue
+			if g, ok := got[name]; !ok || g != fields[name] {
+				d.add("row %d (%q): %s is %v, want %v", rows+1, want[rows].Prefix, name, g, fields[name])
 			}
-			d.add("row %d (%q): %s is %v, want %v", rows+1, want[rows].Prefix, name, g, fields[name])
+		}
+		for _, name := range slices.Sorted(maps.Keys(got)) {
+			if _, ok := fields[name]; !ok && name != "max_last_modified" {
+				d.add("row %d (%q): %s is extra", rows+1, want[rows].Prefix, name)
+			}
+		}
+		latest, _ := got["max_last_modified"].(string)
+		if at, err := time.Parse(time.RFC3339Nano, latest); err != nil || !when.holds(at) {
+			d.add("row %d (%q): max_last_modified is %v, not within %s", rows+1, want[rows].Prefix, got["max_last_modified"], when)
 		}
 	}
 	for _, w := range want[min(rows, len(want)):] {
@@ -290,56 +283,38 @@ func compareTotals(want []total, stdout []byte) (rows int, d differences, err er
 }
 
 // anonymous is the negative case: the corpus is private, so a listing
-// without credentials must fail, and as access_denied.
+// without credentials must be sent, and end refused in one of the ways of its
+// kind of store.
 func (k *checker) anonymous(ctx context.Context) run {
 	out := filepath.Join(k.dir, "anonymous")
 	r, s := k.swath(ctx, "anonymous", "list", k.site.source(), "--anonymous", "-o", out)
 	if r.Verdict != "" {
 		return r
 	}
-	if r.Exit != 1 || r.Cause != "access_denied" {
-		return r.failed("exit %d, cause %q: want exit 1, cause \"access_denied\": %s", r.Exit, r.Cause, s.Outcome.Error)
+	if r.Requests == 0 {
+		return r.failed("exit %d, cause %q, without a request: the store was not asked: %s", r.Exit, r.Cause, s.Outcome.Error)
+	}
+	why := strings.TrimPrefix(s.Outcome.Error, "list "+k.site.source()+": ")
+	if !slices.ContainsFunc(k.site.refusals, func(w refusal) bool {
+		return w.is(r.Exit, r.Cause, why)
+	}) {
+		return r.failed("exit %d, cause %q: want %+v: %s", r.Exit, r.Cause, k.site.refusals, s.Outcome.Error)
 	}
 	if _, err := os.Stat(filepath.Join(out, "manifest.json")); !errors.Is(err, fs.ErrNotExist) {
 		return r.failed("the refused listing left a manifest (%v)", err)
 	}
-	r.Verdict = pass
+	r.Verdict, r.Reason = pass, fmt.Sprintf("refused with exit %d, cause %q", r.Exit, r.Cause)
 	return r
 }
 
-// store is no run of swath's: the independent listing, which tells a store
-// that changed since its fill from a swath that lists it wrong. If it does
-// not come to its end, for whatever reason, that says nothing of swath.
-func (k *checker) store(ctx context.Context) run {
-	r := run{Case: "store"}
-	if k.report.Cap <= k.report.Requests {
-		return r.cut(k.spent())
-	}
-	client, err := k.site.client(ctx, k.report.Cap-k.report.Requests)
-	if err != nil {
-		return r.cut(err)
-	}
-	rows, err := k.site.walk(ctx, client)
-	r.Requests, r.Rows = client.Sent(), len(rows)
-	switch {
-	case ctx.Err() != nil:
-		return r.cut(context.Cause(ctx))
-	case errors.Is(err, plains3.ErrRequestCap):
-		return r.cut(fmt.Errorf("%w: %w", errCap, err))
-	case err != nil:
-		return r.cut(err)
-	}
-	return r.compared(compare(k.want, rows))
-}
-
 func (r run) failed(format string, args ...any) run {
-	r.Verdict, r.Reason = fail, fmt.Sprintf(format, args...)
+	r.Verdict, r.Reason = fail, objfile.RedactText(fmt.Sprintf(format, args...))
 	return r
 }
 
 // cut is r ended before its answer.
 func (r run) cut(why error) run {
-	r.Verdict, r.Reason = incomplete, why.Error()
+	r.Verdict, r.Reason = incomplete, objfile.RedactText(why.Error())
 	return r
 }
 
@@ -398,15 +373,22 @@ func (k *checker) spent() error {
 // caller, in the tool's own environment; where it lists is said outright.
 func (k *checker) swath(ctx context.Context, name string, args ...string) (run, swathReport) {
 	reportPath, logPath := filepath.Join(k.dir, name+".report.json"), filepath.Join(k.dir, name+".log")
-	args = append(args, "--s3-region", k.site.region, "--report", reportPath, "--log-format", "json", "-vvv", "--no-progress",
+	args = append(args, "--report", reportPath, "--log-format", "json", "-vvv", "--no-progress",
 		"--stall-timeout", "1m", "--max-duration", k.site.caps.checkTime.String())
 	env := os.Environ()
 	if k.site.endpoint != "" {
 		args = append(args, "--endpoint-url", k.site.endpoint)
 	} else {
 		// No option says "the provider's own": this keeps swath from an
-		// endpoint that the tool did not find in the same configuration.
+		// endpoint that the environment names, as the fill is.
 		env = append(env, "AWS_IGNORE_CONFIGURED_ENDPOINT_URLS=true")
+	}
+	if k.site.scheme == "s3" {
+		// Nor from AWS's other hosts, which a fill does not use.
+		args = append(args, "--s3-fips=false", "--s3-dualstack=false")
+	}
+	if k.site.region != "" {
+		args = append(args, "--s3-region", k.site.region)
 	}
 	r, s := run{Case: name, Args: args}, swathReport{}
 	left := k.report.Cap - k.report.Requests

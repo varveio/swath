@@ -88,7 +88,10 @@ func newFixture(t *testing.T, versioned bool, wrap func(http.Handler) http.Handl
 	if o.PartSize == 0 {
 		o.PartSize, o.MinPartSize = part, part
 	}
-	o.Retried = func(op string, _ error) {
+	o.Retried = func(op string, err error) {
+		if leaks(err.Error()) {
+			t.Errorf("Retried is shown the upload id: %v", err)
+		}
 		retries.Add(1)
 		n, _ := ops.LoadOrStore(op, new(atomic.Int64))
 		n.(*atomic.Int64).Add(1)
@@ -407,6 +410,26 @@ func TestUploadIDRedacted(t *testing.T) {
 				t.Fatalf("an abort cut in transport: %v, want ErrAbortUnconfirmed", err)
 			}
 		})
+	}
+}
+
+// TestUploadIDEchoed: a store that quotes the upload's id back in the body of
+// an answer that is retried shows it neither to Retried (newFixture looks) nor
+// in the upload's error.
+func TestUploadIDEchoed(t *testing.T) {
+	x := newFixture(t, false, func(h http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if id := r.URL.Query().Get("uploadId"); id != "" && r.Method == http.MethodPut {
+				w.WriteHeader(http.StatusServiceUnavailable)
+				fmt.Fprintf(w, "<Error><Code>SlowDown</Code><Message>upload %s</Message></Error>", id)
+				return
+			}
+			h.ServeHTTP(w, r)
+		})
+	}, s3.WriteOptions{PartSize: part, MinPartSize: part, MaxAttempts: 2})
+	_, err := upload(t, x.w, "obj", objfiletest.Data(3*part, 1))
+	if err == nil || leaks(err.Error()) || !strings.Contains(err.Error(), "SlowDown") || x.retried("UploadPart") != 1 {
+		t.Errorf("%v after %d retries; want the refusal without the id, after one", err, x.retried("UploadPart"))
 	}
 }
 

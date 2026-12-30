@@ -10,9 +10,9 @@
 // bucket BUCKET-fill. On a store whose keys may not create buckets (an R2
 // token scoped to one bucket), -create=false creates none and
 // -marker-prefix P makes the marker the key P<sha256> in the bucket itself.
-// Keys the service refuses are counted and printed, never fatal: the
-// campaign's oracle is a listing of the bucket, not the file. The last line
-// counts every HTTP request sent, retries included.
+// Keys the service refuses are counted and printed, never fatal. The
+// campaign compares swath's listing with the whole key file, so there a
+// refused key fails it. The last line counts every HTTP request sent, retries included.
 // Credentials come from AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY.
 //
 //	go run ./bench/s3fill -endpoint http://127.0.0.1:9000 -bucket swath-durable -keys keys.txt
@@ -31,16 +31,19 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"net/http"
 	"os"
+	"sync"
 	"sync/atomic"
 	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
+	awshttp "github.com/aws/aws-sdk-go-v2/aws/transport/http"
+	"github.com/aws/aws-sdk-go-v2/config"
 	"github.com/aws/aws-sdk-go-v2/service/s3"
 	"github.com/aws/aws-sdk-go-v2/service/s3/types"
 	"github.com/aws/smithy-go"
-
-	"github.com/varveio/swath/internal/plains3"
+	"golang.org/x/sync/errgroup"
 )
 
 // fill is one run's settings.
@@ -53,7 +56,7 @@ type fill struct {
 
 func main() {
 	var f fill
-	flag.StringVar(&f.endpoint, "endpoint", "http://127.0.0.1:9000", "the S3 endpoint")
+	flag.StringVar(&f.endpoint, "endpoint", "http://127.0.0.1:9000", "the S3 endpoint; empty for AWS's own")
 	flag.StringVar(&f.region, "region", "us-east-1", "the region requests are signed for (R2: auto)")
 	flag.StringVar(&f.bucket, "bucket", "swath-durable", "the bucket to fill")
 	flag.StringVar(&f.keys, "keys", "", "the sorted key file, one key per line")
@@ -79,16 +82,28 @@ func (f fill) marker(sum string) (bucket, key string) {
 }
 
 func (f fill) run(ctx context.Context, out io.Writer) error {
+	if f.workers < 1 {
+		return fmt.Errorf("%d workers write nothing", f.workers)
+	}
 	sum, err := fileSHA(f.keys)
 	if err != nil {
 		return err
 	}
-	client, err := plains3.New(ctx, plains3.Options{Endpoint: f.endpoint, Region: f.region})
+	cfg, err := config.LoadDefaultConfig(ctx, config.WithRegion(f.region))
 	if err != nil {
 		return err
 	}
-	defer func() { fmt.Fprintf(out, "requests sent: %d\n", client.Sent()) }()
-	c := client.S3
+	// A pool with a connection for each worker: the default one keeps ten a host.
+	sent := &counter{next: awshttp.NewBuildableClient().WithTransportOptions(func(t *http.Transport) {
+		t.MaxIdleConnsPerHost, t.MaxIdleConns = f.workers, max(t.MaxIdleConns, f.workers)
+	})}
+	defer func() { fmt.Fprintf(out, "requests sent: %d\n", sent.n.Load()) }()
+	c := s3.NewFromConfig(cfg, func(o *s3.Options) {
+		o.HTTPClient = sent
+		if f.endpoint != "" {
+			o.BaseEndpoint, o.UsePathStyle = aws.String(f.endpoint), true
+		}
+	})
 	mb, mk := f.marker(sum)
 	if f.create {
 		for _, b := range []string{f.bucket, mb} {
@@ -114,32 +129,35 @@ func (f fill) run(ctx context.Context, out io.Writer) error {
 	defer kf.Close()
 	start := time.Now()
 	var put, refused atomic.Int64
-	w := plains3.Writer{Client: client, Bucket: f.bucket}
+	var outMu sync.Mutex
+	puts, pctx := errgroup.WithContext(ctx)
+	puts.SetLimit(f.workers)
 	sc := bufio.NewScanner(kf)
 	sc.Buffer(make([]byte, 64<<10), 1<<20)
-	keys := func(yield func(plains3.Object) bool) {
-		for sc.Scan() {
-			if k := sc.Text(); k != "" && !yield(plains3.Object{Key: k}) {
-				return
-			}
+	for pctx.Err() == nil && sc.Scan() {
+		k := sc.Text()
+		if k == "" {
+			continue
 		}
+		puts.Go(func() error {
+			_, err := c.PutObject(pctx, &s3.PutObjectInput{Bucket: aws.String(f.bucket), Key: aws.String(k), Body: bytes.NewReader(nil)})
+			var api smithy.APIError
+			switch {
+			case err == nil:
+				put.Add(1)
+			case pctx.Err() == nil && errors.As(err, &api):
+				if refused.Add(1) <= 10 {
+					outMu.Lock()
+					fmt.Fprintf(out, "refused %q: %s\n", k, api.ErrorCode())
+					outMu.Unlock()
+				}
+			default:
+				return fmt.Errorf("put %q: %w", k, err)
+			}
+			return nil
+		})
 	}
-	err = plains3.Fill(ctx, keys, f.workers, func(ctx context.Context, o plains3.Object) error {
-		_, err := w.Put(ctx, o)
-		var api smithy.APIError
-		switch {
-		case err == nil:
-			put.Add(1)
-		case ctx.Err() == nil && errors.As(err, &api):
-			if refused.Add(1) <= 10 {
-				fmt.Fprintf(out, "refused %q: %s\n", o.Key, api.ErrorCode())
-			}
-		default:
-			return fmt.Errorf("put %q: %w", o.Key, err)
-		}
-		return nil
-	})
-	if err != nil {
+	if err := puts.Wait(); err != nil {
 		return err
 	}
 	if err := sc.Err(); err != nil {
@@ -150,6 +168,17 @@ func (f fill) run(ctx context.Context, out io.Writer) error {
 	}
 	fmt.Fprintf(out, "%s: %d objects put, %d refused, in %s\n", f.bucket, put.Load(), refused.Load(), time.Since(start).Round(time.Second))
 	return nil
+}
+
+// counter counts the HTTP requests it sends.
+type counter struct {
+	next s3.HTTPClient
+	n    atomic.Int64
+}
+
+func (c *counter) Do(r *http.Request) (*http.Response, error) {
+	c.n.Add(1)
+	return c.next.Do(r)
 }
 
 // owned: the bucket exists already and is ours.

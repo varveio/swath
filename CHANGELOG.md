@@ -228,6 +228,10 @@ Notable changes per release. The human summary of the current release is in the
   (`report_unwritten`): the file there may be an earlier attempt's report.
 - `swath import listing DIR` passes over a dataset below DIR, such as an earlier import's, and names it as left out. It
   refused DIR for the dataset's own files.
+- `objfile/azblob`: the error of a read, and each error that `WriteOptions.Retried` is told of, is redacted as a write's
+  error is, with `objfile.RedactError`: it held the request URL's query, where a shared access signature goes. `Retried`
+  no longer shows a multipart upload's id (`objfile/s3`) or a block's (`objfile/azblob`), also where the store's answer
+  quotes it back.
 
 - Parquet parts are byte-identical on every platform for one build. On amd64 with AVX2, parquet-go encoded some
   repeated values in dictionary columns differently from other machines; v0.34.1 fixes that. The rows were and are the
