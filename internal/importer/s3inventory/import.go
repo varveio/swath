@@ -172,7 +172,7 @@ func (opt *Options) check() (bucket string, err error) {
 		return bucket, err
 	case strings.Contains(opt.Source, "://"):
 		return "", fmt.Errorf("SOURCE %s: want a local path or s3://BUCKET/PATH", registry.RedactPlace(opt.Source))
-	case opt.Read != cli.S3Access{}:
+	case opt.Read.Asks():
 		return "", errors.New("--anonymous, --endpoint-url, --ca-bundle, --no-verify-ssl and the --s3-* options are for an s3:// SOURCE")
 	}
 	return "", nil

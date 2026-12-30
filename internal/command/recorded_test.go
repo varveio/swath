@@ -100,6 +100,27 @@ func TestResumeRenamedFlag(t *testing.T) {
 	}
 }
 
+// TestResumeRecordedZero: a journal that recorded 0s for an option that a bare
+// 0 turns off, as an earlier version read it, resumes with it off.
+func TestResumeRecordedZero(t *testing.T) {
+	captureStderr(t)
+	url := s3test.Bucket(t, s3test.Keys(3000, 7))
+	dir := filepath.Join(t.TempDir(), "ds")
+	args := []string{"s3://bkt", "--endpoint-url", url, "--anonymous", "--workers", "2", "--part-size", "4KiB", "--part-interval", "0", "-o", dir}
+	recorded := []string{"list", "--endpoint-url=" + url, "--anonymous", "--workers=2", "--part-size=4KiB", "--part-interval=0s", "--max-duration=0ms", "--stall-timeout=0h0m", "--spill-wait-timeout=0", "--output=" + dir, "s3://bkt"}
+	if c := exitCode(t, runWith(deadlineAt(t, "recorded"), command{}, args, io.Discard, recorded, false, nil)); c != exitDeadline {
+		t.Fatalf("first attempt: exit %d", c)
+	}
+	if err := resume(context.Background(), []string{dir}, io.Discard); err != nil || !dataset.Committed(dir) {
+		t.Fatalf("resume: %v", err)
+	}
+	for in, want := range map[string]string{"--max-duration=10s": "--max-duration=10s", "--min-size=0": "--min-size=0", "--request-timeout=0s": "--request-timeout=0s"} {
+		if got := renameRecorded([]string{in}); got[0] != want {
+			t.Errorf("%s: %s, want %s", in, got[0], want)
+		}
+	}
+}
+
 // TestResumeTakesDiagnosticDiskFlags: a swath list run resumes with the
 // diagnostic disk overrides (--spill-reserve, --spill-compress), and the
 // report states the reserve in effect.

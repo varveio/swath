@@ -250,7 +250,8 @@ type ListResult struct {
 	Complete  bool // the output covers its whole scope
 }
 
-// The reasons a run failed that List and Resume match with errors.Is. A
+// The reasons a run ended that the errors of List, Resume and Import match
+// with errors.Is, at most one of them. A
 // canceled run's error matches its context's error (context.Canceled or
 // context.DeadlineExceeded) instead.
 var (
@@ -267,6 +268,15 @@ var (
 	// ErrUsage: the options were refused before the run started (class
 	// usage, exit 2), with the reason the command line gives.
 	ErrUsage = errors.New("the options are refused")
+	// ErrIncomplete: the run ended by itself and its output is final, but
+	// holds less than its scope (class incomplete, exit 3): entries that
+	// could not be read, a key limit, or an import's option partial. It is
+	// no failure of the output: a dataset is committed (ImportResult.Committed
+	// is true), can be read, says so in its manifest's coverage, and is not
+	// resumed; the caller decides whether to keep it. An error that does not
+	// match it is another failure, a committed dataset's included (its
+	// --report could not be written, say, which leaves it complete).
+	ErrIncomplete = errors.New("the output is incomplete")
 )
 
 // ListError is the error of a run that did not complete. Its message is
@@ -296,7 +306,8 @@ func (e *ListError) Unwrap() []error {
 // List runs swath list in this process, from opts instead of arguments,
 // through the code Main runs: the same output, files, run report and
 // outcome. It returns the result and, when the run did not complete, a
-// *ListError.
+// *ListError; one that matches ErrIncomplete left an output that lacks part
+// of its scope.
 //
 // Unlike Main, List sets no signal handling and no forced exit: the run
 // stops when ctx ends, and List returns once it has stopped and recorded
@@ -387,8 +398,11 @@ func listResult(end command.ListEnd, canResume bool) (ListResult, error) {
 	case command.ReasonSourceDenied:
 		e.reason = ErrSourceDenied
 	}
-	if end.Class == inventory.ClassUsage {
+	switch end.Class {
+	case inventory.ClassUsage:
 		e.reason = ErrUsage
+	case inventory.ClassIncomplete:
+		e.reason = ErrIncomplete
 	}
 	r.Status = ListFailed
 	if end.Canceled != nil {

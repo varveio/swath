@@ -56,9 +56,9 @@ and its own credentials. See
   No row is held to be sorted and nothing spills: memory is the pages in flight (a provider that reads a folder whole holds that folder), each worker's formatted batch and the ranges waiting to be listed, not the listing's size. The order changes from run to run, and a key's versions need not be adjacent. Each range's keys are still checked, but a key that two ranges list is written twice: only a sorted listing checks the whole stream. Not with a dataset, whose parts are sorted, or with the options of the sort (--sort-buffer, --spill-budget, --spill-wait-timeout).
 
 - <a id="option-work-dir"></a>[`--work-dir DIR`](#option-work-dir)\
-  with a bucket -o: the local work directory (lock, journal, spill)
+  the local directory for a run's working files, never the dataset
 
-  Required when -o is a bucket prefix (GCS, S3 or Azure Blob), and only then. It holds what a resume needs, never a part: swath resume DIR continues the run. Size it for the spill budget, the journal and receipts, and a reserve.
+  A listing's lock, journal and spill, or an import's copies of files and spill. A dataset directory holds its own, where swath resume looks for them, so swath list takes this with a bucket -o (GCS, S3 or Azure Blob) alone, and needs it there: swath resume DIR continues the run. swath import, which is not resumed, takes it with any -o, makes a directory of its own there and removes it at the end; its default is the output's workspace, or for a bucket -o the system's temporary directory (TMPDIR). Size it for the spill budget and a reserve.
 
 - <a id="option-output-gcs-credentials-file"></a>[`--output-gcs-credentials-file FILE`](#option-output-gcs-credentials-file)\
   credentials for a GCS -o (default: Application Default Credentials)
@@ -136,7 +136,7 @@ and its own credentials. See
 - <a id="option-endpoint-url"></a>[`--endpoint-url URL`](#option-endpoint-url)\
   the service URL in place of the provider's own (emulators, MinIO)
 
-  S3: path-style addressing unless --no-s3-path-style; default AWS_ENDPOINT_URL_S3, else AWS_ENDPOINT_URL, else the profile's endpoint_url. GCS: the JSON API base URL (fake-gcs-server). Azure Blob: the blob service URL, the account then its first path segment (Azurite). User information, a query and a fragment are refused. Part of a listing's resume identity.
+  S3: path-style addressing unless --no-s3-path-style; default AWS_ENDPOINT_URL_S3, else AWS_ENDPOINT_URL, else the profile's endpoint_url. GCS: the JSON API base URL (fake-gcs-server). Azure Blob: the blob service URL, the account then its first path segment (Azurite). User information, a query and a fragment are refused. Part of the listing's resume identity.
 
 - <a id="option-ca-bundle"></a>[`--ca-bundle FILE`](#option-ca-bundle)\
   trust the certificates in this PEM file besides the system's

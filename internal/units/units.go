@@ -4,28 +4,30 @@
 // Package units reads the SIZE, DURATION and TIME a person types: the one
 // parser of every flag, filter and report option that takes one.
 //
-// The grammar is shared with Varve. testdata/units.jsonl holds it as cases,
-// one JSON object a line, in a form another program can read:
+// The grammar is shared with Varve: testdata/quantities.golden.json is
+// Varve's table of cases, byte for byte, and ParseSize, ParseDuration and
+// ParseTime read exactly what it accepts:
 //
-//	kind      "size", "duration" or "time"
-//	input     the text
-//	now       what now is, for a time that counts back from it (RFC 3339)
-//	accepted  whether the text is taken
-//	value     if it is: whole bytes, seconds, or the instant in UTC, as text
-//	fraction  true if a size left a fraction of a byte, which value drops
-//	end       of a date: the instant its day ends, which is not in it
-//	error     if it is not: "form" (not written as the grammar says) or
-//	          "range" (written so, but no size, duration or time there is)
+//	size     = number, [[" "], sizeunit]
+//	sizeunit = "B" | ("K" | "M" | "G" | "T" | "P" | "E"), ["B" | "iB"]   in any case
+//	duration = part, {[" "], part}
+//	part     = number, [" "], ("s" | "m" | "h" | "d" | "w")
+//	time     = date | date " HH:MM UTC" | RFC 3339 instant | "now" | "now-" duration
+//	number   = digits, ["." digits]
 //
-// What Swath reads beyond the shared grammar is in this package's tests and
-// each function's comment.
+// No other space, sign or exponent is read. What Swath's flags read besides,
+// each stated in its help, is in testdata/swath.json: ParseTimeout and
+// ParseBound.
 package units
 
 import (
 	"errors"
 	"fmt"
+	"maps"
+	"math"
 	"math/big"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -51,15 +53,14 @@ func refuse(class error, format string, a ...any) error {
 	return &refusal{class, fmt.Sprintf(format, a...)}
 }
 
-// number is digits with at most one point among or beside them. Its digits
-// are read exactly (big.Rat), never as a float.
-const number = `([0-9]+(?:\.[0-9]*)?|\.[0-9]+)`
+// number is digits, with a point only between two of them. Its digits are
+// read exactly (big.Rat), never as a float.
+const number = `([0-9]+(?:\.[0-9]+)?)`
 
 const (
 	// wantSize says what a SIZE is, with values that are taken.
 	wantSize     = "want a size such as 1K, 1.5GiB or 256MB: bytes, or K, M, G, T, KiB, MiB, GiB, TiB (binary) or KB, MB, GB, TB (decimal)"
-	wantDuration = "want a duration such as 90s, 1h30m, 1.5d or 2w"
-	noNegative   = "a duration is not negative; " + wantDuration
+	wantDuration = "want a duration above zero, such as 90s, 1h30m, 1.5d or 2w"
 	wantTime     = "want a time such as 2026-01-01 (the day in UTC), 2026-01-01T12:00:00Z or now-7d"
 )
 
@@ -76,15 +77,15 @@ func FormatSize(n int64) string {
 	return strconv.FormatInt(n, 10)
 }
 
-var sizeForm = regexp.MustCompile(`^` + number + `\s*(?:([kmgtpe])(i?b)?|b)?$`)
+var sizeForm = regexp.MustCompile(`^` + number + `(?: ?(?:([KMGTPEkmgtpe])([Ii]?[Bb])?|[Bb]))?$`)
 
 // ParseSize reads a number and an optional unit, in any case: B or none is
 // bytes; K, M, G, T, P, E and KiB … EiB are powers of 1024, as every size
 // Swath prints is; KB … EB are powers of 1000. It returns the whole bytes and
 // whether a fraction of a byte was left, as 1.1K, 1126.4 bytes, leaves one. A
-// size of 8EiB or more is refused.
+// size above the largest int64 is refused, by a fraction of a byte too.
 func ParseSize(text string) (bytes int64, fraction bool, err error) {
-	m := sizeForm.FindStringSubmatch(strings.ToLower(strings.TrimSpace(text)))
+	m := sizeForm.FindStringSubmatch(text)
 	if m == nil {
 		return 0, false, refuse(ErrForm, wantSize)
 	}
@@ -94,54 +95,73 @@ func ParseSize(text string) (bytes int64, fraction bool, err error) {
 	}
 	if m[2] != "" {
 		base := int64(1024)
-		if m[3] == "b" {
+		if len(m[3]) == 1 {
 			base = 1000
 		}
-		power := int64(strings.Index("kmgtpe", m[2]) + 1)
+		power := int64(strings.Index("KMGTPE", strings.ToUpper(m[2])) + 1)
 		n.Mul(n, new(big.Rat).SetInt(new(big.Int).Exp(big.NewInt(base), big.NewInt(power), nil)))
 	}
 	whole := new(big.Int).Quo(n.Num(), n.Denom())
-	if !whole.IsInt64() {
-		return 0, false, refuse(ErrRange, "want a size below 8EiB")
+	if !whole.IsInt64() || whole.Int64() == math.MaxInt64 && !n.IsInt() {
+		return 0, false, refuse(ErrRange, "too large: want a size below 8EiB")
 	}
 	return whole.Int64(), !n.IsInt(), nil
 }
 
-// durationUnits are DURATION's units. Those below a second are Swath's own,
-// for the timeouts of single requests: the shared cases say nothing of them.
-var durationUnits = map[string]time.Duration{
-	"ns": time.Nanosecond, "us": time.Microsecond, "µs": time.Microsecond, "ms": time.Millisecond,
-	"s": time.Second, "m": time.Minute, "h": time.Hour, "d": 24 * time.Hour, "w": 7 * 24 * time.Hour,
+// durationForm is DURATION's parts: their units, and one part of the text.
+type durationForm struct {
+	units map[string]time.Duration
+	part  *regexp.Regexp
+	want  string
 }
 
-var durationPart = regexp.MustCompile(`^` + number + `(ns|us|µs|ms|s|m|h|d|w)`)
+func newDurationForm(want string, units map[string]time.Duration) durationForm {
+	part := regexp.MustCompile(`^ ?` + number + ` ?(` + strings.Join(slices.Sorted(maps.Keys(units)), "|") + `)`)
+	part.Longest() // 5ms is not 5m and an s
+	return durationForm{units, part, want}
+}
+
+var (
+	durations = newDurationForm(wantDuration, map[string]time.Duration{
+		"s": time.Second, "m": time.Minute, "h": time.Hour, "d": 24 * time.Hour, "w": 7 * 24 * time.Hour})
+	timeouts = newDurationForm(wantDuration+" (or in ms, us or ns)", map[string]time.Duration{
+		"ns": time.Nanosecond, "us": time.Microsecond, "\u00b5s": time.Microsecond, "\u03bcs": time.Microsecond, "ms": time.Millisecond,
+		"s": time.Second, "m": time.Minute, "h": time.Hour, "d": 24 * time.Hour, "w": 7 * 24 * time.Hour})
+)
 
 // ParseDuration adds numbers with units, s, m, h, d (24 hours) or w (7
-// days), as 90s, 1h30m, 1.5d. It also reads ms, us, µs and ns, and a bare 0,
-// which turns a limit off.
-func ParseDuration(text string) (time.Duration, error) {
-	if text == "0" {
-		return 0, nil
+// days), as 90s, 1h30m, 1h 30m, 1.5d, rounded down to the nanosecond. A total
+// of none is refused: a flag that takes 0 for off says so and reads it itself.
+func ParseDuration(text string) (time.Duration, error) { return durations.parse(text) }
+
+// ParseTimeout is ParseDuration that also reads ms, us, µs and ns, for the
+// flags that limit or space a run's own work (a request's timeout). A filter
+// or a TIME takes none of them.
+func ParseTimeout(text string) (time.Duration, error) { return timeouts.parse(text) }
+
+func (f durationForm) parse(text string) (time.Duration, error) {
+	if text == "" || text[0] == ' ' {
+		return 0, refuse(ErrForm, "%s", f.want)
 	}
 	total := new(big.Rat)
-	if strings.HasPrefix(text, "-") {
-		return 0, refuse(ErrForm, noNegative)
-	}
-	for rest := text; rest != "" || text == ""; {
-		m := durationPart.FindStringSubmatch(rest)
+	for text != "" {
+		m := f.part.FindStringSubmatch(text)
 		if m == nil {
-			return 0, refuse(ErrForm, wantDuration)
+			return 0, refuse(ErrForm, "%s", f.want)
 		}
 		n, ok := new(big.Rat).SetString(m[1])
 		if !ok {
-			return 0, refuse(ErrForm, wantDuration)
+			return 0, refuse(ErrForm, "%s", f.want)
 		}
-		total.Add(total, n.Mul(n, new(big.Rat).SetInt64(int64(durationUnits[m[2]]))))
-		rest = rest[len(m[0]):]
+		total.Add(total, n.Mul(n, new(big.Rat).SetInt64(int64(f.units[m[2]]))))
+		text = text[len(m[0]):]
 	}
 	whole := new(big.Int).Quo(total.Num(), total.Denom())
-	if !whole.IsInt64() {
-		return 0, refuse(ErrRange, "want a duration below 292 years")
+	switch {
+	case whole.Sign() == 0:
+		return 0, refuse(ErrForm, "%s", f.want)
+	case !whole.IsInt64():
+		return 0, refuse(ErrRange, "too long: want a duration below 292 years")
 	}
 	return time.Duration(whole.Int64()), nil
 }
@@ -161,66 +181,107 @@ func FormatDuration(d time.Duration) string {
 	return s
 }
 
-// Time is a TIME: an instant, or a date, which is its whole day in UTC.
+// Time is a TIME: the span it stands for, in UTC. A date is its whole day, a
+// minute as Varve prints one (2026-01-01 09:30 UTC) that minute, and any other
+// text an instant, a nanosecond long.
 type Time struct {
-	Start time.Time // the instant, or the start of the day
-	End   time.Time // of a date: the start of the next day; else zero
+	Start time.Time // its first instant
+	End   time.Time // the first instant after it; past year 9999, no bound
 	// Relative says that the text counts back from now, and means another
 	// instant when it is read again. Absolute text can be recorded.
 	Relative bool
 }
 
-// Last is the last instant t covers, to the microsecond, as rows hold times.
+// Instant reports whether t is one instant, not a day or a minute.
+func (t Time) Instant() bool { return t.End.Sub(t.Start) == time.Nanosecond }
+
+// Last is the last instant t covers; of a day or a minute, to the
+// microsecond, as rows hold times.
 func (t Time) Last() time.Time {
-	if t.End.IsZero() {
+	if t.Instant() {
 		return t.Start
 	}
 	return t.End.Add(-time.Microsecond)
 }
 
 var (
-	dateForm    = regexp.MustCompile(`^[0-9]{4}-[0-9]{2}-[0-9]{2}$`)
-	instantForm = regexp.MustCompile(`^[0-9]{4}-[0-9]{2}-[0-9]{2}[T ][0-9]{2}:[0-9]{2}:[0-9]{2}(?:\.[0-9]+)?(?:Z|[+-][0-9]{2}:[0-9]{2})$`)
-	noZoneForm  = regexp.MustCompile(`^([0-9]{4}-[0-9]{2}-[0-9]{2})[T ]+([0-9]{2}:[0-9]{2})(:[0-9]{2}(?:\.[0-9]+)?)?$`)
+	// dayForm starts every TIME that begins with a day the calendar must have.
+	dayForm     = regexp.MustCompile(`^([0-9]{4}-[0-9]{2}-[0-9]{2})(?:$|[Tt]| [0-9]{2}:[0-9]{2} UTC$)`)
+	minuteForm  = regexp.MustCompile(`^([0-9]{4}-[0-9]{2}-[0-9]{2}) ([0-9]{2}:[0-9]{2}) UTC$`)
+	instantForm = regexp.MustCompile(`^[0-9]{4}-[0-9]{2}-[0-9]{2}[Tt][0-9]{2}:[0-9]{2}:[0-9]{2}(?:\.[0-9]{1,9})?(?:[Zz]|[+-](?:[01][0-9]|2[0-3]):[0-5][0-9])$`)
+	noZoneForm  = regexp.MustCompile(`^([0-9]{4}-[0-9]{2}-[0-9]{2})[Tt ]([0-9]{2}:[0-9]{2})(:[0-9]{2}(?:\.[0-9]{1,9})?)?$`)
 )
 
-// ParseTime reads an RFC 3339 time, a date (its day in UTC, whatever the
-// local zone), now, or now-DURATION. It also reads a DURATION alone, that
-// long before now, and a space for RFC 3339's T. A time of day without a
-// zone is refused: it would be another instant on another machine.
+// ParseTime reads a date (its day in UTC, whatever the local zone), a minute
+// as Varve prints one (2026-01-01 09:30 UTC), an RFC 3339 time, now, or
+// now-DURATION. A time of day without a zone is refused: it would be another
+// instant on another machine.
 func ParseTime(text string, now time.Time) (Time, error) {
-	s := strings.TrimSpace(text)
-	switch {
-	case dateForm.MatchString(s):
-		day, err := time.Parse(time.DateOnly, s)
-		if err != nil {
-			return Time{}, refuse(ErrRange, "no such date; %s", wantTime)
-		}
-		return Time{Start: day, End: day.AddDate(0, 0, 1)}, nil
-	case instantForm.MatchString(s):
-		at, err := time.Parse(time.RFC3339Nano, s[:len(time.DateOnly)]+"T"+s[len(time.DateOnly)+1:])
-		if err != nil || at.UTC().Year() < 0 || at.UTC().Year() > 9999 {
-			return Time{}, refuse(ErrRange, "no such time; %s", wantTime)
-		}
-		return Time{Start: at.UTC()}, nil
+	if text == "now" {
+		return instant(now, true), nil
 	}
-	if m := noZoneForm.FindStringSubmatch(s); m != nil {
+	if ago, ok := strings.CutPrefix(text, "now-"); ok {
+		d, err := ParseDuration(ago)
+		if err != nil {
+			return Time{}, timeRefusal(err)
+		}
+		return instant(now.Add(-d), true), nil
+	}
+	if m := dayForm.FindStringSubmatch(text); m != nil {
+		day, err := time.Parse(time.DateOnly, m[1])
+		if err != nil {
+			return Time{}, refuse(ErrRange, "%s is no such day; %s", m[1], wantTime)
+		}
+		if text == m[1] {
+			return Time{Start: day, End: day.AddDate(0, 0, 1)}, nil
+		}
+	}
+	if m := minuteForm.FindStringSubmatch(text); m != nil {
+		if at, err := time.Parse(time.DateOnly+" 15:04", m[1]+" "+m[2]); err == nil {
+			return Time{Start: at, End: at.Add(time.Minute)}, nil
+		}
+	}
+	if instantForm.MatchString(text) {
+		at, err := time.Parse(time.RFC3339Nano, strings.ToUpper(text))
+		if at = at.UTC(); err == nil && at.Year() >= 0 && at.Year() <= 9999 {
+			return instant(at, false), nil
+		}
+	}
+	if m := noZoneForm.FindStringSubmatch(text); m != nil {
 		if m[3] == "" {
 			m[3] = ":00"
 		}
 		at := m[1] + "T" + m[2] + m[3]
-		return Time{}, refuse(ErrForm, "a time of day needs its zone: %sZ for UTC, or an offset, as %s+02:00", at, at)
+		if _, err := time.Parse(time.RFC3339Nano, at+"Z"); err == nil {
+			return Time{}, refuse(ErrForm, "a time of day needs its zone: %sZ for UTC, or an offset, as %s+02:00", at, at)
+		}
 	}
-	before, back := strings.CutPrefix(s, "now-")
-	if s == "now" {
-		before = "0"
-	}
-	d, err := ParseDuration(before)
+	return Time{}, refuse(ErrForm, wantTime)
+}
+
+// ParseBound is ParseTime for a flag whose name says which way it reads, as
+// --modified-since does: it also reads a DURATION alone, 7d, as now-7d.
+func ParseBound(text string, now time.Time) (Time, error) {
+	d, err := ParseDuration(text)
 	switch {
+	case err == nil:
+		return instant(now.Add(-d), true), nil
 	case errors.Is(err, ErrRange):
 		return Time{}, err
-	case err != nil, s == "0" || back && before == "0": // a bare 0 is no time
-		return Time{}, refuse(ErrForm, wantTime)
 	}
-	return Time{Start: now.Add(-d).UTC(), Relative: true}, nil
+	return ParseTime(text, now)
+}
+
+func instant(at time.Time, relative bool) Time {
+	at = at.UTC()
+	return Time{Start: at, End: at.Add(time.Nanosecond), Relative: relative}
+}
+
+// timeRefusal is the refusal of now-DURATION for its DURATION's: too long, or
+// text that is no TIME.
+func timeRefusal(err error) error {
+	if errors.Is(err, ErrRange) {
+		return err
+	}
+	return refuse(ErrForm, wantTime)
 }

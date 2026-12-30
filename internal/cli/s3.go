@@ -86,17 +86,17 @@ func s3Defaults() any { return &s3Flagged{} }
 // the returned value is filled when the flag set is parsed.
 func s3Flags(f *pflag.FlagSet, diag bool, shared registry.SharedValues) any {
 	o := &s3Flagged{shared: newEngineStore(shared)}
-	DefineAll(f, nil, o.access.IdentityFlags()...)
-	DefineAll(f, nil, o.access.ServiceFlags()...)
+	DefineAll(f, nil, ForListing(o.access.IdentityFlags())...)
+	DefineAll(f, nil, ForListing(o.access.ServiceFlags())...)
 	Define(f, Flag{Name: "s3-bearer-token-command", Shown: ShownNever, Familiar: []string{"bearer-token-command"}, Value: Text(&o.BearerCommand), Metavar: "COMMAND",
 		Usage: "a shell command printing a bearer token, sent instead of SigV4",
 		Long:  "For GCS's XML API: 'gcloud auth print-access-token'. Never recorded: swath resume needs it again."})
 	Define(f, Flag{Name: "s3-bearer-token-refresh-interval", Familiar: []string{"bearer-token-refresh-interval"}, Metavar: "DURATION", Default: units.FormatDuration(tokensource.DefaultRefresh),
 		Usage: "run --s3-bearer-token-command again after this long",
 		Value: Func(func(v string) error {
-			d, err := units.ParseDuration(v)
-			if err != nil || d <= 0 {
-				return fmt.Errorf("want a positive duration such as 90s, 1h30m")
+			d, err := units.ParseTimeout(v)
+			if err != nil {
+				return err
 			}
 			o.BearerRefresh, o.refreshSet = d, true
 			return nil

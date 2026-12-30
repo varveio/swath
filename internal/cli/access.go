@@ -30,7 +30,7 @@ func StoreFlags(s *source.Store) []Flag {
 		{Name: anonymousFlag, Familiar: []string{"no-sign-request"}, Value: Switch(&s.Anonymous), Usage: "send no credentials (a public bucket or container)",
 			Long: "Ignores any configured. Without it a source with no usable credentials fails (auth) before anything is read."},
 		{Name: endpointFlag, Familiar: []string{"endpoint"}, Shown: ShownURL, Value: Text(&s.Endpoint), Metavar: "URL", Usage: "the service URL in place of the provider's own (emulators, MinIO)",
-			Long: "S3: path-style addressing unless --no-s3-path-style; default AWS_ENDPOINT_URL_S3, else AWS_ENDPOINT_URL, else the profile's endpoint_url. GCS: the JSON API base URL (fake-gcs-server). Azure Blob: the blob service URL, the account then its first path segment (Azurite). User information, a query and a fragment are refused. Part of a listing's resume identity."},
+			Long: "S3: path-style addressing unless --no-s3-path-style; default AWS_ENDPOINT_URL_S3, else AWS_ENDPOINT_URL, else the profile's endpoint_url. GCS: the JSON API base URL (fake-gcs-server). Azure Blob: the blob service URL, the account then its first path segment (Azurite). User information, a query and a fragment are refused.", Resumed: "Part of the listing's resume identity."},
 	}
 }
 
@@ -41,7 +41,7 @@ func TrustFlags(t *source.Trust) []Flag {
 		{Name: caBundleFlag, Value: Text(&t.CABundle), Metavar: "FILE", Usage: "trust the certificates in this PEM file besides the system's",
 			Long: "For a service behind a private certificate authority. S3: default AWS_CA_BUNDLE."},
 		{Name: noVerifyFlag, Value: Switch(&t.NoVerify), Usage: "do not verify the service's TLS certificate (warns)",
-			Long: "For a test endpoint only. A resumed listing replays it, and warns again."},
+			Long: "For a test endpoint only.", Resumed: "A resumed listing replays it, and warns again."},
 	}
 }
 
@@ -100,6 +100,19 @@ func (a *S3Access) ServiceFlags() []Flag {
 			Long: "Default: AWS_USE_DUALSTACK_ENDPOINT. Refused with --endpoint-url, where it would select nothing."},
 		{Name: "no-s3-dualstack", Familiar: []string{"no-dualstack"}, Value: a.dualStack.flag(false), Usage: "do not use dual stack, also with AWS_USE_DUALSTACK_ENDPOINT"},
 	}
+}
+
+// Asks reports whether a flag asks something of a store. One set to false (or
+// its --no- form) asks nothing, as report.Validate has it: a source that is in
+// no store takes it.
+func (a *S3Access) Asks() bool {
+	b := *a
+	for _, c := range []*choice{&b.pathStyle, &b.fips, &b.dualStack} {
+		if !c.on {
+			c.set = false
+		}
+	}
+	return b != S3Access{}
 }
 
 // Check refuses flags that contradict each other.

@@ -250,7 +250,6 @@ func TestImportFlagsAreLists(t *testing.T) {
 	type said struct{ usage, long bool }
 	own := map[string]said{
 		"output":       {true, true}, // list writes text too
-		"work-dir":     {true, true}, // list keeps what a resume needs there
 		"workers":      {true, true}, // listing requests, or CPUs
 		"report":       {false, true},
 		"all-versions": {true, true}, // what a version is in the one format
@@ -274,7 +273,10 @@ func TestImportFlagsAreLists(t *testing.T) {
 			if a.Short != b.Short || a.Metavar != b.Metavar || a.Default != b.Default || a.Shown != b.Shown || !slices.Equal(a.Familiar, b.Familiar) || l.Value.Type() != fl.Value.Type() {
 				t.Errorf("%s --%s: %+v, but swath list's is %+v", k.Name, fl.Name, b, a)
 			}
-			if o := own[fl.Name]; !o.usage && a.Usage != b.Usage || !o.long && a.Long != b.Long {
+			if strings.Contains(b.Long, "resumed listing") {
+				t.Errorf("%s --%s speaks of a resume, which no import has: %q", k.Name, fl.Name, b.Long)
+			}
+			if o := own[fl.Name]; !o.usage && a.Usage != b.Usage || !o.long && a.Long != b.Long && !(strings.HasPrefix(a.Long, b.Long+" ") && strings.Contains(a.Long[len(b.Long):], "resume")) {
 				t.Errorf("%s --%s says %q, %q, but swath list's says %q, %q", k.Name, fl.Name, b.Usage, b.Long, a.Usage, a.Long)
 			}
 		})

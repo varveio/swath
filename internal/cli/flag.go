@@ -54,6 +54,9 @@ type Flag struct {
 	Metavar string
 	Usage   string // one line
 	Long    string // what --help adds under the line: when to change it, its constraints
+	// Resumed is what swath resume does with the flag, which ForListing adds
+	// to Long: no import is resumed.
+	Resumed string
 	Default string // the default as a user would type it; "" shows none
 	// Group is the help group (GroupOutput, ...); "" is the registering
 	// provider's own group, or GroupStores for a shared group's flag.
@@ -185,21 +188,34 @@ func (t *textValue) Set(v string) error { *t = textValue(v); return nil }
 func (t *textValue) String() string     { return string(*t) }
 func (t *textValue) Type() string       { return "string" }
 
-// Duration is a duration flag value (units.ParseDuration), never
-// negative (zero keeps each flag's documented meaning).
-func Duration(p *time.Duration) pflag.Value { return (*durationValue)(p) }
+// Duration is a duration flag value (units.ParseTimeout), above zero.
+func Duration(p *time.Duration) pflag.Value { return &durationValue{p, false} }
 
-type durationValue time.Duration
+// DurationOrOff is Duration for a flag whose help says what 0 does, which
+// turns it off: a bare 0 is taken too.
+func DurationOrOff(p *time.Duration) pflag.Value { return &durationValue{p, true} }
+
+type durationValue struct {
+	p   *time.Duration
+	off bool // 0 is taken
+}
 
 func (d *durationValue) Set(v string) error {
-	x, err := units.ParseDuration(v)
-	if err != nil {
+	if d.off && v == "0" {
+		*d.p = 0
+		return nil
+	}
+	x, err := units.ParseTimeout(v)
+	switch {
+	case err != nil && d.off:
+		return fmt.Errorf("%w; 0 turns it off", err)
+	case err != nil:
 		return err
 	}
-	*d = durationValue(x)
+	*d.p = x
 	return nil
 }
-func (d *durationValue) String() string { return units.FormatDuration(time.Duration(*d)) }
+func (d *durationValue) String() string { return units.FormatDuration(*d.p) }
 func (d *durationValue) Type() string   { return "duration" }
 
 // Size is a flag value of a number of bytes (units.ParseSize), such as

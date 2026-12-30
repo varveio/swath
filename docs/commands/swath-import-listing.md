@@ -104,27 +104,27 @@ A key that repeats, or a row that breaks a rule above, fails the import, which t
 - <a id="option-output-azure-sas-token"></a>[`--output-azure-sas-token TOKEN`](#option-output-azure-sas-token)\
   a shared access signature for an Azure -o; never recorded
 
-  Default: Entra ID (DefaultAzureCredential). The destination's own: the source's SAS, key and --anonymous never apply to it. A resumed listing needs it again, and may give another.
+  Default: Entra ID (DefaultAzureCredential). The destination's own: the source's SAS, key and --anonymous never apply to it.
 
 - <a id="option-output-endpoint-url"></a>[`--output-endpoint-url URL`](#option-output-endpoint-url)\
   the endpoint of a bucket -o (default: the provider's)
 
-  GCS's JSON API base, an S3-compatible endpoint URL, or an Azure blob service base. GCS: as the SDK takes it (https://storage.googleapis.com/storage/v1/). S3: addressed path-style; AWS_ENDPOINT_URL and AWS_ENDPOINT_URL_S3 are never applied to the destination. Azure: the account is its first path segment, as for an emulator (http://127.0.0.1:10000 serves ENDPOINT/ACCOUNT/CONTAINER). A resumed listing keeps it.
+  GCS's JSON API base, an S3-compatible endpoint URL, or an Azure blob service base. GCS: as the SDK takes it (https://storage.googleapis.com/storage/v1/). S3: addressed path-style; AWS_ENDPOINT_URL and AWS_ENDPOINT_URL_S3 are never applied to the destination. Azure: the account is its first path segment, as for an emulator (http://127.0.0.1:10000 serves ENDPOINT/ACCOUNT/CONTAINER).
 
 - <a id="option-output-gcs-credentials-file"></a>[`--output-gcs-credentials-file FILE`](#option-output-gcs-credentials-file)\
   credentials for a GCS -o (default: Application Default Credentials)
 
-  A service account key or authorized-user JSON, with the read-write scope. The destination's own: the source's credentials and --anonymous never apply to it. A resumed listing may give another.
+  A service account key or authorized-user JSON, with the read-write scope. The destination's own: the source's credentials and --anonymous never apply to it.
 
 - <a id="option-output-s3-profile"></a>[`--output-s3-profile NAME`](#option-output-s3-profile)\
   the shared config profile an S3 -o takes credentials (and region) from
 
-  Default: the AWS SDK chain (environment, AWS_PROFILE or default, SSO, web identity, IMDS). The destination's own: the source's credentials and --anonymous never apply to it, and its requests are always signed. A resumed listing may give another.
+  Default: the AWS SDK chain (environment, AWS_PROFILE or default, SSO, web identity, IMDS). The destination's own: the source's credentials and --anonymous never apply to it, and its requests are always signed.
 
 - <a id="option-output-s3-region"></a>[`--output-s3-region NAME`](#option-output-s3-region)\
   the region of an S3 -o
 
-  Default: AWS_REGION, AWS_DEFAULT_REGION, the --output-s3-profile's, else us-east-1. A resumed listing keeps the region resolved.
+  Default: AWS_REGION, AWS_DEFAULT_REGION, the --output-s3-profile's, else us-east-1.
 
 - <a id="option-overwrite"></a>[`--overwrite`](#option-overwrite)\
   replace a previous dataset in a local -o
@@ -135,9 +135,9 @@ A key that repeats, or a row that breaks a rule above, fails the import, which t
   A path prefix (docs/): the dataset holds the paths that start with it, and the manifest records it as the scope.
 
 - <a id="option-work-dir"></a>[`--work-dir DIR`](#option-work-dir)\
-  the local directory for temporary files
+  the local directory for a run's working files, never the dataset
 
-  Default: in the output's workspace, or for a bucket -o the system's temporary directory (TMPDIR). The import makes a directory of its own there and removes it at the end: an import is not resumed.
+  A listing's lock, journal and spill, or an import's copies of files and spill. A dataset directory holds its own, where swath resume looks for them, so swath list takes this with a bucket -o (GCS, S3 or Azure Blob) alone, and needs it there: swath resume DIR continues the run. swath import, which is not resumed, takes it with any -o, makes a directory of its own there and removes it at the end; its default is the output's workspace, or for a bucket -o the system's temporary directory (TMPDIR). Size it for the spill budget and a reserve.
 
 ### Listing
 

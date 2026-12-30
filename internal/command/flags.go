@@ -127,9 +127,8 @@ func registerFlags(f *pflag.FlagSet, o *options, diag bool) {
 		Long: "No row is held to be sorted and nothing spills: memory is the pages in flight (a provider that reads a folder whole holds that folder), each worker's formatted batch and the ranges waiting to be listed, not the listing's size. " +
 			"The order changes from run to run, and a key's versions need not be adjacent. Each range's keys are still checked, but a key that two ranges list is written twice: only a sorted listing checks the whole stream. " +
 			"Not with a dataset, whose parts are sorted, or with the options of the sort (--sort-buffer, --spill-budget, --spill-wait-timeout)."})
-	out(cli.WorkDirFlag(&o.workDir, cli.Said{Usage: "with a bucket -o: the local work directory (lock, journal, spill)",
-		Long: "Required when -o is a bucket prefix (GCS, S3 or Azure Blob), and only then. It holds what a resume needs, never a part: swath resume DIR continues the run. Size it for the spill budget, the journal and receipts, and a reserve."}))
-	out(o.outputStore.Flags()...)
+	out(cli.WorkDirFlag(&o.workDir))
+	out(cli.ForListing(o.outputStore.Flags())...)
 
 	def(cli.Flag{Name: "include", Repeatable: true, Value: appendTo(&o.filter.Include), Metavar: "GLOB", Group: cli.GroupFilters,
 		Usage: "keep keys this glob matches (repeatable: any of them)",
@@ -170,23 +169,23 @@ func registerFlags(f *pflag.FlagSet, o *options, diag bool) {
 		Usage: "fixed cap on spill (default: follows the spill disk's free space)",
 		Long:  "By default spill may use the spill filesystem's free space after a reserve (half of it unless the dataset is in a bucket, as the output shares it), re-read while it holds listing back, so a disk grown under a live run is used. Set it when the filesystem is shared with other work. Past it, or at the reserve, listing waits instead of spilling."})
 	out(cli.PartSizeFlag(&o.partSize))
-	def(cli.Flag{Name: "part-interval", Familiar: []string{"part-rotation-interval"}, Value: cli.Duration(&o.partInterval), Metavar: "DURATION", Default: units.FormatDuration(inventory.DefaultPartInterval),
+	def(cli.Flag{Name: "part-interval", Familiar: []string{"part-rotation-interval"}, Value: cli.DurationOrOff(&o.partInterval), Metavar: "DURATION", Default: units.FormatDuration(inventory.DefaultPartInterval),
 		Group: cli.GroupPerformance, Commands: writing, Usage: "close a part with rows after this long, full or not",
 		Long: "0: by size only. Lower it to close parts sooner on a slow listing (it bounds how long rows wait in an open part, not how much a resume repeats: a closed part still publishes in order); 0 for part boundaries independent of timing."})
 	def(cli.Flag{Name: "part-max-rows", Familiar: []string{"part-rotation-max-rows"}, Value: cli.Count64(&o.partMaxRows, 0), Metavar: "N", Group: cli.GroupPerformance, Commands: writing,
 		Usage: "also close a part at N rows (0: by size and --part-interval only)",
 		Long:  "Set it when readers want parts of a bounded row count; it is fixed for the run."})
-	def(cli.Flag{Name: seedFlag, Value: cli.Text(&o.seedFrom), Metavar: "PATH", Group: cli.GroupPerformance,
+	def(cli.Flag{Name: seedFlag, Shown: cli.ShownPlace, Value: cli.Text(&o.seedFrom), Metavar: "PATH", Group: cli.GroupPerformance,
 		Usage: "object stores: start from a previous listing's key distribution",
 		Long:  "A committed dataset of the same source and scope (its cuts.txt, else its parts' key page index), or a cut file (one key per line, ascending bytewise, optionally TAB and the keys expected since the previous cut; a bucket dataset's cuts.txt is one); the engine still splits adaptively."})
 
-	def(cli.Flag{Name: "max-duration", Value: cli.Duration(&o.maxDuration), Metavar: "DURATION", Group: cli.GroupLimits,
+	def(cli.Flag{Name: "max-duration", Value: cli.DurationOrOff(&o.maxDuration), Metavar: "DURATION", Group: cli.GroupLimits,
 		Usage: "stop the run after this long (exit 124); 0: no limit",
 		Long:  "Give every unattended run one. Only a dataset run of an object store (one with a journal) resumes where it stopped; text output and swath du run again."})
-	def(cli.Flag{Name: "stall-timeout", Familiar: []string{"idle-timeout", "no-progress-timeout"}, Value: cli.Duration(&o.stall), Metavar: "DURATION", Default: units.FormatDuration(o.stall), Group: cli.GroupLimits,
+	def(cli.Flag{Name: "stall-timeout", Familiar: []string{"idle-timeout", "no-progress-timeout"}, Value: cli.DurationOrOff(&o.stall), Metavar: "DURATION", Default: units.FormatDuration(o.stall), Group: cli.GroupLimits,
 		Usage: "stop as stuck after this long without progress (exit 75)",
 		Long:  "0: never. Raise it for a service that is slow to answer for minutes at a time. Only a dataset run of an object store (one with a journal) resumes where it stopped."})
-	def(cli.Flag{Name: "spill-wait-timeout", Value: cli.Duration(&o.spillWait), Metavar: "DURATION", Group: cli.GroupLimits, Commands: writing,
+	def(cli.Flag{Name: "spill-wait-timeout", Value: cli.DurationOrOff(&o.spillWait), Metavar: "DURATION", Group: cli.GroupLimits, Commands: writing,
 		Usage: "stop after waiting this long on a full spill cap (exit 74); 0: wait",
 		Long:  "Listing waits on the output while spill is refused, which on a large bucket can be close to a stall; after 2 minutes swath says so. Set it on an unattended run to stop instead (cause spill_budget), then resume with more disk or a larger --spill-budget. Only a dataset run of an object store (one with a journal) resumes where it stopped."})
 

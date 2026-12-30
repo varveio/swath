@@ -44,8 +44,8 @@ type Spec struct {
 	Include, Exclude           []string // globs
 	IncludeRegex, ExcludeRegex []string
 	MinSize, MaxSize           string // SIZE text (units.ParseSize): 1K, 256MB, 1.5GiB
-	// Since and Until are TIME text (units.ParseTime): 2026-01-01,
-	// 2026-01-01T12:00:00Z or now-7d. Resolve replaces a date and a time
+	// Since and Until are TIME text (units.ParseBound): 2026-01-01,
+	// 2026-01-01T12:00:00Z, now-7d or 7d. Resolve replaces a date and a time
 	// that counts back from the run's start by the instant they mean.
 	Since, Until   string
 	StorageClasses []string
@@ -520,22 +520,18 @@ func regexLiteral(p string) string {
 }
 
 // Resolve replaces a --modified-since or --modified-until that counts back
-// from now (now-7d, 7d), the run's start, or that is a date by the instant it
-// means, in UTC, so that the journal, coverage.filters and the report record
-// the time and a resume keeps the same bound. A date is its day in UTC,
-// whatever the local zone: since its first instant, until its last. An instant
+// from now (now-7d, 7d), the run's start to the nanosecond, or that is a date
+// or a minute by the instant it means, in UTC, so that the journal,
+// coverage.filters and the report record the time and a resume keeps the same
+// bound. A date is its day in UTC, whatever the local zone: since its first
+// instant, until its last. An instant
 // is kept as given, and so is text that is no time, which Validate refuses.
 func (s *Spec) Resolve(now time.Time) {
 	for _, b := range []struct {
 		text    *string
 		instant func(units.Time) time.Time
 	}{{&s.Since, first}, {&s.Until, units.Time.Last}} {
-		t, err := units.ParseTime(*b.text, now)
-		switch {
-		case err != nil:
-		case t.Relative:
-			*b.text = t.Start.Truncate(time.Second).Format(time.RFC3339)
-		case !t.End.IsZero():
+		if t, err := units.ParseBound(*b.text, now); err == nil && (t.Relative || !t.Instant()) {
 			*b.text = b.instant(t).Format(time.RFC3339Nano)
 		}
 	}
@@ -546,7 +542,7 @@ func first(t units.Time) time.Time { return t.Start }
 // bound is the epoch microseconds of a resolved time bound: of a date, the
 // instant of its day that instant takes.
 func bound(text string, instant func(units.Time) time.Time) (int64, error) {
-	t, err := units.ParseTime(text, time.Time{})
+	t, err := units.ParseBound(text, time.Time{})
 	if err == nil && t.Relative {
 		err = errors.New("counts back from now, which is not known here")
 	}

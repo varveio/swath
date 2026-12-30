@@ -30,7 +30,7 @@ func DefineMode(f *pflag.FlagSet, mode *string, also string) {
 
 // DefineSeedFrom adds --seed-from, Source.SeedFrom.
 func DefineSeedFrom(f *pflag.FlagSet, path *string) {
-	cli.Define(f, cli.Flag{Name: "seed-from", Value: cli.Text(path), Metavar: "PATH", Group: cli.GroupPerformance,
+	cli.Define(f, cli.Flag{Name: "seed-from", Shown: cli.ShownPlace, Value: cli.Text(path), Metavar: "PATH", Group: cli.GroupPerformance,
 		Usage: "a previous dataset of the bucket, a local directory, whose key distribution sets the range sort's key ranges",
 		Long:  "It is read from the dataset's cuts.txt, or from its key page index when that file is missing or refused. Without --seed-from, swath samples the input."})
 }
@@ -48,6 +48,9 @@ func DefineDuckDB(f *pflag.FlagSet, command *string, also string) {
 func CheckFlags(ctx context.Context, f *pflag.FlagSet) error {
 	if f.Changed("seed-from") {
 		dir := f.Lookup("seed-from").Value.String()
+		if err := cli.CheckLocal("--seed-from", dir); err != nil {
+			return err
+		}
 		if err := inventory.CheckDataset(dir, nil); err != nil {
 			return fmt.Errorf("--seed-from %s: %w", registry.RedactPlace(dir), err)
 		}

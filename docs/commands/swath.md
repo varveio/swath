@@ -74,7 +74,9 @@ Swath redacts credential arguments: `--azure-sas-token`, `--output-azure-sas-tok
 given to `-o` are `[redacted]` in errors, logs, the report and the journal. A value of `--endpoint-url`,
 `--output-endpoint-url` or `--hdfs-namenode` is shown only when it is an `http` or
 `https` URL with none of them, and is `[redacted]` whole otherwise.
-Plain paths are shown as typed.
+Plain paths are shown as typed, but for a signed URL's query in a file's name (`x.parquet?X-Amz-Signature=…`).
+
+`swath list` refuses the query of a signed URL in SOURCE (exit 2): it would be part of the prefix. Any other `?` is.
 
 `-h` prints a command's short help (the usage, the examples and the most used options), `--help` all of it.
 Both go to stdout and exit 0; `swath` alone prints its own short help. `swath list` and `swath du` refuse `-h`
@@ -98,7 +100,7 @@ Usage: swath du SOURCE [OPTIONS]
 
 Every option that takes one of these reads it the same way, on every command.
 
-A SIZE is a decimal number and an optional unit, in any case:
+A SIZE is a decimal number and an optional unit, in any case, with at most one space between them:
 
 | Unit | Bytes |
 |---|---|
@@ -110,9 +112,13 @@ A SIZE is a decimal number and an optional unit, in any case:
 whole bytes, and rounded up for `--min-size`, which keeps what is at least that large. What Swath prints for people uses
 powers of 1024 only (`KiB`, `MiB`, `GiB`); TSV, JSONL and the reports carry exact bytes.
 
-A DURATION is numbers with units, added: `s`, `m`, `h`, `d` (24 hours) and `w` (7 days), as `90s`, `1h30m`, `1.5h`,
-`1d12h`. The units are in lower case; there is no month or year. `ms`, `us` and `ns` are read too. A negative duration
-is refused. `0` turns off `--max-duration`, `--stall-timeout` and `--part-interval`.
+A DURATION is numbers with units, added: `s`, `m`, `h`, `d` (24 hours) and `w` (7 days), as `90s`, `1h30m`, `1h 30m`,
+`1.5h`, `1d12h`. The units are in lower case; there is no month or year. A duration is above zero. An option that limits or
+spaces a run's own work (`--request-timeout`, `--max-duration`) also reads `ms`, `us` and `ns`; a time does not. A bare `0`
+turns off the options whose help says so: `--max-duration`, `--stall-timeout`, `--spill-wait-timeout` and `--part-interval`.
+
+A number has a digit on both sides of its point (`0.5G`). A sign, an exponent, a comma and a space around the value are
+refused, in a SIZE, a DURATION and a TIME.
 
 ### Times
 
@@ -121,8 +127,9 @@ A TIME is one of these:
 | Form | Example | Means |
 |---|---|---|
 | RFC 3339 | `2026-01-01T12:00:00Z`, `2026-01-01T12:00:00+02:00` | that instant |
+| a minute in UTC | `2026-01-01 12:00 UTC` | that minute: from its first instant for `--modified-since`, to its last for `--modified-until` |
 | a date | `2026-01-01` | that day in UTC, whatever `TZ` is: from its first instant for `--modified-since`, to its last for `--modified-until` |
-| `now-DURATION`, `now` | `now-7d` | that long before the run started; `7d` alone is the same |
+| `now-DURATION`, `now` | `now-7d` | that long before the instant the run started; for `--modified-since` and `--modified-until`, `7d` alone is the same |
 
 A time of day without `Z` or an offset is refused, as it would be another instant on another machine; the message shows
 the time to type.

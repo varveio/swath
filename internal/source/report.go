@@ -6,6 +6,7 @@ package source
 import (
 	"errors"
 	"fmt"
+	"net/url"
 	"regexp"
 	"strings"
 	"unicode"
@@ -28,6 +29,8 @@ var (
 	gcsBucketNameRe = regexp.MustCompile(GCSBucketNamePattern)
 	bqLocationRe    = regexp.MustCompile(BQLocationPattern)
 	s3RegionRe      = regexp.MustCompile(S3RegionPattern)
+	portRe          = regexp.MustCompile(`^[0-9]{1,5}$`)
+	accessKeyRe     = regexp.MustCompile(`^A[KS]IA[0-9A-Z]{16}$`)
 )
 
 // ValidBQProject reports whether s is a valid BigQuery project ID (including
@@ -43,18 +46,33 @@ func ValidGCSBucketName(s string) bool { return gcsBucketNameRe.MatchString(s) }
 // ValidS3BucketName reports whether s can name a bucket of S3 or of a store
 // that speaks its API: ASCII letters, digits, '.', '-' and '_', not "." or
 // "..". Uppercase letters and '_' are in names Amazon gave before 2018. The ARN
-// of an access point stands for a bucket, and holds colons.
+// of an access point stands for a bucket, and holds colons. TENANT:BUCKET is a
+// bucket of another tenant of a Ceph RGW; what looks like a host's port after
+// the colon, or an AWS access key's ID before it, is none.
 func ValidS3BucketName(s string) bool {
+	arn := strings.HasPrefix(s, "arn:")
+	if tenant, bucket, ok := strings.Cut(s, ":"); ok && !arn {
+		return !portRe.MatchString(bucket) && !accessKeyRe.MatchString(tenant) && !strings.Contains(tenant+bucket, ":") &&
+			ValidS3BucketName(tenant) && ValidS3BucketName(bucket)
+	}
 	if s == "" || s == "." || s == ".." {
 		return false
 	}
-	arn := strings.HasPrefix(s, "arn:")
 	for _, r := range s {
 		if !('a' <= r && r <= 'z' || 'A' <= r && r <= 'Z' || '0' <= r && r <= '9' || r == '.' || r == '-' || r == '_' || arn && r == ':') {
 			return false
 		}
 	}
 	return true
+}
+
+// CheckTenant refuses TENANT:BUCKET without the endpoint of the store that has
+// tenants: Amazon's has none, and what was typed may be a credential.
+func CheckTenant(bucket, endpoint string) error {
+	if endpoint == "" && strings.Contains(bucket, ":") && !strings.HasPrefix(bucket, "arn:") {
+		return errors.New("TENANT:BUCKET names a bucket of a Ceph RGW, whose address --endpoint-url gives; a bucket of Amazon S3 has no colon in its name")
+	}
+	return nil
 }
 
 // ValidBQLocation reports whether s is a valid BigQuery location identifier.
@@ -106,12 +124,16 @@ func ParseBQSource(src string) (project, dataset string, err error) {
 var (
 	errNoBucket  = errors.New("no bucket")
 	errNotBucket = errors.New("not a bucket name: want letters, digits, '.', '-' and '_', with no credentials, port, query or fragment")
+
+	// ErrSigned refuses an address with a signed URL's query (SignedQuery).
+	ErrSigned = errors.New("its path has a signed URL's query: give the address without it, and credentials by their own options")
 )
 
 // ParseBucketURI splits SCHEME://BUCKET[/KEY], SCHEME in any case, for the
 // scheme given, s3 or gs. It is the one reading of a bucket's address, for a
 // listing's SOURCE and an import's. The key is the store's, as it is: ?, # and
-// % are characters of it, and no escape is decoded. No error quotes src.
+// % are characters of it, and no escape is decoded; only the query of a signed
+// URL is refused (SignedQuery). No error quotes src.
 func ParseBucketURI(src, scheme string) (bucket, key string, err error) {
 	got, rest, ok := strings.Cut(src, "://")
 	if !ok || !strings.EqualFold(got, scheme) {
@@ -127,8 +149,32 @@ func ParseBucketURI(src, scheme string) (bucket, key string, err error) {
 		return "", "", errNoBucket
 	case !valid(bucket):
 		return "", "", errNotBucket
+	case SignedQuery(key) >= 0:
+		return "", "", ErrSigned
 	}
 	return bucket, key, nil
+}
+
+// signedParams are the parameters of a signed URL's query, in lower case, that
+// are or go with its credential: AWS's signature versions 4 (x-amz-*) and 2,
+// GCS's (x-goog-*), CloudFront's and Azure's.
+var signedParams = regexp.MustCompile(`^(?:x-amz-.*|x-goog-.*|awsaccesskeyid|googleaccessid|key-pair-id|signature|sig)$`)
+
+// SignedQuery is where the query of a signed URL starts in address (its ?),
+// or -1: one with a parameter of signedParams, whether or not the rest
+// parses. A key may hold a ? of its own, which is none.
+func SignedQuery(address string) int {
+	path, query, _ := strings.Cut(address, "?")
+	for kv := range strings.FieldsFuncSeq(query, func(r rune) bool { return r == '&' || r == '?' || r == ';' }) {
+		name, _, given := strings.Cut(kv, "=")
+		if n, err := url.QueryUnescape(name); err == nil {
+			name = n
+		}
+		if given && signedParams.MatchString(strings.ToLower(strings.TrimSpace(name))) {
+			return len(path)
+		}
+	}
+	return -1
 }
 
 // ParseObjectURI is ParseBucketURI for the address of one object, which a

@@ -306,20 +306,34 @@ func HTTPURL(raw string) (*url.URL, bool) {
 
 // RedactRoot is root as it may be shown and recorded: SCHEME://[redacted] when
 // what is before the first / may be a credential (user information, a query or
-// a fragment; for a bucket, also a colon, as it has no port, or a control
-// character), else as given. A
-// bucket's key is shown as it is.
+// a fragment; for a bucket, also a colon that is not part of an S3 name
+// (ValidS3BucketName), as it has no port, or a control character), else as
+// given. A bucket's key is shown as it is, but for a signed URL's query
+// (SignedQuery). An az:// address's query is its provider's to redact.
 func RedactRoot(root string) string {
 	scheme, rest, ok := strings.Cut(root, "://")
 	authority, _, _ := strings.Cut(rest, "/")
 	hide := strings.ContainsAny(authority, "@?#")
 	if bucketScheme(scheme) {
-		hide = hide || strings.Contains(authority, ":") && !strings.HasPrefix(authority, "arn:") || strings.ContainsFunc(authority, unicode.IsControl)
+		named := strings.EqualFold(scheme, "s3") && ValidS3BucketName(authority)
+		hide = hide || strings.Contains(authority, ":") && !named || strings.ContainsFunc(authority, unicode.IsControl)
 	}
 	if ok && hide {
 		return scheme + "://[redacted]"
 	}
+	if ok && bucketScheme(scheme) && !strings.EqualFold(scheme, "az") {
+		return RedactSigned(root)
+	}
 	return root
+}
+
+// RedactSigned is address without the query of a signed URL (SignedQuery). It
+// is for a local path too: a file may be saved under its signed URL's name.
+func RedactSigned(address string) string {
+	if i := SignedQuery(address); i >= 0 {
+		return address[:i+1] + "[redacted]"
+	}
+	return address
 }
 
 // RedactObject is RedactRoot for an address that is no listing's root, such as a

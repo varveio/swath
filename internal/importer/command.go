@@ -151,8 +151,7 @@ func DefineCommon(f *pflag.FlagSet, c *Common, prefix string) {
 		cli.OverwriteFlag(&c.Overwrite),
 		cli.Flag{Name: "prefix", Value: cli.Text(&c.Prefix), Metavar: "PREFIX", Group: cli.GroupOutput,
 			Usage: "only the keys under PREFIX (default: everything the source holds)", Long: prefix},
-		cli.WorkDirFlag(&c.WorkDir, cli.Said{Usage: "the local directory for temporary files",
-			Long: "Default: in the output's workspace, or for a bucket -o the system's temporary directory (TMPDIR). The import makes a directory of its own there and removes it at the end: an import is not resumed."}))
+		cli.WorkDirFlag(&c.WorkDir))
 	cli.DefineAll(f, nil, c.store.Flags()...)
 	cli.DefineAll(f, nil,
 		cli.WorkersFlag(&c.Workers, cli.Said{Usage: "goroutines reading files, sorting and encoding at once (default: one per CPU)"}),
@@ -170,6 +169,9 @@ func RemoteOutput(location string, s cli.OutputStore) inventory.RemoteOutput {
 // options, checked; the --output-* options are refused
 // with a local -o, --overwrite with a bucket -o (Destination.Check).
 func (c *Common) Resolve() error {
+	if err := cli.CheckLocal("--work-dir", c.WorkDir); err != nil {
+		return err
+	}
 	switch {
 	case strings.Contains(c.Out, "://"): // a bucket, or a scheme Check refuses
 		r := RemoteOutput(c.Out, c.store)

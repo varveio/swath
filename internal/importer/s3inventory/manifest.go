@@ -19,6 +19,7 @@ import (
 
 	"github.com/varveio/swath/internal/cli"
 	"github.com/varveio/swath/internal/importer"
+	"github.com/varveio/swath/internal/source"
 	"github.com/varveio/swath/internal/source/s3/client"
 	"github.com/varveio/swath/objfile"
 	objs3 "github.com/varveio/swath/objfile/s3"
@@ -188,6 +189,9 @@ func openBucket(ctx context.Context, bucket string, a cli.S3Access) (objfile.Ope
 	cfg, err := a.Config(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("S3 configuration: %w", err)
+	}
+	if err := source.CheckTenant(bucket, cfg.Endpoint); err != nil {
+		return nil, importer.UsageError{Err: err}
 	}
 	c, err := client.SDK(ctx, cfg)
 	if err != nil {

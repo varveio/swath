@@ -157,7 +157,12 @@ func TestImportKindUsage(t *testing.T) {
 		{"listing", []string{"l.parquet", "--source-uri", "s3://logs/"}, "swath lists this itself"},
 		{"listing", []string{"l.parquet", "--source-uri", "https://example.org/", "--mode", "bogus"}, `--mode "bogus"`},
 		{"listing", []string{"l.parquet", "--source-uri", "https://example.org/", "--listed-at", "yesterday"}, "want a time such as 2026-01-01"},
-		{"listing", []string{"l.parquet", "--source-uri", "https://example.org/", "--listed-at", "9999-12-31T23:59:59-01:00"}, "no such time"},
+		{"listing", []string{"l.parquet", "--source-uri", "https://example.org/", "--listed-at", "9999-12-31T23:59:59-01:00"}, "want a time such as 2026-01-01"},
+		{"listing", []string{"l.parquet", "--source-uri", "https://example.org/", "--listed-at", "2026-02-30"}, "2026-02-30 is no such day"},
+		{"listing", []string{"l.parquet", "--source-uri", "https://example.org/", "--listed-at", "2h"}, "want a time such as 2026-01-01"}, // the name says no direction: now-2h
+		{"listing", []string{"s3:/b/l.parquet", "--source-uri", "https://example.org/"}, "FILE s3:/b/l.parquet is a local path (did you mean s3://b/l.parquet?"},
+		{"listing", []string{"l.parquet", "--source-uri", "https://example.org/", "--work-dir", "s3://b/w"}, "--work-dir s3://b/w: want a local path"},
+		{"s3-metadata", []string{"s3://tenant:bkt"}, "a bucket of Amazon S3 has no colon"},
 	} {
 		out := filepath.Join(t.TempDir(), "ds")
 		report := filepath.Join(t.TempDir(), "r.json")

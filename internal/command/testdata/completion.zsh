@@ -13,7 +13,7 @@ _swath_list() {
         '*--columns=[TSV and JSONL: these columns, in order (repeatable)]:NAME[,NAME...]: ' \
         '--overwrite[replace a previous dataset in a local -o]' \
         '--no-sort[text rows: write each as it is listed, in no order]' \
-        '--work-dir=[with a bucket -o: the local work directory (lock, journal, spill)]:DIR:_files -/' \
+        '--work-dir=[the local directory for a run'\''s working files, never the dataset]:DIR:_files -/' \
         '--output-gcs-credentials-file=[credentials for a GCS -o (default: Application Default Credentials)]:FILE:_files' \
         '--output-s3-region=[the region of an S3 -o]:NAME: ' \
         '--output-s3-profile=[the shared config profile an S3 -o takes credentials (and region) from]:NAME: ' \
@@ -174,7 +174,7 @@ _swath_diag_list() {
         '*--columns=[TSV and JSONL: these columns, in order (repeatable)]:NAME[,NAME...]: ' \
         '--overwrite[replace a previous dataset in a local -o]' \
         '--no-sort[text rows: write each as it is listed, in no order]' \
-        '--work-dir=[with a bucket -o: the local work directory (lock, journal, spill)]:DIR:_files -/' \
+        '--work-dir=[the local directory for a run'\''s working files, never the dataset]:DIR:_files -/' \
         '--output-gcs-credentials-file=[credentials for a GCS -o (default: Application Default Credentials)]:FILE:_files' \
         '--output-s3-region=[the region of an S3 -o]:NAME: ' \
         '--output-s3-profile=[the shared config profile an S3 -o takes credentials (and region) from]:NAME: ' \
@@ -443,7 +443,7 @@ _swath_import_s3-inventory() {
         '--s3-requester-pays[accept the request charges of a requester-pays bucket]' \
         '--seed-from=[a previous dataset of the bucket, a local directory, whose key distribution sets the range sort'\''s key ranges]:PATH:_files' \
         '*'{-v,--verbose}'[a start line, progress records; -vv, -vvv: the request log]' \
-        '--work-dir=[the local directory for temporary files]:DIR:_files -/' \
+        '--work-dir=[the local directory for a run'\''s working files, never the dataset]:DIR:_files -/' \
         '(-j --workers)'{-j+,--workers=}'[goroutines reading files, sorting and encoding at once (default: one per CPU)]:N: ' \
         '(-h --help)'{-h,--help}'[print help]' \
         '1:source:_swath_import_s3-inventory_source'
@@ -476,7 +476,7 @@ _swath_import_s3-metadata() {
         '--seed-from=[a previous dataset of the bucket, a local directory, whose key distribution sets the range sort'\''s key ranges]:PATH:_files' \
         '--snapshot=[the table'\''s snapshot to read (default: the current one)]:ID: ' \
         '*'{-v,--verbose}'[a start line, progress records; -vv, -vvv: the request log]' \
-        '--work-dir=[the local directory for temporary files]:DIR:_files -/' \
+        '--work-dir=[the local directory for a run'\''s working files, never the dataset]:DIR:_files -/' \
         '(-j --workers)'{-j+,--workers=}'[goroutines reading files, sorting and encoding at once (default: one per CPU)]:N: ' \
         '(-h --help)'{-h,--help}'[print help]' \
         '1:source:_swath_import_s3-metadata_source'
@@ -513,7 +513,7 @@ _swath_import_gcs-insights() {
         '--report=[write the run report (JSON) to FILE, or - for stdout, at the end]:FILE:_files' \
         '--staging=[have BigQuery export the rows as Parquet files under this prefix, and import those: for large buckets]:gs\://BUCKET/PREFIX: ' \
         '*'{-v,--verbose}'[a start line, progress records; -vv, -vvv: the request log]' \
-        '--work-dir=[the local directory for temporary files]:DIR:_files -/' \
+        '--work-dir=[the local directory for a run'\''s working files, never the dataset]:DIR:_files -/' \
         '(-j --workers)'{-j+,--workers=}'[goroutines reading files, sorting and encoding at once (default: one per CPU)]:N: ' \
         '(-h --help)'{-h,--help}'[print help]' \
         '1:source:_swath_import_gcs-insights_source'
@@ -548,7 +548,7 @@ _swath_import_gcs-inventory() {
         '--report=[write the run report (JSON) to FILE, or - for stdout, at the end]:FILE:_files' \
         '--seed-from=[a previous dataset of the bucket, a local directory, whose key distribution sets the range sort'\''s key ranges]:PATH:_files' \
         '*'{-v,--verbose}'[a start line, progress records; -vv, -vvv: the request log]' \
-        '--work-dir=[the local directory for temporary files]:DIR:_files -/' \
+        '--work-dir=[the local directory for a run'\''s working files, never the dataset]:DIR:_files -/' \
         '(-j --workers)'{-j+,--workers=}'[goroutines reading files, sorting and encoding at once (default: one per CPU)]:N: ' \
         '(-h --help)'{-h,--help}'[print help]' \
         '1:source:_swath_import_gcs-inventory_source'
@@ -572,7 +572,7 @@ _swath_import_hdfs-fsimage() {
         '*'{-q,--quiet}'[no warnings, no automatic progress or closing lines (-qq: no errors)]' \
         '--report=[write the run report (JSON) to FILE, or - for stdout, at the end]:FILE:_files' \
         '*'{-v,--verbose}'[a start line, progress records; -vv, -vvv: the request log]' \
-        '--work-dir=[the local directory for temporary files]:DIR:_files -/' \
+        '--work-dir=[the local directory for a run'\''s working files, never the dataset]:DIR:_files -/' \
         '(-j --workers)'{-j+,--workers=}'[goroutines reading files, sorting and encoding at once (default: one per CPU)]:N: ' \
         '(-h --help)'{-h,--help}'[print help]' \
         '1:file:_files'
@@ -599,7 +599,7 @@ _swath_import_listing() {
         '--report=[write the run report (JSON) to FILE, or - for stdout, at the end]:FILE:_files' \
         '--source-uri=[what was listed, which the manifest records (required)]:URI: ' \
         '*'{-v,--verbose}'[a start line, progress records; -vv, -vvv: the request log]' \
-        '--work-dir=[the local directory for temporary files]:DIR:_files -/' \
+        '--work-dir=[the local directory for a run'\''s working files, never the dataset]:DIR:_files -/' \
         '(-j --workers)'{-j+,--workers=}'[goroutines reading files, sorting and encoding at once (default: one per CPU)]:N: ' \
         '(-h --help)'{-h,--help}'[print help]' \
         '1:file:_files'

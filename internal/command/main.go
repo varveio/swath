@@ -1001,6 +1001,9 @@ func parseList(args []string, stdout io.Writer, cmd command) (o options, root st
 	if _, err := registry.Lookup(root); err != nil {
 		return o, "", usageError{err}
 	}
+	if err := cli.CheckLocal("--seed-from", o.seedFrom); err != nil {
+		return o, "", usageError{err}
+	}
 	if err := rateFitsStall(f, o.stall); err != nil {
 		return o, "", usageError{err}
 	}

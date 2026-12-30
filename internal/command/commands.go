@@ -227,9 +227,13 @@ func resumeWith(ctx context.Context, args []string, stdout io.Writer, embed *emb
 // journal is refused.
 var renamedFlags = map[string]string{"row-budget": "sort-buffer"}
 
+// offFlags are the flags 0 turns off. An earlier version read, and recorded,
+// 0s for it too.
+var offFlags = []string{"part-interval", "max-duration", "stall-timeout", "spill-wait-timeout"}
+
 // renameRecorded is the canonical recorded flags (--name=value, --name)
-// with each renamed flag under its new name (renamedFlags). The journal
-// keeps the command as it was recorded.
+// with each renamed flag under its new name (renamedFlags), and 0 for a zero
+// with a unit (offFlags). The journal keeps the command as it was recorded.
 func renameRecorded(flags []string) []string {
 	out := make([]string, len(flags))
 	for i, a := range flags {
@@ -239,6 +243,9 @@ func renameRecorded(flags []string) []string {
 			if eq {
 				a += "=" + v
 			}
+		}
+		if slices.Contains(offFlags, name) && v != "" && strings.Trim(v, "0.nuµmshdw") == "" {
+			a = "--" + name + "=0"
 		}
 		out[i] = a
 	}
@@ -434,7 +441,10 @@ func show(args []string, stdout io.Writer) error {
 	}
 	dir := p.operands[0]
 	if _, err := os.Stat(dir); errors.Is(err, os.ErrNotExist) {
-		return fmt.Errorf("%s: no such file or directory", dir)
+		if err := schemeTypo(dir); err != nil {
+			return err
+		}
+		return fmt.Errorf("%s: no such file or directory", registry.RedactPlace(dir)) // a URL, say
 	}
 	if fi, err := os.Stat(dir); err == nil && !fi.IsDir() {
 		return fmt.Errorf("%s holds neither a dataset nor an interrupted run", dir) // a file (a text listing, say)

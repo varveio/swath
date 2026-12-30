@@ -4,9 +4,15 @@
 package cli
 
 import (
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+
 	"github.com/spf13/pflag"
 
 	"github.com/varveio/swath/internal/parquetout"
+	"github.com/varveio/swath/internal/registry"
 	"github.com/varveio/swath/internal/units"
 )
 
@@ -31,9 +37,31 @@ func OverwriteFlag(p *bool) Flag {
 		Usage: "replace a previous dataset in a local -o"}
 }
 
-// WorkDirFlag is --work-dir, a local directory for what is not the dataset.
-func WorkDirFlag(p *string, s Said) Flag {
-	return Flag{Name: "work-dir", Value: Text(p), Metavar: "DIR", Group: GroupOutput, Usage: s.Usage, Long: s.Long}
+// WorkDirFlag is --work-dir: where the files go that a run works with and that
+// are not the dataset, a listing's and an import's alike.
+func WorkDirFlag(p *string) Flag {
+	return Flag{Name: "work-dir", Shown: ShownPlace, Value: Text(p), Metavar: "DIR", Group: GroupOutput,
+		Usage: "the local directory for a run's working files, never the dataset",
+		Long: "A listing's lock, journal and spill, or an import's copies of files and spill. " +
+			"A dataset directory holds its own, where swath resume looks for them, so swath list takes this with a bucket -o (GCS, S3 or Azure Blob) alone, and needs it there: swath resume DIR continues the run. " +
+			"swath import, which is not resumed, takes it with any -o, makes a directory of its own there and removes it at the end; its default is the output's workspace, or for a bucket -o the system's temporary directory (TMPDIR). " +
+			"Size it for the spill budget and a reserve."}
+}
+
+// CheckLocal refuses the value of flag, which takes a local path alone, that
+// is a URL or was meant for one (registry.MistypedURL; a directory s3: that is
+// there was not): a file or directory of its name would be looked for, or
+// made, with whatever secret it holds.
+func CheckLocal(flag, path string) error {
+	_, typo := registry.MistypedURL(path)
+	if typo {
+		_, err := os.Stat(filepath.Dir(path))
+		typo = err != nil
+	}
+	if typo || strings.Contains(path, "://") {
+		return fmt.Errorf("%s %s: want a local path", flag, registry.RedactPlace(path))
+	}
+	return nil
 }
 
 // WorkersFlag is --workers.
@@ -51,7 +79,7 @@ func PartSizeFlag(p *int64) Flag {
 
 // ReportFlag is --report.
 func ReportFlag(p *string, long string) Flag {
-	return Flag{Name: "report", Value: Text(p), Metavar: "FILE", Group: GroupReporting,
+	return Flag{Name: "report", Shown: ShownPlace, Value: Text(p), Metavar: "FILE", Group: GroupReporting,
 		Usage: "write the run report (JSON) to FILE, or - for stdout, at the end", Long: long}
 }
 
@@ -65,20 +93,31 @@ func (s *OutputStore) Flags() []Flag {
 	return []Flag{
 		{Name: "output-gcs-credentials-file", Value: Text(&s.CredentialsFile), Metavar: "FILE", Group: GroupOutput,
 			Usage: "credentials for a GCS -o (default: Application Default Credentials)",
-			Long:  "A service account key or authorized-user JSON, with the read-write scope. The destination's own: the source's credentials and --anonymous never apply to it. A resumed listing may give another."},
+			Long:  "A service account key or authorized-user JSON, with the read-write scope. The destination's own: the source's credentials and --anonymous never apply to it.", Resumed: "A resumed listing may give another."},
 		{Name: "output-s3-region", Familiar: []string{"output-region"}, Value: Text(&s.Region), Metavar: "NAME", Group: GroupOutput,
 			Usage: "the region of an S3 -o",
-			Long:  "Default: AWS_REGION, AWS_DEFAULT_REGION, the --output-s3-profile's, else us-east-1. A resumed listing keeps the region resolved."},
+			Long:  "Default: AWS_REGION, AWS_DEFAULT_REGION, the --output-s3-profile's, else us-east-1.", Resumed: "A resumed listing keeps the region resolved."},
 		{Name: "output-s3-profile", Familiar: []string{"output-profile"}, Value: Text(&s.Profile), Metavar: "NAME", Group: GroupOutput,
 			Usage: "the shared config profile an S3 -o takes credentials (and region) from",
-			Long:  "Default: the AWS SDK chain (environment, AWS_PROFILE or default, SSO, web identity, IMDS). The destination's own: the source's credentials and --anonymous never apply to it, and its requests are always signed. A resumed listing may give another."},
+			Long:  "Default: the AWS SDK chain (environment, AWS_PROFILE or default, SSO, web identity, IMDS). The destination's own: the source's credentials and --anonymous never apply to it, and its requests are always signed.", Resumed: "A resumed listing may give another."},
 		{Name: "output-azure-sas-token", Shown: ShownNever, Value: Text(&s.SAS), Metavar: "TOKEN", Group: GroupOutput,
 			Usage: "a shared access signature for an Azure -o; never recorded",
-			Long:  "Default: Entra ID (DefaultAzureCredential). The destination's own: the source's SAS, key and --anonymous never apply to it. A resumed listing needs it again, and may give another."},
+			Long:  "Default: Entra ID (DefaultAzureCredential). The destination's own: the source's SAS, key and --anonymous never apply to it.", Resumed: "A resumed listing needs it again, and may give another."},
 		{Name: "output-endpoint-url", Shown: ShownURL, Value: Text(&s.Endpoint), Metavar: "URL", Group: GroupOutput,
 			Usage: "the endpoint of a bucket -o (default: the provider's)",
-			Long:  "GCS's JSON API base, an S3-compatible endpoint URL, or an Azure blob service base. GCS: as the SDK takes it (https://storage.googleapis.com/storage/v1/). S3: addressed path-style; AWS_ENDPOINT_URL and AWS_ENDPOINT_URL_S3 are never applied to the destination. Azure: the account is its first path segment, as for an emulator (http://127.0.0.1:10000 serves ENDPOINT/ACCOUNT/CONTAINER). A resumed listing keeps it."},
+			Long:  "GCS's JSON API base, an S3-compatible endpoint URL, or an Azure blob service base. GCS: as the SDK takes it (https://storage.googleapis.com/storage/v1/). S3: addressed path-style; AWS_ENDPOINT_URL and AWS_ENDPOINT_URL_S3 are never applied to the destination. Azure: the account is its first path segment, as for an emulator (http://127.0.0.1:10000 serves ENDPOINT/ACCOUNT/CONTAINER).", Resumed: "A resumed listing keeps it."},
 	}
+}
+
+// ForListing is flags as swath list has them: what a resume does with each is
+// part of its help.
+func ForListing(flags []Flag) []Flag {
+	for i, fl := range flags {
+		if fl.Resumed != "" {
+			flags[i].Long += " " + fl.Resumed
+		}
+	}
+	return flags
 }
 
 // DefineAll adds flags to fs, in order, for commands (nil: every command that

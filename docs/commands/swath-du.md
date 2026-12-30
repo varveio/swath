@@ -131,7 +131,7 @@ sizes) with exit 2.
 - <a id="option-endpoint-url"></a>[`--endpoint-url URL`](#option-endpoint-url)\
   the service URL in place of the provider's own (emulators, MinIO)
 
-  S3: path-style addressing unless --no-s3-path-style; default AWS_ENDPOINT_URL_S3, else AWS_ENDPOINT_URL, else the profile's endpoint_url. GCS: the JSON API base URL (fake-gcs-server). Azure Blob: the blob service URL, the account then its first path segment (Azurite). User information, a query and a fragment are refused. Part of a listing's resume identity.
+  S3: path-style addressing unless --no-s3-path-style; default AWS_ENDPOINT_URL_S3, else AWS_ENDPOINT_URL, else the profile's endpoint_url. GCS: the JSON API base URL (fake-gcs-server). Azure Blob: the blob service URL, the account then its first path segment (Azurite). User information, a query and a fragment are refused. Part of the listing's resume identity.
 
 - <a id="option-ca-bundle"></a>[`--ca-bundle FILE`](#option-ca-bundle)\
   trust the certificates in this PEM file besides the system's

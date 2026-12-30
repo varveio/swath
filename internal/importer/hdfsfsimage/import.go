@@ -160,7 +160,7 @@ func (im *job) load(ctx context.Context, frameBytes int) error {
 	})
 	g.Go(func() error { return im.decode(ctx, f, fi.Size(), version, frameBytes) })
 	if err := g.Wait(); err != nil {
-		return fmt.Errorf("IMAGE %s: %w", im.opt.Image, err)
+		return fmt.Errorf("IMAGE %s: %w", registry.RedactPlace(im.opt.Image), err)
 	}
 	im.rep.Image = &im.origin
 	return nil

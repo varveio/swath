@@ -25,6 +25,9 @@ func TestBucketAddress(t *testing.T) {
 		{"S3://reports", "s3", "reports", ""},
 		{"s3://My_Bkt/p", "s3", "My_Bkt", "p"},
 		{"s3://arn:aws:s3:us-west-2:123456789012:accesspoint:mine/p", "s3", "arn:aws:s3:us-west-2:123456789012:accesspoint:mine", "p"},
+		{"s3://tenant:bkt/p/", "s3", "tenant:bkt", "p/"}, // a bucket of a Ceph RGW's tenant
+		{"s3://tenant:123456/p", "s3", "tenant:123456", "p"},
+		{"s3://b/what?x=1&signature", "s3", "b", "what?x=1&signature"},
 		{"gs://my-bkt/100%/p", "gs", "my-bkt", "100%/p"},
 		{"Gs://b/p?q", "gs", "b", "p?q"},
 	} {
@@ -38,7 +41,18 @@ func TestBucketAddress(t *testing.T) {
 	}
 	for _, c := range []struct{ uri, scheme, shown string }{
 		{"s3://user:SECRET@reports/m.json", "s3", "s3://[redacted]"},
-		{"s3://user:SECRET/m.json", "s3", "s3://[redacted]"},
+		{"s3://user:SECRET:x/m.json", "s3", "s3://[redacted]"},
+		{"s3://AKIAIOSFODNN7EXAMPLE:SECRET/m.json", "s3", "s3://[redacted]"},
+		{"gs://tenant:SECRET/m.json", "gs", "gs://[redacted]"},
+		{"s3://:SECRET/m.json", "s3", "s3://[redacted]"},
+		{"s3://b:/m.json", "s3", "s3://[redacted]"},
+		{"s3://b:9/m.json", "s3", "s3://[redacted]"},
+		{"s3://reports/p?X-Amz-Signature=SECRET", "s3", "s3://reports/p?[redacted]"},
+		{"S3://reports/p?list-type=2&x%2Damz-credential=SECRET", "s3", "S3://reports/p?[redacted]"},
+		{"s3://reports/a?b?AWSAccessKeyId=a&Expires=1&Signature=SECRET", "s3", "s3://reports/a?[redacted]"},
+		{"gs://b/p?GoogleAccessId=a&Expires=1&Signature=SECRET", "gs", "gs://b/p?[redacted]"},
+		{"gs://b/p?X-Goog-Algorithm=a&X-Goog-Signature=SECRET", "gs", "gs://b/p?[redacted]"},
+		{"s3://b/p?sig=SECRET", "s3", "s3://b/p?[redacted]"},
 		{"s3://reports:443/m.json", "s3", "s3://[redacted]"},
 		{"S3://reports:443/m.json", "s3", "S3://[redacted]"},
 		{"s3://reports?sig=SECRET/x", "s3", "s3://[redacted]"},

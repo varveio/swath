@@ -9,6 +9,8 @@ import (
 	"io/fs"
 	"os"
 	"strings"
+
+	"github.com/varveio/swath/internal/registry"
 )
 
 // SourceError marks an error from opening or reading the import's source (as
@@ -39,7 +41,7 @@ func Stat(what, path string) (fs.FileInfo, error) {
 		err = pe.Err
 	}
 	if err != nil {
-		return nil, WrapSource(fmt.Errorf("%s %s: %w", what, path, err))
+		return nil, WrapSource(fmt.Errorf("%s %s: %w", what, registry.RedactPlace(path), err))
 	}
 	return fi, nil
 }

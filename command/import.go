@@ -62,9 +62,19 @@ type ImportOptions struct {
 // ImportResult is the structured outcome of a call to Import.
 //
 // Committed reports whether the dataset itself was durably committed at Output.
-// When Committed is true, SchemaID, Rows, Parts, ParquetBytes, WallMs, Note,
-// Complete, and StopReason reflect the committed dataset even if a post-commit
-// step (such as writing --report) failed and Import returned a non-nil error.
+// It alone says whether Output holds a dataset; the error does not. A caller
+// that removes Output, or the directory it is in, on an error must look here
+// first. When Committed is true, SchemaID, Rows, Parts, ParquetBytes, WallMs,
+// Note, Complete, and StopReason reflect the committed dataset, and the error
+// is one of three:
+//
+//   - nil: the dataset is complete;
+//   - one that matches ErrIncomplete: the dataset lacks entries of its source
+//     (option partial). Complete is false, StopReason says why, Class is
+//     incomplete and ExitCode 3. If the report could not be written either,
+//     the error also wraps that failure;
+//   - any other: the dataset is complete, and a step after its commit (writing
+//     Report) failed.
 type ImportResult struct {
 	Status       ListStatus
 	Format       string
@@ -76,7 +86,7 @@ type ImportResult struct {
 	ParquetBytes int64
 	WallMs       int64
 	Note         string
-	Class        string // ok, usage, refused, fatal, ...
+	Class        string // ok, incomplete, usage, refused, fatal, ...
 	Cause        string
 	ExitCode     int
 	Complete     bool
@@ -84,9 +94,8 @@ type ImportResult struct {
 }
 
 // ImportError is the error of an Import that did not complete, or that
-// committed a dataset lacking entries of its source (option partial; Committed
-// true, Class incomplete, ExitCode 3), as List's is for a partial listing. It matches
-// ErrUsage, ErrOutputInUse, ErrSourceNotFound, ErrSourceDenied,
+// committed a dataset and did not end with exit 0 (ImportResult.Committed). It
+// matches ErrIncomplete, ErrUsage, ErrOutputInUse, ErrSourceNotFound, ErrSourceDenied,
 // listing.ErrInvalidRequest, and *report.OptionError with errors.Is/errors.As,
 // and for a canceled run matches the context's error.
 type ImportError struct {
@@ -118,6 +127,14 @@ func (e *ImportError) Unwrap() []error {
 // runner fields before touching any filesystem or cloud client, failing with
 // ErrUsage on refusal. Unlike Main, Import installs no signal handlers and no
 // forced exit: cancellation flows through ctx.
+//
+// A dataset committed with option partial is returned with an error that
+// matches ErrIncomplete, as swath import exits 3:
+//
+//	res, err := command.Import(ctx, opts)
+//	if err != nil && !(res.Committed && errors.Is(err, command.ErrIncomplete)) {
+//		return err
+//	}
 func Import(ctx context.Context, opts ImportOptions) (ImportResult, error) {
 	v, err := report.Validate(opts.Format, opts.Source, opts.Options, opts.Policy)
 	if err != nil {
@@ -225,8 +242,11 @@ func importResult(format string, end command.ImportEnd) (ImportResult, error) {
 	case command.ReasonSourceDenied:
 		e.reason = ErrSourceDenied
 	}
-	if end.Class == inventory.ClassUsage {
+	switch end.Class {
+	case inventory.ClassUsage:
 		e.reason = ErrUsage
+	case inventory.ClassIncomplete:
+		e.reason = ErrIncomplete
 	}
 	r.Status = ListFailed
 	if end.Canceled != nil {

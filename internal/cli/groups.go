@@ -34,7 +34,7 @@ var StoreGroup = &registry.FlagGroup{
 	Name: "store",
 	Flags: func(fs *pflag.FlagSet, _ bool) any {
 		s := &source.Store{}
-		DefineAll(fs, nil, StoreFlags(s)...)
+		DefineAll(fs, nil, ForListing(StoreFlags(s))...)
 		return s
 	},
 	Operational: []string{anonymousFlag},
@@ -47,7 +47,7 @@ var TransportGroup = &registry.FlagGroup{
 	Name: "transport",
 	Flags: func(fs *pflag.FlagSet, _ bool) any {
 		t := &source.Transport{Timeout: source.DefaultRequestTimeout}
-		DefineAll(fs, nil, TrustFlags(&t.Trust)...)
+		DefineAll(fs, nil, ForListing(TrustFlags(&t.Trust))...)
 		Define(fs, Flag{Name: requestTimeoutFlag, Value: Duration(&t.Timeout), Metavar: "DURATION", Usage: "per-request timeout; a request over it is retried",
 			Default: units.FormatDuration(source.DefaultRequestTimeout), Group: GroupLimits,
 			Long: "Raise it for a slow endpoint or emulator whose pages take longer to answer."})

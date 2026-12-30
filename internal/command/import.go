@@ -159,6 +159,9 @@ func runImportWith(ctx context.Context, k importer.Kind, args []string, stdout i
 	if err := t.validate(); err != nil {
 		return res, usageError{err}
 	}
+	if err := schemeTypo(p.operands[0]); err != nil {
+		return res, usageError{fmt.Errorf("%s %w", k.Help.Operand, err)}
+	}
 	if err := checkImportOutput(c.Out); err != nil {
 		return res, usageError{err}
 	}
@@ -180,9 +183,12 @@ func runImportWith(ctx context.Context, k importer.Kind, args []string, stdout i
 		if c.Remote == nil {
 			side.out = c.Out
 		}
+		if err := cli.CheckLocal("--report", c.Report); err != nil {
+			return res, usageError{err}
+		}
 		dest, err := checkSideFile(side, c.Report, false)
 		if err != nil {
-			return res, usageError{fmt.Errorf("--report %s: %w", c.Report, err)}
+			return res, usageError{fmt.Errorf("--report %s: %w", registry.RedactPlace(c.Report), err)}
 		}
 		c.Report = dest
 	}
@@ -196,7 +202,7 @@ func runImportWith(ctx context.Context, k importer.Kind, args []string, stdout i
 	start := startFields{registry.RedactPlace(src), modeDataset, registry.RedactPlace(c.Out)}
 	res.output = start.Destination
 	if abs, err := filepath.Abs(src); err == nil && !strings.Contains(src, "://") {
-		start.Source = abs // as a listing's
+		start.Source = registry.RedactPlace(abs) // as a listing's
 	}
 	var rep importer.Report
 	runErr := sorted.CheckFlags(ctx, f)

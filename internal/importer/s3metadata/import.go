@@ -152,12 +152,15 @@ func (opt *Options) check() (int64, error) {
 		if err != nil {
 			return 0, err
 		}
+		if err := source.CheckTenant(bucket, ""); err != nil {
+			return 0, err
+		}
 		if key != "" {
 			return 0, fmt.Errorf("SOURCE %s: want s3://%s alone; --prefix keeps the keys under a prefix", registry.RedactPlace(opt.Source), bucket)
 		}
 	case strings.Contains(opt.Source, "://"):
 		return 0, fmt.Errorf("SOURCE %s: want s3://BUCKET or a local copy of the table's directory", registry.RedactPlace(opt.Source))
-	case opt.Read != cli.S3Access{}:
+	case opt.Read.Asks():
 		return 0, errors.New("--s3-region, --s3-profile and --s3-credentials-file are for an s3:// SOURCE")
 	}
 	return id, nil

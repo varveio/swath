@@ -1060,6 +1060,8 @@ func TestValidateStoreOptions(t *testing.T) {
 		{"gcs-inventory", "./m", map[string]string{"gcs_billing_project": "proj-1"}, "gcs_billing_project"},
 		{"s3-inventory", "./m", map[string]string{"ca_bundle": "/ca.pem"}, "ca_bundle"},
 		{"s3-inventory", "./m", map[string]string{"anonymous": "false"}, ""},
+		{"s3-inventory", "./m", map[string]string{"anonymous": "false", "no_verify_ssl": "false", "s3_fips": "false", "s3_dualstack": "false", "s3_path_style": "false", "s3_requester_pays": "false"}, ""},
+		{"s3-inventory", "./m", map[string]string{"s3_fips": "true"}, "s3_fips"},
 		{"s3-metadata", "./t", map[string]string{"s3_credentials_file": "/c"}, "s3_credentials_file"},
 		{"listing", "./l", map[string]string{"source_uri": "https://example.org/", "listed_at": "2026-12-01"}, ""},
 	} {

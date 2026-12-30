@@ -70,7 +70,7 @@ func gcsDefaults() any { return &gcsFlagged{} }
 // The GCS flags are prefixed: one flag set serves every provider.
 func gcsFlags(f *pflag.FlagSet, diag bool, shared registry.SharedValues) any {
 	o := &gcsFlagged{shared: newEngineStore(shared)}
-	DefineAll(f, nil, o.access.Flags()...)
+	DefineAll(f, nil, ForListing(o.access.Flags())...)
 	return o
 }
 

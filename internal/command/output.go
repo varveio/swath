@@ -167,17 +167,12 @@ func unwrittenExt(name string) string {
 // a colon (s3:/bkt/x): a URL typed with one slash, which would otherwise be
 // a local path. It names the URL meant, and the spelling of the local path.
 func schemeTypo(path string) error {
-	first, rest, _ := strings.Cut(filepath.ToSlash(path), "/")
-	scheme, ok := strings.CutSuffix(first, ":")
-	if !ok || hasScheme(path) {
+	u, ok := registry.MistypedURL(path)
+	if !ok {
 		return nil
 	}
-	for _, f := range registry.Factories() {
-		if f.Scheme != "" && strings.EqualFold(scheme, f.Scheme) {
-			return fmt.Errorf("%s is a local path (did you mean %s? for a local directory write ./%s)", registry.Redact(path), registry.Redact(f.Scheme+"://"+strings.TrimLeft(rest, "/")), registry.Redact(path))
-		}
-	}
-	return nil
+	shown := registry.RedactPlace(path)
+	return fmt.Errorf("%s is a local path (did you mean %s? for a local directory write ./%s)", shown, registry.RedactPlace(u), shown)
 }
 
 // hasScheme reports whether path starts with a URL scheme (s3://).
@@ -245,7 +240,7 @@ func resolveText(o *options, stdoutTTY bool) (*textout.Config, error) {
 	case o.countOnly: // swath du and swath diag count write no rows (placement refuses -o; du's --format is resolveTotals')
 		return nil, nil
 	case !remote && o.workDir != "":
-		return nil, errors.New("--work-dir is the work directory of a dataset in a bucket; a dataset directory is its own")
+		return nil, errors.New("--work-dir: a dataset directory holds the listing's working files itself, where swath resume looks for them; swath list takes a work directory with a bucket -o alone")
 	case !remote && o.outputStore != cli.OutputStore{}:
 		return nil, errors.New("--output-gcs-credentials-file, --output-s3-profile, --output-s3-region, --output-azure-sas-token and --output-endpoint-url apply to a dataset in a bucket")
 	case remote:
@@ -322,8 +317,8 @@ func resolveRemote(o *options) error {
 		return fmt.Errorf("-o %s: %w; %s", shown, err, outputForms)
 	case o.workDir == "":
 		return fmt.Errorf("-o %s: a dataset in a bucket needs --work-dir DIR, the local directory for its lock, journal and spill", shown)
-	case hasScheme(o.workDir):
-		return fmt.Errorf("--work-dir %s: the work directory is local", registry.Redact(o.workDir))
+	case cli.CheckLocal("--work-dir", o.workDir) != nil:
+		return cli.CheckLocal("--work-dir", o.workDir)
 	case o.overwrite:
 		return fmt.Errorf("--overwrite: -o %s: replacing a dataset in a bucket is not supported; write to another prefix", shown)
 	case o.format != "":

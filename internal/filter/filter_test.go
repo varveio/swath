@@ -6,9 +6,12 @@ package filter
 import (
 	"encoding/json"
 	"fmt"
+	"math"
 	"math/rand/v2"
+	"os"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -515,10 +518,113 @@ func TestSizeBounds(t *testing.T) {
 	}
 	// The refusal is the value's: --flag "VALUE": want ..., naming the units.
 	for in, want := range map[string]string{"1e3": `--min-size "1e3": want a size such as 1K, 1.5GiB or 256MB`,
-		"8EiB": `--min-size "8EiB": want a size below 8EiB`} {
+		"8EiB": `--min-size "8EiB": too large: want a size below 8EiB`} {
 		if err := (&Spec{MinSize: in}).Validate(); err == nil || !strings.HasPrefix(err.Error(), want) {
 			t.Errorf("%q: %v, want %q", in, err, want)
 		}
+	}
+}
+
+// TestSharedComparisons: --min-size and --max-size, and --modified-since and
+// --modified-until, alone and together, are the bounds >=, <= and LOW..HIGH of
+// the grammar's shared table. Swath has no flag for its others.
+func TestSharedComparisons(t *testing.T) {
+	text, err := os.ReadFile("../units/testdata/quantities.golden.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var table struct {
+		Comparisons []struct {
+			Size, Time, GTE, LT string
+			None                bool
+		}
+	}
+	if err := json.Unmarshal(text, &table); err != nil {
+		t.Fatal(err)
+	}
+	last := func(row, lt string, size bool) int64 { // the last whole byte or microsecond below lt
+		if size {
+			n, err := strconv.ParseInt(lt, 10, 64)
+			if err != nil {
+				t.Fatalf("%q: %v", row, err)
+			}
+			return n - 1
+		}
+		at, err := time.Parse(time.RFC3339Nano, lt)
+		if err != nil {
+			t.Fatalf("%q: %v", row, err)
+		}
+		return at.Add(-time.Nanosecond).UnixMicro()
+	}
+	checked := 0
+	for _, c := range table.Comparisons {
+		row, size := c.Size+c.Time, c.Size != ""
+		low, high, both := strings.Cut(row, "..")
+		switch {
+		case both:
+		case strings.HasPrefix(row, ">="):
+			low, high = row[2:], ""
+		case strings.HasPrefix(row, "<="):
+			low, high = "", row[2:]
+		default:
+			continue
+		}
+		checked++
+		s := Spec{Since: low, Until: high}
+		if size {
+			s = Spec{MinSize: low, MaxSize: high}
+		}
+		s.Resolve(time.Time{})
+		if err := s.Validate(); err != nil || c.None {
+			if !c.None || !strings.Contains(err.Error(), "must be <=") {
+				t.Errorf("%q: %v, want none %v", row, err, c.None)
+			}
+			continue
+		}
+		from, to := s.since, s.until
+		wantFrom, wantTo := int64(math.MinInt64), int64(math.MaxInt64)
+		if size {
+			from, to, wantFrom = s.minSize, s.maxSize, 0
+		}
+		if c.GTE != "" {
+			wantFrom = last(row, c.GTE, size)
+			if size {
+				wantFrom++
+			} else {
+				at, _ := time.Parse(time.RFC3339Nano, c.GTE)
+				wantFrom = at.UnixMicro()
+			}
+		}
+		if c.LT != "" {
+			wantTo = last(row, c.LT, size)
+		} else if !size && high != "" {
+			wantTo = time.Date(9999, 12, 31, 23, 59, 59, 999999000, time.UTC).UnixMicro() // the last a row can hold
+		}
+		if from != wantFrom || to != wantTo {
+			t.Errorf("%q: %d to %d, want %d to %d", row, from, to, wantFrom, wantTo)
+		}
+	}
+	if checked == 0 {
+		t.Fatal("no bound checked")
+	}
+}
+
+// TestModifiedUntilNow: a file made in the second the run starts in, before
+// it, is modified until now.
+func TestModifiedUntilNow(t *testing.T) {
+	now := time.Date(2026, 12, 7, 12, 0, 0, 900_000_000, time.UTC)
+	rows := []schema.Row[obj]{
+		{Key: "before", Data: obj{mtime: now.Add(-time.Millisecond).UnixMicro()}},
+		{Key: "after", Data: obj{mtime: now.Add(time.Millisecond).UnixMicro()}},
+	}
+	s := Spec{Until: "now"}
+	s.Resolve(now)
+	if got := kept(t, s, rows); !slices.Equal(got, []string{"before"}) {
+		t.Errorf("--modified-until now kept %q", got)
+	}
+	s = Spec{Since: "now-1ms"}
+	if s.Resolve(now); s.Validate() == nil {
+		t.Error("now-1ms accepted")
 	}
 }
 
@@ -549,11 +655,12 @@ func TestTimes(t *testing.T) {
 	now := time.Date(2026, 11, 10, 12, 30, 15, 500, time.UTC).In(time.Local)
 	for in, want := range map[string][2]string{
 		"2026-01-01":                {"2026-01-01T00:00:00Z", "2026-01-01T23:59:59.999999Z"},
+		"2026-01-01 09:30 UTC":      {"2026-01-01T09:30:00Z", "2026-01-01T09:30:59.999999Z"},
 		"2026-01-01T10:00:00Z":      {"2026-01-01T10:00:00Z", "2026-01-01T10:00:00Z"},
 		"2026-01-01T10:00:00+02:00": {"2026-01-01T10:00:00+02:00", "2026-01-01T10:00:00+02:00"},
-		"now-7d":                    {"2026-11-03T12:30:15Z", "2026-11-03T12:30:15Z"},
-		"1d12h":                     {"2026-11-09T00:30:15Z", "2026-11-09T00:30:15Z"},
-		"now":                       {"2026-11-10T12:30:15Z", "2026-11-10T12:30:15Z"},
+		"now-7d":                    {"2026-11-03T12:30:15.0000005Z", "2026-11-03T12:30:15.0000005Z"},
+		"1d12h":                     {"2026-11-09T00:30:15.0000005Z", "2026-11-09T00:30:15.0000005Z"},
+		"now":                       {"2026-11-10T12:30:15.0000005Z", "2026-11-10T12:30:15.0000005Z"},
 	} {
 		s := Spec{Since: in, Until: in}
 		s.Resolve(now)

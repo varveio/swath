@@ -55,6 +55,7 @@ Inspect `ListResult.Status`, `Class`, `Cause`, `ExitCode`, `Complete` and `Resum
 | `command.ErrSourceNotFound` | Check that the source bucket, container or local root exists. |
 | `command.ErrSourceDenied` | Check source credentials, access or the ability to open the local root. |
 | `command.ErrUsage` | Correct the refused options (class `usage`, exit 2). |
+| `command.ErrIncomplete` | The run ended and its output is final, but lacks part of its scope (class `incomplete`, exit 3). Keep it for what it covers, or list again. |
 | Context cancellation or deadline | A waiting or active call stopped by its context returns `ListCanceled` with the context error or cause. Cancellation during finalization or a progress callback after a different failure preserves that failure. |
 
 Source errors retain their reason with local or remote output. A missing destination bucket, an uncreatable destination directory and a failed read of a seed or CA bundle do not match source-not-found or source-denied.

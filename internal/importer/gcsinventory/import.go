@@ -145,7 +145,7 @@ func (opt *Options) check() (bucket string, err error) {
 		}
 		bucket, key, err := source.ParseObjectURL(opt.Source, "gs")
 		if err == nil && key == "" {
-			err = fmt.Errorf("MANIFEST %s: want gs://BUCKET/PATH, the report's _manifest.json", opt.Source)
+			err = fmt.Errorf("MANIFEST %s: want gs://BUCKET/PATH, the report's _manifest.json", registry.RedactPlace(opt.Source))
 		}
 		return bucket, err
 	case strings.Contains(opt.Source, "://"):

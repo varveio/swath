@@ -16,6 +16,7 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -512,6 +513,9 @@ func Redact(root string) string {
 func RedactPlace(place string) string { return source.RedactObject(redact(place)) }
 
 func redact(root string) string {
+	if u, ok := MistypedURL(root); ok && RedactPlace(u) != u {
+		return root[:strings.Index(root, ":")] + ":/" + redactedValue
+	}
 	if rootCredentials(root) {
 		return source.RedactRoot(root)
 	}
@@ -524,7 +528,27 @@ func redact(root string) string {
 			return root[:strings.Index(root, "://")+3] + redactedValue
 		}
 	}
+	if err == nil && f.Scheme == "" {
+		return source.RedactSigned(root)
+	}
 	return root
+}
+
+// MistypedURL is the URL that a path which starts with a provider's scheme, a
+// colon and one slash must have meant: s3://b/p for s3:/b/p, which reads as a
+// local path.
+func MistypedURL(path string) (u string, ok bool) {
+	first, rest, _ := strings.Cut(filepath.ToSlash(path), "/")
+	scheme, ok := strings.CutSuffix(first, ":")
+	if !ok || strings.HasPrefix(rest, "/") {
+		return "", false
+	}
+	for _, f := range Factories() {
+		if f.Scheme != "" && strings.EqualFold(scheme, f.Scheme) {
+			return f.Scheme + "://" + rest, true
+		}
+	}
+	return "", false
 }
 
 // redactedValue replaces a credential in a recorded or shown argument.
@@ -544,7 +568,8 @@ func urlScheme(s string) bool {
 	return true
 }
 
-// rootCredentials checks the authority only: a listing prefix is a literal key.
+// rootCredentials checks the authority, and the path for a signed URL's query
+// alone: a listing prefix is a literal key.
 func rootCredentials(root string) bool {
 	return source.RedactRoot(root) != root
 }
@@ -695,6 +720,8 @@ func Lookup(root string) (Factory, error) {
 			}
 		}
 		return f, fmt.Errorf("unsupported source %s://; SOURCE is %s", scheme, SourceForms())
+	case rootCredentials(root) && !strings.HasSuffix(source.RedactRoot(root), "://"+redactedValue):
+		return Factory{}, fmt.Errorf("root %q: %w", source.RedactRoot(root), source.ErrSigned)
 	case rootCredentials(root):
 		return Factory{}, fmt.Errorf("root %q: user information, a query, a fragment or a bucket's port in the authority is refused; use the provider's credential settings", source.RedactRoot(root))
 	}
