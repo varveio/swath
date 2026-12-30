@@ -58,7 +58,11 @@ func openRegular(what, path string) (*os.File, error) {
 	if !fi.Mode().IsRegular() {
 		return nil, fmt.Errorf("%s %s is not a regular file", what, path)
 	}
-	return os.Open(path)
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, importer.WrapSource(err)
+	}
+	return f, nil
 }
 
 // parseVersionFile reads a NameNode VERSION file: storageType NAME_NODE,

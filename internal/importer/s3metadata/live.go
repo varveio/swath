@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"net/http"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
@@ -34,7 +35,7 @@ func openLive(ctx context.Context, bucket, region, profile string) (*table, erro
 	}
 	t, err := resolveTable(ctx, awss3.NewFromConfig(cfg), bucket)
 	if err != nil {
-		return nil, err
+		return nil, importer.WrapSource(err)
 	}
 	t.env = func(ctx context.Context) ([]string, error) {
 		c, err := cfg.Credentials.Retrieve(ctx)
@@ -123,6 +124,7 @@ func configError(ctx context.Context, bucket string, err error) error {
 			if !errors.As(err, &ae) || ae.ErrorCode() != "NoSuchBucket" {
 				return noConfiguration(bucket)
 			}
+			err = fmt.Errorf("%w: %w", fs.ErrNotExist, err)
 		case http.StatusForbidden:
 			err = fmt.Errorf("not allowed (it needs s3:GetBucketMetadataTableConfiguration): %w", err)
 		case http.StatusMovedPermanently:

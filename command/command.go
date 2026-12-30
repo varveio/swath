@@ -17,7 +17,9 @@
 // List runs the work of swath list in the calling process from a typed
 // ListOptions instead of arguments, through the same code as Main, and
 // returns a typed result whose error matches stable reasons with
-// errors.Is. It sets no signal handling and no forced exit: the run stops
+// errors.Is. Import does the same for swath import, validating format,
+// source, and options through package report before touching any filesystem
+// or cloud client. Neither sets signal handling or forced exit: the run stops
 // when its context ends.
 //
 // The package is experimental: its API may change in any release.

@@ -125,7 +125,7 @@ func Run(ctx context.Context, opt Options) (*Report, error) {
 	}
 	inv, err := load(ctx, opt.Source, im.root, im.bucket)
 	if err != nil {
-		return rep, err
+		return rep, importer.WrapSource(err)
 	}
 	im.inv = inv
 	rep.Manifest = inv.Manifest

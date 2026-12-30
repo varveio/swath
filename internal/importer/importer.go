@@ -23,7 +23,6 @@ import (
 	"unicode/utf8"
 
 	"github.com/varveio/swath/internal/jsontime"
-	"github.com/varveio/swath/internal/registry"
 	"github.com/varveio/swath/internal/source"
 )
 
@@ -139,7 +138,7 @@ type Result struct {
 // Start begins the account of an import into d; end is for its return.
 func (r *Result) Start(d Destination) (end func()) {
 	r.start = time.Now()
-	r.Output, r.Timings.StartedAt = registry.RedactPlace(d.Out), jsontime.Of(r.start)
+	r.Output, r.Timings.StartedAt = source.RedactURI(d.Out), jsontime.Of(r.start)
 	return func() { r.Timings.WallMs = time.Since(r.start).Milliseconds() }
 }
 

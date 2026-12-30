@@ -9,10 +9,29 @@ import (
 	"io/fs"
 	"os"
 	"strings"
-	"unicode"
 
-	"github.com/varveio/swath/internal/registry"
+	"github.com/varveio/swath/internal/source"
 )
+
+// SourceError marks an error from opening or reading the import's source (as
+// opposed to its output or scratch directory), so callers can classify source
+// missing/denied failures without misclassifying destination errors.
+type SourceError struct{ Err error }
+
+func (e *SourceError) Error() string { return e.Err.Error() }
+func (e *SourceError) Unwrap() error { return e.Err }
+
+// WrapSource tags err as a source-side error when non-nil.
+func WrapSource(err error) error {
+	if err == nil {
+		return nil
+	}
+	var se *SourceError
+	if errors.As(err, &se) {
+		return err
+	}
+	return &SourceError{Err: err}
+}
 
 // Stat is os.Stat of the local path the command line gives as what ("SOURCE",
 // "--hdfs-version-file"), its error worded alike for every kind.
@@ -22,7 +41,7 @@ func Stat(what, path string) (fs.FileInfo, error) {
 		err = pe.Err
 	}
 	if err != nil {
-		return nil, fmt.Errorf("%s %s: %w", what, path, err)
+		return nil, WrapSource(fmt.Errorf("%s %s: %w", what, path, err))
 	}
 	return fi, nil
 }
@@ -30,19 +49,13 @@ func Stat(what, path string) (fs.FileInfo, error) {
 // IsS3 reports whether src is an s3:// URI.
 func IsS3(src string) bool { return strings.HasPrefix(src, "s3://") }
 
-// SplitURI is the bucket and key of an s3:// or gs:// URI. Credentials or a
-// query in its authority (s3://user:secret@bucket) are refused, never
-// echoed, and so is a bucket with a space in it.
+// SplitURI is the bucket and key of an s3:// or gs:// URI. Credentials,
+// explicit ports, queries, or fragments are refused, never echoed.
 func SplitURI(src string) (bucket, key string, err error) {
-	scheme, rest, _ := strings.Cut(src, "://")
-	bucket, key, _ = strings.Cut(rest, "/")
-	switch {
-	case bucket == "":
-		return "", "", fmt.Errorf("%s: no bucket", src)
-	case strings.ContainsAny(bucket, "@?#:"):
-		return "", "", fmt.Errorf("%s: not a bucket name; the %s:// URI takes no credentials or query (they come from the environment)", registry.RedactPlace(src), scheme)
-	case strings.ContainsFunc(bucket, unicode.IsSpace):
-		return "", "", fmt.Errorf("%s: not a bucket name", registry.RedactPlace(src))
+	scheme, _, _ := strings.Cut(src, "://")
+	bucket, key, err = source.ParseBucketURI(src, scheme)
+	if err != nil {
+		return "", "", fmt.Errorf("%s: %w", source.RedactURI(src), err)
 	}
 	return bucket, key, nil
 }

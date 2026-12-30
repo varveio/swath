@@ -7,15 +7,20 @@ import (
 	"bytes"
 	"context"
 	"crypto/tls"
+	"crypto/x509"
 	"encoding/json"
+	"encoding/pem"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
+	"log"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -110,7 +115,7 @@ func isolate(t *testing.T) {
 	for _, v := range []string{"AWS_CONFIG_FILE", "AWS_SHARED_CREDENTIALS_FILE"} {
 		t.Setenv(v, t.TempDir()+"/none")
 	}
-	for _, v := range []string{"AWS_PROFILE", "AWS_ENDPOINT_URL", "AWS_ENDPOINT_URL_S3", "STORAGE_EMULATOR_HOST", "GOOGLE_APPLICATION_CREDENTIALS"} {
+	for _, v := range []string{"AWS_PROFILE", "AWS_ENDPOINT_URL", "AWS_ENDPOINT_URL_S3", "AWS_CA_BUNDLE", "STORAGE_EMULATOR_HOST", "GOOGLE_APPLICATION_CREDENTIALS"} {
 		t.Setenv(v, "")
 	}
 }
@@ -123,6 +128,28 @@ type server struct {
 }
 
 func serve(t *testing.T, st *store) *server {
+	srv := unstarted(st)
+	srv.Start()
+	t.Cleanup(srv.Close)
+	return srv
+}
+
+// serveTLS is serve with a certificate no system root signs, and the PEM
+// file that holds it.
+func serveTLS(t *testing.T, st *store) (*server, string) {
+	t.Helper()
+	srv := unstarted(st)
+	srv.Config.ErrorLog = log.New(io.Discard, "", 0) // the handshakes a client without the bundle breaks off
+	srv.StartTLS()
+	t.Cleanup(srv.Close)
+	bundle := filepath.Join(t.TempDir(), "ca.pem")
+	if err := os.WriteFile(bundle, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: srv.Certificate().Raw}), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return srv, bundle
+}
+
+func unstarted(st *store) *server {
 	srv := &server{Server: httptest.NewUnstartedServer(st), closed: make(chan struct{}, 1024)}
 	srv.Config.ConnState = func(_ net.Conn, state http.ConnState) {
 		switch state {
@@ -132,8 +159,6 @@ func serve(t *testing.T, st *store) *server {
 			srv.closed <- struct{}{}
 		}
 	}
-	srv.Start()
-	t.Cleanup(srv.Close)
 	return srv
 }
 
@@ -280,6 +305,96 @@ func TestOpenWithS3(t *testing.T) {
 	if other.conns.Load() != 0 {
 		t.Error("the environment's endpoint was sent a request")
 	}
+}
+
+// TestOpenWithS3CABundle: a CA bundle the AWS configuration names
+// (AWS_CA_BUNDLE, or a profile's ca_bundle) is what the Store trusts, signed
+// or anonymous, and what the credential chain does: an endpoint whose
+// certificate it holds is read, every attempt still observed (check), and
+// without it the same endpoint is refused.
+func TestOpenWithS3CABundle(t *testing.T) {
+	isolate(t)
+	t.Setenv("AWS_REGION", "us-east-1")
+	t.Setenv("AWS_ACCESS_KEY_ID", "AKIDTEST")
+	t.Setenv("AWS_SECRET_ACCESS_KEY", secret)
+	for name, o := range map[string]Options{"signed": {}, "anonymous": {Anonymous: true}} {
+		t.Run(name, func(t *testing.T) {
+			srv, bundle := serveTLS(t, &store{})
+			o.Endpoint = srv.URL
+			s, err := OpenWith(t.Context(), "s3://bkt/ds", o)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer s.Close()
+			var unknown x509.UnknownAuthorityError
+			if _, err := s.Open(t.Context(), "obj"); !errors.As(err, &unknown) {
+				t.Fatalf("Open without the bundle = %v, want an unknown authority", err)
+			}
+			t.Setenv("AWS_CA_BUNDLE", bundle)
+			check(t, srv, "s3://bkt/ds", &o)
+		})
+	}
+
+	// A program that turned HTTP/2 off for its default transport reads
+	// without it, bundle or not, also where the endpoint offers it.
+	for _, with := range []bool{false, true} {
+		t.Run(fmt.Sprintf("http2 off, bundle %t", with), func(t *testing.T) {
+			srv := unstarted(&store{})
+			srv.EnableHTTP2 = true
+			srv.StartTLS()
+			t.Cleanup(srv.Close)
+			cert := &pem.Block{Type: "CERTIFICATE", Bytes: srv.Certificate().Raw}
+			tr := &http.Transport{TLSNextProto: map[string]func(string, *tls.Conn) http.RoundTripper{}}
+			if with {
+				bundle := filepath.Join(t.TempDir(), "ca.pem")
+				if err := os.WriteFile(bundle, pem.EncodeToMemory(cert), 0o600); err != nil {
+					t.Fatal(err)
+				}
+				t.Setenv("AWS_CA_BUNDLE", bundle)
+			} else {
+				roots := x509.NewCertPool()
+				roots.AddCert(srv.Certificate())
+				tr.TLSClientConfig = &tls.Config{RootCAs: roots}
+			}
+			defer func(d http.RoundTripper) { http.DefaultTransport = d }(http.DefaultTransport)
+			http.DefaultTransport = tr
+			check(t, srv, "s3://bkt/ds", &Options{Endpoint: srv.URL})
+		})
+	}
+
+	// The profile's bundle, and credentials the chain asks a token service
+	// for that only the bundle trusts, over a connection it does not keep.
+	t.Run("profile", func(t *testing.T) {
+		srv, bundle := serveTLS(t, &store{})
+		var asked atomic.Int32
+		sts := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			asked.Add(1)
+			if !r.Close {
+				t.Error("the token service's connection is kept, and Store.Close does not close it")
+			}
+			fmt.Fprintf(w, `<AssumeRoleWithWebIdentityResponse><AssumeRoleWithWebIdentityResult><Credentials>
+<AccessKeyId>AKWEB</AccessKeyId><SecretAccessKey>s</SecretAccessKey><SessionToken>t</SessionToken><Expiration>%s</Expiration>
+</Credentials></AssumeRoleWithWebIdentityResult></AssumeRoleWithWebIdentityResponse>`, time.Now().Add(time.Hour).UTC().Format(time.RFC3339))
+		}))
+		sts.StartTLS()
+		t.Cleanup(sts.Close)
+		dir := t.TempDir()
+		token, cfg := filepath.Join(dir, "token"), filepath.Join(dir, "config")
+		if err := os.WriteFile(token, []byte("jwt"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(cfg, []byte("[profile src]\nrole_arn = arn:aws:iam::111111111111:role/r\nweb_identity_token_file = "+token+"\nca_bundle = "+bundle+"\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		t.Setenv("AWS_CONFIG_FILE", cfg)
+		t.Setenv("AWS_ACCESS_KEY_ID", "")
+		t.Setenv("AWS_SECRET_ACCESS_KEY", "")
+		t.Setenv("AWS_ENDPOINT_URL_STS", sts.URL)
+		check(t, srv, "s3://bkt/ds", &Options{Endpoint: srv.URL, Profile: "src"})
+		if asked.Load() != 1 {
+			t.Errorf("the token service was asked %d times, want 1", asked.Load())
+		}
+	})
 }
 
 // TestOpenWithGCSEmulator: an emulator the Options name is reached without

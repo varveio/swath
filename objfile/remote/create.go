@@ -73,15 +73,17 @@ type Options struct {
 	// may take longer: bound a read's or an upload's whole transfer, and
 	// all its retries, with the operation's context. S3 multipart
 	// initiation and abort cleanup use S3Write.AbortTimeout independently.
-	// The S3 credential chain's requests (STS, SSO, container and instance
-	// roles) go through the location's client, so their headers are bounded
-	// the same way. It also bounds each whole token request (headers and
-	// body) of a GCS CredentialsFile, and of Azure's DefaultAzureCredential
-	// where it requests tokens over HTTP (not the developer tools it may
-	// run). It does not bound GCS Application Default Credentials, which
-	// keep the auth library's clients: 30 seconds per token request, the
-	// metadata server's own on Compute Engine, an mTLS client for X.509
-	// workload identity.
+	// The headers of the S3 credential chain's requests to STS and SSO are
+	// bounded the same way; the instance metadata service's have the SDK's
+	// own, shorter bound, and a container role's endpoint is asked with the
+	// SDK's own client, bounded by the operation's context alone.
+	// RequestTimeout also bounds each whole token request (headers and
+	// body) of a GCS CredentialsFile, and of Azure's
+	// DefaultAzureCredential where it requests tokens over HTTP (not the
+	// developer tools it may run). It does not bound GCS Application Default
+	// Credentials, which keep the auth library's clients: 30 seconds per
+	// token request, the metadata server's own on Compute Engine, an mTLS
+	// client for X.509 workload identity.
 	RequestTimeout time.Duration
 	// Region (s3://) is the bucket's region, which requests are signed for;
 	// "" is AWS_REGION, AWS_DEFAULT_REGION or the profile's, else (for
@@ -90,9 +92,11 @@ type Options struct {
 	// Profile (s3://) is the shared config profile the credentials (and,
 	// without Region, the region) come from; "" is the AWS SDK's default
 	// chain (environment, AWS_PROFILE or default, SSO, web identity,
-	// container and instance roles). OpenDestination always signs, and
-	// honors AWS_CA_BUNDLE and the profile's ca_bundle for TLS trust;
-	// OpenWith fails on a CA bundle, which its observed client cannot take.
+	// container and instance roles). OpenDestination always signs. Both honor
+	// AWS_CA_BUNDLE and the profile's ca_bundle, for the credential chain's
+	// requests too, but for a container role's endpoint, which the SDK asks
+	// with a client of its own. As in the AWS SDK, the bundle is trusted
+	// instead of the system's certificates.
 	Profile string
 	// SAS (az://) is a shared access signature (a query string, with or
 	// without a leading '?') appended to every request; "" uses Entra ID

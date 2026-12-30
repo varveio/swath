@@ -3,7 +3,7 @@
 # The context is what the build stage compiles and the images carry: the module's go.mod,
 # go.sum, build.sh, notices.sh and scripts/ci/release-layout.sh, scripts/ci/fetch-duckdb.sh and
 # scripts/ci/duckdb-notices.txt for the import image, the packages the two commands
-# build from (cmd/, command/, internal/, objfile/, reader/, source/), plus LICENSE
+# build from (cmd/, command/, internal/, objfile/, reader/, report/, source/), plus LICENSE
 # and NOTICE for /licenses/. Nothing else from the repository: not docs/ (its media and evidence
 # archives), bench/, testdata/, tools/, other scripts/ files or .git. Inside admitted directories it
 # leaves out what a working tree accumulates and the build never reads: built binaries, listing
@@ -27,6 +27,7 @@ scripts/ci/*
 !internal/
 !objfile/
 !reader/
+!report/
 !source/
 !LICENSE
 !NOTICE
