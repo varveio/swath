@@ -24,7 +24,9 @@ type PageRequest struct {
 	// in "/". The child need not exist, but the key must have a child's form:
 	// Prefix, then one name, which a "/" may end. On a tree the name is not
 	// empty, on an object store the key is UTF-8, and neither holds a NUL. Any
-	// other key, and After with a Token, are ErrInvalidRequest. Unlike a Token
+	// other key, and After with a Token, are ErrInvalidRequest: that includes
+	// a key that is not UTF-8 which a page returned from an object inventory
+	// opened without CheckSchema, whose Token still continues it. Unlike a Token
 	// it is bound to no inventory. The page has no Self. A live source refuses
 	// any After without a Token as ErrUnsupported and does not judge the key.
 	After []byte
