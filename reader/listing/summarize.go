@@ -44,8 +44,8 @@ type SummaryOptions struct {
 	CountFolderMarkers bool
 	// TrustKeyOrder counts an inventory's subtree targets without reading its
 	// keys to check them: their order, their form (non-empty, and UTF-8 where
-	// the column is text) and the bounds their pages declare. If they are out
-	// of order the totals are wrong and nothing says so; by default the count
+	// the column is text) and the bounds their pages declare. Keys out of
+	// order can give wrong totals that nothing marks; by default the count
 	// fails. The manifest, footers, row counts and values read are still
 	// checked. Nothing is lost once an earlier read has checked every key, as a
 	// Walk of the whole inventory does. CountFolderMarkers still reads the

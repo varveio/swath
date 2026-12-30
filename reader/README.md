@@ -221,7 +221,7 @@ missing value. `SummaryOptions.OmitNewest` leaves every `Newest` nil, and the fo
 whose size is 0, which the fold then reads the keys' values to find; a local inventory has none.
 `SummaryOptions.TrustKeyOrder` leaves the keys unread that a count otherwise reads only to check them, which can be
 most of the bytes it reads where keys compress badly: the manifest, footers and values are still checked, but a
-dataset whose keys are out of order then gives wrong totals instead of an error, unless an earlier read checked every
+dataset whose keys are out of order can then give wrong totals instead of an error, unless an earlier read checked every
 key.
 `SummaryOptions.Workers` bounds the fold's workers, each of which decodes its own pages; zero is one for each processor.
 A local or tree inventory (`swath/local-entries/v1`, `swath/hdfs-entries/v1` and `swath/external-entries/v1`) has no storage class; a tree inventory also has no space on disk (`AllocatedBytes` and `KnownAllocatedBytes` are always nil, even when zero entries are counted) and no local mount boundaries. A walk or summary sets no limit: a caller stops it by cancelling

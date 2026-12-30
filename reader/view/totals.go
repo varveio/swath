@@ -4,6 +4,7 @@
 package view
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -107,25 +108,35 @@ func (inv *Inventory) checkParts(ctx context.Context, spans []seekparquet.RowSpa
 	if err != nil || checked {
 		return err
 	}
-	parts := inv.sp.Metadata().Parts
-	ends := make([]int64, len(parts)) // the row after each part's last
-	var rows int64
-	for i, p := range parts {
-		rows += p.Rows
-		ends[i] = rows
-	}
-	for _, span := range spans {
-		start, _ := span.Start.Ordinal()
-		end, _ := span.End.Ordinal()
-		i, _ := slices.BinarySearch(ends, start+1) // the part of row start
-		for ; start < end; i++ {
-			if _, err := inv.sp.Columns(ctx, i, nil); err != nil {
-				return err
-			}
-			start = ends[i]
+	for _, i := range partsUnder(inv.sp.Metadata().Parts, spans) {
+		if _, err := inv.sp.Columns(ctx, i, nil); err != nil {
+			return err
 		}
 	}
 	return nil
+}
+
+// partsUnder returns the indices of the parts that hold a row of spans, each
+// once and in order.
+func partsUnder(parts []seekparquet.PartEntry, spans []seekparquet.RowSpan) []int {
+	ordinal := func(p seekparquet.RowPosition) int64 { n, _ := p.Ordinal(); return n }
+	spans = slices.DeleteFunc(slices.Clone(spans), func(s seekparquet.RowSpan) bool { return s.Start == s.End })
+	slices.SortFunc(spans, func(a, b seekparquet.RowSpan) int { return cmp.Compare(ordinal(a.Start), ordinal(b.Start)) })
+
+	var under []int
+	var first, reach int64 // the part's first row, and the end of the spans begun
+	for i, p := range parts {
+		next := first + p.Rows
+		for len(spans) > 0 && ordinal(spans[0].Start) < next {
+			reach = max(reach, ordinal(spans[0].End))
+			spans = spans[1:]
+		}
+		if reach > first {
+			under = append(under, i)
+		}
+		first = next
+	}
+	return under
 }
 
 // checked reports whether an earlier read has checked every part that holds a

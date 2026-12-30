@@ -12,11 +12,13 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/parquet-go/parquet-go"
+	seekparquet "github.com/varveio/seekparquet/go"
 
 	"github.com/varveio/swath/reader"
 	"github.com/varveio/swath/reader/listing"
@@ -452,28 +454,105 @@ func TestSummarizeTrustKeyOrderReads(t *testing.T) {
 }
 
 // TestSummarizeTrustKeyOrderPlansOnce: a cold summary without the key check
-// reads what checking each part and then the summary do, and so plans its
-// values once.
+// reads the offset indexes of its values as often as one bare SeekParquet
+// fold of the same columns over checked parts, which plans them once.
 func TestSummarizeTrustKeyOrderPlansOnce(t *testing.T) {
 	dir := write(t, fixture{id: reader.S3ObjectsV1, rows: markerObjects(), groupRows: 32})
-	parts, _ := shape(t, dir)
-	var reads [2]int64
-	for i := range reads {
-		inv, src := cold(t, dir)
-		for part := range parts * i { // on the second, check them first
-			if _, err := inv.sp.Columns(t.Context(), part, nil); err != nil {
-				t.Fatal(err)
-			}
-		}
-		if _, _, err := inv.Summarize(t.Context(), []listing.Target{{Subtree: true}}, listing.SummaryOptions{TrustKeyOrder: true}); err != nil {
+	indexes := valueIndexes(t, dir, "size", "last_modified")
+
+	bare, bareSrc := cold(t, dir)
+	for i := range bare.sp.Metadata().Parts {
+		if _, err := bare.sp.Columns(t.Context(), i, nil); err != nil {
 			t.Fatal(err)
 		}
-		for _, n := range src.read {
-			reads[i] += n
+	}
+	all, err := bare.sp.Plan(t.Context(), []seekparquet.Selection{{}}, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	count := seekparquet.Fold[struct{}]{
+		Columns: []string{"size", "last_modified"},
+		Add:     func(*struct{}, *seekparquet.ValueBatch) error { return nil },
+		Merge:   func(_, _ *struct{}) {},
+	}
+	if _, err := seekparquet.FoldRows(t.Context(), bare.sp, all.InputRowSpans(), count, seekparquet.FoldOptions{Workers: 1}, nil); err != nil {
+		t.Fatal(err)
+	}
+
+	inv, src := cold(t, dir)
+	if _, _, err := inv.Summarize(t.Context(), []listing.Target{{Subtree: true}}, listing.SummaryOptions{TrustKeyOrder: true, Workers: 1}); err != nil {
+		t.Fatal(err)
+	}
+	for _, r := range indexes {
+		if got, want := src.ranges[r], bareSrc.ranges[r]; got != want || want == 0 {
+			t.Errorf("%+v read %d times, by one fold %d", r, got, want)
 		}
 	}
-	if parts < 2 || reads[0] != reads[1] {
-		t.Errorf("a cold summary of %d parts read %d bytes, want %d", parts, reads[0], reads[1])
+}
+
+// valueIndexes returns where the offset index of each row group's columns lie
+// in the dataset in dir.
+func valueIndexes(t *testing.T, dir string, columns ...string) []fileRange {
+	t.Helper()
+	files, err := filepath.Glob(filepath.Join(dir, "data", "*.parquet"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var found []fileRange
+	for _, name := range files {
+		b, err := os.ReadFile(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		f, err := parquet.OpenFile(bytes.NewReader(b), int64(len(b)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, g := range f.Metadata().RowGroups {
+			for _, c := range g.Columns {
+				if slices.Contains(columns, c.MetaData.PathInSchema[0]) {
+					found = append(found, fileRange{"data/" + filepath.Base(name), c.OffsetIndexOffset, int64(c.OffsetIndexLength)})
+				}
+			}
+		}
+	}
+	return found
+}
+
+// TestPartsUnder: the parts that hold a row of spans in any order, however
+// they overlap, each once and in order.
+func TestPartsUnder(t *testing.T) {
+	inv := open(t, write(t, fixture{id: reader.S3ObjectsV1, rows: markerObjects(), groupRows: 32}))
+	parts := inv.sp.Metadata().Parts
+	span := func(keys ...seekparquet.Span) []seekparquet.RowSpan {
+		var spans []seekparquet.RowSpan
+		for _, k := range keys {
+			plan, err := inv.sp.Plan(t.Context(), []seekparquet.Selection{{Span: k}}, nil, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			spans = append(spans, plan.InputRowSpans()...)
+		}
+		return spans
+	}
+	all, first, last := seekparquet.Span{}, seekparquet.KeySpan(parts[0].MaxKey), seekparquet.KeySpan(parts[len(parts)-1].MinKey)
+	none := seekparquet.KeySpan([]byte("absent"))
+	every := make([]int, len(parts))
+	for i := range every {
+		every[i] = i
+	}
+	for _, c := range []struct {
+		spans []seekparquet.RowSpan
+		want  []int
+	}{
+		{span(all, first, all, last), every},
+		{span(last, first, last), []int{0, len(parts) - 1}},
+		{span(none), nil},
+		{nil, nil},
+	} {
+		if got := partsUnder(parts, c.spans); len(parts) < 2 || !slices.Equal(got, c.want) {
+			t.Errorf("of %d parts: %v, want %v", len(parts), got, c.want)
+		}
 	}
 }
 

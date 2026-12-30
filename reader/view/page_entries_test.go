@@ -23,7 +23,7 @@ import (
 // column's offset index, so that each use of one is a read.
 func cold(t *testing.T, dir string) (*Inventory, *countingSource) {
 	t.Helper()
-	src := &countingSource{dir: dir, read: map[string]int64{}}
+	src := &countingSource{dir: dir, read: map[string]int64{}, ranges: map[fileRange]int{}}
 	d, err := reader.Open(t.Context(), src, seekparquet.OpenOptions{
 		Read:   seekparquet.ReadPolicy{MetadataPrefetchBytes: 8, DisableSpeculation: true},
 		Limits: seekparquet.Limits{OffsetIndexMemory: 1},
