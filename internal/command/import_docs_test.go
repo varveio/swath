@@ -23,7 +23,7 @@ import (
 	"github.com/varveio/swath/internal/importer/importertest"
 	"github.com/varveio/swath/internal/importer/listingfile"
 	"github.com/varveio/swath/internal/importer/s3metadata"
-	"github.com/varveio/swath/internal/shapes"
+	"github.com/varveio/swath/internal/shapes/shaperun"
 	"github.com/varveio/swath/objfile/gcs/gcsfake"
 )
 
@@ -59,7 +59,7 @@ func TestDocsImportReport(t *testing.T) {
 	if _, err := os.Stat(filepath.Join("bucket-inventory", "cuts.txt")); err != nil {
 		t.Fatal(err)
 	}
-	keys, err := shapes.DatasetKeys("bucket-inventory")
+	keys, err := shaperun.DatasetKeys("bucket-inventory")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -95,7 +95,7 @@ func TestDocsImportMetadata(t *testing.T) {
 		t.Fatal(err)
 	}
 	docImport(t, local, "--duckdb", bin)
-	keys, err := shapes.DatasetKeys("logs-inventory")
+	keys, err := shaperun.DatasetKeys("logs-inventory")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -118,7 +118,7 @@ func TestDocsImportInsights(t *testing.T) {
 	s := insightsServer(t, "a", "b")
 	t.Chdir(t.TempDir())
 	docImport(t, gcsinsights.Kind.Help.Examples[0], "--endpoint-url", s.Endpoint(), "--gcs-credentials-file", s.CredentialsFile())
-	keys, err := shapes.DatasetKeys("logs-inventory")
+	keys, err := shaperun.DatasetKeys("logs-inventory")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -155,7 +155,7 @@ func TestDocsImportGCSInventory(t *testing.T) {
 	}
 	for i, more := range [][]string{nil, {"--overwrite"}} {
 		docImport(t, examples[i], append(more, "--duckdb", importertest.DuckDB(t))...)
-		keys, err := shapes.DatasetKeys("logs-inventory")
+		keys, err := shaperun.DatasetKeys("logs-inventory")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -193,7 +193,7 @@ func TestDocsImportHDFS(t *testing.T) {
 		prefix string
 	}{{"analytics-namespace", 813, ""}, {"logs-namespace", 13, "snap/"}} {
 		docImport(t, strings.Replace(examples[i], "warehouse/logs/", "snap/", 1))
-		keys, err := shapes.DatasetKeys(c.out)
+		keys, err := shaperun.DatasetKeys(c.out)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -219,7 +219,7 @@ func TestDocsImportListing(t *testing.T) {
 	listingFile(t, filepath.Join("parts", "1.parquet"))
 	for i, more := range [][]string{nil, {"--overwrite"}} {
 		docImport(t, examples[i], more...)
-		keys, err := shapes.DatasetKeys("mirror-inventory")
+		keys, err := shaperun.DatasetKeys("mirror-inventory")
 		if err != nil {
 			t.Fatal(err)
 		}

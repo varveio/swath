@@ -15,7 +15,7 @@ import (
 	"testing"
 
 	"github.com/varveio/swath/internal/faults"
-	"github.com/varveio/swath/internal/shapes"
+	"github.com/varveio/swath/internal/shapes/shaperun"
 	"github.com/varveio/swath/internal/source/hdfs"
 	"github.com/varveio/swath/internal/source/hdfs/hdfstest"
 )
@@ -60,7 +60,7 @@ func TestHDFSResume(t *testing.T) {
 	if err := resume(context.Background(), []string{dir}, &out); exitOf(err) != exitIncomplete || !strings.Contains(err.Error(), "1 entry could not be read") {
 		t.Fatalf("resume: exit %d: %v\n%s", exitOf(err), err, stderr)
 	}
-	if keys, err := shapes.DatasetKeys(dir); err != nil || !slices.Equal(keys, []string{"a/", "b", "c/", "c/y", "d"}) {
+	if keys, err := shaperun.DatasetKeys(dir); err != nil || !slices.Equal(keys, []string{"a/", "b", "c/", "c/y", "d"}) {
 		t.Errorf("%q, %v", keys, err)
 	}
 }

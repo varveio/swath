@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/varveio/swath/internal/shapes"
+	"github.com/varveio/swath/internal/shapes/shaperun"
 	"github.com/varveio/swath/internal/source/vercel"
 	"github.com/varveio/swath/internal/source/vercel/verceltest"
 )
@@ -38,7 +38,7 @@ func TestDocsVercelListing(t *testing.T) {
 	if !strings.HasPrefix(line, "complete: 2 objects, 3 B in ") {
 		t.Fatalf("unexpected closing line %q", line)
 	}
-	keys, err := shapes.DatasetKeys("inventory")
+	keys, err := shaperun.DatasetKeys("inventory")
 	if err != nil {
 		t.Fatal(err)
 	}

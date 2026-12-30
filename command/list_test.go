@@ -27,7 +27,7 @@ import (
 	"github.com/varveio/swath/internal/faults"
 	"github.com/varveio/swath/internal/inventory"
 	"github.com/varveio/swath/internal/journal"
-	"github.com/varveio/swath/internal/shapes"
+	"github.com/varveio/swath/internal/shapes/shaperun"
 	"github.com/varveio/swath/internal/source"
 	"github.com/varveio/swath/internal/source/s3/s3test"
 	store "github.com/varveio/swath/source"
@@ -747,7 +747,7 @@ func TestResume(t *testing.T) {
 		t.Fatalf("report at final progress: %v, outcome %+v, %d committed rows", reportErr, report.Outcome, report.Output.RowsCommitted)
 	}
 
-	if got, err := shapes.DatasetKeys(dir); err != nil || !slices.Equal(got, keys) {
+	if got, err := shaperun.DatasetKeys(dir); err != nil || !slices.Equal(got, keys) {
 		t.Fatalf("resumed dataset: got %d keys, want %d in exact order: %v", len(got), len(keys), err)
 	}
 	r, err = Resume(context.Background(), ResumeOptions{Dir: dir})
