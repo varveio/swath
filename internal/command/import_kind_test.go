@@ -292,7 +292,11 @@ func interruptedImport(t *testing.T, src, out string) {
 	copied := errors.New("not copied")
 	restore := faults.Set(func(p string) error {
 		if p == "published" {
-			copied = os.CopyFS(out, os.DirFS(at))
+			// The lock is held, and Windows lets no one read it then.
+			ws := filepath.Join(out, dataset.Workspace)
+			copied = errors.Join(os.CopyFS(filepath.Join(out, dataset.DataDir), os.DirFS(filepath.Join(at, dataset.DataDir))),
+				os.CopyFS(filepath.Join(ws, dataset.PartsDir), os.DirFS(filepath.Join(at, dataset.Workspace, dataset.PartsDir))),
+				os.WriteFile(filepath.Join(ws, "lock"), nil, 0o644))
 		}
 		return nil
 	})
