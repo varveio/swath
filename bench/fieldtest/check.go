@@ -65,7 +65,6 @@ type run struct {
 	Cause    string   `json:"cause,omitempty"`
 	Requests int64    `json:"requests"`
 	Rows     int      `json:"rows"`
-	NoMD5    int      `json:"rows_without_md5,omitempty"` // on a store that may leave it out
 	*differences
 }
 
@@ -169,24 +168,6 @@ func (k *checker) list(ctx context.Context, workers int) run {
 		return r.failed("%v", err)
 	}
 	r.Rows = len(rows)
-	if k.site.mayLackMD5 {
-		// A row without one is counted, and held to the rest.
-		md5s := make(map[string]string, len(k.want))
-		for _, w := range k.want {
-			md5s[w.key] = w.md5
-		}
-		for i := range rows {
-			if rows[i].md5 == "" {
-				rows[i].md5, r.NoMD5 = md5s[rows[i].key], r.NoMD5+1
-			}
-		}
-		if len(rows) > 0 && r.NoMD5 == len(rows) {
-			return r.failed("no row has an MD5: the content was not checked")
-		}
-		if r.NoMD5 > 0 {
-			r.Reason = fmt.Sprintf("%d rows have no MD5 to compare", r.NoMD5) // unless the run fails for more
-		}
-	}
 	return r.compared(compare(k.want, rows, k.when))
 }
 
@@ -313,17 +294,13 @@ func (k *checker) anonymous(ctx context.Context) run {
 	if r.Requests == 0 {
 		return r.failed("exit %d, cause %q, without a request: the store was not asked: %s", r.Exit, r.Cause, s.Outcome.Error)
 	}
-	i := slices.IndexFunc(k.site.refusals, func(w refusal) bool { return w.exit == r.Exit && (w.cause == r.Cause || w.cause == anyCause) })
-	if i < 0 {
+	if !slices.Contains(k.site.refusals, refusal{r.Exit, r.Cause}) {
 		return r.failed("exit %d, cause %q: want %v: %s", r.Exit, r.Cause, k.site.refusals, s.Outcome.Error)
 	}
 	if _, err := os.Stat(filepath.Join(out, "manifest.json")); !errors.Is(err, fs.ErrNotExist) {
 		return r.failed("the refused listing left a manifest (%v)", err)
 	}
 	r.Verdict, r.Reason = pass, fmt.Sprintf("refused with exit %d, cause %q", r.Exit, r.Cause)
-	if k.site.refusals[i].cause == anyCause {
-		r.Reason += " (not judged)"
-	}
 	return r
 }
 

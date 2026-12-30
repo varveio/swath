@@ -119,20 +119,18 @@ A check generates the corpus and runs these cases, in order:
 | `du` | the rows `swath du` prints are the corpus's totals for each prefix, in order and in every [field](../reference/du-rows.md) a bucket's rows have, with no other field |
 | `anonymous` | without credentials the listing asks the store, is refused as below and leaves no manifest |
 
-The MD5 is the `etag` on S3 and the `md5` column on GCS and Azure. A row without one fails, except on Azure, where the
-check compares the rest of the row and counts such rows in `rows_without_md5`. A listing in which no row has one fails
-there too: it checked no content.
+The MD5 is the `etag` on S3 and the `md5` column on GCS and Azure. Every row must have one: a null is a difference, shown
+as `NULL`, and so is an empty value.
 
-The `anonymous` case passes only for these, and never for a run that sent no request. Where the store's answer has no one
-cause, the check reports the cause and does not judge it.
+The `anonymous` case passes only for these, and never for a run that sent no request:
 
 | Kind | Exit | Cause |
 |---|---|---|
 | `aws` | 1 | `access_denied` |
-| `r2` | 1 | not judged |
+| `r2` | 1 | none: R2 answers 400 `InvalidArgument`, which Swath does not class |
 | `gcs` | 1 | `auth` or `access_denied` |
-| `azure` | 1 | not judged |
 | `azure` | 2 | `unsupported`: Swath asks for the account's namespace first, and was refused that |
+| `azure` | 1 | `auth` or `access_denied`: the account told its namespace, and refused the listing |
 
 A missing, extra, repeated or changed row, or one out of order, is a difference. The check counts them all and
 describes the first 20. `report.json` in the `-out` directory holds the verdict, what was listed, the corpus's digest,
@@ -158,7 +156,8 @@ the request caps).
 
 A fill is also bounded in requests and bytes. It sends one write for each object and one read for each that stands there
 already, and at most 200 retries of all of these together; an object is at most 4 KiB. The byte cap is on the corpus, not
-on what retries send again. The retry past the cap ends the fill, but the count is not exact:
+on what retries send again. One object's write or read is given up after at most five attempts, whatever the environment
+sets (`AWS_MAX_ATTEMPTS`). The retry past the cap ends the fill, but the count is not exact:
 
 - the requests in flight by then, at most one for each of the 16 workers, still go out. On Azure a write's retry is counted
   when it ends, so each of these may be one more retry;

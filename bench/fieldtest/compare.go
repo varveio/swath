@@ -16,7 +16,7 @@ import (
 type row struct {
 	key      string
 	size     int64
-	md5      string // of the content, in hex; "" for a listing that has none
+	md5      string // of the content, in hex, or noMD5
 	modified time.Time
 }
 

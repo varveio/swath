@@ -209,3 +209,29 @@ func TestFillWithoutEndpoint(t *testing.T) {
 		t.Errorf("fill: %v, objects %q; want the three and the marker", err, objects(t, b, "bkt"))
 	}
 }
+
+// Two keys refused at once are both told of: the two answers wait for each
+// other, so that their workers write together.
+func TestFillTellsOfRefusalsTogether(t *testing.T) {
+	rec, _, _, keys := setup(t, false, "bkt")
+	if err := os.WriteFile(keys, []byte("a\nb\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	var both sync.WaitGroup
+	both.Add(2)
+	url := s3test.Serve(t, http.HandlerFunc(func(w http.ResponseWriter, q *http.Request) {
+		if k := strings.TrimPrefix(q.URL.Path, "/bkt/"); k != "a" && k != "b" {
+			rec.ServeHTTP(w, q)
+			return
+		}
+		both.Done()
+		both.Wait()
+		w.WriteHeader(http.StatusBadRequest)
+		w.Write([]byte("<Error><Code>InvalidObjectName</Code></Error>"))
+	}))
+	f := fill{endpoint: url, region: "us-east-1", bucket: "bkt", keys: keys, workers: 2, markerPrefix: ".fill/"}
+	var out bytes.Buffer
+	if err := f.run(context.Background(), &out); err != nil || strings.Count(out.String(), "InvalidObjectName\n") != 2 {
+		t.Errorf("%v\n%s", err, out.String())
+	}
+}

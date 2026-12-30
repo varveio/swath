@@ -26,7 +26,9 @@ func URLs(err error) error {
 	return err
 }
 
-var urlPattern = regexp.MustCompile(`[A-Za-z][A-Za-z0-9+.-]*://[^\s"'<>]+`)
+// urlPattern does not end at a single quote, which a URL's path may hold as it
+// is: the query after it would stay.
+var urlPattern = regexp.MustCompile(`[A-Za-z][A-Za-z0-9+.-]*://[^\s"<>]+`)
 
 // URLText reduces every URL in s as URLs does; a URL it cannot parse is
 // replaced whole.

@@ -30,11 +30,13 @@ import (
 	"unicode/utf16"
 	"unicode/utf8"
 
+	"github.com/aws/aws-sdk-go-v2/aws/retry"
 	"github.com/johannesboyne/gofakes3"
 	"github.com/parquet-go/parquet-go"
 	"golang.org/x/text/unicode/norm"
 
 	"github.com/varveio/swath/objfile"
+	"github.com/varveio/swath/objfile/gcs"
 )
 
 // binaryDir holds the command under check, for the package's tests.
@@ -225,12 +227,8 @@ func TestFillAndCheck(t *testing.T) {
 				if !strings.HasPrefix(c.Case, "list-") {
 					continue
 				}
-				without := 0
-				if tc.kind == "azure" {
-					without = (tc.objects + p.noMD5 - 1) / p.noMD5
-				}
-				if c.Rows != tc.objects || c.NoMD5 != without {
-					t.Errorf("%s: %d rows, %d without an MD5; want %d and %d", c.Case, c.Rows, c.NoMD5, tc.objects, without)
+				if c.Rows != tc.objects {
+					t.Errorf("%s: %d rows, want %d", c.Case, c.Rows, tc.objects)
 				}
 			}
 			if want := []string{"list-w1", "list-w64", "du", "anonymous"}; !slices.Equal(cases, want) {
@@ -707,16 +705,15 @@ func TestFillOnEachStore(t *testing.T) {
 			code    int
 			want    string
 			retries int64
-			writes  int // the most requests of each sort, if above 0
-			reads   int
+			sent    map[string][2]int // the writes and the reads the store sees, if set
 		}{
-			// One worker: the write, its retry, and at most the one more that Azure
-			// sends before it tells of the first.
-			{name: "writes cut", code: 1, want: "the fill's retries are spent: 1, the last after", retries: 1, writes: 3,
+			// One worker: the write and its retry, and on Azure the one more that is
+			// sent before it tells of the first.
+			{name: "writes cut", code: 1, want: "the fill's retries are spent: 1, the last after", retries: 1, sent: map[string][2]int{"aws": {2, 0}, "gcs": {2, 0}, "azure": {3, 0}},
 				before: func(*provider) func(http.ResponseWriter, *http.Request) bool {
 					return func(w http.ResponseWriter, _ *http.Request) bool { cut(w); return true }
 				}},
-			{name: "reads turned away", there: true, code: 1, want: "the fill's retries are spent: 1, the last after", retries: 1, writes: 1, reads: 2,
+			{name: "reads turned away", there: true, code: 1, want: "the fill's retries are spent: 1, the last after", retries: 1, sent: map[string][2]int{"aws": {1, 2}, "gcs": {1, 2}, "azure": {1, 2}},
 				before: func(*provider) func(http.ResponseWriter, *http.Request) bool {
 					return func(w http.ResponseWriter, r *http.Request) bool {
 						if read(r) {
@@ -725,8 +722,9 @@ func TestFillOnEachStore(t *testing.T) {
 						return read(r)
 					}
 				}},
-			// net/http itself sends a read again whose connection had been used.
-			{name: "reads cut", there: true, code: 1, want: "the fill's retries are spent: 1, the last after", retries: 1, writes: 1, reads: 3,
+			// S3's read goes out on the write's connection, and net/http itself sends
+			// such a one again.
+			{name: "reads cut", there: true, code: 1, want: "the fill's retries are spent: 1, the last after", retries: 1, sent: map[string][2]int{"aws": {1, 3}, "gcs": {1, 2}, "azure": {1, 2}},
 				before: func(*provider) func(http.ResponseWriter, *http.Request) bool {
 					return func(w http.ResponseWriter, r *http.Request) bool {
 						if read(r) {
@@ -735,7 +733,7 @@ func TestFillOnEachStore(t *testing.T) {
 						return read(r)
 					}
 				}},
-			{name: "read refused", there: true, code: 1, want: "an object stands there, and could not be read to compare it", writes: 1, reads: 1,
+			{name: "read refused", there: true, code: 1, want: "an object stands there, and could not be read to compare it", sent: map[string][2]int{"aws": {1, 1}, "gcs": {1, 1}, "azure": {1, 1}},
 				before: func(*provider) func(http.ResponseWriter, *http.Request) bool {
 					return func(w http.ResponseWriter, r *http.Request) bool {
 						if read(r) {
@@ -766,15 +764,15 @@ func TestFillOnEachStore(t *testing.T) {
 					p.add(objects[0].key, string(objects[0].body()))
 				}
 				p.hook(tc.before(p))
+				t.Setenv("AWS_MAX_ATTEMPTS", "1") // the tool's own limits hold
 				var out bytes.Buffer
 				code := command(context.Background(), []string{"fill", p.site.source(), "-store", st.kind, "-endpoint-url", p.site.endpoint}, &out, &out)
-				if code != tc.code || !strings.Contains(out.String(), tc.want) || strings.Contains(out.String(), testSecret) {
+				if code != tc.code || !strings.Contains(out.String(), tc.want) || strings.Contains(out.String(), testSecret) || strings.Contains(out.String(), "%!") {
 					t.Errorf("exit %d\n%s\nwant exit %d and %q, and no secret", code, out.String(), tc.code, tc.want)
 				}
 				sent := p.sent()
-				reads := sent[http.MethodGet]
-				if writes := sent[http.MethodPut] + sent[http.MethodPost]; tc.writes > 0 && (writes > tc.writes || reads > tc.reads || tc.there && reads == 0) {
-					t.Errorf("the store saw %d writes and %d reads, want at most %d and %d", writes, reads, tc.writes, tc.reads)
+				if got := [2]int{sent[http.MethodPut] + sent[http.MethodPost], sent[http.MethodGet]}; tc.sent != nil && got != tc.sent[st.kind] {
+					t.Errorf("the store saw %v writes and reads, want %v", got, tc.sent[st.kind])
 				}
 				if tc.code == 0 && len(p.contents()) != len(objects) {
 					t.Errorf("the store holds %d objects, want %d", len(p.contents()), len(objects))
@@ -833,17 +831,20 @@ func TestAnonymous(t *testing.T) {
 		{"aws", "s3://bkt/r1", 1, "access_denied", 0, fail, "without a request"},
 		{"aws", "s3://bkt/r1", 1, "auth", 1, fail, "want [{1 access_denied}]"},
 		{"aws", "s3://bkt/r1", 2, "access_denied", 1, fail, "want [{1 access_denied}]"},
-		{"r2", "s3://bkt/r1", 1, "http_status", 1, pass, `refused with exit 1, cause "http_status" (not judged)`},
-		{"r2", "s3://bkt/r1", 1, "http_status", 0, fail, "without a request"},
-		{"r2", "s3://bkt/r1", 2, "http_status", 1, fail, "want [{1 any}]"},
+		{"r2", "s3://bkt/r1", 1, "", 1, pass, `refused with exit 1, cause ""`},
+		{"r2", "s3://bkt/r1", 1, "", 0, fail, "without a request"},
+		{"r2", "s3://bkt/r1", 1, "not_found", 1, fail, "want [{1 }]"},
+		{"r2", "s3://bkt/r1", 2, "", 1, fail, "want [{1 }]"},
 		{"gcs", "gs://bkt/r1", 1, "auth", 1, pass, `refused with exit 1, cause "auth"`},
 		{"gcs", "gs://bkt/r1", 1, "access_denied", 1, pass, `refused with exit 1, cause "access_denied"`},
 		{"gcs", "gs://bkt/r1", 1, "not_found", 1, fail, "want [{1 auth} {1 access_denied}]"},
-		{"azure", "az://acct/c/r1", 1, "auth", 1, pass, `refused with exit 1, cause "auth" (not judged)`},
+		{"azure", "az://acct/c/r1", 1, "auth", 1, pass, `refused with exit 1, cause "auth"`},
+		{"azure", "az://acct/c/r1", 1, "access_denied", 1, pass, `refused with exit 1, cause "access_denied"`},
+		{"azure", "az://acct/c/r1", 1, "not_found", 1, fail, "want [{2 unsupported} {1 auth} {1 access_denied}]"},
 		{"azure", "az://acct/c/r1", 2, "unsupported", 1, pass, `refused with exit 2, cause "unsupported"`},
 		{"azure", "az://acct/c/r1", 2, "unsupported", 0, fail, "without a request"},
-		{"azure", "az://acct/c/r1", 2, "other", 1, fail, "want [{1 any} {2 unsupported}]"},
-		{"azure", "az://acct/c/r1", 0, "", 1, fail, "want [{1 any} {2 unsupported}]"},
+		{"azure", "az://acct/c/r1", 2, "other", 1, fail, "want [{2 unsupported} {1 auth} {1 access_denied}]"},
+		{"azure", "az://acct/c/r1", 0, "", 1, fail, "want [{2 unsupported} {1 auth} {1 access_denied}]"},
 	} {
 		t.Setenv(stubReport, fmt.Sprintf(`%d {"outcome":{"cause":%q},"requests":{"http_attempts":%d}}`, tc.exit, tc.cause, tc.requests))
 		k := &checker{site: siteOf(t, tc.kind, tc.where, "http://127.0.0.1:1", ""), bin: bin, dir: t.TempDir(), report: report{Cap: 10}}
@@ -853,19 +854,106 @@ func TestAnonymous(t *testing.T) {
 	}
 }
 
-// Azure may leave the MD5 out of a row, but a listing without a single one has
-// checked no content.
-func TestListWithoutAnyMD5(t *testing.T) {
+// A row whose MD5 is null is a difference, and not the one that an empty MD5 is.
+func TestRowWithoutMD5(t *testing.T) {
 	bin := swathFor(t)
 	p := serveAzure(t)
-	p.noMD5 = 1
+	p.noMD5 = p.site.objects()[5].key
 	for _, o := range p.site.objects() {
 		p.add(o.key, string(o.body()))
 	}
 	k := &checker{site: p.site, bin: bin, dir: t.TempDir(), want: expected(p.site.objects()), when: anyTime(), report: report{Cap: p.site.caps.checkRequests}}
-	if r := k.list(context.Background(), 64); r.Verdict != fail || r.NoMD5 != 3010 || !strings.Contains(r.Reason, "no row has an MD5") {
-		t.Errorf("%s (%s), %d rows without an MD5; want it to fail for all 3010", r.Verdict, r.Reason, r.NoMD5)
+	if r := k.list(context.Background(), 64); r.Verdict != fail || !strings.HasPrefix(r.Reason, fmt.Sprintf("1 differences, the first: %q has MD5 %q, want", p.noMD5, noMD5)) {
+		t.Errorf("%s (%s); want it to fail for %q alone", r.Verdict, r.Reason, p.noMD5)
 	}
+}
+
+// A read is given up after maxReadTries, long before the retries are spent,
+// and the error is the store's. GCS's client is the one that would go on.
+func TestReadIsGivenUp(t *testing.T) {
+	p := serveGCS(t)
+	first := p.site.objects()[0]
+	p.add(first.key, string(first.body()))
+	p.hook(func(w http.ResponseWriter, r *http.Request) bool {
+		if r.Method == http.MethodGet {
+			w.WriteHeader(http.StatusServiceUnavailable)
+		}
+		return r.Method == http.MethodGet
+	})
+	p.site.caps.fillWorkers = 1
+	err := fill(context.Background(), p.site, io.Discard)
+	if n := p.sent()[http.MethodGet]; err == nil || !strings.Contains(err.Error(), "could not be read to compare it: 5 attempts, the last: ") || !strings.Contains(err.Error(), "503") || n != maxReadTries {
+		t.Errorf("%v after %d reads, want it given up for the 503 after %d", err, n, maxReadTries)
+	}
+}
+
+// The retry that spends the fill's retries is refused, not left to the wait
+// before it.
+func TestReadRetryStopsWithTheFill(t *testing.T) {
+	ctx, stop := context.WithCancelCause(context.Background())
+	r := toldRetryer{retry.NewStandard(), func(string, error) { stop(errRetries) }}
+	if _, err := r.GetRetryToken(ctx, io.ErrUnexpectedEOF); !errors.Is(err, errRetries) {
+		t.Errorf("%v, want the retry refused with %v", err, errRetries)
+	}
+}
+
+// failing is a writer whose every write fails.
+type failing struct {
+	objfile.Writer
+	err error
+}
+
+func (w failing) PutIfAbsent(context.Context, string, []byte) (objfile.Receipt, error) {
+	return objfile.Receipt{}, w.err
+}
+
+// A write whose outcome is unknown, or that lost to another at the same time,
+// is no object kept: it ends the fill, with nothing read. (objfile has tried
+// both again by then.)
+func TestPutTakesNoFailureForDone(t *testing.T) {
+	for _, failure := range []error{objfile.ErrUnresolved, objfile.ErrConflict} {
+		b := bucket{w: failing{err: failure}} // no Opener: a read would panic
+		if kept, err := b.put(context.Background(), corpusObject("core", "k")); kept || !errors.Is(err, failure) {
+			t.Errorf("kept %t, %v; want %v", kept, err, failure)
+		}
+	}
+}
+
+// A store that fails one write for good stops the fill with the outcome
+// unknown, and the next fill goes on; a conflict with another write is tried
+// again.
+func TestFillAfterAFailedWrite(t *testing.T) {
+	t.Run("unresolved", func(t *testing.T) {
+		p := serveGCS(t) // whose client waits the least between attempts
+		p.hook(func(w http.ResponseWriter, _ *http.Request) bool {
+			w.WriteHeader(http.StatusInternalServerError)
+			return true
+		})
+		workers := p.site
+		workers.caps.fillWorkers = 1
+		if err := fill(context.Background(), workers, io.Discard); !errors.Is(err, objfile.ErrUnresolved) || p.sent()[http.MethodPost] != gcs.DefaultMaxAttempts {
+			t.Errorf("%v, want an unknown outcome after %d attempts", err, gcs.DefaultMaxAttempts)
+		}
+		p.hook(nil)
+		if err := fill(context.Background(), p.site, io.Discard); err != nil || len(p.contents()) != 3010 {
+			t.Errorf("the next fill: %v, %d objects", err, len(p.contents()))
+		}
+	})
+	t.Run("conflict", func(t *testing.T) {
+		p := serveAWS(t)
+		var sent atomic.Int64
+		p.hook(func(w http.ResponseWriter, _ *http.Request) bool {
+			if sent.Add(1) > 1 {
+				return false
+			}
+			refuse(w, http.StatusConflict, "ConditionalRequestConflict")
+			return true
+		})
+		var out bytes.Buffer
+		if err := fill(context.Background(), p.site, &out); err != nil || !strings.Contains(out.String(), "3113 objects written, 0 there already, 1 retries") {
+			t.Errorf("%v\n%s", err, out.String())
+		}
+	})
 }
 
 // Base64 is read only as it is written.
@@ -1083,13 +1171,13 @@ func TestCheckStartsNothing(t *testing.T) {
 }
 
 // awsDigest is the whole corpus's under r1/.
-const awsDigest = "e5a1d0cbbe7909d2c8dba28f0f6dcc8d3fde5fc14c312057e0191193df1c7b67"
+const awsDigest = "08e304185440e8fb68558083d70fee57f432355567148f56e9e2ffc55efcb106"
 
 // The corpus is what the buckets filled so far hold: a change to a suite, a
 // shape or the derivation of a size or of the content makes another corpus. Change these digests
 // only for a change that is worth new fills.
 func TestCorpusPinned(t *testing.T) {
-	const core = "ca6d383e9fe118cc0d73bb30b75948cc09baf2c81e572930527e034bf45b363a"
+	const core = "6654b918fa265d09f19edbffa8fe2b224255ff97b48076a1890078248df8105c"
 	for _, tc := range []struct {
 		where, kind string
 		objects     int
@@ -1165,7 +1253,7 @@ func TestPlanKeys(t *testing.T) {
 		if err := json.Unmarshal([]byte(line), &o); err != nil {
 			t.Fatalf("%q: %v", line, err)
 		}
-		fmt.Fprintf(h, "%q %d %s\n", o.Key, o.Size, o.MD5)
+		fmt.Fprintf(h, "%d:%s %d %s\n", len(o.Key), o.Key, o.Size, o.MD5)
 		if sum := md5.Sum(corpusObject("", o.Key).body()); o.MD5 != hex.EncodeToString(sum[:]) {
 			t.Errorf("%q has MD5 %s, want %x", o.Key, o.MD5, sum)
 		}

@@ -41,13 +41,15 @@ import (
 //
 //   - encoding-type=url. gofakes3 ignores it, and XML cannot carry most
 //     control characters: it lists each as U+FFFD;
-//   - AccessDenied for an unsigned request.
+//   - a refusal of an unsigned request, as the kind of store words it.
 //
 // The rest is gofakes3's: the keys and their order, create-only writes,
 // pages, delimiters and start-after.
 type fakeStore struct {
 	*s3mem.Backend
 	handler http.Handler
+
+	kind string // of store
 
 	mu       sync.Mutex
 	requests int
@@ -63,7 +65,7 @@ type fakeStore struct {
 // and nothing else of the host's for S3.
 func serve(t *testing.T, kind string) (*fakeStore, site) {
 	t.Helper()
-	s := &fakeStore{Backend: s3test.Backend(t, nil)}
+	s := &fakeStore{Backend: s3test.Backend(t, nil), kind: kind}
 	s.handler = gofakes3.New(s).Server()
 	hostEnv(t)
 	t.Setenv("AWS_ACCESS_KEY_ID", testKey)
@@ -127,6 +129,8 @@ func (s *fakeStore) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	s.mu.Unlock()
 	switch {
 	case before != nil && before(n, w, r):
+	case r.Header.Get("Authorization") == "" && s.kind == "r2":
+		refuse(w, http.StatusBadRequest, "InvalidArgument")
 	case r.Header.Get("Authorization") == "":
 		refuse(w, http.StatusForbidden, "AccessDenied")
 	case keyOf(r) == "" && r.URL.Query().Get("encoding-type") == "url":
@@ -234,7 +238,7 @@ type provider struct {
 	site     site
 	contents func() map[string]string
 	add      func(key, body string)
-	noMD5    int // every how manieth blob Azure lists without an MD5
+	noMD5    string // the blob Azure lists without an MD5
 
 	mu      sync.Mutex
 	methods map[string]int
@@ -365,13 +369,13 @@ func serveGCS(t *testing.T) *provider {
 
 // serveAzure is the container that objfile's own tests write to, azfake,
 // with the listing that swath's own tests read, azblobtest's, over what it
-// holds. A few blobs are listed without their MD5: one in noMD5.
+// holds.
 func serveAzure(t *testing.T) *provider {
 	const account, container = "acct", "bkt"
 	blobs := azfake.New(account, container)
 	var once sync.Once
 	var listing http.Handler // of what the container holds at the first list
-	p := &provider{noMD5: 100, add: func(key, body string) { blobs.Put(key, []byte(body)) }}
+	p := &provider{add: func(key, body string) { blobs.Put(key, []byte(body)) }}
 	p.contents = func() map[string]string {
 		out := map[string]string{}
 		for _, k := range blobs.Names() {
@@ -390,11 +394,11 @@ func serveAzure(t *testing.T) *provider {
 		case q.Get("comp") == "list":
 			once.Do(func() {
 				var items []azclient.Item
-				for i, k := range blobs.Names() {
+				for _, k := range blobs.Names() {
 					b, _ := blobs.Get(k)
 					it := azclient.Item{Name: k}
 					it.Size, it.LastModified, it.BlobType = int64(len(b.Data)), time.Now().UnixMicro(), "BlockBlob"
-					if i%p.noMD5 != 0 {
+					if k != p.noMD5 {
 						it.ContentMD5 = base64MD5(b.Data)
 					}
 					items = append(items, it)

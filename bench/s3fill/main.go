@@ -33,6 +33,7 @@ import (
 	"log"
 	"net/http"
 	"os"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -128,6 +129,7 @@ func (f fill) run(ctx context.Context, out io.Writer) error {
 	defer kf.Close()
 	start := time.Now()
 	var put, refused atomic.Int64
+	var outMu sync.Mutex
 	puts, pctx := errgroup.WithContext(ctx)
 	puts.SetLimit(f.workers)
 	sc := bufio.NewScanner(kf)
@@ -145,7 +147,9 @@ func (f fill) run(ctx context.Context, out io.Writer) error {
 				put.Add(1)
 			case pctx.Err() == nil && errors.As(err, &api):
 				if refused.Add(1) <= 10 {
+					outMu.Lock()
 					fmt.Fprintf(out, "refused %q: %s\n", k, api.ErrorCode())
+					outMu.Unlock()
 				}
 			default:
 				return fmt.Errorf("put %q: %w", k, err)

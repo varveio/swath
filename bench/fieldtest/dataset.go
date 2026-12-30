@@ -25,7 +25,7 @@ import (
 // as they are stored: the manifest's parts in the manifest's order, each
 // file's rows in the file's, decoded by parquet-go alone.
 // The schema must be s's; the content's MD5 is taken from the column that
-// holds it there, and is "" for a row without one.
+// holds it there, and is noMD5 for a row without one.
 func readDataset(ctx context.Context, dir string, s store) ([]row, error) {
 	for _, level := range []seekparquet.ValidationLevel{seekparquet.LevelFull, seekparquet.LevelDigest} {
 		rep, err := seekparquet.ValidateDir(ctx, dir, seekparquet.ValidateOptions{Level: level, Limits: reader.Limits()})
@@ -68,6 +68,10 @@ func readDataset(ctx context.Context, dir string, s store) ([]row, error) {
 	}
 	return rows, nil
 }
+
+// noMD5 stands for the MD5 of a row whose column is null: an empty value is
+// another difference.
+const noMD5 = "NULL"
 
 // hexOf is a Base64 value in hex, or the value itself if it is not exactly
 // how its bytes are written: the decoder passes over line breaks.
@@ -117,11 +121,13 @@ func partRows(path, md5 string, rows []row) ([]row, error) {
 				}
 			}
 			r := row{key: string(v[0].ByteArray()), size: v[1].Int64(), modified: time.UnixMicro(v[2].Int64()).UTC()}
-			if !v[3].IsNull() {
+			switch {
+			case v[3].IsNull():
+				r.md5 = noMD5
+			case md5 == "etag":
 				r.md5 = string(v[3].ByteArray())
-			}
-			if md5 != "etag" {
-				r.md5 = hexOf(r.md5)
+			default:
+				r.md5 = hexOf(string(v[3].ByteArray()))
 			}
 			rows = append(rows, r)
 		}

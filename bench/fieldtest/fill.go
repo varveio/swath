@@ -35,8 +35,9 @@ import (
 // keys.
 type bucket struct {
 	objfile.Opener
-	w     objfile.Writer
-	close func()
+	w       objfile.Writer
+	retried func(op string, err error) // of a read
+	close   func()
 }
 
 // open is the site's bucket, with the credentials of the provider's standard
@@ -63,8 +64,12 @@ func (s site) open(ctx context.Context, retried func(op string, err error)) (*bu
 		d.Close()
 		return nil, err
 	}
-	return &bucket{Opener: r, w: d.Writer(), close: func() { r.Close(); d.Close() }}, nil
+	return &bucket{Opener: r, w: d.Writer(), retried: retried, close: func() { r.Close(); d.Close() }}, nil
 }
+
+// maxReadTries bounds the attempts at one read, whatever its client would do:
+// the read-only client of GCS tries until its context ends.
+const maxReadTries = s3.DefaultMaxAttempts
 
 // openS3 is open for S3. It is not remote's destination, which refuses the
 // keys that are no path (markers, empty and dot segments, control characters),
@@ -73,7 +78,9 @@ func (s site) open(ctx context.Context, retried func(op string, err error)) (*bu
 // credentials may come from has its own; nothing but the options names an
 // endpoint; and it logs nothing.
 func (s site) openS3(ctx context.Context, retried func(op string, err error)) (*bucket, error) {
-	hc := awshttp.NewBuildableClient().WithTransportOptions(func(t *http.Transport) { t.ResponseHeaderTimeout = remote.DefaultRequestTimeout })
+	hc := awshttp.NewBuildableClient().WithTransportOptions(func(t *http.Transport) {
+		t.ResponseHeaderTimeout, t.MaxIdleConnsPerHost = remote.DefaultRequestTimeout, s.caps.fillWorkers
+	})
 	cfg, err := config.LoadDefaultConfig(ctx, config.WithHTTPClient(hc), config.WithLogger(logging.Nop{}), config.WithDefaultRegion("us-east-1"),
 		config.WithCredentialsCacheOptions(func(o *aws.CredentialsCacheOptions) { o.ExpiryWindow = 0 })) // RefreshAhead keeps one
 	if err != nil {
@@ -83,7 +90,13 @@ func (s site) openS3(ctx context.Context, retried func(op string, err error)) (*
 		cfg.Credentials = notAmazons{cfg.Credentials}
 	}
 	cfg.Credentials = s3.RefreshAhead(cfg.Credentials)
+	var frozen *http.Client // what the client sends through, so that its pool can be closed
 	client := s3sdk.NewFromConfig(cfg, func(o *s3sdk.Options) {
+		if bc, ok := o.HTTPClient.(*awshttp.BuildableClient); ok {
+			if c, ok := bc.Freeze().(*http.Client); ok {
+				o.HTTPClient, frozen = c, c
+			}
+		}
 		o.Region = cmp.Or(s.region, cfg.Region)
 		o.BaseEndpoint, o.UsePathStyle = nil, false
 		if s.endpoint != "" {
@@ -97,9 +110,14 @@ func (s site) openS3(ctx context.Context, retried func(op string, err error)) (*
 		return nil, err
 	}
 	reads := s3sdk.New(client.Options(), func(o *s3sdk.Options) {
-		o.Retryer = toldRetryer{retry.AddWithMaxAttempts(o.Retryer, s3.DefaultMaxAttempts).(aws.RetryerV2), retried}
+		o.RetryMaxAttempts = 0 // the environment's, which would replace this one
+		o.Retryer = toldRetryer{retry.AddWithMaxAttempts(o.Retryer, maxReadTries).(aws.RetryerV2), retried}
 	})
-	return &bucket{Opener: s3.New(reads, s.at.Container), w: w, close: func() {}}, nil
+	return &bucket{Opener: s3.New(reads, s.at.Container), w: w, retried: retried, close: func() {
+		if frozen != nil {
+			frozen.CloseIdleConnections()
+		}
+	}}, nil
 }
 
 // notAmazons are credentials for a store that issues its own: Amazon's are
@@ -123,24 +141,38 @@ type toldRetryer struct {
 
 func (r toldRetryer) GetRetryToken(ctx context.Context, err error) (func(error) error, error) {
 	release, terr := r.RetryerV2.GetRetryToken(ctx, err)
-	if terr == nil {
-		r.retried("GetObject", err)
+	if terr != nil {
+		return release, terr
 	}
-	return release, terr
+	r.retried("GetObject", err)
+	if ctx.Err() != nil { // which retried may have seen to
+		_ = release(nil)
+		return nil, context.Cause(ctx)
+	}
+	return release, nil
 }
 
-// readRetries is told of the requests of a read, and tells of each past its
-// first.
-type readRetries func(op string, err error)
-
-func (retried readRetries) Begin(r objfile.Request) func(objfile.RequestResult) {
-	if r.Retry {
-		retried("read", errors.New("a read that failed or was cut short"))
-	}
-	return nil
+// read is the objfile.Observer of one read. It tells retried of each request
+// that is sent again, and stops the read where it would pass maxReadTries.
+type read struct {
+	retried func(op string, err error)
+	stop    context.CancelCauseFunc
+	again   int // one request at a time: an object is read whole
+	last    error
 }
-func (readRetries) BatchPlanned(_, _, _ int64) {}
-func (readRetries) CacheHit(int64)             {}
+
+func (r *read) Begin(q objfile.Request) func(objfile.RequestResult) {
+	if q.Retry {
+		if r.again++; r.again >= maxReadTries {
+			r.stop(fmt.Errorf("%d attempts, the last: %w", maxReadTries, r.last))
+		} else {
+			r.retried("read", r.last)
+		}
+	}
+	return func(res objfile.RequestResult) { r.last = res.Err }
+}
+func (*read) BatchPlanned(_, _, _ int64) {}
+func (*read) CacheHit(int64)             {}
 
 // put creates o. An object that stands at its key already and holds the same
 // bytes is o, kept: an earlier fill's, or this write's own whose answer was
@@ -150,8 +182,13 @@ func (b *bucket) put(ctx context.Context, o object) (kept bool, err error) {
 	if _, err := b.w.PutIfAbsent(ctx, o.key, body); !errors.Is(err, objfile.ErrExists) {
 		return false, err
 	}
-	got, _, err := objfile.ReadObject(ctx, b, o.key, maxSize)
+	ctx, stop := context.WithCancelCause(ctx)
+	defer stop(nil)
+	got, _, err := objfile.ReadObject(objfile.WithObserver(ctx, &read{retried: b.retried, stop: stop}), b, o.key, maxSize)
 	if err != nil {
+		if ctx.Err() != nil {
+			err = context.Cause(ctx)
+		}
 		return false, fmt.Errorf("an object stands there, and could not be read to compare it: %w", err)
 	}
 	if !bytes.Equal(got, body) {
@@ -176,7 +213,7 @@ func fill(ctx context.Context, s site, out io.Writer) error {
 	var written, kept, retries atomic.Int64
 	retried := func(_ string, err error) {
 		if retries.Add(1) > s.caps.fillRetries {
-			stop(fmt.Errorf("%w: %d, the last after %w", errRetries, s.caps.fillRetries, err))
+			stop(fmt.Errorf("%w: %d, the last after %w", errRetries, s.caps.fillRetries, objfile.RedactError(err)))
 		}
 	}
 	b, err := s.open(ctx, retried)
@@ -187,7 +224,6 @@ func fill(ctx context.Context, s site, out io.Writer) error {
 		return err
 	}
 	defer b.close()
-	ctx = objfile.WithObserver(ctx, readRetries(retried))
 
 	when := window{from: time.Now().Add(-clockSkew)}
 	var writes errgroup.Group

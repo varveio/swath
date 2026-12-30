@@ -126,21 +126,23 @@ type writer struct {
 }
 
 // opts are a request's options: the attempt bound, retry accounting under
-// op's name, and for PutObject a 409 retried (S3's answer to a concurrent
+// op's name with each error as shown redacts it, and for PutObject a 409 retried (S3's answer to a concurrent
 // conditional write; the request can be sent again whole).
-func (w *writer) opts(op string) func(*s3.Options) { return w.creating(op, nil) }
+func (w *writer) opts(shown func(error) error, op string) func(*s3.Options) {
+	return w.creating(shown, op, nil)
+}
 
 // creating is opts for a request that creates an object: uncertain, if
 // set, is set when an attempt is retried after a failure that may have
 // reached the service (anything but a 409), which a later refusal does
 // not undo (completionError).
-func (w *writer) creating(op string, uncertain *atomic.Bool) func(*s3.Options) {
+func (w *writer) creating(shown func(error) error, op string, uncertain *atomic.Bool) func(*s3.Options) {
 	return func(o *s3.Options) {
 		r := retry.AddWithMaxAttempts(o.Retryer, w.o.MaxAttempts)
 		if op == "PutObject" {
 			r = retry.AddWithErrorCodes(r, "ConditionalRequestConflict")
 		}
-		o.Retryer = counted{RetryerV2: r.(aws.RetryerV2), op: op, retried: w.o.Retried, uncertain: uncertain}
+		o.Retryer = counted{RetryerV2: r.(aws.RetryerV2), op: op, shown: shown, retried: w.o.Retried, uncertain: uncertain}
 	}
 }
 
@@ -149,6 +151,7 @@ func (w *writer) creating(op string, uncertain *atomic.Bool) func(*s3.Options) {
 type counted struct {
 	aws.RetryerV2
 	op        string
+	shown     func(error) error
 	retried   func(string, error)
 	uncertain *atomic.Bool
 }
@@ -158,7 +161,7 @@ func (c counted) GetRetryToken(ctx context.Context, err error) (func(error) erro
 	release, terr := c.RetryerV2.GetRetryToken(ctx, err)
 	if terr == nil {
 		if c.retried != nil {
-			c.retried(c.op, redact.URLs(err))
+			c.retried(c.op, c.shown(err))
 		}
 		if c.uncertain != nil && apiCode(err) != "ConditionalRequestConflict" {
 			c.uncertain.Store(true)
@@ -262,7 +265,7 @@ func (u *upload) sendPart() error {
 		// answer would have carried, and which nothing could then abort.
 		ctx, cancel := context.WithTimeout(context.WithoutCancel(u.ctx), u.w.o.AbortTimeout)
 		out, err := u.w.client.CreateMultipartUpload(ctx, &s3.CreateMultipartUploadInput{Bucket: &u.w.bucket, Key: &u.name,
-			ContentType: aws.String("application/octet-stream"), ChecksumAlgorithm: types.ChecksumAlgorithmCrc32}, u.w.opts("CreateMultipartUpload"))
+			ContentType: aws.String("application/octet-stream"), ChecksumAlgorithm: types.ChecksumAlgorithmCrc32}, u.w.opts(u.redact, "CreateMultipartUpload"))
 		cancel()
 		if err != nil {
 			return err
@@ -277,7 +280,7 @@ func (u *upload) sendPart() error {
 	}
 	num := int32(len(u.parts) + 1)
 	out, err := u.w.client.UploadPart(u.ctx, &s3.UploadPartInput{Bucket: &u.w.bucket, Key: &u.name, UploadId: &u.id, PartNumber: &num,
-		Body: bytes.NewReader(*u.buf), ContentLength: aws.Int64(int64(len(*u.buf))), ChecksumAlgorithm: types.ChecksumAlgorithmCrc32}, u.w.opts("UploadPart"))
+		Body: bytes.NewReader(*u.buf), ContentLength: aws.Int64(int64(len(*u.buf))), ChecksumAlgorithm: types.ChecksumAlgorithmCrc32}, u.w.opts(u.redact, "UploadPart"))
 	if err != nil {
 		return err
 	}
@@ -330,7 +333,7 @@ func (u *upload) complete() (completion bool, err error) {
 	}
 	out, err := u.w.client.CompleteMultipartUpload(u.ctx, &s3.CompleteMultipartUploadInput{Bucket: &u.w.bucket, Key: &u.name, UploadId: &u.id,
 		MultipartUpload: &types.CompletedMultipartUpload{Parts: u.parts}, IfNoneMatch: aws.String("*"), MpuObjectSize: aws.Int64(u.n)},
-		u.w.creating("CompleteMultipartUpload", &u.uncertain))
+		u.w.creating(u.redact, "CompleteMultipartUpload", &u.uncertain))
 	if err != nil {
 		return true, err
 	}
@@ -413,12 +416,12 @@ func (u *upload) abortUpload() error {
 	defer cancel()
 	var err error
 	for range maxAbortRounds {
-		_, aerr := u.w.client.AbortMultipartUpload(ctx, &s3.AbortMultipartUploadInput{Bucket: &u.w.bucket, Key: &u.name, UploadId: &u.id}, u.w.opts("AbortMultipartUpload"))
+		_, aerr := u.w.client.AbortMultipartUpload(ctx, &s3.AbortMultipartUploadInput{Bucket: &u.w.bucket, Key: &u.name, UploadId: &u.id}, u.w.opts(u.redact, "AbortMultipartUpload"))
 		if aerr != nil && !noSuchUpload(aerr) {
 			err = fmt.Errorf("abort: %w", aerr)
 			break
 		}
-		_, lerr := u.w.client.ListParts(ctx, &s3.ListPartsInput{Bucket: &u.w.bucket, Key: &u.name, UploadId: &u.id}, u.w.opts("ListParts"))
+		_, lerr := u.w.client.ListParts(ctx, &s3.ListPartsInput{Bucket: &u.w.bucket, Key: &u.name, UploadId: &u.id}, u.w.opts(u.redact, "ListParts"))
 		// Only a 404 says so, not a refusal that carries the code. Ceph RGW
 		// (DigitalOcean Spaces, 2026-12-23) says NoSuchKey of the parts of
 		// an upload that is gone, and lists an open one's.
@@ -487,7 +490,7 @@ func (u *upload) pathError(err error) error {
 // uncertain is marked as creating marks it.
 func (w *writer) put(ctx context.Context, name string, data []byte, uncertain *atomic.Bool) (objfile.Receipt, error) {
 	out, err := w.client.PutObject(ctx, &s3.PutObjectInput{Bucket: &w.bucket, Key: &name, Body: bytes.NewReader(data), ContentLength: aws.Int64(int64(len(data))),
-		IfNoneMatch: aws.String("*"), ContentType: aws.String("application/octet-stream"), ChecksumAlgorithm: types.ChecksumAlgorithmCrc32}, w.creating("PutObject", uncertain))
+		IfNoneMatch: aws.String("*"), ContentType: aws.String("application/octet-stream"), ChecksumAlgorithm: types.ChecksumAlgorithmCrc32}, w.creating(redact.URLs, "PutObject", uncertain))
 	if err != nil {
 		return objfile.Receipt{}, err
 	}
@@ -528,7 +531,7 @@ func (w *writer) DeleteIf(ctx context.Context, name, identity string) error {
 	} else {
 		in.VersionId = &identity
 	}
-	_, err := w.client.DeleteObject(ctx, in, w.opts("DeleteObject"))
+	_, err := w.client.DeleteObject(ctx, in, w.opts(redact.URLs, "DeleteObject"))
 	switch s := status(err); {
 	case err == nil:
 		return nil

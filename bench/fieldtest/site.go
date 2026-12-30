@@ -20,15 +20,12 @@ import (
 // A store is a kind of store: which of the corpus's keys it takes, and how
 // swath lists it. It says nothing of any bucket.
 type store struct {
-	kind   string
-	scheme string // of the source
-	schema reader.SchemaID
-	// md5 is the schema's column that holds the content's MD5; with mayLackMD5
-	// a row may have none.
-	md5        string
-	mayLackMD5 bool
-	signFor    string // the region without -s3-region; "": as the AWS SDK finds it
-	ownHost    bool   // each account has an endpoint of its own, which must be named, and keys that are not Amazon's
+	kind    string
+	scheme  string // of the source
+	schema  reader.SchemaID
+	md5     string // the schema's column that holds the content's MD5
+	signFor string // the region without -s3-region; "": as the AWS SDK finds it
+	ownHost bool   // each account has an endpoint of its own, which must be named, and keys that are not Amazon's
 	// refusals are how a listing without credentials may end.
 	refusals []refusal
 	without  map[string]string // suites not written, and why
@@ -40,9 +37,6 @@ type refusal struct {
 	exit  int
 	cause string
 }
-
-// anyCause is reported and not judged: the store's answer has no one cause.
-const anyCause = "any"
 
 // caps are the hard limits of one invocation.
 type caps struct {
@@ -66,11 +60,13 @@ var defaultCaps = caps{
 var stores = []store{
 	{kind: "aws", scheme: "s3", schema: reader.S3ObjectsV1, md5: "etag", refusals: []refusal{{1, "access_denied"}}, caps: defaultCaps},
 	{kind: "r2", scheme: "s3", schema: reader.S3ObjectsV1, md5: "etag", signFor: "auto", ownHost: true,
-		refusals: []refusal{{1, anyCause}}, without: coreOnly, caps: defaultCaps},
+		// It answers 400 InvalidArgument, for which swath has no cause.
+		refusals: []refusal{{1, ""}}, without: coreOnly, caps: defaultCaps},
 	{kind: "gcs", scheme: "gs", schema: reader.GCSObjectsV1, md5: "md5", refusals: []refusal{{1, "auth"}, {1, "access_denied"}}, without: coreOnly, caps: defaultCaps},
-	{kind: "azure", scheme: "az", schema: reader.AzureObjectsV1, md5: "md5", mayLackMD5: true,
-		// Exit 2: swath cannot tell the account's namespace, which it asks for first.
-		refusals: []refusal{{1, anyCause}, {2, "unsupported"}}, without: coreOnly, caps: defaultCaps},
+	{kind: "azure", scheme: "az", schema: reader.AzureObjectsV1, md5: "md5",
+		// swath asks for the account's namespace first: refused that, it exits
+		// 2. An account may tell it all the same, and then refuses the listing.
+		refusals: []refusal{{2, "unsupported"}, {1, "auth"}, {1, "access_denied"}}, without: coreOnly, caps: defaultCaps},
 }
 
 // coreOnly leaves out every suite but core.
@@ -196,11 +192,12 @@ func size(objects []object) (n int64) {
 }
 
 // digest identifies what a fill of this site writes: every object with its
-// size and its content's MD5.
+// size and its content's MD5. The key's bytes go in as they are, after their
+// count: a quoted form would change with Go's Unicode tables.
 func (s site) digest() string {
 	h := sha256.New()
 	for _, r := range expected(s.objects()) {
-		fmt.Fprintf(h, "%q %d %s\n", r.key, r.size, r.md5)
+		fmt.Fprintf(h, "%d:%s %d %s\n", len(r.key), r.key, r.size, r.md5)
 	}
 	return hex.EncodeToString(h.Sum(nil))
 }

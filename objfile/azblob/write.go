@@ -127,7 +127,8 @@ var retryStatus = []int{http.StatusRequestTimeout, http.StatusTooManyRequests, h
 	http.StatusBadGateway, http.StatusServiceUnavailable, http.StatusGatewayTimeout}
 
 // call is ctx carrying the retry policy of one request of op: at most
-// MaxAttempts attempts, each retry told to Retried. azcore asks
+// MaxAttempts attempts, each retry told to Retried, its error as shown
+// redacts it. azcore asks
 // ShouldRetry once each attempt has ended, and may still decline a retry
 // it was told to make (a Retry-After over MaxRetryDelay, a cancellation
 // during the backoff), so a retry is told to Retried at the next call,
@@ -135,14 +136,14 @@ var retryStatus = []int{http.StatusRequestTimeout, http.StatusTooManyRequests, h
 // is asked for: every failure retried may have reached the service, which
 // a later refusal does not undo (completionError); a declined retry
 // leaves that failure the request's own, unresolved either way.
-func (w *writer) call(ctx context.Context, op string, uncertain *atomic.Bool) context.Context {
+func (w *writer) call(ctx context.Context, op string, uncertain *atomic.Bool, shown func(error) error) context.Context {
 	tries := 0
 	var pending error // the failure a retry was asked for, until its attempt ends
 	return policy.WithRetryOptions(ctx, policy.RetryOptions{
 		MaxRetries: int32(max(w.o.MaxAttempts-1, -1)), RetryDelay: w.o.RetryDelay, MaxRetryDelay: w.o.MaxRetryDelay,
 		ShouldRetry: func(resp *http.Response, err error) bool {
 			if pending != nil && w.o.Retried != nil {
-				w.o.Retried(op, redact.URLs(objfile.WithHTTPStatus(pending, status(pending))))
+				w.o.Retried(op, shown(objfile.WithHTTPStatus(pending, status(pending))))
 			}
 			pending = nil
 			if err == nil && !slices.Contains(retryStatus, resp.StatusCode) {
@@ -271,7 +272,7 @@ func (u *upload) stage() error {
 		return fmt.Errorf("the object exceeds %d blocks of %d bytes", maxBlocks, u.w.o.BlockSize)
 	}
 	id := u.blockID(len(u.blocks))
-	_, err := u.blob.StageBlock(u.w.call(u.ctx, "PutBlock", nil), id, streaming.NopCloser(bytes.NewReader(*u.buf)),
+	_, err := u.blob.StageBlock(u.w.call(u.ctx, "PutBlock", nil, u.redact), id, streaming.NopCloser(bytes.NewReader(*u.buf)),
 		&blockblob.StageBlockOptions{TransactionalValidation: checksum(*u.buf)})
 	if err != nil {
 		return err
@@ -323,7 +324,7 @@ func (u *upload) complete() (completion bool, err error) {
 			return false, err
 		}
 	}
-	out, err := u.blob.CommitBlockList(u.w.call(u.ctx, "PutBlockList", &u.uncertain), u.blocks,
+	out, err := u.blob.CommitBlockList(u.w.call(u.ctx, "PutBlockList", &u.uncertain, u.redact), u.blocks,
 		&blockblob.CommitBlockListOptions{HTTPHeaders: octetStream, AccessConditions: createOnly})
 	if err != nil {
 		return true, err
@@ -401,7 +402,7 @@ var (
 // put creates name holding data by one Put Blob, If-None-Match: *;
 // uncertain is marked as call marks it.
 func (w *writer) put(ctx context.Context, name string, data []byte, uncertain *atomic.Bool) (objfile.Receipt, error) {
-	out, err := w.container.NewBlockBlobClient(name).Upload(w.call(ctx, "PutBlob", uncertain), streaming.NopCloser(bytes.NewReader(data)),
+	out, err := w.container.NewBlockBlobClient(name).Upload(w.call(ctx, "PutBlob", uncertain, redact.URLs), streaming.NopCloser(bytes.NewReader(data)),
 		&blockblob.UploadOptions{HTTPHeaders: octetStream, AccessConditions: createOnly, TransactionalValidation: checksum(data)})
 	if err != nil {
 		return objfile.Receipt{}, err
@@ -434,7 +435,7 @@ func (w *writer) DeleteIf(ctx context.Context, name, identity string) error {
 		return &fs.PathError{Op: "delete", Path: name, Err: fmt.Errorf("%w: no identity", fs.ErrInvalid)}
 	}
 	etag := azcore.ETag(identity)
-	_, err := w.container.NewBlobClient(name).Delete(w.call(ctx, "DeleteBlob", nil),
+	_, err := w.container.NewBlobClient(name).Delete(w.call(ctx, "DeleteBlob", nil, redact.URLs),
 		&blob.DeleteOptions{AccessConditions: &blob.AccessConditions{ModifiedAccessConditions: &blob.ModifiedAccessConditions{IfMatch: &etag}}})
 	switch s := status(err); {
 	case err == nil:
