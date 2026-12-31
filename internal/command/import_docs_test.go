@@ -85,7 +85,7 @@ func TestDocsImportMetadata(t *testing.T) {
 	docBlock(t, page, "import-table", "sh", s3metadata.Kind.Help.Examples[0]+"\n"+
 		"swath list s3://logs --seed-from logs-inventory -o logs-listing\n")
 	docBlock(t, page, "import-versions", "sh", s3metadata.Kind.Help.Examples[1]+"\n")
-	docBlock(t, page, "import-extensions", "sh", "duckdb -c \"INSTALL iceberg; INSTALL httpfs; INSTALL aws\"\n")
+	docBlock(t, page, "import-extensions", "sh", "duckdb -c \"INSTALL iceberg; INSTALL avro; INSTALL httpfs; INSTALL aws\"\n")
 	const local = "swath import s3-metadata ./table -o logs-inventory"
 	docBlock(t, page, "import-local", "sh", local+"\n")
 

@@ -74,10 +74,24 @@ func TestSecretsInAddresses(t *testing.T) {
 		// NAME:SECRET, without the @.
 		"s3://minio:" + canary + "/p", "s3://minio:" + canary, "s3://minio:" + canary + "/m/manifest.json", "s3://AKIAIOSFODNN7EXAMPLE:" + canary + "/p", "r2://u:" + canary + "/p", "gs://u:" + canary + "/p", "hdfs://u:" + canary + "/p",
 		// A URL without its slashes, which reads as a local path.
-		"s3:/b/p?X-Amz-Signature=" + canary, "s3:/b?X-Amz-Signature=" + canary, "s3:/u:" + canary + "@b/p", "s3:/minio:" + canary + "/p", "gs:/b/p?X-Goog-Signature=" + canary,
-		"s3:b/p?X-Amz-Signature=" + canary, "s3:u:" + canary + "@b/p", "https:/b.s3.amazonaws.com/p?X-Amz-Signature=" + canary, "https:u:" + canary + "@h/b", "t3:b/p#token=" + canary,
+		"s3:/b/p?X-Amz-Signature=" + canary, "s3:/b?X-Amz-Signature=" + canary, "s3:/minio:" + canary + "/p", "gs:/b/p?X-Goog-Signature=" + canary,
+		"s3:b/p?X-Amz-Signature=" + canary, "https:/b.s3.amazonaws.com/p?X-Amz-Signature=" + canary, "t3:b/p#token=" + canary,
+		// An address without its scheme's colon, which reads as a local path: whatever
+		// follows the two slashes, and user information after a scheme and one (NAME a
+		// drive's letter), after // (NAME a scheme), after another word and //, first (an
+		// email address), before the scheme, and encoded.
+		"s3//minio:" + canary + "/p", "s3/a:/" + canary + "@b", "//http:" + canary + "@b", "s4//minio:" + canary + "@b/p", "me@example.org:" + canary + "@b", "minio:" + canary + "@s3://b", "minio%3A" + canary + "%40b",
+		// A NAME and SECRET that read as a host with its port, and a path, once in a URL.
+		"hdfs:/k:8020/" + canary + "@nn", "https:k:443/" + canary + "@h",
+		// "://" that starts no URL: after a scheme and a slash, after a word with a dot, and after no word.
+		"s3/minio://" + canary + "@b", "a.b://" + canary + "@c", "://" + canary + "@b", "x?X-Amz-Signature=" + canary + "//://k@b",
 	}
 	saved := []string{"./x.parquet?X-Amz-Signature=" + canary, "x%3Fsig=" + canary} // a local file, under its signed URL's name
+	parent, dataset := filepath.Dir(t.TempDir()), filepath.Join(t.TempDir(), "ds")  // the parent of every directory check runs in
+	var failed bytes.Buffer
+	if code := Main(t.Context(), "", []string{"list", parent, "-o", dataset}, &bytes.Buffer{}, &failed); code != exitOK {
+		t.Fatalf("list %s: exit %d, %s", parent, code, failed.String())
+	}
 	commands := [][]string{
 		{"list", "ADDRESS", "-o", "ds", "--report", "r.json", "--anonymous", "--endpoint-url", endpoint},
 		{"list", "ADDRESS", "-o", "ds", "--report", "r.json", "-v", "--log-format", "json"},
@@ -90,9 +104,10 @@ func TestSecretsInAddresses(t *testing.T) {
 		{"list", "src", "--report", "ADDRESS"},
 		{"du", "ADDRESS", "--anonymous"},
 		{"du", "--from-dataset", "ADDRESS"},
+		{"du", "--from-dataset", dataset, "ADDRESS"},
 		{"show", "ADDRESS"},
 		{"show", "--raw", "ADDRESS"},
-		{"resume", "ADDRESS", "--report", "r.json"},
+		{"resume", "ADDRESS", "--report", "r.json", "-v"},
 		{"ADDRESS"},
 		{"import", "listing", "src", "-o", "ADDRESS", "--source-uri", "https://example.org/", "--work-dir", "w", "--report", "r.json"},
 		{"import", "listing", "src", "-o", "ds", "--source-uri", "https://example.org/", "--work-dir", "ADDRESS", "--report", "r.json"},
@@ -178,6 +193,7 @@ func TestSecretsInAddresses(t *testing.T) {
 			check(c, a)
 		}
 	}
+	check([]string{"list", "src", "-o", "ADDRESS", "--report", "r.json"}, "nodir/x?X-Amz-Signature="+canary+".tsv")
 	if runtime.GOOS != "windows" {
 		blocked = true
 		for _, a := range addresses {

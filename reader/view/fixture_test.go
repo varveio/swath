@@ -212,6 +212,9 @@ type fixture struct {
 	// groupRows ends a row group, and so lets a part end; zero for the
 	// writer's default.
 	groupRows int64
+	// binaryKey leaves the key column without the STRING annotation the schema
+	// gives it, as no swath writer does, so that a key may not be UTF-8.
+	binaryKey bool
 }
 
 // write writes f as a dataset with SeekParquet's writer, as swath's
@@ -225,6 +228,9 @@ func write(t testing.TB, f fixture) string {
 	group := parquet.Group{}
 	for _, c := range append([]reader.ColumnSpec{spec.Key}, spec.Columns...) {
 		group[c.Name] = node(c)
+	}
+	if f.binaryKey {
+		group[spec.Key.Name] = parquet.Leaf(parquet.ByteArrayType)
 	}
 	schema := parquet.NewSchema("swath", group)
 	leaves := schema.Columns()
@@ -405,6 +411,8 @@ func kindOf(r rec, isLocal bool) listing.Kind {
 		return listing.KindDir
 	case "symlink":
 		return listing.KindSymlink
+	case "hardlink":
+		return listing.KindHardlink
 	case "unknown":
 		return listing.KindUnknown
 	}

@@ -4,7 +4,7 @@ Use `Source.Page` to browse one level and `Source.Lookup` to ask what exists at 
 
 ## Pages
 
-Give `listing.PageRequest` a positive `Limit` and a literal `Prefix`. Object stores group on `/` only. The prefix `a` can return `a.txt`, `a/` and `a0`. Use `a/` for that folder. Children are sorted by unsigned key bytes, including the trailing slash. A child of kind `prefix` tells you only that keys begin with it. An object exactly at the requested prefix appears once, in `Self` on the page that reads it. A nil `Self` proves nothing about that key. An object-store prefix with no keys pages empty.
+Give `listing.PageRequest` a positive `Limit` and a literal `Prefix`. Object stores group on `/` only. The prefix `a` can return `a.txt`, `a/` and `a0`. Use `a/` for that folder. Children are sorted by unsigned key bytes, including the trailing slash. A child of kind `prefix` tells you only that keys begin with it. On an inventory it can also carry `SubtreeEntries`, the count of entries under it (nil when unknown), and `Self`, the object at exactly its key. An object exactly at the requested prefix appears once, in `Self` on the page that reads it. A nil `Self` proves nothing about that key. An object-store prefix with no keys pages empty.
 
 <!-- example: page -->
 ```go

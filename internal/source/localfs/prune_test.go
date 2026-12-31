@@ -590,3 +590,17 @@ func TestPruneOtherDevicePrecedence(t *testing.T) {
 		}
 	}
 }
+
+// TestFilterUnknownSize: a listing's size filter keeps a file whose file
+// system gave no size (statx), as a saved dataset's does, and no directory.
+func TestFilterUnknownSize(t *testing.T) {
+	keep, err := filter.Compile(&filter.Spec{MinSize: "4"}, &Schema)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for kind, want := range map[Kind]bool{KindFile: true, KindDir: false} {
+		if got := keep(&Row{Data: Entry{Kind: kind}}); got != want {
+			t.Errorf("%v: kept %v, want %v", kind, got, want)
+		}
+	}
+}

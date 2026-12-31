@@ -73,7 +73,7 @@ func (inv *Inventory) Scan(ctx context.Context, req listing.ScanRequest) (listin
 	}
 
 	if len(rows) == 0 && inv.directoryPrefix(req.Prefix) {
-		if err := inv.emptyLevel(ctx, req.Prefix, len(req.After) == 0); err != nil {
+		if err := inv.emptyLevel(ctx, req.Prefix, inv.rows, len(req.After) == 0); err != nil {
 			return listing.ScanPage{}, failed(ctx, err)
 		}
 	}

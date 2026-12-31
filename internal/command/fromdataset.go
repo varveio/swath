@@ -62,6 +62,9 @@ func datasetOptions(f *pflag.FlagSet, o *options, operands []string) error {
 	case len(operands) > 1:
 		return seeHelp{usageError{fmt.Errorf("unexpected argument %q: --from-dataset takes one SOURCE", registry.Redact(operands[1]))}, cmdDu}
 	case len(operands) == 1:
+		if err := schemeTypo(operands[0]); err != nil {
+			return usageError{err}
+		}
 		o.datasetSource = operands[0]
 	}
 	if err := o.term.validate(); err != nil {
@@ -147,6 +150,13 @@ func duFromDataset(ctx context.Context, o options, stdout io.Writer) error {
 	case len(o.filter.StorageClasses) > 0 && info.StorageClass == "":
 		return refuse("storage-class", "storage class")
 	}
+	// A tree listed at the names tier has no sizes, times or link counts.
+	names := info.NamesTier != "" && m.Collected != nil && m.Collected.Metadata != nil && *m.Collected.Metadata == info.NamesTier
+	if names {
+		if err := o.filter.CheckNames(); err != nil {
+			return usageError{fmt.Errorf("%w, as %s was listed: the dataset records no sizes or times", err, o.fromDataset)}
+		}
+	}
 	scope := ""
 	if m.Scope != nil && m.Scope.Prefix != nil {
 		scope = *m.Scope.Prefix
@@ -168,15 +178,14 @@ func duFromDataset(ctx context.Context, o options, stdout io.Writer) error {
 	if relative {
 		origin = ""
 	}
-	// A tree listed at the names tier has no link counts: its files count
-	// under every name, as a live names-tier swath du counts them.
-	names := info.NamesTier != "" && m.Collected != nil && m.Collected.Metadata != nil && *m.Collected.Metadata == info.NamesTier
 	format, _ := totalsFormat(&o, stdoutTerminal())
 	label := o.fromDataset
 	if o.datasetSource != "" {
 		label = registry.Redact(o.datasetSource)
 	}
 	view := duView(&o, format, label, stdoutTerminal())
+	// Without link counts (names) files count under every name, as a live
+	// names-tier swath du counts them.
 	opt := totals.Options{Depth: o.depth, Origin: origin, MaxPrefixes: o.maxPrefixes, MaxInodes: o.maxInodes, LinksOnce: hasNlink && !names && !o.countLinks,
 		View: view != nil, NoDirBlocks: dirBlocksFiltered(&o.filter)}
 	// The figure the live run would lead with, from what the dataset
@@ -221,6 +230,9 @@ func duFromDataset(ctx context.Context, o options, stdout io.Writer) error {
 		read, err = registry.DatasetTotals(ctx, d, prefix, relative, &o.filter, t.tally, runtime.GOMAXPROCS(0))
 		read.Plan.Add(first.Plan)
 		read.Scan.Add(first.Scan)
+	}
+	if errors.As(err, new(*registry.UnrecordedError)) {
+		return usageError{err}
 	}
 	if err != nil {
 		return fail(err)

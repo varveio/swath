@@ -176,6 +176,7 @@ func runImportWith(ctx context.Context, k importer.Kind, args []string, stdout i
 		// file inside it or another the import reads; a bucket -o has no
 		// local output.
 		side := options{}
+		side.protectInputs(f)
 		side.protectLocalOperands(p.operands)
 		at, _ := sideDest(c.Report)
 		if _, err := os.Lstat(at); err == nil && k.Inputs != nil { // else it is no input

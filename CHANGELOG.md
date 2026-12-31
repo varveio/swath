@@ -7,6 +7,7 @@ Notable changes per release. The human summary of the current release is in the
 
 ### Added
 
+- `reader.Dataset.CheckPartSchema` checks one part's columns against the dataset's schema without opening the others.
 - An Azure dataset's manifest says whether the storage account's namespace is `flat` or `hierarchical`
   (`source.namespace`, `reader.SourceInfo.Namespace`), and so does a live walk's `listing.WalkSummary.Namespace`
   (experimental). Both leave it out when the account did not say, `--azure-assume-flat` included.
@@ -126,8 +127,8 @@ Notable changes per release. The human summary of the current release is in the
   dataset a listing of the bucket would write, without listing the bucket: the current objects, or with
   `--all-versions` every version and delete marker. SOURCE is `s3://BUCKET` or a local copy of the table's directory.
   One snapshot is read (the current one, or `--snapshot ID`), and the manifest records it under `origin`; the table
-  follows the bucket usually within an hour. It needs the `duckdb` command line with its `iceberg` extension, and
-  `httpfs` and `aws` for `s3://BUCKET`.
+  follows the bucket usually within an hour. It needs the `duckdb` command line with its `iceberg` and `avro` extensions,
+  and `httpfs` and `aws` for `s3://BUCKET`.
 - `swath import gcs-insights` (experimental) converts one bucket's rows of a Google Cloud Storage Insights dataset, read
   from its linked BigQuery dataset (`bq://PROJECT.DATASET`, with `--bucket`), into a dataset of the bucket's live objects,
   or with `--all-versions` of its live and noncurrent generations, without listing the bucket. BigQuery bills the bytes
@@ -180,6 +181,13 @@ Notable changes per release. The human summary of the current release is in the
   unchanged and has no DuckDB. Its licenses are in `/licenses/DUCKDB_NOTICES`.
 - `SWATH_DUCKDB_EXTENSION_DIR` names the directory `swath import` has `duckdb` load its extensions from, in place of the
   one in the home directory.
+- `listing.Entry.SubtreeEntries` and `listing.Entry.Self` (experimental): a page of an inventory gives each child prefix
+  or directory the count of entries listed under it, nil where the page's own reads did not establish it, and each child
+  prefix the object at exactly its key. Neither costs a read.
+- `listing.PageRequest.OmitValues` (experimental): a page of keys and kinds alone, which reads no value of an
+  inventory's objects.
+- `listing.PageRequest.After` (experimental): a page of an inventory that starts after a child's key, for a caller that
+  cannot keep a token. A live source refuses it.
 
 ### Changed
 
@@ -242,12 +250,39 @@ Notable changes per release. The human summary of the current release is in the
   refuse a run 0.6.0 started: finish it with 0.6.0. The other Go dependencies move to current versions.
 - `swath-replay` fails the request in which reading its fixture fails (500 `InternalError`), also when the error does not
   recur. A failed read-ahead was dropped before, and the bytes read again.
+- A page of an inventory fails with `ErrInvalidPage` where the object at exactly a child prefix's key (`a/`) has an
+  invalid value: it is now returned as the child's `Self`. `PageRequest.OmitValues` reads no value and still succeeds.
+- A page token of an inventory whose cursor lies below a child of the level is refused with `ErrInvalidToken`. No page of
+  that level issues one.
 
 ### Fixed
 
+- `swath du --from-dataset` refuses `--min-size`, `--max-size`, `--modified-since` and `--modified-until` (exit 2) on a dataset
+  that records no sizes or times: one listed with `--metadata names`, in the live command's words, or an import of a
+  listing without them. A size filter there answered `0` objects, `size_missing` 0, exit 0, and a time filter kept
+  everything. Where only some objects lack a size, a size filter now counts them, in `objects` and in `size_missing`, and
+  the size is shown as a lower bound; they were left out and `size_missing` said 0. A live listing keeps such an entry too:
+  a local one whose file system gives no size under `--metadata statx`.
+- `--report`, a text `-o` (`NAME.tsv`, `NAME.jsonl`) and `--trace` refuse a file that the same command reads (exit 2, before
+  any request): one that `--s3-credentials-file`, `--gcs-credentials-file`, `--seed-from`, `--ca-bundle` or another file
+  option names, or a SOURCE that is a file. `--s3-credentials-file creds --report creds` replaced the credentials with the
+  report and exited 0. Another spelling, a symbolic link and a hard link are the same file. Two outputs that are one file
+  through a symbolic link are refused too, as they were under one name.
+- A listing into a dataset, or an import, whose object sizes sum to 2^63 bytes or more fails, `the files hold more than
+  9223372036854775807 bytes` (exit 1, cause `object_bytes_limit`, not resumable), and commits no dataset. The sum wrapped
+  around: two entries of 2^63-1 bytes made a complete dataset of `-2 B`. `swath import hdfs-fsimage` refused such an image
+  already, and still does, as a malformed image without that cause.
+- An address typed without its scheme's colon (`s3//bkt/p`, `s3//NAME:SECRET/path`) is refused, and what follows the slashes is
+  `[redacted]`. So is `NAME:SECRET@` in an address typed without its `scheme://`: at the start (`KEY:SECRET@bkt`,
+  `me@example.org:SECRET@bkt`, `KEY:SECRET@s3://bkt`), after two slashes (`//KEY:SECRET@bkt`) or after a scheme and one
+  (`s3/KEY:SECRET@bkt`). Both were read as local paths, printed and written to `--report`, or were the name of the `-o` directory
+  made. A local path of either form needs `./` before it (`./s3//bkt/p`), or its full path. Other mistyped addresses
+  (`NAME:SECRET/path`, `SECRET@bkt`, `minio/KEY:SECRET@bkt`) are still read, and shown, as local paths.
+- `swath resume DIR -v` shows an address given for DIR redacted also where it warns that the outcome is not recorded.
 - A secret typed in an address (the signature of a signed URL, or user information) is `[redacted]` in every message and
   record, also where the address is refused and where it is percent-encoded: `swath show`, an address typed without its two
-  slashes (`s3:/b?X-Amz-Signature=…`), `-o`, and every option that takes a file, a directory or a URL.
+  slashes (`s3:/b?X-Amz-Signature=…`), `-o`, and every option that takes a file, a directory or a URL. A local file's name
+  is not an address: text in it that looks like a signed query can be shown and recorded as typed.
 - `--min-size` and `--max-size` read a unit written with the Kelvin sign (U+212A) as `K`; it is refused.
 - A partial HDFS listing names up to five directories the user may not list, with the cause, and the report has them in
   `source.stats.error_samples`. `swath show -v` names the first places a dataset's listing could not read, of any source.
@@ -258,10 +293,15 @@ Notable changes per release. The human summary of the current release is in the
   (`report_unwritten`): the file there may be an earlier attempt's report.
 - `swath import listing DIR` passes over a dataset below DIR, such as an earlier import's, and names it as left out. It
   refused DIR for the dataset's own files.
+- `objfile/azblob`: the error of a read, and each error that `WriteOptions.Retried` is told of, is redacted as a write's
+  error is, with `objfile.RedactError`: it held the request URL's query, where a shared access signature goes. `Retried`
+  no longer shows a multipart upload's id (`objfile/s3`) or a block's (`objfile/azblob`), also where the store's answer
+  quotes it back.
 - Parquet parts are byte-identical on every platform for one build. On amd64 with AVX2, parquet-go encoded some
   repeated values in dictionary columns differently from other machines; v0.34.1 fixes that. The rows were and are the
-  same. Resuming a run an earlier version left can, after a crash at the wrong moment, refuse with `the journal's last
-  record is damaged or torn`: resume it with the version that started it.
+  same. Resuming a run an earlier version, such as 0.6.0, left can refuse with `the journal's last record is damaged or
+  torn` although the source has not changed, if the run was killed (SIGKILL, power loss) while it committed a part. No
+  data is lost: resume it once with the version that started it.
 - `swath resume DIR --report FILE` after an interrupted listing of a local directory no longer replaces a file of that
   directory: it is refused (exit 2), as for a finished one. `.swath/progress.json` now names what the run lists
   (`source`, `source_resolved`), from before the listing starts. Where a resume cannot tell what the run listed (a text

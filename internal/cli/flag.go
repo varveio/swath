@@ -75,6 +75,9 @@ type Flag struct {
 	// refuses it (ShownAccepted: a name that a secret may be typed in place
 	// of) or never (ShownNever: a secret).
 	Shown string
+	// Written marks a place (ShownPlace) the run writes. One without it is
+	// read, and a file there may not be an output's (swath's side-path check).
+	Written bool
 	// Repeatable: each time the flag is given adds to the ones before, so
 	// completion offers it again. Any other flag's last value wins.
 	Repeatable bool
@@ -97,6 +100,7 @@ const (
 	annCommands = "swath.commands"
 	annFamiliar = "swath.familiar"
 	annShown    = "swath.shown"
+	annWritten  = "swath.written"
 	annRepeat   = "swath.repeatable"
 )
 
@@ -108,7 +112,7 @@ func Define(fs *pflag.FlagSet, f Flag) *pflag.Flag {
 	}
 	fl.Annotations = map[string][]string{
 		annMetavar: {f.Metavar}, annLong: {f.Long}, annDefault: {f.Default}, annGroup: {f.Group}, annCommands: f.Commands, annFamiliar: f.Familiar, annShown: {f.Shown},
-		annRepeat: {strconv.FormatBool(f.Repeatable)},
+		annWritten: {strconv.FormatBool(f.Written)}, annRepeat: {strconv.FormatBool(f.Repeatable)},
 	}
 	return fl
 }
@@ -123,7 +127,7 @@ func Described(fl *pflag.Flag) Flag {
 		return ""
 	}
 	return Flag{Name: fl.Name, Short: fl.Shorthand, Value: fl.Value, Usage: fl.Usage, Metavar: a(annMetavar), Long: a(annLong),
-		Default: a(annDefault), Group: a(annGroup), Commands: fl.Annotations[annCommands], Familiar: fl.Annotations[annFamiliar], Shown: a(annShown), Repeatable: a(annRepeat) == "true"}
+		Default: a(annDefault), Group: a(annGroup), Commands: fl.Annotations[annCommands], Familiar: fl.Annotations[annFamiliar], Shown: a(annShown), Written: a(annWritten) == "true", Repeatable: a(annRepeat) == "true"}
 }
 
 // Choices are an enum's values, from its Metavar (auto|table|tsv|jsonl);
@@ -196,8 +200,8 @@ func File(p *string) pflag.Value { return (*fileValue)(p) }
 type fileValue string
 
 func (t *fileValue) Set(v string) error {
-	if urlForPath(v) {
-		return errors.New("want a local path")
+	if err := urlForPath(v); err != nil {
+		return err
 	}
 	*t = fileValue(v)
 	return nil

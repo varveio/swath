@@ -1831,7 +1831,9 @@ func (a *attempt) commit(s schema.Info, src registry.Source, listed time.Time) (
 	// (retained parts' from their records): each row once, however it
 	// reached its part (listed, replayed from spill, after a retry). A
 	// dataset of no part is sized when this invocation measured sizes.
-	meta.CommittedObjectBytes = dataset.ObjectBytes(parts, sum.Output.ObjectBytes != nil)
+	if meta.CommittedObjectBytes, err = dataset.ObjectBytes(parts, sum.Output.ObjectBytes != nil); err != nil {
+		return a.fail(err)
+	}
 	// Committed once the manifest is installed: the terminal account is
 	// frozen then, in the same step, before anything that can block or
 	// fail; the report follows and can no longer revoke the dataset.

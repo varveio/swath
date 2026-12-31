@@ -143,7 +143,7 @@ var EngineGroup = &registry.FlagGroup{
 				Usage: "list with one continuation-token chain (no ranges; the reference)"})
 			Define(f, Flag{Name: "max-keys", Value: Count64(&p.MaxKeys, 0), Metavar: "N",
 				Usage: "with --sequential, stop after N objects (marked incomplete)"})
-			Define(f, Flag{Name: TraceFlag, Shown: ShownPlace, Value: File(&c.Trace), Metavar: "FILE",
+			Define(f, Flag{Name: TraceFlag, Shown: ShownPlace, Written: true, Value: File(&c.Trace), Metavar: "FILE",
 				Usage: "write the range engine's run trace (JSON Lines) to FILE",
 				Long:  "Every range made, claimed, paged, split and ended, with its keys; tools/explainer reads it. Events the file cannot keep up with are dropped, never waited for (trace.dropped)."})
 			Define(f, Flag{Name: "seed-from-tile-pages", Metavar: "N", Usage: fmt.Sprintf("a counted --seed-from's tiles hold N pages (default %d)", keyrange.TilePages),

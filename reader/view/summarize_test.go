@@ -4,8 +4,10 @@
 package view
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"math"
 	"os"
 	"path/filepath"
@@ -15,6 +17,7 @@ import (
 	"time"
 
 	"github.com/parquet-go/parquet-go"
+	seekparquet "github.com/varveio/seekparquet/go"
 
 	"github.com/varveio/swath/reader"
 	"github.com/varveio/swath/reader/listing"
@@ -360,5 +363,89 @@ func TestSummarizeCancelled(t *testing.T) {
 	}
 	if sums, e, err := inv.Summarize(context.Background(), nil, listing.SummaryOptions{}); err != nil || len(sums) != 0 {
 		t.Fatalf("no targets: %v, %+v, %v", sums, e, err)
+	}
+}
+
+// TestSummarizeReadsKeysOnce: a summary checks every key of a cold inventory
+// of several parts, and a second one of the same inventory does not read the
+// key column again.
+func TestSummarizeReadsKeysOnce(t *testing.T) {
+	rows := make([]rec, 20000)
+	for i := range rows {
+		// 16 digits that compress to no less than their 8 bytes.
+		rows[i] = rec{key: fmt.Sprintf("k/%06d/%016x", i, uint64(i+1)*0x9e3779b97f4a7c15), size: ptr(int64(i % 7)), modified: ptr(base)}
+	}
+	keyBytes := int64(8 * len(rows))
+	dir := write(t, fixture{id: reader.S3ObjectsV1, rows: rows, pageRows: 1000, groupRows: 5000, partBytes: 64 << 10})
+	if parts, _ := shape(t, dir); parts < 3 {
+		t.Fatalf("%d parts: the fixture needs one that holds neither end of the target", parts)
+	}
+	inv, src := cold(t, dir)
+	var read [2]int64
+	for i := range read {
+		clear(src.read)
+		sums, _, err := inv.Summarize(t.Context(), []listing.Target{{Subtree: true}}, listing.SummaryOptions{})
+		if err != nil || sums[0].Entries != int64(len(rows)) {
+			t.Fatalf("summary %d: %+v, %v; want %d entries", i, sums, err, len(rows))
+		}
+		for _, n := range src.read {
+			read[i] += n
+		}
+	}
+	if read[0] < keyBytes || read[1] >= keyBytes {
+		t.Errorf("summaries read %d and then %d bytes; the keys are at least %d, to be read by the first alone", read[0], read[1], keyBytes)
+	}
+}
+
+// TestSummarizeInvalidKey: a summary refuses keys in order, one of them not the
+// UTF-8 its column declares.
+func TestSummarizeInvalidKey(t *testing.T) {
+	dir := write(t, fixture{id: reader.S3ObjectsV1, rows: []rec{{key: "a"}, {key: "b"}, {key: "c"}}})
+	// Write the part again, as no swath writer does, with "b\xff" for "b".
+	part := filepath.Join(dir, "data", "part-00000.parquet")
+	b, err := os.ReadFile(part)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f, err := parquet.OpenFile(bytes.NewReader(b), int64(len(b)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	rows := make([]parquet.Row, 3)
+	if n, err := f.RowGroups()[0].Rows().ReadRows(rows); n != 3 {
+		t.Fatalf("%d rows, %v", n, err)
+	}
+	key, _ := f.Schema().Lookup("key")
+	rows[1][key.ColumnIndex] = parquet.ByteArrayValue([]byte("b\xff")).Level(0, 0, key.ColumnIndex)
+	var out bytes.Buffer
+	w := parquet.NewWriter(&out, f.Schema(), parquet.SortingWriterConfig(parquet.SortingColumns(parquet.Ascending("key"))))
+	for _, kv := range f.Metadata().KeyValueMetadata {
+		w.SetKeyValueMetadata(kv.Key, kv.Value)
+	}
+	if _, err := w.WriteRows(rows); err != nil {
+		t.Fatal(err)
+	}
+	if err := errors.Join(w.Close(), os.WriteFile(part, out.Bytes(), 0o644)); err != nil {
+		t.Fatal(err)
+	}
+	manifest := filepath.Join(dir, "manifest.json")
+	m, err := os.ReadFile(manifest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	size := fmt.Appendf(nil, `"bytes": %d`, len(b))
+	if n := bytes.Count(m, size); n != 1 {
+		t.Fatalf("the manifest has %s %d times, want once", size, n)
+	}
+	m = bytes.Replace(m, size, fmt.Appendf(nil, `"bytes": %d`, out.Len()), 1)
+	if err := os.WriteFile(manifest, m, 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	inv, _ := cold(t, dir)
+	_, _, err = inv.Summarize(t.Context(), []listing.Target{{Subtree: true}}, listing.SummaryOptions{})
+	var refused *seekparquet.RefusalError
+	if !errors.Is(err, listing.ErrInvalidPage) || !errors.As(err, &refused) || refused.Code != seekparquet.CodeInvalidKey || refused.Row != 1 {
+		t.Errorf("a summary of an invalid key: %v, want ErrInvalidPage for the key of row 1", err)
 	}
 }

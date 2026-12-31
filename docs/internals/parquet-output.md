@@ -365,13 +365,15 @@ a declaration that names no string column. A local tree declares its containers 
 which `swath du` counts in `dirs` rather than as objects, and refuses a `Container` set directly;
 `schema.Info.Links` (the rows whose `kind` is `symlink`) are the rows `swath du --from-dataset` refuses as SOURCE,
 since a live listing follows a link to a directory. Its `schema.Info.NamesTier` (`names`) is the metadata tier, recorded in a manifest's `collected.metadata`, whose rows
-carry no link identity: `swath du --from-dataset` counts such a dataset's hard-linked files under every name, as
-the live run's `CheckTotals` does. Each provider
+carry no size, time or link identity: `swath du --from-dataset` counts such a dataset's hard-linked files under every name, as
+the live run's `CheckTotals` does, and refuses size and time filters by the live run's own check (`filter.Spec.CheckNames`). Each provider
 lists its bound schemas' `Info` in `registry.Factory.Schemas`, so `registry.SchemaInfo` finds a dataset's
 declarations by its schema id: `swath du --from-dataset` binds the same totals and filters to a payload that reads
 the dataset's columns (`registry.DatasetTotals`). It seeks to SOURCE's prefix and reads the key and only the
 columns the totals and the filters need, in parallel scans, once every part's footer and columns are checked
-against the dataset's schema (a dataset that breaks it is refused, exit 1).
+against the dataset's schema (a dataset that breaks it is refused, exit 1). A size or time filter first reads the key
+and those columns up to the first row with the value: a dataset with objects and no such row is refused (exit 2), as the
+manifest of an import does not say which columns its listing had.
 `Info.Groups` is the ordering property; grouped rows need not be versions.
 
 `bind.Provider` resolves these accessors once when the provider opens, and refuses a malformed producer

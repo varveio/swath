@@ -71,12 +71,16 @@ func Meta(src dataset.Source, prefix string, s schema.Info, parts []dataset.Part
 	if err != nil {
 		return dataset.Meta{}, err
 	}
+	objects, err := dataset.ObjectBytes(parts, true)
+	if err != nil {
+		return dataset.Meta{}, err
+	}
 	m := dataset.Meta{SchemaID: s.ID, Groups: s.Groups,
 		Source:               src,
 		Scope:                dataset.Scope{Kind: "whole"},
 		Coverage:             dataset.Coverage{Complete: true, StopReason: source.StopEndOfScope},
 		Collected:            dataset.Collected{Columns: []string{}},
-		CommittedObjectBytes: dataset.ObjectBytes(parts, true),
+		CommittedObjectBytes: objects,
 		Origin:               b,
 	}
 	if prefix != "" {

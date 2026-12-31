@@ -61,7 +61,7 @@ var errUnknownTotal = wrap(listing.ErrUnsupported, "an aggregation left a total 
 
 // fold counts the rows of the selection's kinds in each span into their
 // groups, in one fold of opts.Workers workers that reads every value it
-// needs and checks the order of every key it counts.
+// needs and checks every key it counts.
 func (inv *Inventory) fold(ctx context.Context, spans []seekparquet.RowSpan, sel selection, opts listing.SummaryOptions) ([]tallies, error) {
 	var f seekparquet.Fold[tallies]
 	if inv.rows.hierarchical() {
@@ -87,6 +87,17 @@ func (inv *Inventory) fold(ctx context.Context, spans []seekparquet.RowSpan, sel
 		out[i] = r.Value
 	}
 	return out, nil
+}
+
+// checked reports whether an earlier read has checked every part that holds a
+// row of spans, so that their positions count them. It reads nothing.
+func (inv *Inventory) checked(ctx context.Context, spans []seekparquet.RowSpan) (bool, error) {
+	plan, err := inv.sp.PlanRows(ctx, spans, nil, nil)
+	if err != nil {
+		return false, err
+	}
+	_, exact := plan.Count()
+	return exact, nil
 }
 
 // objectFold counts an object inventory's rows, checking every row as the

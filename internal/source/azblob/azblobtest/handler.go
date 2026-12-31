@@ -171,7 +171,7 @@ func TreeHandler(s *TreeStore, account, container string) http.Handler {
 }
 
 // ListXML is out as Azure's XML List Blobs answer: its blobs, with their
-// size, blob type, access tier, last-modified time and user metadata where
+// size, content MD5, blob type, access tier, last-modified time and user metadata where
 // set, and its prefixes, in out's order, then the next marker. A
 // hierarchical namespace's directory (Dir) is a <BlobPrefix> named with
 // its trailing '/', with its properties and the ResourceType directory,
@@ -202,11 +202,14 @@ func ListXML(out *client.ListOutput) string {
 	return b.String()
 }
 
-// writeProperties writes it's <Properties>: its size, blob type, access
+// writeProperties writes it's <Properties>: its size, content MD5, blob type, access
 // tier and last-modified time where set, and resource, its ResourceType,
 // unless "".
 func writeProperties(b *strings.Builder, it *client.Item, resource string) {
 	fmt.Fprintf(b, "<Properties><Content-Length>%d</Content-Length>", it.Size)
+	if it.ContentMD5 != "" {
+		fmt.Fprintf(b, "<Content-MD5>%s</Content-MD5>", it.ContentMD5)
+	}
 	if it.BlobType != "" {
 		fmt.Fprintf(b, "<BlobType>%s</BlobType>", it.BlobType)
 	}

@@ -152,6 +152,15 @@ func (s *Spec) Reads() (size, mtime, class bool) {
 	return s.MinSize != "" || s.MaxSize != "", s.Since != "" || s.Until != "", len(s.StorageClasses) > 0
 }
 
+// CheckNames refuses the size and time filters on a listing of names alone
+// (schema.Info.NamesTier), a live one or a saved one's rows.
+func (s *Spec) CheckNames() error {
+	if size, mtime, _ := s.Reads(); size || mtime {
+		return errors.New("--min-size, --max-size, --modified-since and --modified-until read each entry's stat: not with --metadata names")
+	}
+	return nil
+}
+
 // globSet is an option's globs: names, the alternation of their spellings
 // (one per {} alternative) that do not end in '/', matched against a key
 // without its trailing '/' (a directory's row as its name), and dirs, of
@@ -348,6 +357,7 @@ func Compile[P any](s *Spec, sc *schema.Schema[P]) (func(*schema.Row[P]) bool, e
 		return nil, fmt.Errorf("--storage-class needs a storage class column; schema %s has none", sc.ID)
 	}
 	keyOut, _ := s.KeyExcluded() // s is valid
+	object := schema.ObjectSize(sc)
 	minS, maxS, since, until, classes := s.minSize, s.maxSize, s.since, s.until, s.classes
 	hasSize, hasMtime := s.hasSize, s.hasMtime
 	return func(r *schema.Row[P]) bool {
@@ -355,10 +365,15 @@ func Compile[P any](s *Spec, sc *schema.Schema[P]) (func(*schema.Row[P]) bool, e
 			return false
 		}
 		if hasSize {
-			// An absent size (a delete marker's) is no size: it is
-			// neither below nor within a bound, so it never matches.
-			if v, ok := size(&r.Data); !ok || v < minS || v > maxS {
+			// An object of unknown size is kept, as one without a time is:
+			// the totals count it in size_missing. What is no object (a
+			// delete marker, a directory) has no size to match a bound.
+			if v, ok := size(&r.Data); ok && (v < minS || v > maxS) {
 				return false
+			} else if !ok {
+				if _, other := object(&r.Data); other {
+					return false
+				}
 			}
 		}
 		if hasMtime {

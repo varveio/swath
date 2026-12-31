@@ -66,13 +66,14 @@ func checkTextName(name string) error {
 // device (-o /dev/null), naming what to do instead.
 func usableDir(name string) error {
 	fi, err := os.Stat(strings.TrimRight(name, `/\`))
+	shown := registry.RedactPlace(name)
 	switch {
 	case err != nil || fi.IsDir():
 		return nil
 	case !fi.Mode().IsRegular():
-		return fmt.Errorf("-o %s is not a directory, and a dataset is one; rows to stdout need no -o, and swath diag count lists without writing", name)
+		return fmt.Errorf("-o %s is not a directory, and a dataset is one; rows to stdout need no -o, and swath diag count lists without writing", shown)
 	}
-	return fmt.Errorf("-o %s: %s is a file, and a dataset is a directory; rows go to a file named .tsv or .jsonl", name, strings.TrimRight(name, `/\`))
+	return fmt.Errorf("-o %s: %s is a file, and a dataset is a directory; rows go to a file named .tsv or .jsonl", shown, strings.TrimRight(shown, `/\`))
 }
 
 // formatError refuses a --format value, with what was likely meant: the
@@ -163,15 +164,22 @@ func unwrittenExt(name string) string {
 	return ""
 }
 
-// schemeTypo refuses a path whose first segment is a provider's scheme and
-// a colon (s3:/bkt/x): a URL typed with one slash, which would otherwise be
-// a local path. It names the URL meant, and the spelling of the local path.
+// schemeTypo refuses a path that was meant for a URL (registry.MistypedURL): one
+// typed with one slash (s3:/bkt/x), or with a credential and no scheme://, which
+// would otherwise be a local path. It names the URL meant, if a scheme is given,
+// and how to spell the local path.
 func schemeTypo(path string) error {
 	u, ok := registry.MistypedURL(path)
 	if !ok {
 		return nil
 	}
 	shown := registry.RedactPlace(path)
+	switch {
+	case u == "":
+		return fmt.Errorf("%s starts with NAME:SECRET@, as an address with a credential in it does: write SCHEME://BUCKET[/PREFIX], and give credentials by their own options (%s)", shown, cli.LocalPathAdvice(path))
+	case shown != path: // ./ before what is shown would name another path
+		return fmt.Errorf("%s is a local path (did you mean %s? %s)", shown, registry.RedactPlace(u), cli.LocalPathAdvice(path))
+	}
 	return fmt.Errorf("%s is a local path (did you mean %s? for a local directory write ./%s)", shown, registry.RedactPlace(u), shown)
 }
 
@@ -284,7 +292,7 @@ func resolveText(o *options, stdoutTTY bool) (*textout.Config, error) {
 			}
 		}
 		if parent := filepath.Dir(path); !isDir(parent) {
-			return nil, fmt.Errorf("-o %s: its directory %s does not exist", o.out, parent)
+			return nil, fmt.Errorf("-o %s: its directory %s does not exist", registry.RedactPlace(o.out), registry.RedactPlace(parent))
 		}
 		return &textout.Config{Format: format, Path: path, Compression: comp}, nil
 	}

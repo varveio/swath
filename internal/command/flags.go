@@ -111,7 +111,7 @@ func registerFlags(f *pflag.FlagSet, o *options, diag bool) {
 
 	out := func(flags ...cli.Flag) { cli.DefineAll(f, writing, flags...) }
 	out(cli.OutputFlag(&o.out, cli.Said{Usage: "a dataset DIR, a .tsv or .jsonl file (.gz, .zst), or - (stdout)",
-		Long: "A name ending in .parquet is refused unless it ends in / (an explicit directory). A file's name says its format; a --format that agrees with it is accepted."}))
+		Long: "A name ending in .parquet is refused unless it ends in / (an explicit directory). A file's name says its format; a --format that agrees with it is accepted. The SOURCE file, or a file another option names for this command to read, is refused under any name (exit 2)."}))
 	def(cli.Flag{Name: "format", Value: cli.Text(&o.format), Metavar: "auto|table|tsv|jsonl", Group: cli.GroupOutput,
 		Commands: []string{cmdList, cmdDu, cmdDiagList}, Usage: "on stdout: auto is the table on a terminal, TSV otherwise"})
 	def(cli.Flag{Name: "no-header", Value: cli.Switch(&o.noHeader), Group: cli.GroupOutput, Commands: []string{cmdList, cmdDu, cmdDiagList},
@@ -144,7 +144,7 @@ func registerFlags(f *pflag.FlagSet, o *options, diag bool) {
 		Usage: "drop keys this RE2 regex matches anywhere in the key (repeatable)"})
 	def(cli.Flag{Name: "min-size", Value: cli.Text(&o.filter.MinSize), Metavar: "SIZE", Group: cli.GroupFilters,
 		Usage: "keep objects (local: entries) of at least this size (1K, 1.5GiB)",
-		Long:  "Every SIZE: a number, 1.5 too, of bytes, or of K, M, G, T, P, E or KiB, MiB, ... (powers of 1024) or KB, MB, ... (powers of 1000), in any case."})
+		Long:  "Every SIZE: a number, 1.5 too, of bytes, or of K, M, G, T, P, E or KiB, MiB, ... (powers of 1024) or KB, MB, ... (powers of 1000), in any case. An object of unknown size passes --min-size and --max-size."})
 	def(cli.Flag{Name: "max-size", Value: cli.Text(&o.filter.MaxSize), Metavar: "SIZE", Group: cli.GroupFilters,
 		Usage: "keep objects or entries of at most this size"})
 	def(cli.Flag{Name: "modified-since", Value: cli.Text(&o.filter.Since), Metavar: "TIME", Group: cli.GroupFilters,
@@ -189,8 +189,8 @@ func registerFlags(f *pflag.FlagSet, o *options, diag bool) {
 		Usage: "stop after waiting this long on a full spill cap (exit 74); 0: wait",
 		Long:  "Listing waits on the output while spill is refused, which on a large bucket can be close to a stall; after 2 minutes swath says so. Set it on an unattended run to stop instead (cause spill_budget), then resume with more disk or a larger --spill-budget. Only a dataset run of an object store (one with a journal) resumes where it stopped." + cli.DurationOrOffUnits})
 
-	def(cli.ReportFlag(&o.report, "Written on success or failure, not when the command line does not parse. Refused before listing (exit 2): a directory; a missing parent, unless it is the -o directory list creates; - where stdout carries rows; the local source or an existing regular file or symlink inside it, even inside -o. "+
-		"This covers every local operand, file:// URL and recorded resume source, even on a refused command line. A resume that cannot tell what the run listed warns and keeps an existing FILE. Non-regular streams are allowed; a stream to a multiply linked regular file is refused. Failing the final write exits 1."))
+	def(cli.ReportFlag(&o.report, "Written on success or failure, not when the command does not parse. Refused before listing (exit 2): a directory; a missing parent, unless it is the -o directory list creates; - where stdout carries rows; the local source or an existing regular file or symlink inside it, even inside -o; a file another option reads. "+
+		"This covers every local operand, file:// URL and recorded resume source, even on a refused command. A resume that cannot tell what the run listed warns and keeps an existing FILE. Non-regular streams are allowed; a stream to a multiply linked regular file is refused. Failing the final write exits 1."))
 	o.term.register(f)
 
 	o.spillCompress = true

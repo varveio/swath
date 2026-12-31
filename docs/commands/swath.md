@@ -74,12 +74,25 @@ Swath redacts credential arguments: `--azure-sas-token`, `--output-azure-sas-tok
 given to `-o` are `[redacted]` in errors, logs, the report and the journal. A value of `--endpoint-url`,
 `--output-endpoint-url` or `--hdfs-namenode` is shown only when it is an `http` or
 `https` URL with none of them, and is `[redacted]` whole otherwise.
-Plain paths are shown as typed, but for a signed URL's query in a file's name (`x.parquet?X-Amz-Signature=…`).
+The query of a signed URL in an address is redacted. A plain path is shown as typed: a local file's name that holds what
+looks like a signed query (`x.parquet?X-Amz-Signature=…`) can be shown and recorded with it, as in the closing line and
+run record of `-o`, or in a `--ca-bundle` or credentials-file error.
 
 An address with the query of a signed URL is refused (exit 2), after `?` or `#`, percent-encoded or not: `X-Amz-…`, `X-Goog-…`,
 `Signature`, `token` or a SAS's `sig`, `se`, `sp`, `sv`, `sr`. Any other `?` is part of the prefix. So is refused what an `s3://`
 address has before its bucket, or after it and a colon (`s3://NAME:SECRET/`), but for a [tenant](../sources/s3.md#tenants).
 An option that takes a local path refuses a URL, also without its slashes (`s3:b/p`, `https:/…`); write `./s3:b` for that file.
+A path is refused too, as a SOURCE, an `-o` or the file or directory an option names, and is `[redacted]` in the refusal, when it
+starts with a scheme and two or more slashes, whatever follows them (`s3//bkt/p`, `s3//NAME:SECRET/path`), or has `NAME:SECRET@` at
+its start (`KEY:SECRET@bkt`, `me@example.org:SECRET@bkt`), after two slashes (`//KEY:SECRET@bkt`) or after a scheme and one
+(`s3/KEY:SECRET@bkt`). `swath show` and `du --from-dataset` open, and name, a directory of such a name that is there.
+NAME holds no slash; SECRET may, so this takes in local paths such as `2026-01-01T00:00/node_modules/@types` and `user@host:dir@snap`
+(not `user@host:dir`). For a local path of either form write `./` before it (`./s3//bkt/p`), or give its full path; one that starts
+with two slashes needs its full path. Other mistyped addresses are still read, and shown, as local paths: without a scheme and two
+slashes, one that has no `NAME:SECRET@` (`NAME:SECRET/path`, `SECRET@bkt`, `s3/NAME:SECRET/path`), has it after one slash and a word that
+is no scheme (`minio/KEY:SECRET@bkt`, or `s3` with a space before it) or after `..//` (`..//KEY:SECRET@bkt`), starts with a drive (one letter,
+a colon and a slash: `a:/SECRET@bkt`), has the scheme's `:` or slashes, or a `://` before SECRET, percent-encoded (`s3%3A%2F%2FKEY:SECRET@bkt`, `KEY:%2F%2FSECRET@bkt`), or has it percent-encoded twice. A complete address whose credential reads as a host and its
+port (`https://KEY:443/SECRET@host`) is shown as typed.
 
 `-h` prints a command's short help (the usage, the examples and the most used options), `--help` all of it.
 Both go to stdout and exit 0; `swath` alone prints its own short help. `swath list` and `swath du` refuse `-h`

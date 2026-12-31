@@ -45,9 +45,10 @@ type DatasetRead struct {
 // It seeks to prefix and reads the key and only the columns the totals and
 // the filters read, with workers concurrent scans (Plan.ScanParallel; a
 // tally with a view takes each shard's rows as one run, scanRuns). A
-// totals or filter option the schema cannot answer, and a dataset whose
+// totals or filter option the schema cannot answer, a dataset whose
 // parts break its schema (reader.Dataset.CheckSchema: every part's footer
-// and columns), are refused before any row is read.
+// and columns), and a size or time filter on a dataset that records none
+// (UnrecordedError) are refused before any row is summed.
 func DatasetTotals(ctx context.Context, d *reader.Dataset, prefix string, relative bool, f *filter.Spec, t *totals.Tally, workers int) (DatasetRead, error) {
 	var read DatasetRead
 	id := d.Metadata().SchemaID
@@ -88,6 +89,9 @@ func DatasetTotals(ctx context.Context, d *reader.Dataset, prefix string, relati
 	// totaled (a part without kind would count its directories as files).
 	if err := d.CheckSchema(ctx); err != nil {
 		return read, fmt.Errorf("the dataset does not hold schema %s as swath writes it: %w", id, err)
+	}
+	if err := checkRecorded(ctx, d, &s, read.Columns, f); err != nil {
+		return read, err
 	}
 	span, trim := seekparquet.PrefixSpan([]byte(prefix)), len(prefix)
 	if relative && !strings.HasSuffix(prefix, "/") {
@@ -134,6 +138,60 @@ func DatasetTotals(ctx context.Context, d *reader.Dataset, prefix string, relati
 	}
 	read.Rows, read.Filtered = rows.Load(), filtered.Load()
 	return read, err
+}
+
+// UnrecordedError refuses filters (Flags) on a value that no row of the
+// dataset has.
+type UnrecordedError struct{ Flags, Value string }
+
+func (e *UnrecordedError) Error() string {
+	return fmt.Sprintf("%s: the dataset records no %s", e.Flags, e.Value)
+}
+
+// checkRecorded refuses the size and time filters of f where the whole
+// dataset, whatever part of it is summed, has rows that lack the value and
+// none that has it: the import of a listing that did not say, of which the
+// manifest records nothing. It reads columns, s's projected ones, up to the
+// first value. Storage classes are not checked: the objects of a live
+// listing may have none, and match no class.
+func checkRecorded(ctx context.Context, d *reader.Dataset, s *schema.Schema[stored], columns []string, f *filter.Spec) error {
+	size, mtime, _ := f.Reads()
+	object := schema.ObjectSize(s)
+	for _, c := range []struct {
+		on            bool
+		column        string
+		flags, values string
+		needs         func(*stored) bool // whether a row without the value should have it
+	}{
+		{size, totals.Size, "--min-size and --max-size", "sizes", func(p *stored) bool { _, other := object(p); return !other }},
+		{mtime, "last_modified", "--modified-since and --modified-until", "modification times", func(*stored) bool { return true }},
+	} {
+		if !c.on {
+			continue
+		}
+		value := s.Columns[slices.IndexFunc(s.Columns, func(col schema.Column[stored]) bool { return col.Name == c.column })].Int
+		lacks := false
+		if err := d.SeekParquet().Scan(ctx, seekparquet.Query{Columns: columns}, nil, func(b *seekparquet.Batch) error {
+			p := stored{cols: make([]seekparquet.ColumnView, len(columns))}
+			for j := range p.cols {
+				p.cols[j] = b.Column(j)
+			}
+			for p.i = range b.Len() {
+				if _, ok := value(&p); ok {
+					lacks = false
+					return seekparquet.Stop
+				}
+				lacks = lacks || c.needs(&p)
+			}
+			return nil
+		}); err != nil {
+			return err
+		}
+		if lacks {
+			return &UnrecordedError{c.flags, c.values}
+		}
+	}
+	return nil
 }
 
 // scanRuns scans plan as Plan.ScanParallel does, workers shards at a time

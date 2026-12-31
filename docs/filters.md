@@ -51,7 +51,7 @@ selected: complete
   coverage  nothing unreadable; filtered: include=*.txt, exclude=photos/**, min_size=4; no exclusions
 ```
 
-- Size bounds accept binary units (`1M`, `1MiB`) and decimal units (`1MB`). An S3 delete marker never matches a size bound.
+- Size bounds accept binary units (`1M`, `1MiB`) and decimal units (`1MB`). An object of unknown size passes one, and a total counts it in `size_missing`. An S3 delete marker never matches.
 - Time bounds accept a date (`2026-01-01`, the whole day in UTC), a time with `Z` or an offset, and `now-7d`, counted back from the invocation. [Every form](commands/swath.md#times). A row with no modification time passes a time bound. A resumable listing keeps the instant a bound came to.
 - A comma-separated or repeated storage class matches without regard to case. Use it for S3 or GCS classes or Azure Blob access tiers such as `Hot`, `Cool`, `Cold` and `Archive`. A missing class never matches.
 

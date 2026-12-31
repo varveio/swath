@@ -69,7 +69,8 @@ its schema spec, verifies every part through SeekParquet, then checks each part'
 columns from the verified footer. Registered columns must be top-level and
 non-repeated, with the declared physical/logical type and requiredness, and every part
 has every registered column. Unknown extra columns are ignored. This checks
-neither every row's values nor part digests.
+neither every row's values nor part digests. `Dataset.CheckPartSchema(ctx, part)` checks the key declaration and one
+part's columns alone, without opening the others; it does not admit the dataset.
 
 `Schema(id)` returns a copy of a schema spec, including its `EntryModel` (`EntryObject`, `EntryLocal` or
 `EntryTree`), canonical `SourceKind` and `RowsAreCurrentObjects()` (true only for current-object schemas, where
@@ -197,7 +198,13 @@ inventory, which `Close` closes; `view.Open(d)` takes a `Dataset` the caller ope
 refuse a dataset of versions, whose keys repeat, and one whose manifest records no scope, with
 `listing.ErrUnsupported`. `Page` is SeekParquet's delimited `List`, with opaque tokens bound to the manifest
 digest (that of the dataset's `manifest.json`, `initial_manifest_sha256`, on a later snapshot, so a token continues
-by key from one snapshot to a later one) and the prefix; `Lookup` reads the key's row; `Walk` is a range scan, in parallel shards unless `Workers` is 1, handing each shard's batches to `emit` from its own worker when the request sets `ConcurrentEmit`;
+by key from one snapshot to a later one) and the prefix, or, where a token cannot be kept, continued after a
+child's key (`PageRequest.After`). Each child prefix or directory carries in `SubtreeEntries` how many entries the
+inventory lists under it, where listing the page established that (nil is unknown, never zero), and a child prefix in
+`Self` the object at exactly its key, checked as any entry is; neither costs a read. `PageRequest.OmitValues` reads
+keys and kinds alone, to count a level's names or collect its child prefixes. `Lookup` reads the key's row; `Walk` is a range scan, in parallel
+shards unless `Workers` is 1, handing each shard's batches to `emit` from its own worker when the request sets
+`ConcurrentEmit`;
 `Scan` is a page of that walk in the dataset's key order, unsigned byte order of the raw keys: SeekParquet's `Rows`
 over the prefix's span from the first key after `After`, or past every key that begins with it with `AfterSubtree`,
 so that a page costs one seek and `Limit` rows and one more however far into the prefix it starts (a page that finds no entry in a local directory also looks the directory up). Its `Next` is the

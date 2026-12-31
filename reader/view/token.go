@@ -8,6 +8,7 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"strings"
+	"unicode/utf8"
 
 	seekparquet "github.com/varveio/seekparquet/go"
 
@@ -46,7 +47,8 @@ func encodeToken(bind string, c *seekparquet.Cursor) (string, error) {
 // decodeToken returns the cursor a token of prefix's level, bound as bind,
 // carries: nil for the empty token, which starts the level. A token of
 // another version or binding, or whose cursor is not after an entry of
-// the level, is ErrInvalidToken.
+// the level, is ErrInvalidToken. It does not judge the keys' form further: a
+// page of a malformed inventory issues tokens for the keys that it lists.
 func decodeToken(prefix []byte, bind, token string) (*seekparquet.Cursor, error) {
 	if token == "" {
 		return nil, nil
@@ -62,13 +64,46 @@ func decodeToken(prefix []byte, bind, token string) (*seekparquet.Cursor, error)
 	if err != nil {
 		return nil, badToken("its cursor does not parse")
 	}
-	switch {
-	case c.Key != nil && (c.Offset != 0 || !bytes.HasPrefix(c.Key, prefix)):
-		return nil, badToken("its cursor is after no entry of the level")
-	case c.Prefix != nil && (len(c.Prefix) <= len(prefix) || !bytes.HasPrefix(c.Prefix, prefix) || c.Prefix[len(c.Prefix)-1] != '/'):
+	row := c.Key != nil && c.Offset == 0 && (bytes.Equal(c.Key, prefix) || isChild(prefix, c.Key) && !isDir(c.Key))
+	if !row && !(isChild(prefix, c.Prefix) && isDir(c.Prefix)) {
 		return nil, badToken("its cursor is after no entry of the level")
 	}
 	return c, nil
+}
+
+// isChild reports whether key is one name after prefix, which a "/" may end
+// and which may be empty before it ("a//" in "a/").
+func isChild(prefix, key []byte) bool {
+	name, ok := bytes.CutPrefix(key, prefix)
+	return ok && len(name) > 0 && bytes.IndexByte(name[:len(name)-1], '/') < 0
+}
+
+// isDir reports whether a child's key is a common prefix's or a directory's.
+func isDir(key []byte) bool { return key[len(key)-1] == '/' }
+
+// checkAfter refuses a PageRequest.After that no child of prefix can have as
+// its key: with a NUL, with an empty name in a tree, or, on an object store,
+// not UTF-8.
+func (inv *Inventory) checkAfter(prefix, key []byte) error {
+	valid := isChild(prefix, key) && bytes.IndexByte(key, 0) < 0
+	if inv.rows.hierarchical() {
+		valid = valid && key[0] != '/' && !bytes.HasSuffix(key, []byte("//"))
+	} else {
+		valid = valid && utf8.Valid(key)
+	}
+	if !valid {
+		return invalid("a page's After is not the key of a child of its Prefix")
+	}
+	return nil
+}
+
+// cursorAfter returns the cursor after a child's key, past every key under it
+// when it ends in "/".
+func cursorAfter(key []byte) *seekparquet.Cursor {
+	if isDir(key) {
+		return seekparquet.PrefixCursor(key)
+	}
+	return seekparquet.RowCursor(key, 0)
 }
 
 func badToken(reason string) error {
