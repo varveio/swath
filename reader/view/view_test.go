@@ -264,6 +264,12 @@ func TestRequestChecks(t *testing.T) {
 		"negative summary workers": third(objects.Summarize(ctx, nil, listing.SummaryOptions{Workers: -1})),
 		"empty exact target":       third(objects.Summarize(ctx, []listing.Target{{}}, listing.SummaryOptions{})),
 		"local subtree no slash":   third(files.Summarize(ctx, []listing.Target{{Key: []byte("d"), Subtree: true}}, listing.SummaryOptions{})),
+		"after the prefix itself":  second(objects.Page(ctx, listing.PageRequest{Prefix: []byte("a/"), After: []byte("a/"), Limit: 1})),
+		"after an outside key":     second(objects.Page(ctx, listing.PageRequest{Prefix: []byte("a/"), After: []byte("b"), Limit: 1})),
+		"after a grandchild":       second(objects.Page(ctx, listing.PageRequest{Prefix: []byte("a/"), After: []byte("a/b/c"), Limit: 1})),
+		"after a grandchild/":      second(objects.Page(ctx, listing.PageRequest{Prefix: []byte("a/"), After: []byte("a/b/c/"), Limit: 1})),
+		"after a NUL":              second(objects.Page(ctx, listing.PageRequest{Prefix: []byte("a/"), After: []byte("a/\x00"), Limit: 1})),
+		"after with a token":       second(objects.Page(ctx, listing.PageRequest{Prefix: []byte("a/"), After: []byte("a/b"), Token: "t", Limit: 1})),
 		"NUL in a subtree target":  third(objects.Summarize(ctx, []listing.Target{{Key: []byte{0}, Subtree: true}}, listing.SummaryOptions{})),
 	} {
 		if !errors.Is(err, listing.ErrInvalidRequest) {

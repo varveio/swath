@@ -32,7 +32,7 @@ func (inv *Inventory) Lookup(ctx context.Context, key []byte) (listing.LookupRes
 		return result, nil
 	}
 
-	found, err := inv.entries(ctx, inv.keys(key))
+	found, err := inv.entries(ctx, inv.keys(key), inv.rows)
 	if err != nil {
 		return listing.LookupResult{}, failed(ctx, err)
 	}
@@ -143,8 +143,9 @@ func foundKind(found map[string]*listing.Entry, keys [][]byte, k listing.Kind) b
 	return false
 }
 
-// entries reads the entries at keys, by their keys, in one planned scan.
-func (inv *Inventory) entries(ctx context.Context, keys [][]byte) (map[string]*listing.Entry, error) {
+// entries reads the entries at keys, as rows projects them, by their keys, in
+// one planned scan.
+func (inv *Inventory) entries(ctx context.Context, keys [][]byte, rows rowShape) (map[string]*listing.Entry, error) {
 	if len(keys) == 0 {
 		return map[string]*listing.Entry{}, nil
 	}
@@ -156,18 +157,17 @@ func (inv *Inventory) entries(ctx context.Context, keys [][]byte) (map[string]*l
 		selections[i] = seekparquet.Selection{Span: seekparquet.KeySpan(key)}
 	}
 
-	plan, err := inv.sp.Plan(ctx, selections, inv.rows.columns, nil)
+	plan, err := inv.sp.Plan(ctx, selections, rows.columns, nil)
 	if err != nil {
 		return nil, err
 	}
-	return inv.read(ctx, plan)
+	return inv.read(ctx, plan, rows)
 }
 
-// read reads the entries a plan with the view's projection selects, by
-// their keys.
-func (inv *Inventory) read(ctx context.Context, plan *seekparquet.Plan) (map[string]*listing.Entry, error) {
+// read reads the entries a plan of rows' columns selects, by their keys.
+func (inv *Inventory) read(ctx context.Context, plan *seekparquet.Plan, rows rowShape) (map[string]*listing.Entry, error) {
 	found := map[string]*listing.Entry{}
-	d := decoder{rows: inv.rows}
+	d := decoder{rows: rows}
 	var batch []listing.Entry
 	err := plan.Scan(ctx, nil, func(b *seekparquet.Batch) error {
 		var err error

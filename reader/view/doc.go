@@ -108,8 +108,11 @@
 // write, or a directory whose key does not end in "/" (and the reverse)
 // is a *reader.SemanticError, and it, a key holding a NUL byte, which no
 // listing key may hold, and any data SeekParquet refuses are
-// listing.ErrInvalidPage. Summarize checks the values it sums, and the
-// order of the keys it counts but not their form.
+// listing.ErrInvalidPage. Summarize checks the
+// keys it reads to locate a target, and the target's own entry, as a listing
+// does. The count of the entries under a subtree target checks the values it
+// sums and, unless SummaryOptions.TrustKeyOrder skips them, the order and form
+// of every key and the bounds its page declares.
 //
 // # Errors
 //

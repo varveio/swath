@@ -197,7 +197,13 @@ inventory, which `Close` closes; `view.Open(d)` takes a `Dataset` the caller ope
 refuse a dataset of versions, whose keys repeat, and one whose manifest records no scope, with
 `listing.ErrUnsupported`. `Page` is SeekParquet's delimited `List`, with opaque tokens bound to the manifest
 digest (that of the dataset's `manifest.json`, `initial_manifest_sha256`, on a later snapshot, so a token continues
-by key from one snapshot to a later one) and the prefix; `Lookup` reads the key's row; `Walk` is a range scan, in parallel shards unless `Workers` is 1, handing each shard's batches to `emit` from its own worker when the request sets `ConcurrentEmit`;
+by key from one snapshot to a later one) and the prefix, or, where a token cannot be kept, continued after a
+child's key (`PageRequest.After`). Each child prefix or directory carries in `SubtreeEntries` how many entries the
+inventory lists under it, where listing the page established that (nil is unknown, never zero), and a child prefix in
+`Self` the object at exactly its key, checked as any entry is; neither costs a read. `PageRequest.OmitValues` reads
+keys and kinds alone, to count a level's names or collect its child prefixes. `Lookup` reads the key's row; `Walk` is a range scan, in parallel
+shards unless `Workers` is 1, handing each shard's batches to `emit` from its own worker when the request sets
+`ConcurrentEmit`;
 `Scan` is a page of that walk in the dataset's key order, unsigned byte order of the raw keys: SeekParquet's `Rows`
 over the prefix's span from the first key after `After`, or past every key that begins with it with `AfterSubtree`,
 so that a page costs one seek and `Limit` rows and one more however far into the prefix it starts (a page that finds no entry in a local directory also looks the directory up). Its `Next` is the
@@ -213,6 +219,10 @@ overflows; beside it, `KnownBytes` and `KnownAllocatedBytes` add the values the 
 missing value. `SummaryOptions.OmitNewest` leaves every `Newest` nil, and the fold then reads no modification time.
 `SummaryOptions.CountFolderMarkers` also counts, in `FolderMarkers`, the counted objects whose key ends in `/` and
 whose size is 0, which the fold then reads the keys' values to find; a local inventory has none.
+`SummaryOptions.TrustKeyOrder` leaves the keys unread that a count otherwise reads only to check them, which can be
+most of the bytes it reads where keys compress badly: the manifest, footers and values are still checked, but a
+dataset whose keys are out of order can then give wrong totals instead of an error, unless an earlier read checked every
+key.
 `SummaryOptions.Workers` bounds the fold's workers, each of which decodes its own pages; zero is one for each processor.
 A local or tree inventory (`swath/local-entries/v1`, `swath/hdfs-entries/v1` and `swath/external-entries/v1`) has no storage class; a tree inventory also has no space on disk (`AllocatedBytes` and `KnownAllocatedBytes` are always nil, even when zero entries are counted) and no local mount boundaries. A walk or summary sets no limit: a caller stops it by cancelling
 its context. An object store's prefix may be any key prefix; a local or tree one is empty, the inventory's own prefix scope, or a

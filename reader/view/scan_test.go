@@ -347,11 +347,17 @@ func TestScanHandsOnUnreadPlaces(t *testing.T) {
 }
 
 // countingSource opens the files of a dataset directory and counts the
-// bytes read from each, by path.
+// bytes read from each, by path, and the times each range was read.
 type countingSource struct {
-	dir  string
-	mu   sync.Mutex
-	read map[string]int64
+	dir    string
+	mu     sync.Mutex
+	read   map[string]int64
+	ranges map[fileRange]int
+}
+
+type fileRange struct {
+	path   string
+	off, n int64
 }
 
 type countedFile struct {
@@ -378,6 +384,7 @@ func (f *countedFile) Size() int64 { return f.size }
 func (f *countedFile) ReadAt(p []byte, off int64) (int, error) {
 	f.src.mu.Lock()
 	f.src.read[f.path] += int64(len(p))
+	f.src.ranges[fileRange{f.path, off, int64(len(p))}]++
 	f.src.mu.Unlock()
 	return f.File.ReadAt(p, off)
 }
@@ -386,7 +393,7 @@ func (f *countedFile) ReadAt(p []byte, off int64) (int, error) {
 // the bytes of each file that scan reads.
 func reads(t *testing.T, dir string, req listing.ScanRequest) map[string]int64 {
 	t.Helper()
-	src := &countingSource{dir: dir, read: map[string]int64{}}
+	src := &countingSource{dir: dir, read: map[string]int64{}, ranges: map[fileRange]int{}}
 	d, err := reader.Open(context.Background(), src, seekparquet.OpenOptions{})
 	if err != nil {
 		t.Fatal(err)

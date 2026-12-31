@@ -11,13 +11,31 @@ type PageRequest struct {
 	// empty, for the root, or a directory's key.
 	Prefix []byte
 	// Token continues the level after an earlier page: that page's Next,
-	// unchanged. Empty starts the level. A token is opaque and versioned:
-	// it carries the backend's resume state, the last key returned, and a
-	// fingerprint of the source (an inventory's manifest digest) and of
-	// Prefix. A token that does not match them is ErrInvalidToken, refused
-	// before any request. Limit may change from page to page. Tokens are
-	// not signed; a caller that hands them to others signs its own.
+	// unchanged. Empty starts the level, unless After is set. A token is
+	// opaque and versioned: it carries the backend's resume state, the last
+	// key returned, and a fingerprint of the source (an inventory's manifest
+	// digest) and of Prefix. A token that does not match them is
+	// ErrInvalidToken, refused before any request. Limit may change from
+	// page to page. Tokens are not signed; a caller that hands them to
+	// others signs its own.
 	Token string
+	// After, when not empty, starts the page after the child with this key, for
+	// a caller that cannot keep a Token: past everything under it when it ends
+	// in "/". The child need not exist, but the key must have a child's form:
+	// Prefix, then one name, which a "/" may end. On a tree the name is not
+	// empty, on an object store the key is UTF-8, and neither holds a NUL. Any
+	// other key, and After with a Token, are ErrInvalidRequest: that includes
+	// a key that is not UTF-8 which a page returned from an object inventory
+	// opened without CheckSchema, whose Token still continues it. Unlike a Token
+	// it is bound to no inventory. The page has no Self. A live source refuses
+	// any After without a Token as ErrUnsupported and does not judge the key.
+	After []byte
+	// OmitValues lists an inventory's keys and kinds alone: the other columns
+	// are neither read nor checked, and the values they hold are nil. Children,
+	// Selfs, SubtreeEntries and tokens are the same as without it, so a level
+	// may be paged with it and without it by turns. A live source may still
+	// return values.
+	OmitValues bool
 	// Limit is the most children the page returns. It must be positive.
 	// The page's Self, the entry at exactly Prefix, is not a child and
 	// does not count. A page may hold fewer: a store's own answer may be
@@ -39,12 +57,14 @@ type PageRequest struct {
 type Page struct {
 	// Entries are the children, at most the request's Limit. A child
 	// object-store prefix is a KindPrefix entry; an object at exactly a
-	// child's key comes back inside that child's own level, as its Self.
+	// child's key comes back inside that child's own level, as its Self,
+	// and on an inventory as the child's Entry.Self too.
 	Entries []Entry
-	// Self is the entry whose key is exactly the request's Prefix, such as
-	// an object "a/" in the level of "a/", on the one page of the level
-	// that returns it; it never comes back as a child with an empty name.
-	// A nil Self proves nothing about that key: Lookup answers it.
+	// Self is the parent's own entry, not a child's (Entry.Self): the one
+	// whose key is exactly the request's Prefix, such as an object "a/" in
+	// the level of "a/", on the one page of the level that returns it; it
+	// never comes back as a child with an empty name. A nil Self proves
+	// nothing about that key: Lookup answers it.
 	Self *Entry
 	// Next continues the level: pass it as the next request's Token. A
 	// page may be short or empty and still carry one. An empty Next ends

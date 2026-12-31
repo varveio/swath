@@ -84,6 +84,7 @@ var smallGeo = &geometry{name: "small", tenants: 169, browse: 50, folderObjs: 30
 		"sum of a prefix":         {{4, 1}, {3, 0}},
 		// Through reader/view's Inventory (inventoryOperations).
 		"Page, first of a prefix":    {{10, 1}, {6, 0}},
+		"Page, names alone":          {{3, 1}, {2, 0}},
 		"Page, a later one":          {{7, 1}, {6, 0}},
 		"Summarize a prefix":         {{6, 1}, {3, 0}},
 		"Summarize a page's folders": {{35, 1}, {32, 0}},
@@ -110,6 +111,7 @@ var largeGeo = &geometry{name: "large", tenants: 1399, browse: 300, folderObjs: 
 		"browse page, small budget": {{16, 2}, {12, 0}},
 		// Through reader/view's Inventory (inventoryOperations).
 		"Page, first of a prefix":    {{17, 2}, {12, 0}},
+		"Page, names alone":          {{10, 2}, {8, 0}},
 		"Page, a later one":          {{12, 1}, {8, 0}},
 		"Summarize a prefix":         {{17, 2}, {15, 0}},
 		"Summarize a page's folders": {{115, 2}, {113, 0}},
@@ -597,9 +599,9 @@ func operations(t *testing.T, dir string, g *geometry) []operation {
 // inventoryOperations are the browsed tenant's pages and summaries as
 // reader/view's Inventory answers them, with the settings it lists and
 // folds with: a first page of a prefix lists one entry for Self and one
-// beyond the page, and Summarize locates its targets, reads their own
-// entries and folds the rows under them with CheckKeys and GOMAXPROCS
-// workers.
+// beyond the page, with values or names alone, and Summarize locates its
+// targets, reads their own entries and folds the rows under them with
+// CheckKeys and GOMAXPROCS workers.
 func inventoryOperations(t *testing.T, dir string, g *geometry) []operation {
 	ctx := context.Background()
 	browse := []byte(g.tenant(g.browse))
@@ -643,6 +645,15 @@ func inventoryOperations(t *testing.T, dir string, g *geometry) []operation {
 	return []operation{
 		{name: "Page, first of a prefix", run: func(ctx context.Context, t *testing.T, d *reader.Dataset) {
 			p, err := inventory(t, d).Page(ctx, first)
+			mustDo(t, err)
+			if len(p.Entries) != 1000 || p.Next != page.Next {
+				t.Fatalf("%d entries, next %q; want 1000 and %q", len(p.Entries), p.Next, page.Next)
+			}
+		}},
+		{name: "Page, names alone", run: func(ctx context.Context, t *testing.T, d *reader.Dataset) {
+			names := first
+			names.OmitValues = true
+			p, err := inventory(t, d).Page(ctx, names)
 			mustDo(t, err)
 			if len(p.Entries) != 1000 || p.Next != page.Next {
 				t.Fatalf("%d entries, next %q; want 1000 and %q", len(p.Entries), p.Next, page.Next)
