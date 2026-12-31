@@ -84,7 +84,7 @@ func TestSecretsInAddresses(t *testing.T) {
 		// A NAME and SECRET that read as a host with its port, and a path, once in a URL.
 		"hdfs:/k:8020/" + canary + "@nn", "https:k:443/" + canary + "@h",
 		// "://" that starts no URL: after a scheme and a slash, after a word with a dot, and after no word.
-		"s3/minio://" + canary + "@b", "a.b://" + canary + "@c", "://" + canary + "@b",
+		"s3/minio://" + canary + "@b", "a.b://" + canary + "@c", "://" + canary + "@b", "x?X-Amz-Signature=" + canary + "//://k@b",
 	}
 	saved := []string{"./x.parquet?X-Amz-Signature=" + canary, "x%3Fsig=" + canary} // a local file, under its signed URL's name
 	parent, dataset := filepath.Dir(t.TempDir()), filepath.Join(t.TempDir(), "ds")  // the parent of every directory check runs in

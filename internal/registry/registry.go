@@ -514,7 +514,7 @@ func RedactPlace(place string) string { return source.RedactObject(redact(place)
 
 func redact(root string) string {
 	if i := credentialStart(root); i >= 0 {
-		return root[:i] + redactedValue
+		return source.RedactSigned(root[:i]) + redactedValue
 	}
 	if u, ok := MistypedURL(root); ok && RedactPlace(u) != u {
 		return root[:strings.Index(root, ":")] + ":/" + redactedValue
