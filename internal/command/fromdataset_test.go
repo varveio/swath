@@ -554,6 +554,86 @@ type unblockedRow struct {
 	LinkTarget     []byte  `parquet:"link_target,optional"`
 }
 
+// TestDuFromDatasetUnknownValues: a size or time filter on a dataset where
+// no row has the value is a usage error, in the live command's words where
+// the tree was listed at the names tier. Where any row has it, were it the
+// last, the others are not judged: the objects without a size are counted, in
+// size_missing too, also in a part of the dataset where none has one; a
+// directory without a size matches no bound, and does not make a dataset one
+// without sizes.
+func TestDuFromDatasetUnknownValues(t *testing.T) {
+	captureStderr(t)
+	root := t.TempDir()
+	if err := os.WriteFile(filepath.Join(root, "f"), []byte("12345"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	names := filepath.Join(t.TempDir(), "names")
+	if err := run(context.Background(), []string{root, "--metadata", "names", "-o", names, "--no-stats"}, io.Discard, false); err != nil {
+		t.Fatal(err)
+	}
+	_, live := duRun(t, root, "--metadata", "names", "--min-size", "1")
+	if live == nil {
+		t.Fatal("the live command takes --min-size at the names tier")
+	}
+	s := parquet.SchemaOf(new(unblockedRow))
+	saved := func(rows ...unblockedRow) string {
+		t.Helper()
+		ext, err := json.Marshal(map[string]any{reader.Extension: map[string]any{"version": reader.MetadataVersion,
+			"source": map[string]any{"kind": "local", "uri": root}, "scope": map[string]any{"kind": "whole"},
+			"coverage": map[string]any{"complete": true, "stop_reason": "end_of_scope", "unreadable": 0, "exclusions": []string{}, "filters": []string{}}}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var deconstructed []parquet.Row
+		for i := range rows {
+			deconstructed = append(deconstructed, s.Deconstruct(nil, &rows[i]))
+		}
+		ds := filepath.Join(t.TempDir(), "ds")
+		if err := local.WriteDir(context.Background(), ds, s, &parquetRows{rows: deconstructed}, local.DatasetOptions{Extensions: ext, AllowUnsynced: true,
+			Part: write.PartOptions{Key: seekparquet.Key{Column: "key", Unique: true}, SchemaID: string(reader.LocalV1)}}); err != nil {
+			t.Fatal(err)
+		}
+		return ds
+	}
+	at, five := new(int64(1_767_000_000_000_000)), new(int64(5))
+	dir := unblockedRow{Key: []byte("a/"), Kind: "dir", LastModified: at}
+	unsized := unblockedRow{Key: []byte("a/f"), Kind: "file", LastModified: at}
+	untimed := unblockedRow{Key: []byte("b"), Kind: "file", Size: five}
+	var late []unblockedRow // more than one batch of the reader, without a size
+	for i := range 2_000 {
+		late = append(late, unblockedRow{Key: fmt.Appendf(nil, "a%05d", i), Kind: "file", LastModified: at})
+	}
+	for _, tc := range []struct {
+		name, ds string
+		args     []string
+		refused  string
+		want     [4]string // objects, dirs, size, size_missing
+	}{
+		{name: "names tier", ds: names, args: []string{"--min-size", "1"}, refused: live.Error() + ", as " + names + " was listed: the dataset records no sizes or times"},
+		{name: "no sizes", ds: saved(unsized), args: []string{"--max-size", "1G"}, refused: "--min-size and --max-size: the dataset records no sizes"},
+		{name: "no times", ds: saved(untimed), args: []string{"--min-size", "1", "--modified-since", "2026-01-01"}, refused: "--modified-since and --modified-until: the dataset records no modification times"},
+		{name: "the last size", ds: saved(append(late, untimed)...), args: []string{"--min-size", "4"}, want: [4]string{"2001", "0", "5", "2000"}},
+		{name: "none in the part", ds: saved(dir, unsized, untimed), args: []string{filepath.Join(root, "a"), "--max-size", "4"}, want: [4]string{"1", "0", `\N`, "1"}},
+		{name: "a directory alone", ds: saved(dir), args: []string{"--min-size", "4"}, want: [4]string{"0", "0", "0", "0"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			out, err := duRun(t, append([]string{"--from-dataset", tc.ds, "--format", "tsv"}, tc.args...)...)
+			if tc.refused != "" {
+				if !errors.As(err, new(usageError)) || err.Error() != tc.refused || out != "" {
+					t.Fatalf("%v, want %s; stdout %q", err, tc.refused, out)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if r := duTSV(t, out)[0]; [4]string{r["objects"], r["dirs"], r["size"], r["size_missing"]} != tc.want {
+				t.Fatalf("objects, dirs, size, size_missing: want %q\n%s", tc.want, out)
+			}
+		})
+	}
+}
+
 // TestDuFromDatasetWithoutBlocks: a local tree's dataset listed at a stat
 // tier where blocks are not read (a platform that reads none, or 0.4.0 on
 // Windows: the column there, its values null) totals by size, as the live run there does, the whole count by
