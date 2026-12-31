@@ -74,7 +74,9 @@ Swath redacts credential arguments: `--azure-sas-token`, `--output-azure-sas-tok
 given to `-o` are `[redacted]` in errors, logs, the report and the journal. A value of `--endpoint-url`,
 `--output-endpoint-url` or `--hdfs-namenode` is shown only when it is an `http` or
 `https` URL with none of them, and is `[redacted]` whole otherwise.
-Plain paths are shown as typed, but for a signed URL's query in a file's name (`x.parquet?X-Amz-Signature=…`).
+The query of a signed URL in an address is redacted. A plain path is shown as typed: a local file's name that holds what
+looks like a signed query (`x.parquet?X-Amz-Signature=…`) can be shown and recorded with it, as in the closing line and
+run record of `-o`, or in a `--ca-bundle` or credentials-file error.
 
 An address with the query of a signed URL is refused (exit 2), after `?` or `#`, percent-encoded or not: `X-Amz-…`, `X-Goog-…`,
 `Signature`, `token` or a SAS's `sig`, `se`, `sp`, `sv`, `sr`. Any other `?` is part of the prefix. So is refused what an `s3://`
