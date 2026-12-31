@@ -8,6 +8,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"errors"
+	"fmt"
 	"math"
 	"slices"
 	"strings"
@@ -67,45 +68,83 @@ func level(t *testing.T, inv *Inventory, prefix string, limit int) (*listing.Ent
 	}
 }
 
-// TestPageMatchesTheRecordsPageByPage pages every level of every schema's
-// fixture in pages of several sizes, across key pages and parts, and
-// checks each against the level the records alone give: the children in
-// byte order, the entry at exactly the prefix as Self, every value as
-// written.
+// TestPageMatchesTheRecordsPageByPage pages every level of the S3, GCS,
+// Azure, local and external fixtures in pages of several sizes, across key
+// pages and parts, and checks each against the level the records alone
+// give: the children in byte order, the entry at exactly the prefix as
+// Self, every value as written, a common prefix's Self the record at its
+// key, and the SubtreeEntries of a prefix or directory the records under
+// it, its own included. No other entry has either. Every count is known
+// once every part is checked; where none was, one may be nil.
 func TestPageMatchesTheRecordsPageByPage(t *testing.T) {
-	for _, id := range append(slices.Clone(objectSchemas), reader.LocalV1) {
-		t.Run(string(id), func(t *testing.T) {
-			isLocal := id == reader.LocalV1
-			rs := objects()
-			if isLocal {
-				rs = tree()
+	bare := func(e listing.Entry) bool { return e.Self == nil && e.SubtreeEntries == nil }
+	for _, id := range append(slices.Clone(objectSchemas), reader.LocalV1, reader.ExternalV1) {
+		rs, isTree := markerObjects(), true
+		switch id {
+		case reader.LocalV1:
+			rs = tree()
+		case reader.ExternalV1:
+			rs = externalConformanceRows()
+		default:
+			isTree = false
+		}
+		byKey, under := map[string]rec{}, map[string]int64{}
+		for _, r := range rs {
+			byKey[r.key] = r
+			for i := range len(r.key) {
+				if r.key[i] == '/' {
+					under[r.key[:i+1]]++
+				}
 			}
-			inv := open(t, write(t, fixture{id: id, rows: rs}))
-			byKey := map[string]rec{}
-			for _, r := range rs {
-				byKey[r.key] = r
-			}
-			for _, prefix := range scopes(rs, isLocal) {
-				wantSelf, want := children(rs, prefix, isLocal)
-				for _, limit := range []int{1, 2, 7, 1000} {
-					self, got := level(t, inv, prefix, limit)
-					if (self == nil) != (wantSelf == nil) || self != nil && !sameEntry(*self, *wantSelf, isLocal) {
-						t.Fatalf("Self of %q by %d = %+v, want %+v", prefix, limit, self, wantSelf)
-					}
-					if len(got) != len(want) {
-						t.Fatalf("%q by %d: %d entries, want %d (%v)", prefix, limit, len(got), len(want), want)
-					}
-					for i, e := range got {
-						if string(e.Key) != want[i].key || e.Kind != want[i].kind {
-							t.Fatalf("%q by %d entry %d = %q %s, want %q %s", prefix, limit, i, e.Key, e.Kind, want[i].key, want[i].kind)
+		}
+		dir := write(t, fixture{id: id, rows: rs, groupRows: 32})
+		for _, checked := range []bool{true, false} {
+			t.Run(fmt.Sprintf("%s/checked=%t", id, checked), func(t *testing.T) {
+				inv := open(t, dir)
+				if !checked {
+					inv, _ = cold(t, dir)
+				}
+				known := 0
+				for _, prefix := range scopes(rs, isTree) {
+					wantSelf, want := children(rs, prefix, isTree)
+					for _, limit := range []int{1, 2, 7, 1000} {
+						self, got := level(t, inv, prefix, limit)
+						if (self == nil) != (wantSelf == nil) || self != nil && !(sameEntry(*self, *wantSelf, isTree) && bare(*self)) {
+							t.Fatalf("Self of %q by %d = %+v, want %+v", prefix, limit, self, wantSelf)
 						}
-						if r, ok := byKey[want[i].key]; ok && e.Kind != listing.KindPrefix && !sameEntry(e, r, isLocal) {
-							t.Fatalf("%q entry %+v, want %+v", prefix, e, r)
+						if len(got) != len(want) {
+							t.Fatalf("%q by %d: %d entries, want %d (%v)", prefix, limit, len(got), len(want), want)
+						}
+						for i, e := range got {
+							if string(e.Key) != want[i].key || e.Kind != want[i].kind {
+								t.Fatalf("%q by %d entry %d = %q %s, want %q %s", prefix, limit, i, e.Key, e.Kind, want[i].key, want[i].kind)
+							}
+							r, ok := byKey[want[i].key]
+							if e.Kind == listing.KindPrefix {
+								if (e.Self != nil) != ok || ok && !(sameEntry(*e.Self, r, isTree) && bare(*e.Self)) {
+									t.Fatalf("%q by %d: %q has Self %+v, want %+v (%t)", prefix, limit, e.Key, e.Self, r, ok)
+								}
+							} else if e.Self != nil || ok && !sameEntry(e, r, isTree) {
+								t.Fatalf("%q entry %+v, want %+v and no Self", prefix, e, r)
+							}
+							n, parent := under[want[i].key]
+							switch {
+							case e.SubtreeEntries != nil:
+								known++
+								if !parent || *e.SubtreeEntries != n {
+									t.Fatalf("%q by %d: %q has SubtreeEntries %d, want %d (%t)", prefix, limit, e.Key, *e.SubtreeEntries, n, parent)
+								}
+							case parent && checked:
+								t.Fatalf("%q by %d: %q has no SubtreeEntries, want %d", prefix, limit, e.Key, n)
+							}
 						}
 					}
 				}
-			}
-		})
+				if known == 0 {
+					t.Fatal("no entry has SubtreeEntries")
+				}
+			})
+		}
 	}
 }
 

@@ -24,9 +24,7 @@ type PageRequest struct {
 	// in "/". The child need not exist, but the key must have a child's form:
 	// Prefix, then one name, which a "/" may end. On a tree the name is not
 	// empty, on an object store the key is UTF-8, and neither holds a NUL. Any
-	// other key, and After with a Token, are ErrInvalidRequest: that includes
-	// a key that is not UTF-8 which a page returned from an object inventory
-	// opened without CheckSchema, whose Token still continues it. Unlike a Token
+	// other key, and After with a Token, are ErrInvalidRequest. Unlike a Token
 	// it is bound to no inventory. The page has no Self. A live source refuses
 	// any After without a Token as ErrUnsupported and does not judge the key.
 	After []byte
@@ -47,13 +45,17 @@ type PageRequest struct {
 // Page is one page of a prefix's children. Entries are sorted by Key in
 // unsigned byte order, with the "/" already on directories and prefixes,
 // so a directory "a/" sorts after a file "a.txt"; every key sorts after
-// the last key of every earlier page of the level. A backend checks each page before returning it: every key
-// begins with the prefix, names exactly one child, is not empty after the
-// prefix, holds no NUL, is valid UTF-8 on an object store, and sorts after
-// the key before it, across pages too. A continuation token from the store
-// that repeats the one sent is refused. A page that breaks these is
-// ErrInvalidPage. Live paging is a traversal, not a snapshot; an
-// inventory's pages read one immutable dataset.
+// the last key of every earlier page of the level. A backend checks each
+// page before returning it: every key begins with the prefix, names exactly
+// one child, is not empty after the prefix, holds no NUL, is valid UTF-8 on
+// an object store, and sorts after the key before it, across pages too. A
+// continuation token from the store that repeats the one sent is refused when
+// the page would go on to it. A page that breaks these is ErrInvalidPage.
+// One exception: an object inventory opened without Dataset.CheckSchema,
+// whose key column is not declared as text, can return a key that is not
+// UTF-8. Next continues after it; PageRequest.After refuses it. Live paging
+// is a traversal, not a snapshot; an inventory's pages read one immutable
+// dataset.
 type Page struct {
 	// Entries are the children, at most the request's Limit. A child
 	// object-store prefix is a KindPrefix entry; an object at exactly a
