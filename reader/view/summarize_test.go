@@ -367,7 +367,8 @@ func TestSummarizeCancelled(t *testing.T) {
 }
 
 // TestSummarizeReadsKeysOnce: a summary checks every key of a cold inventory
-// of several parts, and a second one of the same inventory reads none again.
+// of several parts, and a second one of the same inventory does not read the
+// key column again.
 func TestSummarizeReadsKeysOnce(t *testing.T) {
 	rows := make([]rec, 20000)
 	for i := range rows {
