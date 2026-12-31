@@ -289,11 +289,12 @@ discards saved work.
 Exit 1. Wait for the owner, including a surviving child. Stop the wrapper’s whole process group.
 [Check the recorded outcome](reference/exit-codes.md#the-outcome-of-record) before retrying.
 
-With `"resumable": false` in `error.json`, correct the cause (for example a missing bucket, a bucket in another region, or an invalid page, cause `protocol`) and list afresh. A corrupt journal, altered part or invalid page gives exit 1. For
+With `"resumable": false` in `error.json`, correct the cause (a missing bucket, another region, or an invalid page,
+cause `protocol`) and list afresh. A corrupt journal, altered part or invalid page gives exit 1. For
 `the journal's last record is damaged or torn and the source no longer reproduces its part`, the range may
-have changed. If another Swath version started the run, resume with that version on the same machine before
-discarding the part in `.swath/suspect/`. A fresh directory preserves evidence. Removing the suspect directory
-accepts today’s source.
+have changed, or 0.6.0 died while committing that part (no data is lost). If another version started the run,
+resume with it on the same machine before discarding the part in `.swath/suspect/`. A fresh directory preserves
+evidence; removing `suspect/` accepts today’s source.
 [Recovery rules](internals/durability.md#resume).
 
 ## `swath du` shows a size of `-`
