@@ -83,8 +83,9 @@ An option that takes a local path refuses a URL, also without its slashes (`s3:b
 A path is refused too, as a SOURCE, an `-o` or the file or directory an option names (`du --from-dataset` opens one that is there), and is `[redacted]` in the refusal, when it has
 `NAME:SECRET@` at its start (`KEY:SECRET@bkt`), after two slashes (`//KEY:SECRET@bkt`, `s3//KEY:SECRET@bkt`) or after a scheme and
 one (`s3/KEY:SECRET@bkt`). SECRET may hold a slash, so this takes in a local path such as `2026-01-01T00:00/node_modules/@types`:
-write `./` before it, or give its full path. A mistyped address without `NAME:SECRET@` (`s3//NAME:SECRET/path`) is still read,
-and shown, as a local path.
+write `./` before it, or give its full path. NAME holds no slash and no `@`: an address whose NAME is an email address
+(`me@example.org:SECRET@bkt`), and a mistyped address without `NAME:SECRET@` (`s3//NAME:SECRET/path`), are still read, and shown,
+as local paths.
 
 `-h` prints a command's short help (the usage, the examples and the most used options), `--help` all of it.
 Both go to stdout and exit 0; `swath` alone prints its own short help. `swath list` and `swath du` refuse `-h`
