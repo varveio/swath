@@ -223,10 +223,9 @@ Notable changes per release. The human summary of the current release is in the
   let through. An interrupted run recorded with one of them cannot be resumed by this version: finish it with the one that
   started it, or start over with `--overwrite`. A resume refused for such an option leaves the run's `error.json` as it was.
 - A page of an inventory fails with `ErrInvalidPage` where the object at exactly a child prefix's key (`a/`) has an
-  invalid value, such as a negative size: it is now returned as the child's `Self`. Only a page of that prefix itself
-  failed before. `PageRequest.OmitValues` reads no value and still succeeds.
+  invalid value: it is now returned as the child's `Self`. `PageRequest.OmitValues` reads no value and still succeeds.
 - A page token of an inventory whose cursor lies below a child of the level is refused with `ErrInvalidToken`. No page of
-  that level issues one; a made-up one listed part of that child.
+  that level issues one.
 
 ### Fixed
 
