@@ -227,6 +227,10 @@ Notable changes per release. The human summary of the current release is in the
 
 ### Fixed
 
+- An address with a credential in it that is typed without its `scheme://` (`s3//KEY:SECRET@bkt`, `s3/KEY:SECRET@bkt`,
+  `//KEY:SECRET@bkt`, `KEY:SECRET@bkt`, `KEY:SECRET@s3://bkt`) is refused with the credential `[redacted]`, where the
+  whole text was printed and written to `--report`, or was the name of the `-o` directory made. A local path of such a
+  name is taken with `./` before it.
 - A secret typed in an address (the signature of a signed URL, or user information) is `[redacted]` in every message and
   record, also where the address is refused and where it is percent-encoded: `swath show`, an address typed without its two
   slashes (`s3:/b?X-Amz-Signature=…`), `-o`, and every option that takes a file, a directory or a URL.

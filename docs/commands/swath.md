@@ -80,6 +80,8 @@ An address with the query of a signed URL is refused (exit 2), after `?` or `#`,
 `Signature`, `token` or a SAS's `sig`, `se`, `sp`, `sv`, `sr`. Any other `?` is part of the prefix. So is refused what an `s3://`
 address has before its bucket, or after it and a colon (`s3://NAME:SECRET/`), but for a [tenant](../sources/s3.md#tenants).
 An option that takes a local path refuses a URL, also without its slashes (`s3:b/p`, `https:/…`); write `./s3:b` for that file.
+A path that starts as a mistyped address with a credential does (`KEY:SECRET@bkt`, `//KEY:SECRET@bkt`, `s3//KEY:SECRET@bkt`)
+is refused as a SOURCE, an `-o` or a file to write, and is `[redacted]` wherever it is shown; write `./` before it for a local path.
 
 `-h` prints a command's short help (the usage, the examples and the most used options), `--help` all of it.
 Both go to stdout and exit 0; `swath` alone prints its own short help. `swath list` and `swath du` refuse `-h`

@@ -44,7 +44,7 @@ func ParseLocation(raw string) (Location, error) {
 	// s3:/b/p, may be a credential's.
 	_, after, colon := strings.Cut(raw, ":")
 	loose := !ok && (strings.Contains(raw, "@") || colon && (strings.Contains(after, ":") || !strings.HasPrefix(after, "/")))
-	if strings.ContainsAny(raw, "?#") || escapedRe.MatchString(raw) || strings.ContainsAny(authority, "@:%") || loose {
+	if strings.ContainsAny(raw, "?#") || escapedRe.MatchString(raw) || strings.ContainsAny(authority, "@:%") || ok && strings.ContainsAny(scheme, "@:") || loose {
 		shown = "[redacted]"
 	}
 	fail := func(why string) (Location, error) {

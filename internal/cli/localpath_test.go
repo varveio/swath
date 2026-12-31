@@ -12,7 +12,7 @@ import (
 )
 
 // TestLocalPath: a URL, with its slashes or without, is no local path, whatever
-// is in the directory; ./ before it, and a drive, make it one.
+// is in the directory; ./ before it, and a drive, make it one, shown as typed.
 func TestLocalPath(t *testing.T) {
 	t.Chdir(t.TempDir())
 	for _, dir := range []string{"s3:", "https:"} {
@@ -35,10 +35,14 @@ func TestLocalPath(t *testing.T) {
 			t.Errorf("%s: a file flag took %q, %v", path, file, err)
 		}
 	}
-	for _, path := range []string{"", "-", "r.json", "./s3:/b/p", "./s3:b", "C:/x", "c:x", "/a:b/c", "a:b", "dir/s3:/x", "2026-01-01T00:00:00Z.json"} {
+	for _, path := range []string{"", "-", "r.json", "./s3:/b/p", "./s3:b", "C:/x", "c:x", "/a:b/c", "a:b", "dir/s3:/x", "2026-01-01T00:00:00Z.json",
+		"./backup:2026@host/file", ".//backup:2026@host", "/backup:2026@host", "user@host:dir", "C:/Users/me@example.org"} {
 		var file string
 		if err := File(&file).Set(path); err != nil || file != path || CheckLocal("--report", path) != nil {
 			t.Errorf("%s refused: %v", path, err)
+		}
+		if got := registry.RedactPlace(path); got != path {
+			t.Errorf("%s shown as %s", path, got)
 		}
 	}
 	if err := CheckLocal("--report", "s3:b/p?X-Amz-Signature=CANARY"); strings.Contains(err.Error(), "CANARY") {

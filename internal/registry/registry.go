@@ -513,6 +513,9 @@ func Redact(root string) string {
 func RedactPlace(place string) string { return source.RedactObject(redact(place)) }
 
 func redact(root string) string {
+	if i := credentialStart(root); i >= 0 {
+		return root[:i] + redactedValue
+	}
 	if u, ok := MistypedURL(root); ok && RedactPlace(u) != u {
 		return root[:strings.Index(root, ":")] + ":/" + redactedValue
 	}
@@ -537,21 +540,60 @@ func redact(root string) string {
 // MistypedURL is the URL that a path which starts with a URL's scheme and a
 // colon, without the two slashes, must have meant: s3://b/p for s3:/b/p and for
 // s3:b/p, which read as a local path. The schemes are the providers', their
-// aliases' and those of urlSchemes.
+// aliases' and those of urlSchemes. A path that starts with a credential
+// (credentialStart) was meant for a URL too: u is empty when no scheme is
+// before it.
 func MistypedURL(path string) (u string, ok bool) {
+	if i := credentialStart(path); i >= 0 {
+		if scheme, _, _ := strings.Cut(filepath.ToSlash(path[:i]), "/"); knownScheme(scheme) {
+			u = strings.ToLower(scheme) + "://" + path[i:]
+		}
+		return u, true
+	}
 	scheme, rest, ok := strings.Cut(filepath.ToSlash(path), ":")
-	if !ok || strings.HasPrefix(rest, "//") {
+	if !ok || strings.HasPrefix(rest, "//") || !knownScheme(scheme) {
 		return "", false
 	}
+	return strings.ToLower(scheme) + "://" + strings.TrimPrefix(rest, "/"), true
+}
+
+// credentialStart is where the NAME:SECRET@ of a mistyped address starts in
+// path, which has no scheme and "://" before it: at its start
+// (NAME:SECRET@BUCKET, NAME:SECRET@s3://BUCKET), after two slashes, whatever
+// word is before them (//, s3//), or after a known scheme and one slash (s3/).
+// The three are found percent-encoded too, and SECRET may hold a slash. It is
+// -1 for any other path: one that starts with ./ or a single /, one whose colon
+// is in a later name (dir/a:b@c) or after the @ (user@host:dir), and one on a
+// drive (C:/me@x).
+func credentialStart(path string) int {
+	at, slashed := 0, filepath.ToSlash(path)
+	if word, _, ok := strings.Cut(slashed, "/"); ok && word != "." && word != ".." && !strings.Contains(word, ":") {
+		after := strings.TrimLeft(slashed[len(word):], "/")
+		if at = len(slashed) - len(after); at == len(word)+1 && !knownScheme(word) {
+			at = 0
+		}
+	}
+	rest := slashed[at:]
+	if plain, err := url.PathUnescape(rest); err == nil {
+		rest = plain
+	}
+	name, secret, ok := strings.Cut(rest, ":")
+	drive := len(name) == 1 && strings.IndexAny(secret, `/\`) == 0
+	if !ok || strings.ContainsAny(name, "/@") || !strings.Contains(secret, "@") || strings.HasPrefix(secret, "//") || drive || knownScheme(name) {
+		return -1
+	}
+	return at
+}
+
+// knownScheme reports whether scheme, in any case, is a provider's, an alias or
+// one of urlSchemes.
+func knownScheme(scheme string) bool {
 	scheme = strings.ToLower(scheme)
 	known := slices.Contains(urlSchemes, scheme)
 	for _, f := range Factories() {
 		known = known || f.Scheme != "" && scheme == f.Scheme || slices.Contains(f.Aliases, scheme)
 	}
-	if !known {
-		return "", false
-	}
-	return scheme + "://" + strings.TrimPrefix(rest, "/"), true
+	return known
 }
 
 // urlSchemes are the schemes of addresses that other tools take, or that a
