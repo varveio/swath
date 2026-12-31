@@ -111,8 +111,7 @@
 // listing.ErrInvalidPage. Summarize checks the
 // keys it reads to locate a target, and the target's own entry, as a listing
 // does. The count of the entries under a subtree target checks the values it
-// sums and, unless SummaryOptions.TrustKeyOrder skips them, the order and form
-// of every key and the bounds its page declares.
+// sums, the order and form of every key and the bounds its page declares.
 //
 // # Errors
 //

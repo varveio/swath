@@ -156,9 +156,6 @@ Notable changes per release. The human summary of the current release is in the
   unchanged and has no DuckDB. Its licenses are in `/licenses/DUCKDB_NOTICES`.
 - `SWATH_DUCKDB_EXTENSION_DIR` names the directory `swath import` has `duckdb` load its extensions from, in place of the
   one in the home directory.
-- `listing.SummaryOptions.TrustKeyOrder` (experimental): `Summarize` counts an inventory's folders without reading their
-  keys to check them, which can be most of the bytes a count reads where keys compress badly. A dataset whose keys are
-  out of order can then give wrong totals instead of an error. The default still checks.
 - `listing.Entry.SubtreeEntries` and `listing.Entry.Self` (experimental): a page of an inventory gives each child prefix
   or directory the count of entries listed under it, nil where the page's own reads did not establish it, and each child
   prefix the object at exactly its key. Neither costs a read.
