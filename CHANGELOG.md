@@ -7,6 +7,7 @@ Notable changes per release. The human summary of the current release is in the
 
 ### Added
 
+- `reader.Dataset.CheckPartSchema` checks one part's columns against the dataset's schema without opening the others.
 - An Azure dataset's manifest says whether the storage account's namespace is `flat` or `hierarchical`
   (`source.namespace`, `reader.SourceInfo.Namespace`), and so does a live walk's `listing.WalkSummary.Namespace`
   (experimental). Both leave it out when the account did not say, `--azure-assume-flat` included.

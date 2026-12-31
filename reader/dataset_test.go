@@ -314,6 +314,66 @@ func TestCheckSchema(t *testing.T) {
 	})
 }
 
+// TestCheckPartSchema: of three parts, the second without etag, each is
+// accepted or refused alone, and only the part asked for is opened.
+// CheckSchema refuses the dataset with the second part's error.
+func TestCheckPartSchema(t *testing.T) {
+	ctx := context.Background()
+	dir := writeDataset(t, s3Spec(), s3Rows(5))
+	appendPart(t, dir, writeDataset(t, s3Spec(), []s3RowNoETag{{Key: "m"}}))
+	appendPart(t, dir, writeDataset(t, s3Spec(), []s3Row{{Key: "z"}}))
+	const absent = "part data/part-00001.parquet: absent from the part"
+	refused := func(t *testing.T, err error) {
+		t.Helper()
+		if se := semanticAt(t, err, KindSchema, "etag"); se.Err.Error() != absent {
+			t.Fatalf("refused with %q, want %q", se.Err, absent)
+		}
+	}
+
+	refused(t, openDir(t, dir).CheckSchema(ctx))
+	for part, path := range []string{"data/part-00000.parquet", "data/part-00001.parquet", "data/part-00002.parquet"} {
+		t.Run(path, func(t *testing.T) {
+			root, err := os.OpenRoot(dir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = root.Close() }()
+			src := &openRecorder{root: root}
+			d, err := Open(ctx, src, seekparquet.OpenOptions{ManifestPath: seekparquet.ManifestName})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = d.Close() }()
+			src.opens = nil
+
+			err = d.CheckPartSchema(ctx, part)
+			if part == 1 {
+				refused(t, err)
+			} else if err != nil {
+				t.Fatal(err)
+			}
+			if !slices.Equal(src.opens, []string{path}) {
+				t.Errorf("opened %q, want %q alone", src.opens, path)
+			}
+		})
+	}
+	for _, part := range []int{-1, 3} {
+		if err := openDir(t, dir).CheckPartSchema(ctx, part); !errors.Is(err, seekparquet.ErrInvalidRequest) {
+			t.Errorf("part %d: %v, want ErrInvalidRequest", part, err)
+		}
+	}
+
+	t.Run("column type", func(t *testing.T) {
+		d := openDir(t, writeDataset(t, s3Spec(), []s3RowUntimed{{Key: "a"}}))
+		semanticAt(t, d.CheckPartSchema(ctx, 0), KindSchema, "last_modified")
+	})
+	t.Run("keys not unique", func(t *testing.T) {
+		s := s3Spec()
+		s.key.Unique = false
+		semanticAt(t, openDir(t, writeDataset(t, s, s3Rows(3))).CheckPartSchema(ctx, 0), KindSchema, "key")
+	})
+}
+
 // appendPart adds the one part of the dataset at from to the dataset at
 // dir, as its last part, keeping dir's extensions.
 func appendPart(t testing.TB, dir, from string) {
