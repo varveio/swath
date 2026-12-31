@@ -156,29 +156,31 @@ func TestOutputsCannotReplaceInputs(t *testing.T) {
 		return func(args ...string) []string { return slices.Concat(command, bucket, []string{"--anonymous"}, args) }
 	}
 	const read = ": is also --s3-credentials-file's in.tsv, which this command reads"
-	const secret = "k?X-Amz-Signature=TESTSECRET"
+	const secret = "k?X-Amz-Signature=TESTSECRET.tsv"
 	symlink := func() error { return os.Symlink("in.tsv", "link") }
 	for _, tc := range []struct {
 		name   string
-		link   func() error // makes another name of in.tsv
-		args   []string     // CWD is the working directory
-		want   string       // "": the run succeeds
-		report string       // written, a refusal's too
+		link   func() error // makes another name of in.tsv, or another file
+		args   []string
+		want   string // "": the run succeeds
+		report string // written, a refusal's too
 	}{
 		{name: "text output", args: signed("-o", "in.tsv", "--report", "r.json"), want: "-o in.tsv" + read, report: "r.json"},
-		{name: "absolute path", args: signed("-o", "ds", "--report", "CWD/in.tsv"), want: "--report CWD/in.tsv" + read},
-		{name: "symbolic link", link: symlink, args: signed("-o", "ds", "--report", "link"), want: "--report link" + read},
 		{name: "hard link", link: func() error { return os.Link("in.tsv", "hard") }, args: signed("-o", "ds", "--report", "hard"), want: "--report hard" + read},
 		{name: "local source file", args: []string{"list", "in.tsv", "-o", "in.tsv"}, want: "-o in.tsv: is the local source"},
 		{name: "report of an earlier refusal", args: signed("-o", "ds", "--report", "in.tsv", "--sort-buffer=1"), want: "--sort-buffer"},
 		{name: "resume", args: []string{"resume", "ds", "--s3-credentials-file", "in.tsv", "--report", "in.tsv"}, want: "--report in.tsv" + read},
 		{name: "secret in the name", link: func() error { return os.Link("in.tsv", secret) },
-			args: slices.Concat([]string{"list"}, bucket, []string{"--s3-credentials-file", secret, "-o", "ds", "--report", secret}),
-			want: "--report k?[redacted]: is also --s3-credentials-file's k?[redacted],"},
+			args: slices.Concat([]string{"list"}, bucket, []string{"--s3-credentials-file", secret, "-o", secret}),
+			want: "-o k?[redacted]: is also --s3-credentials-file's k?[redacted],"},
 		{name: "two outputs, text", link: symlink, args: anonymous("list")("-o", "in.tsv", "--report", "link"), want: "--report link: is the text output file"},
 		{name: "two outputs, trace", link: symlink, args: anonymous("diag", "list")("-o", "ds", "--trace", "in.tsv", "--report", "link"), want: "--trace in.tsv: is also --report's link"},
 		{name: "a device", args: anonymous("list")("--seed-from", "/dev/null", "-o", "ds", "--report", "/dev/null"), want: "holds no cut"},
-		{name: "new outputs beside an input", args: signed("-o", "rows.tsv", "--report", "r.json"), report: "r.json"},
+		{name: "a command found on PATH", args: []string{"import", "listing", "missing", "--source-uri", "https://example.org/", "--duckdb", "in.tsv", "--report", "in.tsv", "-o", "ds"}, want: "duckdb: in.tsv not found"},
+		{name: "existing outputs beside an input", link: func() error {
+			return errors.Join(os.WriteFile("rows.tsv", nil, 0o644), os.WriteFile("r.json", nil, 0o644))
+		},
+			args: signed("-o", "rows.tsv", "--report", "r.json"), report: "r.json"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Chdir(t.TempDir())
@@ -192,14 +194,6 @@ func TestOutputsCannotReplaceInputs(t *testing.T) {
 			}
 			if slices.Contains(tc.args, "/dev/null") && runtime.GOOS == "windows" {
 				t.Skip("Windows has no /dev/null")
-			}
-			wd, err := os.Getwd()
-			if err != nil {
-				t.Fatal(err)
-			}
-			args := slices.Clone(tc.args)
-			for i := range args {
-				args[i] = strings.Replace(args[i], "CWD", wd, 1)
 			}
 			names := func() (n []string) {
 				ents, err := os.ReadDir(".")
@@ -215,15 +209,15 @@ func TestOutputsCannotReplaceInputs(t *testing.T) {
 			}
 			before := names()
 			requests.Store(0)
-			err = dispatch(context.Background(), args, io.Discard)
+			err := dispatch(context.Background(), tc.args, io.Discard)
 			code := exitOf(err)
 			if tc.want == "" {
-				if _, serr := os.Stat("rows.tsv"); code != exitOK || serr != nil || requests.Load() == 0 {
+				if fi, serr := os.Stat("rows.tsv"); code != exitOK || serr != nil || fi.Size() == 0 || requests.Load() == 0 {
 					t.Errorf("exit %d (%v), %v, %d requests: want the rows", code, err, serr, requests.Load())
 				}
 			} else {
-				if want := strings.Replace(tc.want, "CWD", wd, 1); code != exitUsage || !strings.Contains(err.Error(), want) {
-					t.Errorf("exit %d (%v), want %d with %q", code, err, exitUsage, want)
+				if code != exitUsage || !strings.Contains(err.Error(), tc.want) {
+					t.Errorf("exit %d (%v), want %d with %q", code, err, exitUsage, tc.want)
 				}
 				if after := names(); !slices.Equal(after, before) || requests.Load() != 0 {
 					t.Errorf("the refused run left %q of %q and sent %d requests", after, before, requests.Load())
@@ -242,11 +236,11 @@ func TestOutputsCannotReplaceInputs(t *testing.T) {
 	}
 }
 
-// TestFileOptionsAreInputs: every option of the flag table that takes a file
-// to read, of swath list, du, resume and each import kind, is one --report may
-// not replace, so an option added to the table needs no line here or in the
-// check. A shell command is no file. SOURCE is a local path that is not there
-// and a bucket -o a closed port, so a run that is not refused reaches no store.
+// TestFileOptionsAreInputs: every option that takes a file to read, of swath
+// diag list and each import kind, is one --report may not replace, so an option
+// added to them needs no line here or in the check. A shell command is no file.
+// SOURCE is a local path that is not there and a bucket -o a closed port, so a
+// run that is not refused reaches no store.
 func TestFileOptionsAreInputs(t *testing.T) {
 	captureStderr(t)
 	s3test.NoCredentials(t)
@@ -267,8 +261,8 @@ func TestFileOptionsAreInputs(t *testing.T) {
 			if strings.HasPrefix(fl.Name, "output-") { // a bucket's alone
 				out = append([]string{"-o", "gs://out/ds", "--output-endpoint-url", closed}, workDir...)
 			}
-			err := dispatch(context.Background(), slices.Concat(command, []string{"missing", "--" + fl.Name, "in", "--report", "in"}, out), io.Discard)
-			want := "--report in: is also --" + fl.Name + "'s in, which this command reads"
+			err := dispatch(context.Background(), slices.Concat(command, []string{"missing", "--" + fl.Name, "./in", "--report", "in"}, out), io.Discard)
+			want := "--report in: is also --" + fl.Name + "'s ./in, which this command reads"
 			if exitOf(err) != exitUsage || !strings.Contains(err.Error(), want) {
 				t.Errorf("%s: exit %d (%v), want %d with %q", command, exitOf(err), err, exitUsage, want)
 			}

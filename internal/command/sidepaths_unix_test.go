@@ -207,18 +207,18 @@ func TestStreamReportPreservesSource(t *testing.T) {
 		t.Run(kind, func(t *testing.T) {
 			hardlink := kind == "hardlink"
 			src := t.TempDir()
-			item := filepath.Join(src, "item")
+			item := filepath.Join(src, "item?X-Amz-Signature=TESTSECRET")
 			if err := os.WriteFile(item, []byte("keep"), 0o644); err != nil {
 				t.Fatal(err)
 			}
 			target := item
-			want := "resolves to " + item + ", an existing file inside the local source"
+			want := "resolves to " + filepath.Join(src, "item?[redacted]") + ", an existing file inside the local source"
 			if hardlink {
-				target = filepath.Join(t.TempDir(), "link")
+				target = filepath.Join(t.TempDir(), "link?X-Amz-Signature=TESTSECRET")
 				if err := os.Link(item, target); err != nil {
 					t.Skip(err)
 				}
-				want = "resolves to " + target + ", has multiple hard links"
+				want = "resolves to " + filepath.Join(filepath.Dir(target), "link?[redacted]") + ", has multiple hard links"
 			}
 			f, err := os.OpenFile(target, os.O_WRONLY, 0)
 			if err != nil {

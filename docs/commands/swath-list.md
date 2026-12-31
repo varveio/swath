@@ -32,7 +32,7 @@ and its own credentials. See
 - <a id="option-output"></a>[`-o, --output PATH`](#option-output)\
   a dataset DIR, a .tsv or .jsonl file (.gz, .zst), or - (stdout)
 
-  A name ending in .parquet is refused unless it ends in / (an explicit directory). A file's name says its format; a --format that agrees with it is accepted. A file that this command reads, under any name, is refused (exit 2).
+  A name ending in .parquet is refused unless it ends in / (an explicit directory). A file's name says its format; a --format that agrees with it is accepted. The SOURCE file, or a file another option names for this command to read, is refused under any name (exit 2).
 
 - <a id="option-format"></a>[`--format auto|table|tsv|jsonl`](#option-format)\
   on stdout: auto is the table on a terminal, TSV otherwise

@@ -132,7 +132,7 @@ func checkSideFile(o options, path string, profile bool) (string, error) {
 		err = checkInPlaceSideFile(dest, profile)
 		if err != nil && !profile {
 			if through := resolvePath(dest); through != dest {
-				err = fmt.Errorf("resolves to %s, %w", through, err)
+				err = fmt.Errorf("resolves to %s, %w", registry.RedactPlace(through), err)
 			}
 		}
 	}
@@ -189,7 +189,7 @@ func checkSidePath(o options, path string, opened bool) (string, error) {
 	for _, p := range paths {
 		prefix := "is"
 		if p != dest || stream && through != dest {
-			prefix = fmt.Sprintf("resolves to %s,", through)
+			prefix = fmt.Sprintf("resolves to %s,", registry.RedactPlace(through))
 		}
 		if err := checkDest(o, p, opened, prefix); err != nil {
 			return "", err
@@ -272,11 +272,15 @@ func checkDest(o options, p string, opened bool, prefix string) error {
 }
 
 // protectInputs collects the places the options given in f name for the
-// command to read.
+// command to read. A command's bare name (--duckdb NAME) is found on PATH: it
+// names no file here.
 func (o *options) protectInputs(f *pflag.FlagSet) {
 	f.Visit(func(fl *pflag.Flag) {
 		if d := cli.Described(fl); d.Shown == cli.ShownPlace && !d.Written {
 			v := fl.Value.String()
+			if d.Metavar == "COMMAND" && filepath.Base(v) == v {
+				return
+			}
 			o.inputs = append(o.inputs, sideFile{"--" + fl.Name, v, v})
 		}
 	})

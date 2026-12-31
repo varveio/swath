@@ -160,8 +160,8 @@ links: `sameFile`), so another spelling, a symbolic link and a hard link are the
 replaced only the link. A name that does not exist yet is never an input, and a device or a pipe is not compared. A
 refused `-o` still has its report. Not covered: a file the environment or a default names (`AWS_SHARED_CREDENTIALS_FILE`,
 `GOOGLE_APPLICATION_CREDENTIALS`, `~/.aws/credentials`), the files inside a `--seed-from` dataset beyond the refusal to
-write a side file inside one, and, where `swath resume` is refused before it takes up the recorded command, the files
-that command names.
+write a side file inside one, and, where `swath resume` ends before it takes up the recorded command (it is refused, or
+the run is complete), the files that command names. A bare `--duckdb NAME` is found on `PATH` and names no file here.
 
 A held local root is compared by its open directory's identity, without resolving its label as a path.
 Before `swath resume` writes even a completion or refusal report, it checks local source paths recorded

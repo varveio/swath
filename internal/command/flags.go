@@ -111,7 +111,7 @@ func registerFlags(f *pflag.FlagSet, o *options, diag bool) {
 
 	out := func(flags ...cli.Flag) { cli.DefineAll(f, writing, flags...) }
 	out(cli.OutputFlag(&o.out, cli.Said{Usage: "a dataset DIR, a .tsv or .jsonl file (.gz, .zst), or - (stdout)",
-		Long: "A name ending in .parquet is refused unless it ends in / (an explicit directory). A file's name says its format; a --format that agrees with it is accepted. A file that this command reads, under any name, is refused (exit 2)."}))
+		Long: "A name ending in .parquet is refused unless it ends in / (an explicit directory). A file's name says its format; a --format that agrees with it is accepted. The SOURCE file, or a file another option names for this command to read, is refused under any name (exit 2)."}))
 	def(cli.Flag{Name: "format", Value: cli.Text(&o.format), Metavar: "auto|table|tsv|jsonl", Group: cli.GroupOutput,
 		Commands: []string{cmdList, cmdDu, cmdDiagList}, Usage: "on stdout: auto is the table on a terminal, TSV otherwise"})
 	def(cli.Flag{Name: "no-header", Value: cli.Switch(&o.noHeader), Group: cli.GroupOutput, Commands: []string{cmdList, cmdDu, cmdDiagList},
