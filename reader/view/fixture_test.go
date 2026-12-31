@@ -411,6 +411,8 @@ func kindOf(r rec, isLocal bool) listing.Kind {
 		return listing.KindDir
 	case "symlink":
 		return listing.KindSymlink
+	case "hardlink":
+		return listing.KindHardlink
 	case "unknown":
 		return listing.KindUnknown
 	}
