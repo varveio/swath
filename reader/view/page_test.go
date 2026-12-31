@@ -100,9 +100,9 @@ func TestPageMatchesTheRecordsPageByPage(t *testing.T) {
 		dir := write(t, fixture{id: id, rows: rs, groupRows: 32})
 		for _, checked := range []bool{true, false} {
 			t.Run(fmt.Sprintf("%s/checked=%t", id, checked), func(t *testing.T) {
-				inv, _ := cold(t, dir)
-				if checked {
-					inv = open(t, dir)
+				inv := open(t, dir)
+				if !checked {
+					inv, _ = cold(t, dir)
 				}
 				known := 0
 				for _, prefix := range scopes(rs, isTree) {
