@@ -161,13 +161,13 @@ func (inv *Inventory) entries(ctx context.Context, keys [][]byte, rows rowShape)
 	if err != nil {
 		return nil, err
 	}
-	return inv.read(ctx, plan, rows)
+	return rows.read(ctx, plan)
 }
 
-// read reads the entries a plan of rows' columns selects, by their keys.
-func (inv *Inventory) read(ctx context.Context, plan *seekparquet.Plan, rows rowShape) (map[string]*listing.Entry, error) {
+// read reads the entries a plan of the shape's columns selects, by their keys.
+func (s rowShape) read(ctx context.Context, plan *seekparquet.Plan) (map[string]*listing.Entry, error) {
 	found := map[string]*listing.Entry{}
-	d := decoder{rows: rows}
+	d := decoder{rows: s}
 	var batch []listing.Entry
 	err := plan.Scan(ctx, nil, func(b *seekparquet.Batch) error {
 		var err error

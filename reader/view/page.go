@@ -75,8 +75,7 @@ func (inv *Inventory) Page(ctx context.Context, req listing.PageRequest) (listin
 		}
 	}
 	page.Entries = make([]listing.Entry, len(entries))
-	counts, err := inv.subtreeEntries(ctx, entries)
-	if err != nil {
+	if err := inv.countSubtrees(ctx, entries, page.Entries); err != nil {
 		return listing.Page{}, failed(ctx, err)
 	}
 	for i := range entries {
@@ -84,7 +83,7 @@ func (inv *Inventory) Page(ctx context.Context, req listing.PageRequest) (listin
 		if err != nil {
 			return listing.Page{}, failed(ctx, err)
 		}
-		e.SubtreeEntries = counts[i]
+		e.SubtreeEntries = page.Entries[i].SubtreeEntries
 		page.Entries[i] = *e
 	}
 
@@ -160,49 +159,46 @@ func (s rowShape) listedEntry(le seekparquet.ListEntry) (*listing.Entry, error) 
 	return prefixEntry(le.CommonPrefix, listing.KindDir)
 }
 
-// subtreeEntries returns Entry.SubtreeEntries of each of a page's entries: nil
-// for one that is no common prefix, and for one whose rows the listing did
-// not find both ends of, or that a part no read has checked holds rows of.
-// It reads nothing.
-func (inv *Inventory) subtreeEntries(ctx context.Context, entries []seekparquet.ListEntry) ([]*int64, error) {
-	counts := make([]*int64, len(entries))
-	var at []int
-	for i, le := range entries {
+// countSubtrees sets Entry.SubtreeEntries of a page's entries, each that of
+// the listed one at its index. It leaves nil one that is no common
+// prefix, and one whose rows the listing did not find both ends of, or that a
+// part no read has checked holds rows of. It reads nothing.
+func (inv *Inventory) countSubtrees(ctx context.Context, listed []seekparquet.ListEntry, entries []listing.Entry) error {
+	var spans []seekparquet.RowSpan
+	var at []int // the index of each span's entry
+	for i, le := range listed {
 		if le.Row == nil && established(le.Rows) {
-			at = append(at, i)
+			spans, at = append(spans, le.Rows), append(at, i)
 		}
 	}
-	if len(at) == 0 {
-		return counts, nil
+	if len(spans) == 0 {
+		return nil
 	}
 	// Each question looks at every part. One answers for them all when their
 	// parts are checked, as they mostly are; else ask of each half.
-	var count func(at []int) error
-	count = func(at []int) error {
-		spans := make([]seekparquet.RowSpan, len(at))
-		for j, i := range at {
-			spans[j] = entries[i].Rows
-		}
+	var count func(spans []seekparquet.RowSpan, at []int) error
+	count = func(spans []seekparquet.RowSpan, at []int) error {
 		checked, err := inv.checked(ctx, spans)
 		switch {
 		case err != nil:
 			return err
 		case checked:
-			for j, i := range at {
-				start, _ := spans[j].Start.Ordinal()
-				end, _ := spans[j].End.Ordinal()
+			for j, span := range spans {
+				start, _ := span.Start.Ordinal()
+				end, _ := span.End.Ordinal()
 				n := end - start
-				counts[i] = &n
+				entries[at[j]].SubtreeEntries = &n
 			}
-		case len(at) > 1:
-			if err := count(at[:len(at)/2]); err != nil {
+		case len(spans) > 1:
+			half := len(spans) / 2
+			if err := count(spans[:half], at[:half]); err != nil {
 				return err
 			}
-			return count(at[len(at)/2:])
+			return count(spans[half:], at[half:])
 		}
 		return nil
 	}
-	return counts, count(at)
+	return count(spans, at)
 }
 
 // prefixEntry is the entry of a common prefix with no row of its own, a
