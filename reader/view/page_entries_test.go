@@ -303,9 +303,9 @@ func TestPageMarkerInvalid(t *testing.T) {
 // the dataset, which this inventory does not have.
 func TestSubtreeEntriesOfAFlatPage(t *testing.T) {
 	var inv Inventory
-	counts, err := inv.subtreeEntries(t.Context(), []seekparquet.ListEntry{{Row: &seekparquet.Row{}}})
-	if err != nil || len(counts) != 1 || counts[0] != nil {
-		t.Fatalf("%v, %v; want one nil count", counts, err)
+	entries := make([]listing.Entry, 1)
+	if err := inv.countSubtrees(t.Context(), []seekparquet.ListEntry{{Row: &seekparquet.Row{}}}, entries); err != nil || entries[0].SubtreeEntries != nil {
+		t.Fatalf("SubtreeEntries %v, %v; want nil", entries[0].SubtreeEntries, err)
 	}
 }
 
