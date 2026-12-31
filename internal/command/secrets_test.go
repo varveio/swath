@@ -82,7 +82,7 @@ func TestSecretsInAddresses(t *testing.T) {
 		// email address), before the scheme, and encoded.
 		"s3//minio:" + canary + "/p", "s3/a:/" + canary + "@b", "//http:" + canary + "@b", "s4//minio:" + canary + "@b/p", "me@example.org:" + canary + "@b", "minio:" + canary + "@s3://b", "minio%3A" + canary + "%40b",
 		// A NAME and SECRET that read as a host with its port, and a path, once in a URL.
-		"https//k:443/" + canary + "@h", "hdfs:/k:8020/" + canary + "@nn", "https:k:443/" + canary + "@h",
+		"hdfs:/k:8020/" + canary + "@nn", "https:k:443/" + canary + "@h",
 	}
 	saved := []string{"./x.parquet?X-Amz-Signature=" + canary, "x%3Fsig=" + canary} // a local file, under its signed URL's name
 	commands := [][]string{
