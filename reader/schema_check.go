@@ -47,15 +47,15 @@ func (d *Dataset) CheckSchema(ctx context.Context) error {
 
 // CheckPartSchema checks the manifest's key declaration and the columns of
 // one part, an index into Metadata().Manifest.Parts, against the schema as
-// CheckSchema does, for a caller that checks parts one at a time. It
-// opens no other part and does not run Verify: an unchecked part is checked
-// as its first read would check it (seekparquet.Dataset.Columns). The key
-// declaration is checked first; after it, an index outside the parts is
+// CheckSchema does. It opens no other part and does not run Verify: an
+// unchecked part is checked as its first read would check it
+// (seekparquet.Dataset.Columns). It checks in order the key declaration,
+// that ctx is not done, and the part: an index outside the parts is then
 // seekparquet.ErrInvalidRequest.
 //
-// It does not admit a dataset: it says nothing about the other parts or
-// their manifest bounds, nor about whether this part's keys keep to its own
-// bounds, and it checks no digest.
+// It does not admit a dataset: it says nothing about the other parts, nor
+// about whether this part's keys keep to its manifest bounds, and it checks
+// no digest.
 func (d *Dataset) CheckPartSchema(ctx context.Context, part int) error {
 	if err := d.checkKey(); err != nil {
 		return err
