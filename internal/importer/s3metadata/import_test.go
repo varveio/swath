@@ -427,7 +427,7 @@ func TestMissingExtension(t *testing.T) {
 	bin, dir, home := importertest.DuckDB(t), unpackFixture(t), t.TempDir()
 	t.Setenv("HOME", home)
 	out, _, err := importInto(t, Options{Source: dir, DuckDB: bin}, openSource)
-	if err == nil || !strings.Contains(err.Error(), `-c "INSTALL iceberg"`) {
+	if err == nil || !strings.Contains(err.Error(), `-c "INSTALL iceberg; INSTALL avro"`) {
 		t.Errorf("%v; want the command that installs iceberg", err)
 	}
 	if _, err := os.Stat(out); !os.IsNotExist(err) {

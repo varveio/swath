@@ -66,7 +66,7 @@ func define(f *pflag.FlagSet) importer.RunFunc {
 		Long:  "The current one or one it was made from: another is refused, as AWS stages unfinished work beside the table's main branch. AWS expires a table's snapshots, so an ID an earlier import recorded may be gone; the import then fails."})
 	cli.DefineAll(f, nil, o.Read.IdentityFlags()...)
 	sorted.DefineSeedFrom(f, &o.SeedFrom)
-	sorted.DefineDuckDB(f, &o.DuckDB, "It also reads the table, with its iceberg extension; s3://BUCKET needs 2.0 or later, with httpfs and aws too.")
+	sorted.DefineDuckDB(f, &o.DuckDB, "It also reads the table, with its iceberg and avro extensions; s3://BUCKET needs 2.0 or later, with httpfs and aws too.")
 	return func(ctx context.Context, source string, c importer.Common) (importer.Report, error) {
 		o.Source, o.Common = source, c
 		return Run(ctx, o)

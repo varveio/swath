@@ -109,8 +109,8 @@ Notable changes per release. The human summary of the current release is in the
   dataset a listing of the bucket would write, without listing the bucket: the current objects, or with
   `--all-versions` every version and delete marker. SOURCE is `s3://BUCKET` or a local copy of the table's directory.
   One snapshot is read (the current one, or `--snapshot ID`), and the manifest records it under `origin`; the table
-  follows the bucket usually within an hour. It needs the `duckdb` command line with its `iceberg` extension, and
-  `httpfs` and `aws` for `s3://BUCKET`.
+  follows the bucket usually within an hour. It needs the `duckdb` command line with its `iceberg` and `avro` extensions,
+  and `httpfs` and `aws` for `s3://BUCKET`.
 - `swath import gcs-insights` (experimental) converts one bucket's rows of a Google Cloud Storage Insights dataset, read
   from its linked BigQuery dataset (`bq://PROJECT.DATASET`, with `--bucket`), into a dataset of the bucket's live objects,
   or with `--all-versions` of its live and noncurrent generations, without listing the bucket. BigQuery bills the bytes
@@ -251,7 +251,8 @@ Notable changes per release. The human summary of the current release is in the
 - `swath resume DIR -v` shows an address given for DIR redacted also where it warns that the outcome is not recorded.
 - A secret typed in an address (the signature of a signed URL, or user information) is `[redacted]` in every message and
   record, also where the address is refused and where it is percent-encoded: `swath show`, an address typed without its two
-  slashes (`s3:/b?X-Amz-Signature=…`), `-o`, and every option that takes a file, a directory or a URL.
+  slashes (`s3:/b?X-Amz-Signature=…`), `-o`, and every option that takes a file, a directory or a URL. A local file's name
+  is not an address: text in it that looks like a signed query can be shown and recorded as typed.
 - `--min-size` and `--max-size` read a unit written with the Kelvin sign (U+212A) as `K`; it is refused.
 - A partial HDFS listing names up to five directories the user may not list, with the cause, and the report has them in
   `source.stats.error_samples`. `swath show -v` names the first places a dataset's listing could not read, of any source.
@@ -269,8 +270,9 @@ Notable changes per release. The human summary of the current release is in the
 
 - Parquet parts are byte-identical on every platform for one build. On amd64 with AVX2, parquet-go encoded some
   repeated values in dictionary columns differently from other machines; v0.34.1 fixes that. The rows were and are the
-  same. Resuming a run an earlier version left can, after a crash at the wrong moment, refuse with `the journal's last
-  record is damaged or torn`: resume it with the version that started it.
+  same. Resuming a run an earlier version, such as 0.6.0, left can refuse with `the journal's last record is damaged or
+  torn` although the source has not changed, if the run was killed (SIGKILL, power loss) while it committed a part. No
+  data is lost: resume it once with the version that started it.
 - `swath resume DIR --report FILE` after an interrupted listing of a local directory no longer replaces a file of that
   directory: it is refused (exit 2), as for a finished one. `.swath/progress.json` now names what the run lists
   (`source`, `source_resolved`), from before the listing starts. Where a resume cannot tell what the run listed (a text

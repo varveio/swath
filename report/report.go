@@ -766,7 +766,7 @@ var formats = []Format{
 		Tool: ExternalTool{
 			Name:        "duckdb",
 			Requirement: ToolRequired,
-			Note:        "Reads the Apache Iceberg table with its iceberg extension (2.0+ with httpfs and aws for s3://) and sorts rows by range.",
+			Note:        "Reads the Apache Iceberg table with its iceberg and avro extensions (2.0+ with httpfs and aws for s3://) and sorts rows by range.",
 		},
 		Options: []Option{
 			{
