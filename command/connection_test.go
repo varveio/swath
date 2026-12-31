@@ -203,7 +203,7 @@ func TestConnectionRefused(t *testing.T) {
 	dir := t.TempDir()
 	config, credentials := filepath.Join(dir, "config"), filepath.Join(dir, "credentials")
 	for name, text := range map[string]string{
-		config:      "[profile store]\nendpoint_url = " + elsewhere + "\n[profile plain]\nregion = r\n",
+		config:      "[profile store]\nendpoint_url = " + elsewhere + "\n[profile plain]\nregion = r\n[profile half]\naws_access_key_id = ID\nendpoint_url = " + elsewhere + "\n",
 		credentials: "[file]\nendpoint_url = " + elsewhere + "\n",
 	} {
 		if err := os.WriteFile(name, []byte(text), 0o600); err != nil {
@@ -233,6 +233,8 @@ func TestConnectionRefused(t *testing.T) {
 		{"a credentials file's endpoint", profiles, ListOptions{Source: "s3://b", Connection: &live.Options{S3: live.S3Options{Profile: "file", CredentialsFile: credentials}}}, "the profile's endpoint_url is set"},
 		{"the environment's profile's endpoint, anonymous", map[string]string{"AWS_CONFIG_FILE": config, "AWS_PROFILE": "store"},
 			ListOptions{Source: "s3://b", Connection: &live.Options{Anonymous: true, S3: live.S3Options{Region: "r", Profile: "plain"}}}, "the profile's endpoint_url is set"},
+		{"the same beside half a key pair", map[string]string{"AWS_CONFIG_FILE": config, "AWS_PROFILE": "half"},
+			ListOptions{Source: "s3://b", Connection: &live.Options{Anonymous: true}}, "the profile's endpoint_url is set"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			s3test.NoCredentials(t)

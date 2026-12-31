@@ -12,7 +12,9 @@ the credential source and the first line of the cause. Use `-v` for the whole ca
 [Credential errors](../troubleshooting.md#credentials-could-not-be-loaded).
 
 For public access on S3, GCS or Azure, specify `--anonymous`. It sends no credentials, even if
-the environment holds them. One warning names the ignored variables. With a GCS credential file in the environment, the warning reads
+the environment holds them. One warning names the ignored variables. For S3, Swath then reads only the
+region and the endpoint URL of your profile, from the shared config file (`~/.aws/config`): a missing
+profile, a broken file or anything in `~/.aws/credentials` makes no difference. With a GCS credential file in the environment, the warning reads
 
 <!-- gcs-anonymous-warning:begin -->
 ```text

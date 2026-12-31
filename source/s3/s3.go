@@ -49,7 +49,10 @@ type Options struct {
 	// (AWS_SHARED_CREDENTIALS_FILE, else ~/.aws/credentials).
 	CredentialsFile string
 	// Anonymous sends every request unsigned, whatever credentials the
-	// environment holds: a public bucket's.
+	// environment holds: a public bucket's. No credential is read. Without
+	// Profile and CredentialsFile, the region of the environment's profile is
+	// taken from the shared config file alone, and a profile or a file that is
+	// missing or broken fails nothing.
 	Anonymous bool
 	// MaxRequests bounds the requests in flight at once across every call
 	// on the source, through an adaptive limiter that lowers the bound
@@ -177,7 +180,7 @@ func init() {
 		return (*live.Source)(s), err
 	}, RequestURL: func(ctx context.Context, bucket string, o live.Options) (*url.URL, error) {
 		return client.RequestURL(ctx, bucket, client.Config{
-			Region: o.S3.Region, Endpoint: o.Endpoint, PathStyle: o.S3.PathStyle,
+			Region: o.S3.Region, Endpoint: o.Endpoint, PathStyle: o.S3.PathStyle, Anonymous: o.Anonymous,
 			Profile: o.S3.Profile, CredentialsFile: o.S3.CredentialsFile,
 			FIPS: o.S3.FIPS, DualStack: o.S3.DualStack, Trust: sourcetrust.Trust{CABundle: o.CABundle},
 		})

@@ -121,7 +121,7 @@ func configuredEndpoint(ctx context.Context, c *live.Options) string {
 	if c.Anonymous {
 		profile, file = "", ""
 	}
-	e, from, err := client.ConfiguredEndpoint(ctx, profile, file)
+	e, from, err := client.ConfiguredEndpoint(ctx, c.Anonymous, profile, file)
 	if err != nil || e == "" {
 		return ""
 	}

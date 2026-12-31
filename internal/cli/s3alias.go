@@ -71,11 +71,13 @@ func s3AliasFlags(ctx context.Context, address string, options any) ([]registry.
 		res, err := pubsource.ResolveAlias(ctx, exp.Pending, pubsource.ResolveAliasOptions{
 			Profile:         o.access.Profile,
 			CredentialsFile: o.access.CredentialsFile,
-			Anonymous:       o.shared.store.Anonymous || o.BearerCommand != "",
-			CABundle:        o.shared.transport.Trust.CABundle,
-			NoVerifySSL:     o.shared.transport.Trust.NoVerify,
-			RequestRate:     o.shared.admission.RequestRate,
-			RequestTimeout:  o.shared.transport.Timeout,
+			// A bearer token's listing has no key to look up a b2:// region with.
+			// Unlike an anonymous one, it reads the profile as a signed one does.
+			Anonymous:      o.shared.store.Anonymous || o.BearerCommand != "" && exp.Scheme == "b2",
+			CABundle:       o.shared.transport.Trust.CABundle,
+			NoVerifySSL:    o.shared.transport.Trust.NoVerify,
+			RequestRate:    o.shared.admission.RequestRate,
+			RequestTimeout: o.shared.transport.Timeout,
 		})
 		if err != nil {
 			return nil, cliAliasError(err)

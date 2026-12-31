@@ -142,8 +142,12 @@ func trustOptions(t source.Trust) ([]func(*config.LoadOptions) error, error) {
 // (loadAuth), which are not looked up yet. Its region is the environment's or
 // the profile's, else us-east-1, and never cfg.Region: that is the bucket's,
 // and must not move the token service's endpoint (STS for web identity and
-// assumed roles).
+// assumed roles). An anonymous request that names no profile and no file is
+// not the SDK's to configure (anonymousConfig).
 func loadSDK(ctx context.Context, cfg Config, opts ...func(*config.LoadOptions) error) (aws.Config, error) {
+	if ownSettings(cfg.Anonymous, cfg.Profile, cfg.CredentialsFile) {
+		return anonymousConfig(cfg)
+	}
 	// The SDK's own log lines (an IMDS fallback warning on every host
 	// without instance metadata) are not for swath's users.
 	opts = append(opts, config.WithLogger(logging.Nop{}), config.WithDefaultRegion("us-east-1"))
@@ -156,7 +160,7 @@ func loadSDK(ctx context.Context, cfg Config, opts ...func(*config.LoadOptions) 
 		}
 		opts = append(opts, config.WithSharedCredentialsFiles([]string{cfg.CredentialsFile}))
 	}
-	if cfg.Anonymous || cfg.Bearer != nil {
+	if cfg.Anonymous || cfg.Bearer != nil || cfg.regionOnly {
 		opts = append(opts, config.WithCredentialsProvider(aws.AnonymousCredentials{}))
 	} else if why := partialEnvCredentials(); why != "" {
 		// Credential intent the SDK drops without a word (one key of a
@@ -170,6 +174,27 @@ func loadSDK(ctx context.Context, cfg Config, opts ...func(*config.LoadOptions) 
 		// setting that does not parse: the configuration names credentials
 		// it cannot give (class auth), which no search found.
 		return aws.Config{}, &objhttp.CredentialError{Source: "AWS configuration", Err: err}
+	}
+	return ac, nil
+}
+
+// anonymousConfig is the configuration of requests that carry no credentials:
+// the environment's settings and those of the config file that are no
+// credential's (readConfigFile). The SDK's own loader fails on a profile that is
+// not there, or that it could not sign with, also for anonymous requests.
+func anonymousConfig(cfg Config) (aws.Config, error) {
+	env, err := config.NewEnvConfig()
+	if err != nil {
+		return aws.Config{}, &objhttp.CredentialError{Source: "AWS configuration", Err: err}
+	}
+	tc, err := cfg.Trust.Config()
+	if err != nil {
+		return aws.Config{}, err
+	}
+	ac := aws.Config{Region: cmp.Or(env.Region, readConfigFile().region, "us-east-1"), Credentials: aws.AnonymousCredentials{}, Logger: logging.Nop{},
+		RetryMaxAttempts: env.RetryMaxAttempts, RetryMode: env.RetryMode, DefaultsMode: env.DefaultsMode, AppID: env.AppID, ConfigSources: []any{env}}
+	if tc != nil {
+		ac.HTTPClient = awshttp.NewBuildableClient().WithTransportOptions(func(t *http.Transport) { t.TLSClientConfig = tc })
 	}
 	return ac, nil
 }

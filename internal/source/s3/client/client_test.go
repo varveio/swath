@@ -42,17 +42,16 @@ func isolate(t *testing.T, dir string) {
 	t.Setenv("AWS_SHARED_CREDENTIALS_FILE", filepath.Join(dir, "credentials"))
 }
 
-// TestCredentialChain checks selected-profile and region wiring, the default
-// SDK chain, and explicit anonymity taking precedence over configured keys.
+// TestCredentialChain checks selected-profile and region wiring and the default
+// SDK chain.
 func TestCredentialChain(t *testing.T) {
 	dir := t.TempDir()
 	isolate(t, dir)
 	os.WriteFile(filepath.Join(dir, "credentials"), []byte("[work]\naws_access_key_id = AKWORK\naws_secret_access_key = s\n"), 0o600)
 	os.WriteFile(filepath.Join(dir, "config"), []byte("[profile work]\nregion = eu-west-2\n"), 0o600)
-	var auth, token atomic.Value
+	var auth atomic.Value
 	h := func(w http.ResponseWriter, r *http.Request) {
 		auth.Store(r.Header.Get("Authorization"))
-		token.Store(r.Header.Get("X-Amz-Security-Token"))
 		w.Write([]byte(okPage))
 	}
 	list := func(cfg Config) *Client {
@@ -73,10 +72,6 @@ func TestCredentialChain(t *testing.T) {
 	t.Setenv("AWS_SECRET_ACCESS_KEY", "S")
 	if list(Config{Region: "ap-south-1"}); !strings.Contains(auth.Load().(string), "Credential=AKENV/") || !strings.Contains(auth.Load().(string), "/ap-south-1/s3/") {
 		t.Fatalf("default chain: %q", auth.Load())
-	}
-	// -anonymous is authoritative, with a warning.
-	if c := list(Config{Anonymous: true}); auth.Load() != "" || token.Load() != "" || c.Note() == "" {
-		t.Fatalf("anonymous request signed: %q, note %q", auth.Load(), c.Note())
 	}
 }
 

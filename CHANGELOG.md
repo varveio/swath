@@ -227,6 +227,11 @@ Notable changes per release. The human summary of the current release is in the
 
 ### Fixed
 
+- `--anonymous` lists a public S3 bucket whatever is wrong with the AWS credentials on the machine. A profile in
+  `AWS_PROFILE` that does not exist, half a key pair in `~/.aws/credentials` or a role in `~/.aws/config` without its source
+  profile stopped it with `could not obtain credentials`. Of the AWS files it now reads the shared config file alone, and
+  only for the profile's region and endpoint. A region or an endpoint set in `~/.aws/credentials` no longer counts
+  with `--anonymous`: use `--s3-region` and `--endpoint-url`, or set them in `~/.aws/config`.
 - `--report`, a text `-o` (`NAME.tsv`, `NAME.jsonl`) and `--trace` refuse a file that the same command reads (exit 2, before
   any request): one that `--s3-credentials-file`, `--gcs-credentials-file`, `--seed-from`, `--ca-bundle` or another file
   option names, or a SOURCE that is a file. `--s3-credentials-file creds --report creds` replaced the credentials with the

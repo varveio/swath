@@ -26,16 +26,20 @@ func RequestURL(ctx context.Context, bucket string, cfg Config) (*url.URL, error
 	}
 	region := cfg.Region
 	if region == "" {
-		cfg.Anonymous = true
-		// Auto defaults mode probes EC2 metadata even with anonymous credentials.
-		auth, err := loadAuth(ctx, cfg, config.WithDefaultsMode(aws.DefaultsModeStandard))
+		cfg.regionOnly = true
+		opts, err := trustOptions(cfg.Trust)
+		var ac aws.Config
+		if err == nil {
+			// Auto defaults mode probes EC2 metadata even with anonymous credentials.
+			ac, err = loadSDK(ctx, cfg, append(opts, config.WithDefaultsMode(aws.DefaultsModeStandard))...)
+		}
 		if err != nil {
 			if ctx.Err() != nil {
 				return nil, ctx.Err()
 			}
 			return nil, objhttp.Classed(err)
 		}
-		region = auth.region
+		region = ac.Region
 	}
 	return requestURL(ctx, newSDK(cfg, region, base, nil), bucket)
 }

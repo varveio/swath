@@ -193,7 +193,7 @@ func webIdentitySTS(t *testing.T, status int, code string) {
 // token service is down at start refuses the client (auth: a later outage
 // is retried per request, TestCredentialOutageRecovers); an empty chain
 // refuses it too, and none of them sends a listing request. --anonymous
-// never signing, even with keys in the environment, is TestCredentialChain's.
+// never signing, even with keys in the environment, is TestAnonymousReadsNoCredentials's.
 func TestCredentialsFailClosed(t *testing.T) {
 	setup := func(t *testing.T) (dir, token string) {
 		dir = t.TempDir()
@@ -385,6 +385,67 @@ func TestPartialCredentialsRefuse(t *testing.T) {
 			}
 			if n := requests.Load(); n != 0 {
 				t.Fatalf("%d requests sent", n)
+			}
+		})
+	}
+}
+
+// TestAnonymousReadsNoCredentials: an anonymous client opens whatever is wrong
+// with the configured credentials, runs none of their commands, asks no
+// service for them and sends none. The region of the environment's profile is
+// still the config file's.
+//
+// Every address in reach is the test's server: the bucket's, and STS's for a
+// role that a broken product would assume. The shared files are the test's own.
+func TestAnonymousReadsNoCredentials(t *testing.T) {
+	for _, c := range []struct {
+		name, config, credentials string
+		env                       map[string]string
+		region                    string
+		note                      bool // the environment's credentials are warned of
+	}{
+		{name: "a profile that is not there", config: "[default]\nregion = eu-west-2\n", env: map[string]string{"AWS_PROFILE": "nosuch"}, region: "us-east-1", note: true},
+		{name: "half a key pair in the credentials file", config: "[default]\nregion = eu-west-2\n", credentials: "[default]\naws_access_key_id = AKHALF\n", region: "eu-west-2"},
+		{name: "a role whose keys are in the credentials file", config: "[default]\nregion = eu-west-2\nrole_arn = arn:aws:iam::111111111111:role/r\nsource_profile = keys\n",
+			credentials: "[keys]\naws_access_key_id = AKFILE\naws_secret_access_key = s\n", region: "eu-west-2"},
+		{name: "a credential process", config: "[profile p]\nregion = eu-west-2\ncredential_process = echo ran > MARKER\n", env: map[string]string{"AWS_DEFAULT_PROFILE": "p"}, region: "eu-west-2"},
+		{name: "keys and a region in the environment", config: "[default]\nregion = eu-west-2\n",
+			env: map[string]string{"AWS_ACCESS_KEY_ID": "AKENV", "AWS_SECRET_ACCESS_KEY": "s", "AWS_SESSION_TOKEN": "tok", "AWS_REGION": "ap-south-1"}, region: "ap-south-1", note: true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			dir := t.TempDir()
+			isolate(t, dir)
+			marker := filepath.Join(dir, "marker")
+			for name, text := range map[string]string{"config": strings.ReplaceAll(c.config, "MARKER", marker), "credentials": c.credentials} {
+				if err := os.WriteFile(filepath.Join(dir, name), []byte(text), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			var asked []string
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				asked = append(asked, r.Method+" "+r.URL.Path+" "+r.Header.Get("Authorization")+r.Header.Get("X-Amz-Security-Token"))
+				io.WriteString(w, okPage)
+			}))
+			defer srv.Close()
+			t.Setenv("AWS_ENDPOINT_URL_STS", srv.URL)
+			for k, v := range c.env {
+				t.Setenv(k, v)
+			}
+			client, err := New(t.Context(), Config{Endpoint: srv.URL, PathStyle: true, Anonymous: true})
+			if _, err := os.Stat(marker); !errors.Is(err, fs.ErrNotExist) {
+				t.Errorf("the credential process ran: %v", err)
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := client.ListObjectsV2(t.Context(), &ListInput{Bucket: "b"}); err != nil {
+				t.Fatal(err)
+			}
+			if len(asked) != 1 || asked[0] != "GET /b " {
+				t.Errorf("requests %q, want one listing with no credential", asked)
+			}
+			if client.Region() != c.region || (client.Note() != "") != c.note {
+				t.Errorf("region %q, note %q, want %q, %v", client.Region(), client.Note(), c.region, c.note)
 			}
 		})
 	}

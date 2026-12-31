@@ -121,7 +121,7 @@ shards span the bucket has too many to merge and needs `duckdb`.
 - <a id="option-anonymous"></a>[`--anonymous`](#option-anonymous)\
   send no credentials (a public bucket or container)
 
-  Ignores any configured. Without it a source with no usable credentials fails (auth) before anything is read.
+  Ignores any configured. For S3 it takes the region and the endpoint_url of the profile from the shared config file (\~/.aws/config) and reads nothing else of the AWS files, so a missing profile or a broken file fails nothing. Without it a source with no usable credentials fails (auth) before anything is read.
 
 - <a id="option-ca-bundle"></a>[`--ca-bundle FILE`](#option-ca-bundle)\
   trust the certificates in this PEM file besides the system's
