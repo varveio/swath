@@ -371,8 +371,9 @@ lists its bound schemas' `Info` in `registry.Factory.Schemas`, so `registry.Sche
 declarations by its schema id: `swath du --from-dataset` binds the same totals and filters to a payload that reads
 the dataset's columns (`registry.DatasetTotals`). It seeks to SOURCE's prefix and reads the key and only the
 columns the totals and the filters need, in parallel scans, once every part's footer and columns are checked
-against the dataset's schema (a dataset that breaks it is refused, exit 1). A size or time filter first reads its column up
-to the first value: a dataset with none is refused (exit 2), as the manifest of an import does not say which columns its listing had.
+against the dataset's schema (a dataset that breaks it is refused, exit 1). A size or time filter first reads the key
+and those columns up to the first row with the value: a dataset with objects and no such row is refused (exit 2), as the
+manifest of an import does not say which columns its listing had.
 `Info.Groups` is the ordering property; grouped rows need not be versions.
 
 `bind.Provider` resolves these accessors once when the provider opens, and refuses a malformed producer

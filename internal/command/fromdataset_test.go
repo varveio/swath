@@ -556,10 +556,11 @@ type unblockedRow struct {
 
 // TestDuFromDatasetUnknownValues: a size or time filter on a dataset where
 // no row has the value is a usage error, in the live command's words where
-// the tree was listed at the names tier. Where some rows have it the others
-// are not judged: the objects without a size are counted, in size_missing
-// too, also in a part of the dataset where none has one; a directory without
-// a size matches no bound, and does not make a dataset one without sizes.
+// the tree was listed at the names tier. Where any row has it, were it the
+// last, the others are not judged: the objects without a size are counted, in
+// size_missing too, also in a part of the dataset where none has one; a
+// directory without a size matches no bound, and does not make a dataset one
+// without sizes.
 func TestDuFromDatasetUnknownValues(t *testing.T) {
 	captureStderr(t)
 	root := t.TempDir()
@@ -594,11 +595,14 @@ func TestDuFromDatasetUnknownValues(t *testing.T) {
 		}
 		return ds
 	}
-	at, five, three := new(int64(1_767_000_000_000_000)), new(int64(5)), new(int64(3))
+	at, five := new(int64(1_767_000_000_000_000)), new(int64(5))
 	dir := unblockedRow{Key: []byte("a/"), Kind: "dir", LastModified: at}
 	unsized := unblockedRow{Key: []byte("a/f"), Kind: "file", LastModified: at}
 	untimed := unblockedRow{Key: []byte("b"), Kind: "file", Size: five}
-	some := saved(dir, unsized, untimed, unblockedRow{Key: []byte("c"), Kind: "file", Size: three, LastModified: at})
+	var late []unblockedRow // more than one batch of the reader, without a size
+	for i := range 2_000 {
+		late = append(late, unblockedRow{Key: fmt.Appendf(nil, "a%05d", i), Kind: "file", LastModified: at})
+	}
 	for _, tc := range []struct {
 		name, ds string
 		args     []string
@@ -607,9 +611,9 @@ func TestDuFromDatasetUnknownValues(t *testing.T) {
 	}{
 		{name: "names tier", ds: names, args: []string{"--min-size", "1"}, refused: live.Error() + ", as " + names + " was listed: the dataset records no sizes or times"},
 		{name: "no sizes", ds: saved(unsized), args: []string{"--max-size", "1G"}, refused: "--min-size and --max-size: the dataset records no sizes"},
-		{name: "no times", ds: saved(untimed), args: []string{"--modified-since", "2026-01-01"}, refused: "--modified-since and --modified-until: the dataset records no modification times"},
-		{name: "some sizes", ds: some, args: []string{"--min-size", "4"}, want: [4]string{"2", "0", "5", "1"}},
-		{name: "none in the part", ds: some, args: []string{filepath.Join(root, "a"), "--min-size", "4"}, want: [4]string{"1", "0", `\N`, "1"}},
+		{name: "no times", ds: saved(untimed), args: []string{"--min-size", "1", "--modified-since", "2026-01-01"}, refused: "--modified-since and --modified-until: the dataset records no modification times"},
+		{name: "the last size", ds: saved(append(late, untimed)...), args: []string{"--min-size", "4"}, want: [4]string{"2001", "0", "5", "2000"}},
+		{name: "none in the part", ds: saved(dir, unsized, untimed), args: []string{filepath.Join(root, "a"), "--max-size", "4"}, want: [4]string{"1", "0", `\N`, "1"}},
 		{name: "a directory alone", ds: saved(dir), args: []string{"--min-size", "4"}, want: [4]string{"0", "0", "0", "0"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

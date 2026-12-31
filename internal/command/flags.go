@@ -144,7 +144,7 @@ func registerFlags(f *pflag.FlagSet, o *options, diag bool) {
 		Usage: "drop keys this RE2 regex matches anywhere in the key (repeatable)"})
 	def(cli.Flag{Name: "min-size", Value: cli.Text(&o.filter.MinSize), Metavar: "SIZE", Group: cli.GroupFilters,
 		Usage: "keep objects (local: entries) of at least this size (1K, 1.5GiB)",
-		Long:  "Every SIZE: a number, 1.5 too, of bytes, or of K, M, G, T, P, E or KiB, MiB, ... (powers of 1024) or KB, MB, ... (powers of 1000), in any case."})
+		Long:  "Every SIZE: a number, 1.5 too, of bytes, or of K, M, G, T, P, E or KiB, MiB, ... (powers of 1024) or KB, MB, ... (powers of 1000), in any case. An object of unknown size passes --min-size and --max-size."})
 	def(cli.Flag{Name: "max-size", Value: cli.Text(&o.filter.MaxSize), Metavar: "SIZE", Group: cli.GroupFilters,
 		Usage: "keep objects or entries of at most this size"})
 	def(cli.Flag{Name: "modified-since", Value: cli.Text(&o.filter.Since), Metavar: "TIME", Group: cli.GroupFilters,

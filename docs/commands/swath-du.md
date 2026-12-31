@@ -103,7 +103,7 @@ sizes) with exit 2.
 - <a id="option-min-size"></a>[`--min-size SIZE`](#option-min-size)\
   keep objects (local: entries) of at least this size (1K, 1.5GiB)
 
-  Every SIZE: a number, 1.5 too, of bytes, or of K, M, G, T, P, E or KiB, MiB, ... (powers of 1024) or KB, MB, ... (powers of 1000), in any case.
+  Every SIZE: a number, 1.5 too, of bytes, or of K, M, G, T, P, E or KiB, MiB, ... (powers of 1024) or KB, MB, ... (powers of 1000), in any case. An object of unknown size passes --min-size and --max-size.
 
 - <a id="option-max-size"></a>[`--max-size SIZE`](#option-max-size)\
   keep objects or entries of at most this size
@@ -374,7 +374,7 @@ sizes) with exit 2.
 
 ## Saved listing options
 
-You can change depth, filters, totals options, format, header and terminal reporting (`-v`, `-q`, `--color`, `--log-format`, `--no-progress`, `--no-stats`). Relative modification times count back from the new invocation. Provider, credential, performance, limit and report options that configure a live listing are refused by name, as is `--all-versions`. Options requiring a missing column (`--allocated`, `--count-links`, `--storage-class`) are refused, and so is a size or time filter where [no row has the value](../reference/filter-rules.md#metadata-refusals), as in a listing with `--metadata names`. An interrupted run directory is refused (exit 2) and points you to `swath show` and `swath resume`. Parts inconsistent with the schema give exit 1.
+You can change depth, filters, totals options, format, header and terminal reporting (`-v`, `-q`, `--color`, `--log-format`, `--no-progress`, `--no-stats`). Relative modification times count back from the new invocation. Provider, credential, performance, limit and report options that configure a live listing are refused by name, as is `--all-versions`. Options requiring a missing column (`--allocated`, `--count-links`, `--storage-class`) are refused, and so is a size or time filter on a listing with `--metadata names`, or where [the dataset has objects but no row has the value](../reference/filter-rules.md#metadata-refusals). An interrupted run directory is refused (exit 2) and points you to `swath show` and `swath resume`. Parts inconsistent with the schema give exit 1.
 
 ## The view
 

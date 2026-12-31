@@ -86,7 +86,7 @@ stderr> swath: --min-size, --max-size, --modified-since and --modified-until rea
 stderr> See 'swath list --help'.
 ```
 
-`swath du --from-dataset` refuses a size or time filter (exit 2) where no row of the dataset has the value: one listed with `--metadata names`, or an import without sizes. Where only some objects lack a size, a size filter keeps them and [`size_missing`](du-rows.md) counts them.
+`swath du --from-dataset` refuses a size or time filter (exit 2) on a dataset listed with `--metadata names`, and on one that has objects but no row with the value, such as an import without sizes or times. Where only some objects lack a size, a size filter keeps them and [`size_missing`](du-rows.md) counts them.
 
 <!-- example: class -->
 ```console

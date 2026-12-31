@@ -15,7 +15,7 @@ A pipe carries the total row and, with a depth, one row per prefix down to that 
 | `objects` | integer | the objects under the prefix (on a filesystem, files including symbolic links and other non-directory entries) |
 | `dirs` | integer | the directories below the prefix (local trees only) |
 | `size` | integer | the sum of the objects' lengths, as the dataset's `size` column holds them |
-| `size_missing` | integer | the objects counted that had no length (a local walk with `--metadata names`, an imported listing that did not say). A size filter cannot judge such an object: it is counted, here too, and `size` is then a lower bound |
+| `size_missing` | integer | the objects counted that had no length (a local walk with `--metadata names`, an imported listing that did not say). A size filter cannot judge such an object: it is counted, here too, `size` is then a lower bound, and `objects` less `size_missing` are known to match |
 | `allocated_bytes` | integer | the sum of filesystem-reported allocation for files and directories (Unix `st_blocks` × 512, Windows allocation size), omitting directory blocks under size or time filters; null for a source that has none, such as a bucket |
 | `allocated_bytes_missing` | integer | the entries counted that had no allocated bytes: files, and directories whose own blocks count (every object of a bucket) |
 | `max_last_modified` | string (UTC time) | the newest `last_modified` among the objects counted under the prefix, in UTC; directories, S3 delete markers and the names of a hard-linked file that is counted under another do not count; null when no object had one |
