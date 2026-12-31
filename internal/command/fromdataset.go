@@ -62,6 +62,9 @@ func datasetOptions(f *pflag.FlagSet, o *options, operands []string) error {
 	case len(operands) > 1:
 		return seeHelp{usageError{fmt.Errorf("unexpected argument %q: --from-dataset takes one SOURCE", registry.Redact(operands[1]))}, cmdDu}
 	case len(operands) == 1:
+		if err := schemeTypo(operands[0]); err != nil {
+			return usageError{err}
+		}
 		o.datasetSource = operands[0]
 	}
 	if err := o.term.validate(); err != nil {

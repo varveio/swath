@@ -6,6 +6,7 @@ package cli
 import (
 	"errors"
 	"fmt"
+	"path/filepath"
 	"strings"
 
 	"github.com/spf13/pflag"
@@ -47,9 +48,16 @@ func WorkDirFlag(p *string) Flag {
 			"Size it for the spill budget and a reserve."}
 }
 
-// LocalPathAdvice is how to name a local path that reads as a mistyped URL
-// (registry.MistypedURL), for the refusal of one that is not shown as typed.
-const LocalPathAdvice = "for a local path put ./ before it as typed, or give its full path"
+// LocalPathAdvice is how to name the local path that reads as a mistyped URL
+// (registry.MistypedURL), for the refusal of one that is not shown as typed. ./
+// before one that starts with a slash would name another.
+func LocalPathAdvice(path string) string {
+	const full = "give its full path"
+	if strings.HasPrefix(filepath.ToSlash(path), "/") {
+		return "for a local path " + full
+	}
+	return "for a local path put ./ before it as typed, or " + full
+}
 
 // CheckLocal refuses the value of flag, which takes a local path alone, that
 // is a URL or was meant for one (registry.MistypedURL), before anything looks
@@ -64,7 +72,7 @@ func CheckLocal(flag, path string) error {
 
 func urlForPath(path string) error {
 	if _, typo := registry.MistypedURL(path); typo {
-		return errors.New("want a local path (" + LocalPathAdvice + ")")
+		return errors.New("want a local path (" + LocalPathAdvice(path) + ")")
 	}
 	if strings.Contains(path, "://") {
 		return errors.New("want a local path")
