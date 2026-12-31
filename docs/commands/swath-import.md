@@ -58,7 +58,8 @@ when that is not enough:
 - a file is out of order, and it and the files merged with it hold more than 5 million rows to import, or 4 GiB of
   them in memory.
 
-`duckdb` sorts the rows a key range at a time. Anything else wrong with the source fails the import.
+`duckdb` sorts the rows a key range at a time. Anything else wrong with the source fails the import, sizes that sum to
+2^63 bytes or more included.
 
 | KIND | Arrives in key order | Needs `duckdb` |
 |---|---|---|

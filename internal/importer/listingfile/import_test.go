@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"maps"
+	"math"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
@@ -208,6 +209,18 @@ func TestDirectory(t *testing.T) {
 			t.Errorf("report %+v, source %+v, scope %+v", rep, m.Source, m.Scope)
 		}
 	})
+}
+
+// TestSizesPastLimit: two files, each a part whose sizes an int64 holds and
+// whose sum it does not, fail the import, which leaves no dataset.
+func TestSizesPastLimit(t *testing.T) {
+	dir := t.TempDir()
+	write(t, filepath.Join(dir, "1.parquet"), entry{Key: "a", Size: new(int64(math.MaxInt64))})
+	write(t, filepath.Join(dir, "2.parquet"), entry{Key: "b", Size: new(int64(1))})
+	out, _, err := run(t, dir, Options{Mode: sorted.ModeStream})
+	if !errors.Is(err, dataset.ErrObjectBytesLimit) || dataset.Committed(out) {
+		t.Fatalf("%v (committed %v), want dataset.ErrObjectBytesLimit and no dataset", err, dataset.Committed(out))
+	}
 }
 
 // TestDirectoryNested: a .parquet file below the directory, at any depth and
