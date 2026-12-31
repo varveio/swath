@@ -227,6 +227,11 @@ Notable changes per release. The human summary of the current release is in the
 
 ### Fixed
 
+- `--report`, a text `-o` (`NAME.tsv`, `NAME.jsonl`) and `--trace` refuse a file that the same command reads (exit 2, before
+  any request): one that `--s3-credentials-file`, `--gcs-credentials-file`, `--seed-from`, `--ca-bundle` or another file
+  option names, or a SOURCE that is a file. `--s3-credentials-file creds --report creds` replaced the credentials with the
+  report and exited 0. Another spelling, a symbolic link and a hard link are the same file. Two outputs that are one file
+  through a symbolic link are refused too, as they were under one name.
 - A listing into a dataset, or an import, whose object sizes sum to 2^63 bytes or more fails, `the files hold more than
   9223372036854775807 bytes` (exit 1, cause `object_bytes_limit`, not resumable), and commits no dataset. The sum wrapped
   around: two entries of 2^63-1 bytes made a complete dataset of `-2 B`. `swath import hdfs-fsimage` refused such an image

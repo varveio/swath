@@ -11,7 +11,8 @@ read the [selected manifest](../format/manifest.md) and its [coverage](../result
 ## Report destination
 
 The following refusals exit 2 before listing. A report cannot name a directory, the text
-output file or another dataset's interior. Inside this run's output it must be an ordinary
+output file, a file that another option names for the command to read (`--s3-credentials-file`, `--seed-from`)
+or another dataset's interior. Another spelling or a link to the file is the same file. Inside this run's output it must be an ordinary
 name directly in the root. Swath reserves `manifest.json`, `CURRENT`, `manifests/`, `patches/`,
 `data/`, `run.json`, `error.json`, `cuts.txt`, `commit.json`, `.swath/` and earlier layouts'
 entries, ignoring case. The report's parent must exist unless it is the output directory Swath creates.
