@@ -47,12 +47,11 @@ goes while it is read, fails the import, which never reads a later one in its pl
 
 The `duckdb` command line (`--duckdb`) reads the table. A local copy needs DuckDB 1.5 or later with its
 `iceberg` and `avro` extensions; `s3://BUCKET` needs 2.0 or later, and the `httpfs` and `aws` extensions too. Swath does not
-install the extensions; the import fails naming the one that is missing. `iceberg` loads `avro`, so run
-`duckdb -c "INSTALL avro"`, and then:
+install the extensions; the import fails naming the one that is missing:
 
 <!-- import-extensions:begin -->
 ```sh
-duckdb -c "INSTALL iceberg; INSTALL httpfs; INSTALL aws"
+duckdb -c "INSTALL iceberg; INSTALL avro; INSTALL httpfs; INSTALL aws"
 ```
 <!-- import-extensions:end -->
 
@@ -164,7 +163,7 @@ is no `--mode`.
 - <a id="option-duckdb"></a>[`--duckdb COMMAND`](#option-duckdb)\
   the duckdb command line (1.5 or later) that sorts by range (default `duckdb`)
 
-  It also reads the table, with its iceberg extension; s3://BUCKET needs 2.0 or later, with httpfs and aws too.
+  It also reads the table, with its iceberg and avro extensions; s3://BUCKET needs 2.0 or later, with httpfs and aws too.
 
 - <a id="option-part-size"></a>[`--part-size SIZE`](#option-part-size)\
   target size of a Parquet part (default `64MiB`)

@@ -50,8 +50,8 @@ type snapshot struct {
 	bytes     int64
 }
 
-// iceberg reads the table (it loads avro itself).
-var iceberg = importer.Extension{Name: "iceberg", Install: "INSTALL iceberg"}
+// iceberg reads the table. Loading it loads avro, which is installed on its own.
+var iceberg = importer.Extension{Name: "iceberg", Install: "INSTALL iceberg; INSTALL avro"}
 
 // metadataSession is a session of a query that reads the table's metadata
 // only.
