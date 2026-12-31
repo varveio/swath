@@ -770,7 +770,8 @@ the bodies written. These therefore only a live run shows:
   `TestDatasetsMatchSDK` requires
   byte-identical datasets (SDK sequential vs client sequential, parallel and seeded, and SDK parallel) on a
   bucket with spaces, `+`, `%`, XML metacharacters, non-ASCII and 900-byte keys. Credentials and signing
-  are the SDK's own modules; `TestCredentialChain` checks Swath option precedence, anonymity and one SDK-chain wiring case;
+  are the SDK's own modules; `TestCredentialChain` checks Swath option precedence and one SDK-chain wiring case,
+  `TestAnonymousReadsNoCredentials` that an anonymous client reads and sends no credentials;
   `TestCredentialSources` checks credential-region wiring, and `TestCredentialsRetrievedOncePerAttempt`
   freezes changing credentials per application attempt; `TestCredentialsFailClosed` that requests
   go unsigned only with `--anonymous`: a source that is slow or mounted late signs, one that is refused or

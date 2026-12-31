@@ -66,7 +66,7 @@ type Config struct {
 	FIPS           bool          // s3-fips.REGION.amazonaws.com (AWS endpoints only)
 	DualStack      bool          // s3.dualstack.REGION.amazonaws.com (IPv6; AWS endpoints only)
 	Profile        string        // shared config profile (else AWS_PROFILE, else default)
-	Anonymous      bool          // never sign
+	Anonymous      bool          // never sign, and read no credentials: of the shared files, the config file's region alone (ownSettings)
 	RequestPayer   bool          // send x-amz-request-payer: requester (signed): the caller pays for a requester-pays bucket
 	RequestTimeout time.Duration // per attempt, headers and body; default 30 s
 	// Trust verifies the service's certificate; its CA bundle defaults to
@@ -79,6 +79,9 @@ type Config struct {
 	// CredentialsFile replaces the shared credentials files the SDK reads
 	// (AWS_SHARED_CREDENTIALS_FILE, else ~/.aws/credentials).
 	CredentialsFile string
+	// regionOnly loads the files as a signed request does, and looks up no
+	// credentials (RequestURL).
+	regionOnly bool
 }
 
 // Client lists S3 buckets. It is safe for concurrent use.

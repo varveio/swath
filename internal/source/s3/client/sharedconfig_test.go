@@ -23,33 +23,40 @@ import (
 // TestConfiguredEndpointFiles: the profile's endpoint is found in either file,
 // the credentials file's first, also where the SDK, which merges them, drops
 // it. Files the SDK cannot load are refused, and so is an endpoint that
-// cannot be read.
+// cannot be read. An anonymous listing finds the config file's as the SDK does,
+// never the credentials file's, and refuses nothing.
 func TestConfiguredEndpointFiles(t *testing.T) {
 	const services = "[services store]\ns3 =\n  endpoint_url = https://service\n"
 	for _, c := range []struct {
 		name, config, credentials, profile string
 		want                               string
 		refused                            bool
+		anonymous                          string // where it is not want: "none", or the endpoint
 	}{
 		{name: "none"},
 		{name: "default", config: "[default]\nendpoint_url = https://own\n", want: "https://own"},
 		{name: "a named profile", config: "[default]\nendpoint_url = https://default\n[profile a]\nendpoint_url = https://own\n", profile: "a", want: "https://own"},
 		{name: "a profile that is not there", config: "[default]\nendpoint_url = https://own\n", profile: "a"},
 		{name: "services", config: "[default]\nservices = store\nendpoint_url = https://own\n" + services, want: "https://service"},
-		{name: "the credentials file's", config: "[default]\nregion = r\n", credentials: "[default]\nendpoint_url = https://own\n", want: "https://own"},
-		{name: "both files", config: "[default]\nendpoint_url = https://config\n", credentials: "[default]\nendpoint_url = https://own\n", want: "https://own"},
+		{name: "the credentials file's", config: "[default]\nregion = r\n", credentials: "[default]\nendpoint_url = https://own\n", want: "https://own", anonymous: "none"},
+		{name: "both files", config: "[default]\nendpoint_url = https://config\n", credentials: "[default]\nendpoint_url = https://own\n", want: "https://own", anonymous: "https://config"},
 		{name: "services before the credentials file's own", config: "[default]\nservices = store\n" + services, credentials: "[default]\nendpoint_url = https://own\n", want: "https://service"},
-		{name: "ignored in the credentials file", config: "[default]\nendpoint_url = https://own\n", credentials: "[default]\nignore_configured_endpoint_urls = true\n"},
+		{name: "ignored in the credentials file", config: "[default]\nendpoint_url = https://own\n", credentials: "[default]\nignore_configured_endpoint_urls = true\n", anonymous: "https://own"},
+		{name: "ignored in the config file", config: "[default]\nendpoint_url = https://own\nignore_configured_endpoint_urls = True\n"},
 		{name: "a role whose keys the other file has", config: "[profile a]\nrole_arn = arn:aws:iam::1:role/r\nsource_profile = keys\nendpoint_url = https://own\n",
 			credentials: "[keys]\naws_access_key_id = ID\naws_secret_access_key = SECRET\n", profile: "a", want: "https://own"},
 		{name: "a role in the credentials file", config: "[profile keys]\naws_access_key_id = ID\naws_secret_access_key = SECRET\n[profile a]\nendpoint_url = https://own\n", credentials: "[a]\nrole_arn = arn:aws:iam::1:role/r\nsource_profile = keys\n", profile: "a", want: "https://own"},
-		{name: "that role with an endpoint", config: "[profile keys]\naws_access_key_id = ID\naws_secret_access_key = SECRET\n", credentials: "[a]\nrole_arn = arn:aws:iam::1:role/r\nsource_profile = keys\nendpoint_url = https://own\n", profile: "a", want: "https://own"},
+		{name: "that role with an endpoint", config: "[profile keys]\naws_access_key_id = ID\naws_secret_access_key = SECRET\n", credentials: "[a]\nrole_arn = arn:aws:iam::1:role/r\nsource_profile = keys\nendpoint_url = https://own\n", profile: "a", want: "https://own", anonymous: "none"},
 		{name: "that role with an endpoint, in both files", config: "[profile keys]\naws_access_key_id = ID\naws_secret_access_key = SECRET\n[profile a]\nregion = r\n", credentials: "[a]\nrole_arn = arn:aws:iam::1:role/r\nsource_profile = keys\nendpoint_url = https://own\n", profile: "a", refused: true},
 		{name: "that role with none, beside a profile with one", config: "[profile keys]\naws_access_key_id = ID\naws_secret_access_key = SECRET\n[profile a]\nendpoint_url = https://own\n", credentials: "[a]\nrole_arn = arn:aws:iam::1:role/services/r # endpoint_url\nsource_profile = keys\n[b]\nendpoint_url = https://b\n", profile: "a", want: "https://own"},
-		{name: "that role with one in capitals", config: "[profile keys]\naws_access_key_id = ID\naws_secret_access_key = SECRET\n[profile a]\nendpoint_url = https://own\n", credentials: "[a]\nrole_arn = arn:aws:iam::1:role/r\nsource_profile = keys\nENDPOINT_URL: https://other\n", profile: "a", refused: true},
+		{name: "that role with one in capitals", config: "[profile keys]\naws_access_key_id = ID\naws_secret_access_key = SECRET\n[profile a]\nendpoint_url = https://own\n", credentials: "[a]\nrole_arn = arn:aws:iam::1:role/r\nsource_profile = keys\nENDPOINT_URL: https://other\n", profile: "a", refused: true, anonymous: "https://own"},
 		{name: "services in the other file", config: "[profile a]\nregion = r\n" + services, credentials: "[a]\nservices = store\n", profile: "a", refused: true},
-		{name: "services in the other file, the profile in one", config: services, credentials: "[a]\nservices = store\n", profile: "a", want: "https://service"},
-		{name: "half a key pair", config: "[default]\naws_access_key_id = ID\nendpoint_url = https://SECRET\n", refused: true},
+		{name: "services in the other file, the profile in one", config: services, credentials: "[a]\nservices = store\n", profile: "a", want: "https://service", anonymous: "none"},
+		{name: "half a key pair", config: "[default]\naws_access_key_id = ID\nendpoint_url = https://SECRET\n", refused: true, anonymous: "https://SECRET"},
+		{name: "spellings", config: "endpoint_url = https://global\r\n[ profile  a ] ; c\r\n# [default]\r\nENDPOINT_URL : \"https://own\" # c\r\ns3 =\r\n  endpoint_url = https://nested\r\n", profile: "a", want: "https://own"},
+		{name: "indented below a value", config: "[default]\n  region = r\n  endpoint_url = 'https://own'\n", want: "https://own"},
+		{name: "a default with the prefix, and one without", config: "[profile default]\nendpoint_url = https://own\n[default]\nendpoint_url = https://other\n", want: "https://own"},
+		{name: "a section in two places", config: "[default]\nendpoint_url = https://own\n[profile a]\n[default]\nregion = r\n", want: "https://own"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			s3test.NoCredentials(t)
@@ -61,7 +68,17 @@ func TestConfiguredEndpointFiles(t *testing.T) {
 				}
 				t.Setenv(variable, name)
 			}
-			got, _, err := ConfiguredEndpoint(t.Context(), c.profile, "")
+			t.Run("anonymous", func(t *testing.T) {
+				t.Setenv("AWS_PROFILE", c.profile)
+				want := c.want
+				if c.anonymous != "" {
+					want = strings.TrimPrefix(c.anonymous, "none")
+				}
+				if got, _, err := ConfiguredEndpoint(t.Context(), true, "", ""); err != nil || got != want {
+					t.Fatalf("%q, %v, want %q", got, err, want)
+				}
+			})
+			got, _, err := ConfiguredEndpoint(t.Context(), false, c.profile, "")
 			if c.refused {
 				if ce := (*objhttp.CredentialError)(nil); !errors.As(err, &ce) || strings.Contains(err.Error(), "SECRET") {
 					t.Fatalf("%q, %v", got, err)

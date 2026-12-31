@@ -14,6 +14,8 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"github.com/spf13/pflag"
+
 	"github.com/varveio/swath/internal/registry"
 	"github.com/varveio/swath/internal/source"
 	"github.com/varveio/swath/internal/source/s3/s3test"
@@ -124,9 +126,25 @@ func TestS3EndpointFromProfile(t *testing.T) {
 	if _, err := openS3Args(t, nil, "--s3-profile", "own", "--s3-fips"); !errors.Is(err, source.ErrUnsupported) || !strings.Contains(err.Error(), "the profile's endpoint_url") {
 		t.Fatalf("--s3-fips at the profile's endpoint: %v", err)
 	}
-	if err := os.WriteFile(config, []byte("[profile twice]\nrole_arn = r\nsource_profile = gone\n"), 0o600); err != nil {
+	if err := os.WriteFile(config, []byte("[profile twice]\nrole_arn = r\nsource_profile = gone\nendpoint_url = "+at("own")+"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	// The profile an anonymous listing goes by is the environment's, and what
+	// is wrong with its credentials does not matter.
+	t.Setenv("AWS_PROFILE", "twice")
+	if o, err := openS3Args(t, nil, "--anonymous"); err != nil || identityField(o.Identity(), "endpoint") != at("own") {
+		t.Fatalf("anonymous, a configuration that does not load: %v", err)
+	}
+	fs := pflag.NewFlagSet("t", pflag.ContinueOnError)
+	factory(t, "s3://bkt").RegisterFlags(fs, false)
+	if err := fs.Parse([]string{"--anonymous"}); err != nil {
+		t.Fatal(err)
+	}
+	const tenant = "s3://profiletenant:bkt"
+	if AcceptTenant(fs, tenant); source.RedactRoot(tenant) != tenant {
+		t.Fatalf("a tenant's bucket at that endpoint: %s", source.RedactRoot(tenant))
+	}
+	t.Setenv("AWS_PROFILE", "")
 	if o, err := openS3Args(t, nil, "--s3-profile", "twice"); err == nil {
 		t.Fatalf("a configuration that does not load listed %q", identityField(o.Identity(), "endpoint"))
 	}

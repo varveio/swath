@@ -28,7 +28,7 @@ import (
 func StoreFlags(s *source.Store) []Flag {
 	return []Flag{
 		{Name: anonymousFlag, Familiar: []string{"no-sign-request"}, Value: Switch(&s.Anonymous), Usage: "send no credentials (a public bucket or container)",
-			Long: "Ignores any configured. Without it a source with no usable credentials fails (auth) before anything is read."},
+			Long: "Ignores any configured. For S3 it takes the region and the endpoint_url of the profile from the shared config file (~/.aws/config) and reads nothing else of the AWS files, so a missing profile or a broken file fails nothing. Without it a source with no usable credentials fails (auth) before anything is read."},
 		{Name: endpointFlag, Familiar: []string{"endpoint"}, Shown: ShownURL, Value: Text(&s.Endpoint), Metavar: "URL", Usage: "the service URL in place of the provider's own (emulators, MinIO)",
 			Long: "S3: path-style addressing unless --no-s3-path-style; default AWS_ENDPOINT_URL_S3, else AWS_ENDPOINT_URL, else the profile's endpoint_url. GCS: the JSON API base URL (fake-gcs-server). Azure Blob: the blob service URL, the account then its first path segment (Azurite). User information, a query and a fragment are refused.", Resumed: "Part of the listing's resume identity."},
 	}
@@ -140,7 +140,7 @@ func (a *S3Access) Config(ctx context.Context) (client.Config, error) {
 	}
 	endpoint, fips, dualStack := "--endpoint-url", "--s3-fips", "--s3-dualstack"
 	if c.Endpoint == "" {
-		e, from, err := client.ConfiguredEndpoint(ctx, c.Profile, c.CredentialsFile)
+		e, from, err := client.ConfiguredEndpoint(ctx, c.Anonymous, c.Profile, c.CredentialsFile)
 		if err != nil {
 			return c, err
 		}
@@ -188,7 +188,7 @@ func AcceptTenant(f *pflag.FlagSet, root string) {
 	}
 	endpoint := flag("endpoint-url")
 	if endpoint == "" {
-		endpoint, _, _ = client.ConfiguredEndpoint(context.Background(), flag("s3-profile"), flag("s3-credentials-file")) // an error is the run's to report
+		endpoint, _, _ = client.ConfiguredEndpoint(context.Background(), flag(anonymousFlag) == "true", flag("s3-profile"), flag("s3-credentials-file")) // an error is the run's to report
 	}
 	_ = source.AcceptTenant(bucket, endpoint) // Lookup refuses one it does not take
 }

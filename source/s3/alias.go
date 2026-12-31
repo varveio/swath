@@ -46,7 +46,7 @@ func b2LookupConfig(opts live.ResolveAliasOptions) client.Config {
 }
 
 func resolveB2Alias(ctx context.Context, opts live.ResolveAliasOptions) (map[string]string, error) {
-	endpoint, err := configuredServiceEndpoint(ctx, opts.Profile, opts.CredentialsFile, "Backblaze B2", func(e string) bool {
+	endpoint, err := configuredServiceEndpoint(ctx, opts, "Backblaze B2", func(e string) bool {
 		return storesource.BackblazeRegion(e) != ""
 	})
 	if err != nil {
@@ -65,7 +65,7 @@ func resolveB2Alias(ctx context.Context, opts live.ResolveAliasOptions) (map[str
 }
 
 func resolveR2Alias(ctx context.Context, opts live.ResolveAliasOptions) (map[string]string, error) {
-	endpoint, err := configuredServiceEndpoint(ctx, opts.Profile, opts.CredentialsFile, "Cloudflare R2", storesource.CloudflareR2)
+	endpoint, err := configuredServiceEndpoint(ctx, opts, "Cloudflare R2", storesource.CloudflareR2)
 	if err != nil {
 		return nil, classifyAliasError(ctx, err)
 	}
@@ -87,8 +87,8 @@ func resolveR2Alias(ctx context.Context, opts live.ResolveAliasOptions) (map[str
 // endpoint is configured. A configured endpoint whose host belongs to the
 // target service but fails HTTPURL (for example, carrying user information,
 // a query or a non-HTTP scheme) is refused rather than silently falling back.
-func configuredServiceEndpoint(ctx context.Context, profile, credentialsFile, service string, ours func(string) bool) (string, error) {
-	e, from, err := client.ConfiguredEndpoint(ctx, profile, credentialsFile)
+func configuredServiceEndpoint(ctx context.Context, opts live.ResolveAliasOptions, service string, ours func(string) bool) (string, error) {
+	e, from, err := client.ConfiguredEndpoint(ctx, opts.Anonymous, opts.Profile, opts.CredentialsFile)
 	if err != nil || e == "" || !matchesServiceEndpoint(e, ours) {
 		return "", err
 	}

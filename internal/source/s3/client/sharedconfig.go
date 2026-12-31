@@ -24,8 +24,9 @@ import (
 // AWS_IGNORE_CONFIGURED_ENDPOINT_URLS, or if it is not set the profile's
 // ignore_configured_endpoint_urls, turns all three off. A credentialsFile
 // replaces the shared credentials file, as Config.CredentialsFile does for
-// the credentials.
-func ConfiguredEndpoint(ctx context.Context, profile, credentialsFile string) (endpoint, from string, err error) {
+// the credentials. An anonymous request takes the profile's from the config
+// file alone (ownSettings).
+func ConfiguredEndpoint(ctx context.Context, anonymous bool, profile, credentialsFile string) (endpoint, from string, err error) {
 	const ignore = "AWS_IGNORE_CONFIGURED_ENDPOINT_URLS"
 	if strings.EqualFold(os.Getenv(ignore), "true") {
 		return "", "", nil
@@ -44,7 +45,14 @@ func ConfiguredEndpoint(ctx context.Context, profile, credentialsFile string) (e
 			return "", "", err
 		}
 	}
-	own, ignored, err := profileEndpoint(ctx, profile, credentialsFile)
+	var own string
+	var ignored bool
+	if ownSettings(anonymous, profile, credentialsFile) {
+		c := readConfigFile()
+		own, ignored = c.endpoint, c.ignoreEndpoints
+	} else {
+		own, ignored, err = profileEndpoint(ctx, profile, credentialsFile)
+	}
 	switch {
 	case err != nil || ignored && os.Getenv(ignore) == "":
 		return "", "", err
@@ -52,6 +60,88 @@ func ConfiguredEndpoint(ctx context.Context, profile, credentialsFile string) (e
 		return own, "the profile's endpoint_url", nil
 	}
 	return endpoint, from, nil
+}
+
+// ownSettings reports whether swath reads the profile's settings itself
+// (readConfigFile), and not the SDK: for an anonymous request, unless its
+// caller names a profile or a credentials file to read, which the flags refuse
+// beside --anonymous and the library does not.
+func ownSettings(anonymous bool, profile, credentialsFile string) bool {
+	return anonymous && profile == "" && credentialsFile == ""
+}
+
+// fileSettings are the settings of a profile that an anonymous request has a
+// use for.
+type fileSettings struct {
+	region, endpoint string
+	ignoreEndpoints  bool
+}
+
+// readConfigFile reads the settings of the environment's profile from the
+// shared config file, and nothing else of it: no credential, and no other file.
+// It cannot fail: a file or a profile that is not there sets nothing, and
+// neither does a line that is no setting. The SDK's loader cannot be used, as it
+// gives nothing of a profile whose credentials it finds incomplete, such as a
+// role whose source_profile is in the credentials file.
+func readConfigFile() fileSettings {
+	text, err := os.ReadFile(cmp.Or(os.Getenv("AWS_CONFIG_FILE"), config.DefaultSharedConfigFilename()))
+	if err != nil {
+		return fileSettings{}
+	}
+	sections := configSections(string(text))
+	name := cmp.Or(os.Getenv("AWS_PROFILE"), os.Getenv("AWS_DEFAULT_PROFILE"), config.DefaultSharedConfigProfile)
+	p, ok := sections["profile "+name]
+	if !ok && name == config.DefaultSharedConfigProfile {
+		p = sections[name]
+	}
+	return fileSettings{region: p["region"], endpoint: cmp.Or(sections["services "+p["services"]]["s3.endpoint_url"], p["endpoint_url"]),
+		ignoreEndpoints: strings.EqualFold(p["ignore_configured_endpoint_urls"], "true")}
+}
+
+// configSections are the settings of a config file by section and name, read as
+// the SDK reads them. A setting indented below one with no value is that one's:
+// its name is PARENT.NAME.
+func configSections(text string) map[string]map[string]string {
+	sections := map[string]map[string]string{}
+	var section map[string]string // nil before the first header
+	parent := ""
+	for line := range strings.Lines(text) {
+		header, _, _ := strings.Cut(strings.ReplaceAll(line, ";", "#"), "#")
+		header = strings.TrimSpace(header)
+		if header == "" {
+			continue // blank, or a comment
+		}
+		if strings.HasPrefix(header, "[") && strings.HasSuffix(header, "]") {
+			name := strings.Join(strings.Fields(header[1:len(header)-1]), " ")
+			if sections[name] == nil {
+				sections[name] = map[string]string{}
+			}
+			section, parent = sections[name], ""
+			continue
+		}
+		setting := line
+		for _, comment := range []string{" #", " ;", "\t#", "\t;"} {
+			setting, _, _ = strings.Cut(setting, comment)
+		}
+		i := strings.IndexAny(setting, "=:")
+		if i < 0 || section == nil {
+			continue
+		}
+		name, value := strings.ToLower(strings.TrimSpace(setting[:i])), strings.TrimSpace(setting[i+1:])
+		if n := len(value); n > 1 && value[0] == value[n-1] && (value[0] == '"' || value[0] == '\'') {
+			value = value[1 : n-1]
+		}
+		switch {
+		case parent != "" && (line[0] == ' ' || line[0] == '\t'):
+			name = parent + "." + name
+		case value == "":
+			parent = name
+		default:
+			parent = ""
+		}
+		section[name] = value
+	}
+	return sections
 }
 
 // profileEndpoint returns the S3 endpoint the shared configuration files set

@@ -77,6 +77,7 @@ func TestRequestURLReadsLocalRegionOnly(t *testing.T) {
 	}))
 	defer metadata.Close()
 	t.Setenv("AWS_EC2_METADATA_SERVICE_ENDPOINT", metadata.URL)
+	t.Setenv("AWS_ACCESS_KEY_ID", "half a pair") // which fails a signed listing: no credential is looked up here
 
 	u, err := source.RequestURL(t.Context(), "s3://archive", source.Options{S3: source.S3Options{Profile: "example"}})
 	if err != nil {
@@ -87,6 +88,15 @@ func TestRequestURLReadsLocalRegionOnly(t *testing.T) {
 	}
 	if got := u.Hostname(); got != "archive.s3.eu-west-2.amazonaws.com" {
 		t.Errorf("RequestURL hostname = %q, want archive.s3.eu-west-2.amazonaws.com", got)
+	}
+
+	// A profile that is not there fails a signed request's URL alone.
+	t.Setenv("AWS_PROFILE", "nosuch")
+	if u, err := source.RequestURL(t.Context(), "s3://archive", source.Options{}); !errors.Is(err, listing.ErrAuth) {
+		t.Errorf("RequestURL with a missing profile = %v, %v, want ErrAuth", u, err)
+	}
+	if u, err := source.RequestURL(t.Context(), "s3://archive", source.Options{Anonymous: true}); err != nil || u.Hostname() != "archive.s3.us-east-1.amazonaws.com" {
+		t.Errorf("anonymous RequestURL with a missing profile = %v, %v", u, err)
 	}
 }
 

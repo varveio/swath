@@ -131,6 +131,13 @@ func TestStoreSchemes(t *testing.T) {
 	old := client.B2AuthorizeURL
 	client.B2AuthorizeURL = srv.URL
 	defer func() { client.B2AuthorizeURL = old }()
+	// Each file has its profile's endpoint beside half a key pair, or alone.
+	half, own := filepath.Join(t.TempDir(), "config"), filepath.Join(t.TempDir(), "credentials")
+	for name, text := range map[string]string{half: "[default]\naws_access_key_id = ID\nendpoint_url = " + eu + "\n", own: "[default]\nendpoint_url = " + eu + "\n"} {
+		if err := os.WriteFile(name, []byte(text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
 
 	for _, c := range []struct {
 		name     string
@@ -155,12 +162,16 @@ func TestStoreSchemes(t *testing.T) {
 		{"b2 a flag of another provider", nil, []string{"b2://bkt", "--azure-fetch-tags"}, nil, "--azure-fetch-tags", 0},
 		{"b2 a credential in the root", nil, []string{"b2://u:SECRET@bkt"}, nil, "[redacted]", 0},
 		{"b2 anonymous", nil, []string{"b2://bkt", "--anonymous"}, nil, "give --s3-region", 0},
+		{"b2 with a bearer token", nil, []string{"b2://bkt", "--s3-bearer-token-command", "echo t"}, nil, "give --s3-region", 0},
 		{"b2 unverified TLS", nil, []string{"b2://bkt", "--no-verify-ssl"}, nil, "remove --no-verify-ssl", 0},
 		{"b2 dualstack refused offline", nil, []string{"b2://bkt", "--s3-dualstack"}, nil, "--s3-dualstack", 0},
 		{"t3 fips refused offline", nil, []string{"t3://bkt", "--s3-fips"}, nil, "--s3-fips", 0},
 		{"r2 account", map[string]string{"CLOUDFLARE_ACCOUNT_ID": account}, []string{"r2://bkt/a"}, []string{"list", "--endpoint-url=" + r2, "--s3-region=auto", "s3://bkt/a"}, "", 0},
 		{"r2 configured before the account", map[string]string{"CLOUDFLARE_ACCOUNT_ID": account, "AWS_ENDPOINT_URL": eu}, []string{"r2://bkt"}, []string{"list", "--endpoint-url=" + eu, "--s3-region=auto", "s3://bkt"}, "", 0},
 		{"r2 endpoint", nil, []string{"r2://bkt", "--endpoint-url", eu}, []string{"list", "--endpoint-url=" + eu, "--s3-region=auto", "s3://bkt"}, "", 0},
+		{"r2 anonymous, beside half a key pair", map[string]string{"AWS_CONFIG_FILE": half}, []string{"r2://bkt", "--anonymous"}, []string{"list", "--anonymous", "--endpoint-url=" + eu, "--s3-region=auto", "s3://bkt"}, "", 0},
+		{"r2 with a bearer token, the credentials file's", map[string]string{"AWS_SHARED_CREDENTIALS_FILE": own}, []string{"r2://bkt", "--s3-bearer-token-command", "echo t"},
+			[]string{"list", "--s3-bearer-token-command=[redacted]", "--endpoint-url=" + eu, "--s3-region=auto", "s3://bkt"}, "", 0},
 		{"r2 no account", nil, []string{"r2://bkt"}, nil, "set CLOUDFLARE_ACCOUNT_ID", 0},
 		{"r2 not an account", map[string]string{"CLOUDFLARE_ACCOUNT_ID": "evil.example/x"}, []string{"r2://bkt"}, nil, "32 hexadecimal digits", 0},
 		{"r2 another endpoint", nil, []string{"r2://bkt", "--endpoint-url", east}, nil, "use s3://BUCKET with this", 0},
