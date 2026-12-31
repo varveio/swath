@@ -27,7 +27,7 @@ type Said struct{ Usage, Long string }
 
 // OutputFlag is -o.
 func OutputFlag(p *string, s Said) Flag {
-	return Flag{Name: "output", Short: "o", Familiar: []string{"out"}, Shown: ShownPlace, Value: Text(p), Metavar: "PATH", Group: GroupOutput,
+	return Flag{Name: "output", Short: "o", Familiar: []string{"out"}, Shown: ShownPlace, Written: true, Value: Text(p), Metavar: "PATH", Group: GroupOutput,
 		Usage: s.Usage, Long: s.Long}
 }
 
@@ -40,7 +40,7 @@ func OverwriteFlag(p *bool) Flag {
 // WorkDirFlag is --work-dir: where the files go that a run works with and that
 // are not the dataset, a listing's and an import's alike.
 func WorkDirFlag(p *string) Flag {
-	return Flag{Name: "work-dir", Shown: ShownPlace, Value: Text(p), Metavar: "DIR", Group: GroupOutput,
+	return Flag{Name: "work-dir", Shown: ShownPlace, Written: true, Value: Text(p), Metavar: "DIR", Group: GroupOutput,
 		Usage: "the local directory for a run's working files, never the dataset",
 		Long: "A listing's lock, journal and spill, or an import's copies of files and spill. " +
 			"A dataset directory holds its own, where swath resume looks for them, so swath list takes this with a bucket -o (GCS, S3 or Azure Blob) alone, and needs it there: swath resume DIR continues the run. " +
@@ -95,7 +95,7 @@ func PartSizeFlag(p *int64) Flag {
 
 // ReportFlag is --report.
 func ReportFlag(p *string, long string) Flag {
-	return Flag{Name: "report", Shown: ShownPlace, Value: Text(p), Metavar: "FILE", Group: GroupReporting,
+	return Flag{Name: "report", Shown: ShownPlace, Written: true, Value: Text(p), Metavar: "FILE", Group: GroupReporting,
 		Usage: "write the run report (JSON) to FILE, or - for stdout, at the end", Long: long}
 }
 

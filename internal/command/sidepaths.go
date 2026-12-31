@@ -10,6 +10,8 @@ import (
 	"strings"
 	"unicode"
 
+	"github.com/spf13/pflag"
+
 	"github.com/varveio/swath/internal/cli"
 	"github.com/varveio/swath/internal/dataset"
 	"github.com/varveio/swath/internal/registry"
@@ -23,7 +25,8 @@ import (
 // .swath workspace with its lock and journal, nor an earlier layout's
 // entry); and anything inside another directory this tool manages (a
 // dataset or an interrupted run, whose lock this run does not hold); and
-// any of them that is another of them (one write would replace another).
+// any of them that is another of them (one write would replace another),
+// or a file the command reads (readFile).
 // A side file may not replace the local source or an existing regular file
 // or symbolic link inside it, including within the run's own output directory.
 //
@@ -66,17 +69,31 @@ func checkSidePaths(o *options) error {
 	// earlier one (SWATH_CPUPROFILE=P and SWATH_MEMPROFILE=P.tail).
 	for i, a := range files {
 		for _, b := range files[i+1:] {
-			if samePlace(a.dest, b.dest) {
-				return fmt.Errorf("%s %s: is also %s's %s", b.what, b.given, a.what, a.given)
+			if samePlace(a.dest, b.dest) || sameFile(a.dest, b.dest) {
+				return fmt.Errorf("%s %s: is also %s's %s", b.what, registry.RedactPlace(b.given), a.what, registry.RedactPlace(a.given))
 			}
 		}
 	}
 	return nil
 }
 
-// sideFile is one file a run writes beside its output: the variable or
-// flag that names it, the name as given (a phase file's: FILE's with its
-// suffix) and its resolved destination.
+// checkTextFile refuses a text output file that is a file the command
+// reads. It is apart from checkSidePaths so that the refusal still has its
+// report.
+func checkTextFile(o options) error {
+	if o.text == nil || o.text.Path == "" {
+		return nil
+	}
+	if read := readFile(o, o.text.Path); read != "" {
+		return fmt.Errorf("-o %s: is %s", registry.RedactPlace(o.out), read)
+	}
+	return nil
+}
+
+// sideFile is one file a run writes beside its output, or reads (an
+// input): the variable or flag that names it, the name as given (a phase
+// file's: FILE's with its suffix) and its resolved destination (an input's:
+// the name as given, which is opened so).
 type sideFile struct{ what, given, dest string }
 
 // checkSideFile checks one side file's path (checkSidePath, writable) and
@@ -183,12 +200,15 @@ func checkSidePath(o options, path string, opened bool) (string, error) {
 
 // checkDest formats a refusal with the destination prefix supplied by its caller.
 func checkDest(o options, p string, opened bool, prefix string) error {
+	if read := readFile(o, p); read != "" {
+		return fmt.Errorf("%s %s", prefix, read)
+	}
 	if isLocalSource(o, p) {
 		return fmt.Errorf("%s the local source", prefix)
 	}
 	if o.text != nil && o.text.Path != "" {
 		td, tt := sideDest(o.text.Path)
-		if samePlace(p, td) || samePlace(p, tt) {
+		if samePlace(p, td) || samePlace(p, tt) || sameFile(p, td) {
 			return fmt.Errorf("%s the text output file", prefix)
 		}
 	}
@@ -249,6 +269,33 @@ func checkDest(o options, p string, opened bool, prefix string) error {
 			return nil
 		}
 	}
+}
+
+// protectInputs collects the places the options given in f name for the
+// command to read.
+func (o *options) protectInputs(f *pflag.FlagSet) {
+	f.Visit(func(fl *pflag.Flag) {
+		if d := cli.Described(fl); d.Shown == cli.ShownPlace && !d.Written {
+			v := fl.Value.String()
+			o.inputs = append(o.inputs, sideFile{"--" + fl.Name, v, v})
+		}
+	})
+}
+
+// readFile says which file the command reads is at p, for a refusal to
+// write there: an option's or the local source, "" for none.
+func readFile(o options, p string) string {
+	for _, in := range o.inputs {
+		if sameFile(p, in.dest) {
+			return fmt.Sprintf("also %s's %s, which this command reads", in.what, registry.RedactPlace(in.given))
+		}
+	}
+	for _, src := range o.localSources {
+		if sameFile(p, src) {
+			return "the local source"
+		}
+	}
+	return ""
 }
 
 // protectLocalOperands collects every path an operand might list, even on
@@ -330,6 +377,15 @@ func samePlace(a, b string) bool {
 		}
 	}
 	return true
+}
+
+// sameFile reports whether a and b reach one existing regular file, by its
+// identity: through symbolic links too, which samePlace compares as
+// themselves. A device or a pipe holds nothing a write replaces.
+func sameFile(a, b string) bool {
+	fa, ea := os.Stat(a)
+	fb, eb := os.Stat(b)
+	return ea == nil && eb == nil && fa.Mode().IsRegular() && os.SameFile(fa, fb)
 }
 
 // existingPrefix splits p into its longest existing prefix and the names

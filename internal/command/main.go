@@ -589,6 +589,7 @@ type options struct {
 	text                      *textout.Config // resolved: a text run's destination
 	held                      bool            // a held directory is listed: a local -o is made absolute once
 	localSources              []string        // resolved candidate local sources, including extra operands
+	inputs                    []sideFile      // what the options name for the run to read (protectInputs)
 	localSourceInfo           os.FileInfo     // held directory identity, without resolving a path
 	filter                    filter.Spec
 	partMaxRows               int64
@@ -974,6 +975,7 @@ func parseList(args []string, stdout io.Writer, cmd command) (o options, root st
 	}
 	o.argv = commandLine(cmd.name(), p, p.operands...)
 	o.protectLocalOperands(p.operands)
+	o.protectInputs(f)
 	switch {
 	case err != nil:
 		return o, "", err
@@ -1085,6 +1087,9 @@ func parseList(args []string, stdout io.Writer, cmd command) (o options, root st
 	}
 	if fl := f.Lookup(cli.TraceFlag); fl != nil {
 		o.trace = fl.Value.String() // the range engine's flag group's (cli.EngineGroup)
+	}
+	if err := checkTextFile(o); err != nil {
+		return o, "", usageError{err}
 	}
 	if err := checkSidePaths(&o); err != nil {
 		return o, "", usageError{err}

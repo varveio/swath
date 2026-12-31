@@ -71,6 +71,7 @@ func resumeWith(ctx context.Context, args []string, stdout io.Writer, embed *emb
 	// destination is checked first, as a list command checks it, so no
 	// settlement replaces the dataset's own files or the text file being
 	// refused.
+	o.protectInputs(f)
 	target, sourced := resumeTarget(o, dir)
 	if err := checkSidePaths(&target); err != nil {
 		return usageError{err}

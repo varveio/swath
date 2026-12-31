@@ -265,14 +265,6 @@ func TestImportReportInputs(t *testing.T) {
 			link(t, file, filepath.Join(src, "l.parquet"))
 			return file, []string{"listing", src, "--source-uri", "https://example.org/pub/"}
 		},
-		"hdfs-fsimage, the VERSION file": func(t *testing.T) (string, []string) {
-			b, err := os.ReadFile(filepath.Join(filepath.Dir(hdfsImage), "VERSION"))
-			version := filepath.Join(t.TempDir(), "VERSION")
-			if err = errors.Join(err, os.WriteFile(version, b, 0o644)); err != nil {
-				t.Fatal(err)
-			}
-			return version, []string{"hdfs-fsimage", hdfsImage, "--hdfs-nameservice", "ns", "--hdfs-version-file", version}
-		},
 		"hdfs-fsimage, the VERSION file above a link's directory": func(t *testing.T) (string, []string) {
 			b, err := os.ReadFile(filepath.Join(filepath.Dir(hdfsImage), "VERSION"))
 			dir, name := t.TempDir(), filepath.Join(t.TempDir(), "link")
@@ -297,8 +289,12 @@ func TestImportReportInputs(t *testing.T) {
 			}
 			out := filepath.Join(t.TempDir(), "ds")
 			err = dispatch(context.Background(), slices.Concat([]string{"import"}, args, []string{"-o", out, "-q", "--report", report}), &bytes.Buffer{})
+			want := "the local source"
+			if i := slices.Index(args, "--hdfs-version-file"); i >= 0 {
+				want = "also --hdfs-version-file's " + args[i+1]
+			}
 			var u usageError
-			if !errors.As(err, &u) || !strings.Contains(err.Error(), "--report "+report+": is the local source") {
+			if !errors.As(err, &u) || !strings.Contains(err.Error(), "--report "+report+": is "+want) {
 				t.Errorf("%v, want a usage error", err)
 			}
 			if after, err := os.ReadFile(file); err != nil || !bytes.Equal(after, before) {

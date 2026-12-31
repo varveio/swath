@@ -327,7 +327,7 @@ sizes) with exit 2.
 - <a id="option-report"></a>[`--report FILE`](#option-report)\
   write the run report (JSON) to FILE, or - for stdout, at the end
 
-  Written on success or failure, not when the command line does not parse. Refused before listing (exit 2): a directory; a missing parent, unless it is the -o directory list creates; - where stdout carries rows; the local source or an existing regular file or symlink inside it, even inside -o. This covers every local operand, file:// URL and recorded resume source, even on a refused command line. A resume that cannot tell what the run listed warns and keeps an existing FILE. Non-regular streams are allowed; a stream to a multiply linked regular file is refused. Failing the final write exits 1.
+  Written on success or failure, not when the command does not parse. Refused before listing (exit 2): a directory; a missing parent, unless it is the -o directory list creates; - where stdout carries rows; the local source or an existing regular file or symlink inside it, even inside -o; a file another option reads. This covers every local operand, file:// URL and recorded resume source, even on a refused command. A resume that cannot tell what the run listed warns and keeps an existing FILE. Non-regular streams are allowed; a stream to a multiply linked regular file is refused. Failing the final write exits 1.
 
 - <a id="option-verbose"></a>[`-v, --verbose`](#option-verbose)\
   a start line, progress records; -vv, -vvv: the request log

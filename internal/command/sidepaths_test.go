@@ -10,18 +10,26 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/http"
 	"net/url"
 	"os"
 	"path/filepath"
 	"runtime"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/spf13/pflag"
+
+	"github.com/varveio/swath/internal/cli"
 	"github.com/varveio/swath/internal/dataset"
+	"github.com/varveio/swath/internal/importer"
 	"github.com/varveio/swath/internal/inventory"
+	"github.com/varveio/swath/internal/porttest"
 	"github.com/varveio/swath/internal/source"
+	"github.com/varveio/swath/internal/source/s3/s3test"
 )
 
 // exitOf is the exit code Main gives err.
@@ -124,6 +132,163 @@ func TestSidePathsCannotWriteLocalSource(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// TestOutputsCannotReplaceInputs: a file the command would write (--report,
+// a text -o, a trace) that is one it reads, or another it writes, by identity,
+// is refused (exit 2) with no request sent, nothing made and the file as it was.
+// TestFileOptionsAreInputs has each option, given one name twice.
+func TestOutputsCannotReplaceInputs(t *testing.T) {
+	captureStderr(t)
+	s3test.NoCredentials(t)
+	const keep = "[default]\naws_access_key_id = MADEUP\naws_secret_access_key = made-up\n"
+	var requests atomic.Int64
+	fake := s3test.Handler(s3test.Backend(t, []string{"a"}))
+	bucket := []string{"s3://" + s3test.Name, "--s3-region", "us-east-1", "--endpoint-url", s3test.Serve(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests.Add(1)
+		fake.ServeHTTP(w, r)
+	}))}
+	signed := func(args ...string) []string {
+		return slices.Concat([]string{"list"}, bucket, []string{"--s3-credentials-file", "in.tsv"}, args)
+	}
+	anonymous := func(command ...string) func(args ...string) []string {
+		return func(args ...string) []string { return slices.Concat(command, bucket, []string{"--anonymous"}, args) }
+	}
+	const read = ": is also --s3-credentials-file's in.tsv, which this command reads"
+	const secret = "k?X-Amz-Signature=TESTSECRET"
+	symlink := func() error { return os.Symlink("in.tsv", "link") }
+	for _, tc := range []struct {
+		name   string
+		link   func() error // makes another name of in.tsv
+		args   []string     // CWD is the working directory
+		want   string       // "": the run succeeds
+		report string       // written, a refusal's too
+	}{
+		{name: "text output", args: signed("-o", "in.tsv", "--report", "r.json"), want: "-o in.tsv" + read, report: "r.json"},
+		{name: "absolute path", args: signed("-o", "ds", "--report", "CWD/in.tsv"), want: "--report CWD/in.tsv" + read},
+		{name: "symbolic link", link: symlink, args: signed("-o", "ds", "--report", "link"), want: "--report link" + read},
+		{name: "hard link", link: func() error { return os.Link("in.tsv", "hard") }, args: signed("-o", "ds", "--report", "hard"), want: "--report hard" + read},
+		{name: "local source file", args: []string{"list", "in.tsv", "-o", "in.tsv"}, want: "-o in.tsv: is the local source"},
+		{name: "report of an earlier refusal", args: signed("-o", "ds", "--report", "in.tsv", "--sort-buffer=1"), want: "--sort-buffer"},
+		{name: "resume", args: []string{"resume", "ds", "--s3-credentials-file", "in.tsv", "--report", "in.tsv"}, want: "--report in.tsv" + read},
+		{name: "secret in the name", link: func() error { return os.Link("in.tsv", secret) },
+			args: slices.Concat([]string{"list"}, bucket, []string{"--s3-credentials-file", secret, "-o", "ds", "--report", secret}),
+			want: "--report k?[redacted]: is also --s3-credentials-file's k?[redacted],"},
+		{name: "two outputs, text", link: symlink, args: anonymous("list")("-o", "in.tsv", "--report", "link"), want: "--report link: is the text output file"},
+		{name: "two outputs, trace", link: symlink, args: anonymous("diag", "list")("-o", "ds", "--trace", "in.tsv", "--report", "link"), want: "--trace in.tsv: is also --report's link"},
+		{name: "a device", args: anonymous("list")("--seed-from", "/dev/null", "-o", "ds", "--report", "/dev/null"), want: "holds no cut"},
+		{name: "new outputs beside an input", args: signed("-o", "rows.tsv", "--report", "r.json"), report: "r.json"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Chdir(t.TempDir())
+			if err := os.WriteFile("in.tsv", []byte(keep), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			if tc.link != nil {
+				if err := tc.link(); err != nil {
+					t.Skip("no such link or name here:", err)
+				}
+			}
+			if slices.Contains(tc.args, "/dev/null") && runtime.GOOS == "windows" {
+				t.Skip("Windows has no /dev/null")
+			}
+			wd, err := os.Getwd()
+			if err != nil {
+				t.Fatal(err)
+			}
+			args := slices.Clone(tc.args)
+			for i := range args {
+				args[i] = strings.Replace(args[i], "CWD", wd, 1)
+			}
+			names := func() (n []string) {
+				ents, err := os.ReadDir(".")
+				if err != nil {
+					t.Fatal(err)
+				}
+				for _, e := range ents {
+					if e.Name() != tc.report {
+						n = append(n, e.Name())
+					}
+				}
+				return n
+			}
+			before := names()
+			requests.Store(0)
+			err = dispatch(context.Background(), args, io.Discard)
+			code := exitOf(err)
+			if tc.want == "" {
+				if _, serr := os.Stat("rows.tsv"); code != exitOK || serr != nil || requests.Load() == 0 {
+					t.Errorf("exit %d (%v), %v, %d requests: want the rows", code, err, serr, requests.Load())
+				}
+			} else {
+				if want := strings.Replace(tc.want, "CWD", wd, 1); code != exitUsage || !strings.Contains(err.Error(), want) {
+					t.Errorf("exit %d (%v), want %d with %q", code, err, exitUsage, want)
+				}
+				if after := names(); !slices.Equal(after, before) || requests.Load() != 0 {
+					t.Errorf("the refused run left %q of %q and sent %d requests", after, before, requests.Load())
+				}
+			}
+			if b, err := os.ReadFile("in.tsv"); err != nil || string(b) != keep {
+				t.Errorf("the input changed: %.60q (%v)", b, err)
+			}
+			if tc.report != "" {
+				var r inventory.Report
+				if readJSON(t, tc.report, &r); r.Outcome.ExitCode != code {
+					t.Errorf("report outcome %+v, want exit %d", r.Outcome, code)
+				}
+			}
+		})
+	}
+}
+
+// TestFileOptionsAreInputs: every option of the flag table that takes a file
+// to read, of swath list, du, resume and each import kind, is one --report may
+// not replace, so an option added to the table needs no line here or in the
+// check. A shell command is no file. SOURCE is a local path that is not there
+// and a bucket -o a closed port, so a run that is not refused reaches no store.
+func TestFileOptionsAreInputs(t *testing.T) {
+	captureStderr(t)
+	s3test.NoCredentials(t)
+	t.Chdir(t.TempDir())
+	closed := "http://" + porttest.Refused(t)
+	check := func(f *pflag.FlagSet, workDir []string, command ...string) {
+		n := 0
+		f.VisitAll(func(fl *pflag.Flag) {
+			d := cli.Described(fl)
+			if d.Written || d.Metavar != "FILE" && d.Metavar != "PATH" && (d.Metavar != "COMMAND" || d.Shown == cli.ShownNever) {
+				return
+			}
+			n++
+			if err := os.WriteFile("in", []byte("keep"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			out := []string{"-o", "ds"}
+			if strings.HasPrefix(fl.Name, "output-") { // a bucket's alone
+				out = append([]string{"-o", "gs://out/ds", "--output-endpoint-url", closed}, workDir...)
+			}
+			err := dispatch(context.Background(), slices.Concat(command, []string{"missing", "--" + fl.Name, "in", "--report", "in"}, out), io.Discard)
+			want := "--report in: is also --" + fl.Name + "'s in, which this command reads"
+			if exitOf(err) != exitUsage || !strings.Contains(err.Error(), want) {
+				t.Errorf("%s: exit %d (%v), want %d with %q", command, exitOf(err), err, exitUsage, want)
+			}
+			if b, err := os.ReadFile("in"); err != nil || string(b) != "keep" {
+				t.Errorf("%s --%s: the file changed: %.60q (%v)", command, fl.Name, b, err)
+			}
+		})
+		if n == 0 {
+			t.Errorf("%s: no option takes a file", command)
+		}
+	}
+	var o options
+	check(newFlags(&o, true), []string{"--work-dir", "work"}, "diag", "list")
+	for _, k := range importKinds {
+		f := pflag.NewFlagSet(k.Name, pflag.ContinueOnError)
+		kindFlags(f, &importer.Common{}, k)
+		check(f, nil, "import", k.Name)
+	}
+	if ents, err := os.ReadDir("."); err != nil || len(ents) != 1 { // in
+		t.Errorf("the refused runs left %v (%v)", ents, err)
 	}
 }
 

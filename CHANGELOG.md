@@ -227,6 +227,11 @@ Notable changes per release. The human summary of the current release is in the
 
 ### Fixed
 
+- `--report`, a text `-o` (`NAME.tsv`, `NAME.jsonl`) and `--trace` refuse a file that the same command reads (exit 2, before
+  any request): one that `--s3-credentials-file`, `--gcs-credentials-file`, `--seed-from`, `--ca-bundle` or another file
+  option names, or a SOURCE that is a file. `--s3-credentials-file creds --report creds` replaced the credentials with the
+  report and exited 0. Another spelling, a symbolic link and a hard link are the same file. Two outputs that are one file
+  through a symbolic link are refused too, as they were under one name.
 - An address typed without its scheme's colon (`s3//bkt/p`, `s3//NAME:SECRET/path`) is refused, and what follows the slashes is
   `[redacted]`. So is `NAME:SECRET@` in an address typed without its `scheme://`: at the start (`KEY:SECRET@bkt`,
   `me@example.org:SECRET@bkt`, `KEY:SECRET@s3://bkt`), after two slashes (`//KEY:SECRET@bkt`) or after a scheme and one

@@ -150,8 +150,18 @@ refused; the diagnostic names the resolved target. Every operand naming a local 
 a safe report of that refusal is still written. `swath import` protects SOURCE so for its `--report`, and with it the
 other local files the kind reads (`importer.Kind.Inputs`): the files a report's manifest names, and `--hdfs-version-file`.
 This covers those files and the links on the way to them as far as they are resolved here, not every alias: the files of
-a manifest that does not parse or is a pipe, a link between two others, a credentials file and a link inside a local S3
+a manifest that does not parse or is a pipe, a link between two others and a link inside a local S3
 Metadata table are not covered.
+
+For any source, neither a side file nor a text `-o` may be a file the command reads (exit 2, before any request): one an
+option names (every `cli.ShownPlace` flag not marked `Written`, so a new option is covered by its table entry) or a local
+SOURCE that is a file. Nor may two outputs be one file. The two are compared as files (`os.SameFile` after following
+links: `sameFile`), so another spelling, a symbolic link and a hard link are the same file, though the rename would have
+replaced only the link. A name that does not exist yet is never an input, and a device or a pipe is not compared. A
+refused `-o` still has its report. Not covered: a file the environment or a default names (`AWS_SHARED_CREDENTIALS_FILE`,
+`GOOGLE_APPLICATION_CREDENTIALS`, `~/.aws/credentials`), the files inside a `--seed-from` dataset beyond the refusal to
+write a side file inside one, and, where `swath resume` is refused before it takes up the recorded command, the files
+that command names.
 
 A held local root is compared by its open directory's identity, without resolving its label as a path.
 Before `swath resume` writes even a completion or refusal report, it checks local source paths recorded
