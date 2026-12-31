@@ -4,12 +4,10 @@
 package view
 
 import (
-	"cmp"
 	"context"
 	"errors"
 	"fmt"
 	"runtime"
-	"slices"
 
 	seekparquet "github.com/varveio/seekparquet/go"
 
@@ -63,8 +61,7 @@ var errUnknownTotal = wrap(listing.ErrUnsupported, "an aggregation left a total 
 
 // fold counts the rows of the selection's kinds in each span into their
 // groups, in one fold of opts.Workers workers that reads every value it
-// needs and, unless opts.TrustKeyOrder, checks the order of every key it
-// counts.
+// needs and checks every key it counts.
 func (inv *Inventory) fold(ctx context.Context, spans []seekparquet.RowSpan, sel selection, opts listing.SummaryOptions) ([]tallies, error) {
 	var f seekparquet.Fold[tallies]
 	if inv.rows.hierarchical() {
@@ -76,15 +73,7 @@ func (inv *Inventory) fold(ctx context.Context, spans []seekparquet.RowSpan, sel
 	if workers == 0 {
 		workers = runtime.GOMAXPROCS(0)
 	}
-	opt := seekparquet.FoldOptions{Workers: workers, CheckKeys: !opts.TrustKeyOrder}
-	if opts.TrustKeyOrder {
-		// Without the key check SeekParquet leaves a span unknown while it
-		// covers a part no read has checked, whose rows only the manifest
-		// counts.
-		if err := inv.checkParts(ctx, spans); err != nil {
-			return nil, err
-		}
-	}
+	opt := seekparquet.FoldOptions{Workers: workers, CheckKeys: true}
 	results, err := seekparquet.FoldRows(ctx, inv.sp, spans, f, opt, nil)
 	if err != nil {
 		return nil, err
@@ -98,45 +87,6 @@ func (inv *Inventory) fold(ctx context.Context, spans []seekparquet.RowSpan, sel
 		out[i] = r.Value
 	}
 	return out, nil
-}
-
-// checkParts has every part that holds a row of spans checked, so that their
-// positions count their rows. It reads no page index and no page, which the
-// fold plans, and nothing at all once earlier reads have checked the parts.
-func (inv *Inventory) checkParts(ctx context.Context, spans []seekparquet.RowSpan) error {
-	checked, err := inv.checked(ctx, spans)
-	if err != nil || checked {
-		return err
-	}
-	for _, i := range partsUnder(inv.sp.Metadata().Parts, spans) {
-		if _, err := inv.sp.Columns(ctx, i, nil); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
-// partsUnder returns the indices of the parts that hold a row of spans, each
-// once and in order.
-func partsUnder(parts []seekparquet.PartEntry, spans []seekparquet.RowSpan) []int {
-	ordinal := func(p seekparquet.RowPosition) int64 { n, _ := p.Ordinal(); return n }
-	spans = slices.DeleteFunc(slices.Clone(spans), func(s seekparquet.RowSpan) bool { return s.Start == s.End })
-	slices.SortFunc(spans, func(a, b seekparquet.RowSpan) int { return cmp.Compare(ordinal(a.Start), ordinal(b.Start)) })
-
-	var under []int
-	var first, reach int64 // the part's first row, and the end of the spans begun
-	for i, p := range parts {
-		next := first + p.Rows
-		for len(spans) > 0 && ordinal(spans[0].Start) < next {
-			reach = max(reach, ordinal(spans[0].End))
-			spans = spans[1:]
-		}
-		if reach > first {
-			under = append(under, i)
-		}
-		first = next
-	}
-	return under
 }
 
 // checked reports whether an earlier read has checked every part that holds a
