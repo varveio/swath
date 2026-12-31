@@ -164,7 +164,11 @@ func command(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		return refuse(err)
 	}
 	fmt.Fprintf(stdout, "held to %s\n", r.Expected)
+	verdict := r.Verdict
 	for _, c := range r.Runs {
+		if c.Verdict == skipped {
+			verdict += " without the " + c.Case + " case"
+		}
 		fmt.Fprintf(stdout, "%-10s  %-10s  %5d rows  %4d requests  %s\n", c.Case, c.Verdict, c.Rows, c.Requests, c.Reason)
 		if c.differences != nil {
 			for _, line := range c.Sample {
@@ -172,7 +176,7 @@ func command(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 			}
 		}
 	}
-	fmt.Fprintf(stdout, "%s: %s, %d of %d requests; the report is in %s\n", s.source(), r.Verdict, r.Requests, r.Cap, r.dir)
+	fmt.Fprintf(stdout, "%s: %s, %d of %d requests; the report is in %s\n", s.source(), verdict, r.Requests, r.Cap, r.dir)
 	code := map[string]int{pass: 0, fail: 1, incomplete: 2}[r.Verdict]
 	if err != nil {
 		complain(err)

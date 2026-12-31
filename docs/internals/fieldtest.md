@@ -76,7 +76,9 @@ stale: [the corpus never changes](#c1-does-not-change).
 
 A check needs to know what the bucket holds, not who wrote it. Say so in a manifest, made from what you uploaded. For
 example, upload the directory `files` with the AWS CLI, which sends a request or more for each file, and write its
-manifest:
+manifest. The script leaves out the MD5 of a file from 8 MiB up, which the CLI uploads in parts by default: its ETag is
+then not an MD5. It expects a bucket without SSE-KMS or SSE-C, where no ETag is one; for such a bucket leave every `md5`
+out.
 
 ```bash
 aws s3 cp --recursive files s3://BUCKET/PREFIX/
@@ -86,9 +88,10 @@ import hashlib, json, pathlib, sys
 root, prefix = pathlib.Path(sys.argv[1]), sys.argv[2]
 for path in root.rglob("*"):
     if path.is_file():
-        body = path.read_bytes()
-        print(json.dumps({"key": prefix + path.relative_to(root).as_posix(), "size": len(body),
-                          "md5": hashlib.md5(body).hexdigest()}))
+        row = {"key": prefix + path.relative_to(root).as_posix(), "size": path.stat().st_size}
+        if row["size"] < 8 << 20:  # the CLI's multipart_threshold
+            row["md5"] = hashlib.md5(path.read_bytes()).hexdigest()
+        print(json.dumps(row))
 EOF
 
 just fieldtest-check s3://BUCKET/PREFIX -store aws -manifest /tmp/manifest.jsonl
@@ -98,9 +101,10 @@ The check prints what it held `swath` to, for example `held to a manifest: 1103 
 compare, 0 without`, then each case, and the verdict last. It needs only credentials that can list. For a public bucket
 add `-anonymous=false`.
 
-Make the manifest from the source of the upload, never from a listing of the bucket: a listing that lacks an object would
-agree with a `swath` that misses it. For another provider, upload with its own CLI (`gcloud storage cp`, `az storage
-blob upload-batch`), and give the check that source and `-store`. The manifest is made the same way.
+Make the manifest from the source of the upload, never from a listing of the bucket: a listing that lacks an object
+would agree with a `swath` that misses it. For another provider, upload with its own CLI (`gcloud storage cp`, `az
+storage blob upload-batch`), and give the check that source and `-store`. The manifest is made the same way, but for
+[which rows have no MD5](#the-manifest).
 
 ### The manifest
 
@@ -118,9 +122,9 @@ A manifest is what `plan -keys` prints, one JSON object a line:
 | `md5` | the MD5 of the content, in 32 lowercase hex digits. Leave the field out when the listing cannot show it |
 
 The lines may be in any order. The check refuses the file before any request, and names the line, for a line that is not
-one such object, an unknown or repeated field, a key given twice or outside the prefix, and text that is not valid UTF-8.
-It refuses a file without rows too. JSON cannot hold a key that is not valid UTF-8, so a bucket with such a key cannot
-be checked this way.
+one such object, an unknown or repeated field, a key given twice or outside the prefix, and text that is not valid
+UTF-8. So it does for sizes that add up to more than 9,223,372,036,854,775,807 bytes. It refuses a file without rows
+too. JSON cannot hold a key that is not valid UTF-8, so a bucket with such a key cannot be checked this way.
 
 **Rows without an MD5.** The key, size, order and modification time of such a row are compared, and its content is not.
 A row that has an MD5 is always compared with it. The report counts both (`with_md5`, `without_md5`). Leave the MD5 out
@@ -136,7 +140,8 @@ the corpus (`"corpus": "c1"`). Only the whole of what a fill writes to that sour
 
 **Size.** The [caps](#caps) do not grow with a manifest. A check lists three times, at best 1,000 objects a request, so
 more than some 600,000 objects cannot fit in its 2,000 requests, and a bucket with many folders runs out far earlier. The
-check is then `incomplete`. Larger buckets are not this tool's job.
+check is then `incomplete`. The file must be a regular one, not a pipe, of at most 1 GiB: room for that many rows with
+keys of 1,024 bytes, unless most of their characters are escaped. Larger buckets are not this tool's job.
 
 ## The corpus
 
@@ -217,7 +222,7 @@ below](#an-independent-listing-when-a-check-fails).
 
 | Verdict | Exit | Meaning |
 |---|---|---|
-| pass | 0 | every case held, but for one that was left out, which is shown as `skipped` |
+| pass | 0 | every case held, but for one that was left out, which is shown as `skipped` and named in the last line |
 | fail | 1 | a case did not hold |
 | incomplete | 2 | a cap, a signal or a lost log cut the check short, with no failure before that: it says nothing of Swath |
 

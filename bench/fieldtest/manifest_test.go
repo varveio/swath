@@ -6,8 +6,11 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"fmt"
+	"maps"
+	"math"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -101,11 +104,17 @@ func TestParseManifest(t *testing.T) {
 		{"a low surrogate alone", `{"key":"p/\\\uDE00","size":1}`, `line 1: a \u escape is half of a surrogate pair`},
 		{"repeated key", a + `{"key":"p/b","size":1}` + "\n" + `{"key":"p/\u0061","size":2}`, `line 3: "p/a" is on line 1 too`},
 		{"key outside the prefix", a + `{"key":"pp/a","size":1}`, `line 2: "pp/a" is not under the source's prefix "p/"`},
+		{"sizes past an int64", `{"key":"p/a","size":9223372036854775807}` + "\n" + `{"key":"p/b","size":0}` + "\n" + `{"key":"p/c","size":1}`, "line 3: the sizes up to here add up to more than 9223372036854775807 bytes"},
 		{"no rows", "", "the manifest has no rows"},
 	} {
 		if rows, err := parseManifest([]byte(tc.in), "p/"); err == nil || !strings.HasPrefix(err.Error(), tc.want) {
 			t.Errorf("%s: %v, %v; want %s", tc.name, rows, err, tc.want)
 		}
+	}
+
+	// The largest total is still one.
+	if rows, err := parseManifest([]byte(`{"key":"p/a","size":9223372036854775806}`+"\n"+`{"key":"p/b","size":1}`), "p/"); err != nil || totals("p/", rows)[0].Size != math.MaxInt64 {
+		t.Errorf("%v, %v; want a total of %d", rows, err, int64(math.MaxInt64))
 	}
 
 	// Keys keep their bytes, and are sorted by them: U+FFFD, the backslash
@@ -177,6 +186,10 @@ func TestCheckAgainstAManifest(t *testing.T) {
 		r.Header.Set("Authorization", "any")
 		return false
 	}
+	huge := manifestFile(t)
+	if err := os.Truncate(huge, maxManifest+1); err != nil {
+		t.Fatal(err)
+	}
 	for _, tc := range []struct {
 		name, where string
 		lines       []string
@@ -194,8 +207,11 @@ func TestCheckAgainstAManifest(t *testing.T) {
 		{name: "an object less", where: "s3://bkt", lines: append(slices.Clone(whole), line("gone", "", true)), code: 1, want: `"gone" is missing`, with: 5},
 		{name: "public", where: "s3://bkt", lines: whole, public: true, code: 1, want: "anonymous   fail ", with: 4},
 		{name: "public, not asked", where: "s3://bkt", lines: whole, public: true, more: []string{"-anonymous=false"}, want: "anonymous   skipped ", with: 4},
+		{name: "public, told last", where: "s3://bkt", lines: whole, public: true, more: []string{"-anonymous=false"}, want: "s3://bkt/: pass without the anonymous case, ", with: 4},
 		{name: "a key elsewhere", where: "s3://bkt/notes", lines: whole, code: 2, want: `line 1: "top.txt" is not under the source's prefix "notes/"`},
 		{name: "no such file", where: "s3://bkt", more: []string{"-manifest", "absent"}, code: 2, want: "absent"},
+		{name: "a device", where: "s3://bkt", more: []string{"-manifest", os.DevNull}, code: 2, want: "the manifest is not a regular file"},
+		{name: "a file too large", where: "s3://bkt", more: []string{"-manifest", huge}, code: 2, want: "the manifest is 1073741825 bytes, over the 1073741824 that are read"},
 		{name: "no file named", where: "s3://bkt/r1", more: []string{"-manifest", ""}, code: 2, want: "no file is named"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -232,9 +248,8 @@ func TestCheckAgainstAManifest(t *testing.T) {
 			if err := json.Unmarshal(b, &r); err != nil {
 				t.Fatal(err)
 			}
-			digest := r.Expected["sha256"]
-			want := map[string]any{"from": "manifest", "objects": len(tc.lines), "with_md5": tc.with, "without_md5": len(tc.lines) - tc.with, "sha256": digest}
-			if fmt.Sprint(r.Expected) != fmt.Sprint(want) || len(fmt.Sprint(digest)) != 64 {
+			want := map[string]any{"from": "manifest", "objects": len(tc.lines), "with_md5": tc.with, "without_md5": len(tc.lines) - tc.with, "sha256": digestOfLines(t, tc.lines)}
+			if fmt.Sprint(r.Expected) != fmt.Sprint(want) {
 				t.Errorf("the report expects %v, want %v", r.Expected, want)
 			}
 			// Every case is in the report, and only the one left out is not asked.
@@ -245,6 +260,31 @@ func TestCheckAgainstAManifest(t *testing.T) {
 			}
 		})
 	}
+}
+
+// digestOfLines is the digest of a manifest's lines, made here without the
+// tool's own: of each row, by the bytes of its key, the key's length, a colon,
+// the key, the size and the MD5, if any, with a space between and a line break
+// after.
+func digestOfLines(t *testing.T, lines []string) string {
+	t.Helper()
+	byKey := map[string]string{}
+	for _, line := range lines {
+		var o struct {
+			Key  string
+			Size int64
+			MD5  string
+		}
+		if err := json.Unmarshal([]byte(line), &o); err != nil {
+			t.Fatal(err)
+		}
+		byKey[o.Key] = fmt.Sprintf("%d:%s %d %s\n", len(o.Key), o.Key, o.Size, o.MD5)
+	}
+	h := sha256.New()
+	for _, key := range slices.Sorted(maps.Keys(byKey)) {
+		h.Write([]byte(byKey[key]))
+	}
+	return fmt.Sprintf("%x", h.Sum(nil))
 }
 
 func expectedMD5(body string) string { return hexOf(base64MD5([]byte(body))) }

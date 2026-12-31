@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"os"
 	"regexp"
 	"slices"
@@ -78,10 +79,25 @@ func (s site) expectation() expectation {
 	return e
 }
 
+// maxManifest is the largest manifest read, in bytes. A check that lists three
+// times within 2,000 requests of 1,000 objects sees at most 666,666: this
+// leaves each 1,610 bytes, and a line with a key of 1,024 takes about 1,100.
+const maxManifest = 1 << 30
+
 // manifest is the expectation that the file at path holds: the lines that
 // printKeys prints, in any order. It names the corpus if they are what a fill
 // of this site writes.
 func (s site) manifest(path string) (expectation, error) {
+	fi, err := os.Stat(path) // before it is opened, which waits on a pipe
+	if err != nil {
+		return expectation{}, err
+	}
+	if !fi.Mode().IsRegular() {
+		return expectation{}, fmt.Errorf("%s: the manifest is not a regular file", path)
+	}
+	if fi.Size() > maxManifest {
+		return expectation{}, fmt.Errorf("%s: the manifest is %d bytes, over the %d that are read", path, fi.Size(), maxManifest)
+	}
 	b, err := os.ReadFile(path)
 	if err != nil {
 		return expectation{}, err
@@ -102,7 +118,7 @@ func (s site) manifest(path string) (expectation, error) {
 func parseManifest(b []byte, prefix string) ([]row, error) {
 	var rows []row
 	lines := map[string]int{} // by key
-	n := 0
+	n, total := 0, int64(0)
 	for line := range bytes.Lines(b) {
 		n++
 		r, err := parseRow(line)
@@ -115,6 +131,10 @@ func parseManifest(b []byte, prefix string) ([]row, error) {
 		if first, ok := lines[r.key]; ok {
 			return nil, fmt.Errorf("line %d: %q is on line %d too", n, r.key, first)
 		}
+		if r.size > math.MaxInt64-total { // the totals of swath du, and those it is held to, would wrap alike
+			return nil, fmt.Errorf("line %d: the sizes up to here add up to more than %d bytes", n, int64(math.MaxInt64))
+		}
+		total += r.size
 		lines[r.key] = n
 		rows = append(rows, r)
 	}
