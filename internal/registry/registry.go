@@ -567,7 +567,8 @@ func MistypedURL(path string) (u string, ok bool) {
 // percent-encoded too; SECRET may hold a slash, and NAME an @ (an email address).
 // It is -1 for any other path: one that starts with ./ or a single /, one whose
 // colon is in a later name (dir/a:b@c) or after the last @ (user@host:dir), and one
-// on a drive (C:/me@x, and on Windows C:me@x).
+// on a drive (C:/me@x, and on Windows C:me@x). A URL, a scheme and a drive are such
+// at the path's start alone; a.b:// and :// start no URL (the command's hasScheme).
 func credentialStart(path string) int {
 	at, slashed := 0, filepath.ToSlash(path)
 	if i := strings.IndexAny(slashed, ":/"); i >= 0 {
@@ -587,8 +588,9 @@ func credentialStart(path string) int {
 		rest = plain
 	}
 	name, secret, ok := strings.Cut(rest, ":")
+	address := strings.HasPrefix(secret, "//") && name != "" && !strings.ContainsAny(name, `\.`)
 	drive := len(filepath.VolumeName(path)) == 2 || len(name) == 1 && strings.IndexAny(secret, `/\`) == 0
-	if !ok || strings.Contains(name, "/") || !strings.Contains(secret, "@") || strings.HasPrefix(secret, "//") || at == 0 && (drive || knownScheme(name)) {
+	if !ok || strings.Contains(name, "/") || !strings.Contains(secret, "@") || at == 0 && (address || drive || knownScheme(name)) {
 		return -1
 	}
 	return at

@@ -83,8 +83,15 @@ func TestSecretsInAddresses(t *testing.T) {
 		"s3//minio:" + canary + "/p", "s3/a:/" + canary + "@b", "//http:" + canary + "@b", "s4//minio:" + canary + "@b/p", "me@example.org:" + canary + "@b", "minio:" + canary + "@s3://b", "minio%3A" + canary + "%40b",
 		// A NAME and SECRET that read as a host with its port, and a path, once in a URL.
 		"hdfs:/k:8020/" + canary + "@nn", "https:k:443/" + canary + "@h",
+		// "://" that starts no URL: after a scheme and a slash, after a word with a dot, and after no word.
+		"s3/minio://" + canary + "@b", "a.b://" + canary + "@c", "://" + canary + "@b",
 	}
 	saved := []string{"./x.parquet?X-Amz-Signature=" + canary, "x%3Fsig=" + canary} // a local file, under its signed URL's name
+	parent, dataset := filepath.Dir(t.TempDir()), filepath.Join(t.TempDir(), "ds")  // the parent of every directory check runs in
+	var failed bytes.Buffer
+	if code := Main(t.Context(), "", []string{"list", parent, "-o", dataset}, &bytes.Buffer{}, &failed); code != exitOK {
+		t.Fatalf("list %s: exit %d, %s", parent, code, failed.String())
+	}
 	commands := [][]string{
 		{"list", "ADDRESS", "-o", "ds", "--report", "r.json", "--anonymous", "--endpoint-url", endpoint},
 		{"list", "ADDRESS", "-o", "ds", "--report", "r.json", "-v", "--log-format", "json"},
@@ -97,6 +104,7 @@ func TestSecretsInAddresses(t *testing.T) {
 		{"list", "src", "--report", "ADDRESS"},
 		{"du", "ADDRESS", "--anonymous"},
 		{"du", "--from-dataset", "ADDRESS"},
+		{"du", "--from-dataset", dataset, "ADDRESS"},
 		{"show", "ADDRESS"},
 		{"show", "--raw", "ADDRESS"},
 		{"resume", "ADDRESS", "--report", "r.json", "-v"},
@@ -185,6 +193,7 @@ func TestSecretsInAddresses(t *testing.T) {
 			check(c, a)
 		}
 	}
+	check([]string{"list", "src", "-o", "ADDRESS", "--report", "r.json"}, "nodir/x?X-Amz-Signature="+canary+".tsv")
 	if runtime.GOOS != "windows" {
 		blocked = true
 		for _, a := range addresses {

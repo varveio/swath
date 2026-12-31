@@ -66,13 +66,14 @@ func checkTextName(name string) error {
 // device (-o /dev/null), naming what to do instead.
 func usableDir(name string) error {
 	fi, err := os.Stat(strings.TrimRight(name, `/\`))
+	shown := registry.RedactPlace(name)
 	switch {
 	case err != nil || fi.IsDir():
 		return nil
 	case !fi.Mode().IsRegular():
-		return fmt.Errorf("-o %s is not a directory, and a dataset is one; rows to stdout need no -o, and swath diag count lists without writing", name)
+		return fmt.Errorf("-o %s is not a directory, and a dataset is one; rows to stdout need no -o, and swath diag count lists without writing", shown)
 	}
-	return fmt.Errorf("-o %s: %s is a file, and a dataset is a directory; rows go to a file named .tsv or .jsonl", name, strings.TrimRight(name, `/\`))
+	return fmt.Errorf("-o %s: %s is a file, and a dataset is a directory; rows go to a file named .tsv or .jsonl", shown, strings.TrimRight(shown, `/\`))
 }
 
 // formatError refuses a --format value, with what was likely meant: the
@@ -291,7 +292,7 @@ func resolveText(o *options, stdoutTTY bool) (*textout.Config, error) {
 			}
 		}
 		if parent := filepath.Dir(path); !isDir(parent) {
-			return nil, fmt.Errorf("-o %s: its directory %s does not exist", o.out, parent)
+			return nil, fmt.Errorf("-o %s: its directory %s does not exist", registry.RedactPlace(o.out), registry.RedactPlace(parent))
 		}
 		return &textout.Config{Format: format, Path: path, Compression: comp}, nil
 	}

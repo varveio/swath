@@ -88,7 +88,9 @@ NAME holds no slash; SECRET may, so this takes in local paths such as `2026-01-0
 (not `user@host:dir`). For a local path of either form write `./` before it (`./s3//bkt/p`), or give its full path; one that starts
 with two slashes needs its full path. Other mistyped addresses are still read, and shown, as local paths: without a scheme and two
 slashes, one that has no `NAME:SECRET@` (`NAME:SECRET/path`, `SECRET@bkt`, `s3/NAME:SECRET/path`), has it after one slash and a word that
-is no scheme (`minio/KEY:SECRET@bkt`, or `s3` with a space before it), or has it percent-encoded twice.
+is no scheme (`minio/KEY:SECRET@bkt`, or `s3` with a space before it) or after `..//` (`..//KEY:SECRET@bkt`), starts with a drive (one letter,
+a colon and a slash: `a:/SECRET@bkt`), or has it percent-encoded twice. A complete address whose credential reads as a host and its
+port (`https://KEY:443/SECRET@host`) is shown as typed.
 
 `-h` prints a command's short help (the usage, the examples and the most used options), `--help` all of it.
 Both go to stdout and exit 0; `swath` alone prints its own short help. `swath list` and `swath du` refuse `-h`
