@@ -37,12 +37,34 @@ func (d *Dataset) CheckSchema(ctx context.Context) error {
 	if err := d.sp.Verify(ctx, nil); err != nil {
 		return err
 	}
-	for i, p := range d.meta.Manifest.Parts {
-		if err := d.checkPart(ctx, i, p.File.Path); err != nil {
+	for i := range d.meta.Manifest.Parts {
+		if err := d.checkPart(ctx, i); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+// CheckPartSchema checks the manifest's key declaration and the columns of
+// one part, an index into Metadata().Manifest.Parts, against the schema as
+// CheckSchema does, for a caller that checks parts one at a time. It
+// opens no other part and does not run Verify: an unchecked part is checked
+// as its first read would check it (seekparquet.Dataset.Columns). The key
+// declaration is checked first; after it, an index outside the parts is
+// seekparquet.ErrInvalidRequest.
+//
+// It does not admit a dataset: it says nothing about the other parts or
+// their manifest bounds, nor about whether this part's keys keep to its own
+// bounds, and it checks no digest.
+func (d *Dataset) CheckPartSchema(ctx context.Context, part int) error {
+	if err := d.checkKey(); err != nil {
+		return err
+	}
+	// A part checked before is answered from memory, which asks no context.
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	return d.checkPart(ctx, part)
 }
 
 // checkKey checks the manifest's key column and key uniqueness against
@@ -60,7 +82,7 @@ func (d *Dataset) checkKey() error {
 
 // checkPart checks part i's columns, from the footer the module checked
 // and reads the part through.
-func (d *Dataset) checkPart(ctx context.Context, i int, path string) error {
+func (d *Dataset) checkPart(ctx context.Context, i int) error {
 	columns, err := d.sp.Columns(ctx, i, nil)
 	if err != nil {
 		return err
@@ -71,7 +93,7 @@ func (d *Dataset) checkPart(ctx context.Context, i int, path string) error {
 	}
 	for _, c := range append([]ColumnSpec{d.spec.Key}, d.spec.Columns...) {
 		if err := checkColumn(byName[c.Name], c); err != nil {
-			return &SemanticError{Kind: KindSchema, Column: c.Name, Err: fmt.Errorf("part %s: %w", path, err)}
+			return &SemanticError{Kind: KindSchema, Column: c.Name, Err: fmt.Errorf("part %s: %w", d.meta.Manifest.Parts[i].File.Path, err)}
 		}
 	}
 	return nil

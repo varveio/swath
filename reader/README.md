@@ -69,7 +69,8 @@ its schema spec, verifies every part through SeekParquet, then checks each part'
 columns from the verified footer. Registered columns must be top-level and
 non-repeated, with the declared physical/logical type and requiredness, and every part
 has every registered column. Unknown extra columns are ignored. This checks
-neither every row's values nor part digests.
+neither every row's values nor part digests. `Dataset.CheckPartSchema(ctx, part)` checks the key declaration and one
+part's columns alone, without opening the others; it does not admit the dataset.
 
 `Schema(id)` returns a copy of a schema spec, including its `EntryModel` (`EntryObject`, `EntryLocal` or
 `EntryTree`), canonical `SourceKind` and `RowsAreCurrentObjects()` (true only for current-object schemas, where
