@@ -74,11 +74,15 @@ func TestSecretsInAddresses(t *testing.T) {
 		// NAME:SECRET, without the @.
 		"s3://minio:" + canary + "/p", "s3://minio:" + canary, "s3://minio:" + canary + "/m/manifest.json", "s3://AKIAIOSFODNN7EXAMPLE:" + canary + "/p", "r2://u:" + canary + "/p", "gs://u:" + canary + "/p", "hdfs://u:" + canary + "/p",
 		// A URL without its slashes, which reads as a local path.
-		"s3:/b/p?X-Amz-Signature=" + canary, "s3:/b?X-Amz-Signature=" + canary, "s3:/u:" + canary + "@b/p", "s3:/minio:" + canary + "/p", "gs:/b/p?X-Goog-Signature=" + canary,
-		"s3:b/p?X-Amz-Signature=" + canary, "s3:u:" + canary + "@b/p", "https:/b.s3.amazonaws.com/p?X-Amz-Signature=" + canary, "https:u:" + canary + "@h/b", "t3:b/p#token=" + canary,
-		// User information without a scheme://, which reads as a local path: after a
-		// scheme without its colon, after //, first, before the scheme, and encoded.
-		"s3//minio:" + canary + "@b/p", "s3/minio:abc/" + canary + "@b", "//minio:" + canary + "@b", "minio:" + canary + "@b", "minio:" + canary + "@s3://b", "minio%3A" + canary + "%40b",
+		"s3:/b/p?X-Amz-Signature=" + canary, "s3:/b?X-Amz-Signature=" + canary, "s3:/minio:" + canary + "/p", "gs:/b/p?X-Goog-Signature=" + canary,
+		"s3:b/p?X-Amz-Signature=" + canary, "https:/b.s3.amazonaws.com/p?X-Amz-Signature=" + canary, "t3:b/p#token=" + canary,
+		// An address without its scheme's colon, which reads as a local path: whatever
+		// follows the two slashes, and user information after a scheme and one (NAME a
+		// drive's letter), after // (NAME a scheme), after another word and //, first (an
+		// email address), before the scheme, and encoded.
+		"s3//minio:" + canary + "/p", "s3/a:/" + canary + "@b", "//http:" + canary + "@b", "s4//minio:" + canary + "@b/p", "me@example.org:" + canary + "@b", "minio:" + canary + "@s3://b", "minio%3A" + canary + "%40b",
+		// A NAME and SECRET that read as a host with its port, and a path, once in a URL.
+		"https//k:443/" + canary + "@h", "hdfs:/k:8020/" + canary + "@nn", "https:k:443/" + canary + "@h",
 	}
 	saved := []string{"./x.parquet?X-Amz-Signature=" + canary, "x%3Fsig=" + canary} // a local file, under its signed URL's name
 	commands := [][]string{

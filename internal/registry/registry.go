@@ -540,13 +540,14 @@ func redact(root string) string {
 // MistypedURL is the URL that a path which starts with a URL's scheme and a
 // colon, without the two slashes, must have meant: s3://b/p for s3:/b/p and for
 // s3:b/p, which read as a local path. The schemes are the providers', their
-// aliases' and those of urlSchemes. A path that starts with a credential
-// (credentialStart) was meant for a URL too: u is empty when no scheme is
-// before it.
+// aliases' and those of urlSchemes. A path with a scheme and two slashes, or that
+// starts with a credential, was meant for a URL too (credentialStart): u is then the
+// scheme and [redacted], since a secret with a / in it reads as a key once it is in
+// a URL, or empty when no scheme is given.
 func MistypedURL(path string) (u string, ok bool) {
 	if i := credentialStart(path); i >= 0 {
-		if scheme, _, _ := strings.Cut(filepath.ToSlash(path[:i]), "/"); knownScheme(scheme) {
-			u = strings.ToLower(scheme) + "://" + path[i:]
+		if scheme := strings.TrimRight(filepath.ToSlash(path[:i]), ":/"); knownScheme(scheme) {
+			u = strings.ToLower(scheme) + "://" + redactedValue
 		}
 		return u, true
 	}
@@ -557,20 +558,28 @@ func MistypedURL(path string) (u string, ok bool) {
 	return strings.ToLower(scheme) + "://" + strings.TrimPrefix(rest, "/"), true
 }
 
-// credentialStart is where the NAME:SECRET@ of a mistyped address starts in
-// path, which has no scheme and "://" before it: at its start
-// (NAME:SECRET@BUCKET, NAME:SECRET@s3://BUCKET), after two slashes, whatever
-// word is before them (//, s3//), or after a known scheme and one slash (s3/).
-// The three are found percent-encoded too, and SECRET may hold a slash. It is
-// -1 for any other path: one that starts with ./ or a single /, one whose colon
-// is in a later name (dir/a:b@c) or after the @ (user@host:dir), and one on a
-// drive (C:/me@x, and on Windows C:me@x).
+// credentialStart is where the part of a mistyped address that may hold a
+// credential starts in path, which has no scheme and "://" before it. After a
+// known scheme and two slashes (s3//) it is all that follows. Elsewhere it is a
+// NAME:SECRET@: at the path's start (NAME:SECRET@BUCKET,
+// NAME:SECRET@s3://BUCKET), after two slashes and any other word or none (//), or
+// after a known scheme and one slash, a colon or both (s3/, s3:, s3:/). It is found
+// percent-encoded too; SECRET may hold a slash, and NAME an @ (an email address).
+// It is -1 for any other path: one that starts with ./ or a single /, one whose
+// colon is in a later name (dir/a:b@c) or after the last @ (user@host:dir), and one
+// on a drive (C:/me@x, and on Windows C:me@x).
 func credentialStart(path string) int {
 	at, slashed := 0, filepath.ToSlash(path)
-	if word, _, ok := strings.Cut(slashed, "/"); ok && word != "." && word != ".." && !strings.Contains(word, ":") {
-		after := strings.TrimLeft(slashed[len(word):], "/")
-		if at = len(slashed) - len(after); at == len(word)+1 && !knownScheme(word) {
-			at = 0
+	if i := strings.IndexAny(slashed, ":/"); i >= 0 {
+		word, sep := slashed[:i], slashed[i:]
+		slashes := len(sep) - len(strings.TrimLeft(sep, "/"))
+		switch known := knownScheme(word); {
+		case known && slashes > 1:
+			return i + slashes
+		case known && !strings.HasPrefix(sep, "://"):
+			at = len(slashed) - len(strings.TrimPrefix(sep[1:], "/"))
+		case slashes > 1 && word != "." && word != "..":
+			at = i + slashes
 		}
 	}
 	rest := slashed[at:]
@@ -579,7 +588,7 @@ func credentialStart(path string) int {
 	}
 	name, secret, ok := strings.Cut(rest, ":")
 	drive := len(filepath.VolumeName(path)) == 2 || len(name) == 1 && strings.IndexAny(secret, `/\`) == 0
-	if !ok || strings.ContainsAny(name, "/@") || !strings.Contains(secret, "@") || strings.HasPrefix(secret, "//") || drive || knownScheme(name) {
+	if !ok || strings.Contains(name, "/") || !strings.Contains(secret, "@") || strings.HasPrefix(secret, "//") || at == 0 && (drive || knownScheme(name)) {
 		return -1
 	}
 	return at

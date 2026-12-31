@@ -175,9 +175,9 @@ func schemeTypo(path string) error {
 	shown := registry.RedactPlace(path)
 	switch {
 	case u == "":
-		return fmt.Errorf("%s starts with NAME:SECRET@, as an address with a credential in it does: write SCHEME://BUCKET[/PREFIX], and give credentials by their own options (%s)", shown, cli.LocalPathAdvice)
+		return fmt.Errorf("%s starts with NAME:SECRET@, as an address with a credential in it does: write SCHEME://BUCKET[/PREFIX], and give credentials by their own options (%s)", shown, cli.LocalPathAdvice(path))
 	case shown != path: // ./ before what is shown would name another path
-		return fmt.Errorf("%s is a local path (did you mean %s? %s)", shown, registry.RedactPlace(u), cli.LocalPathAdvice)
+		return fmt.Errorf("%s is a local path (did you mean %s? %s)", shown, registry.RedactPlace(u), cli.LocalPathAdvice(path))
 	}
 	return fmt.Errorf("%s is a local path (did you mean %s? for a local directory write ./%s)", shown, registry.RedactPlace(u), shown)
 }

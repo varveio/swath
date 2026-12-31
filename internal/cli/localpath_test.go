@@ -25,21 +25,21 @@ func TestLocalPath(t *testing.T) {
 	}
 	for path, u := range map[string]string{
 		"s3:/b/p": "s3://b/p", "s3:b/p": "s3://b/p", "S3:b": "s3://b", "t3:/b": "t3://b", "gs:b": "gs://b", "az:/a/c": "az://a/c", "hdfs:/nn/p": "hdfs://nn/p",
-		"https:/h/p": "https://h/p", "http:h": "http://h", "s3a:/b/p": "s3a://b/p", "abfss:/c": "abfss://c", "s3:": "s3://",
+		"https:/h/p": "https://h/p", "http:h": "http://h", "s3a:/b/p": "s3a://b/p", "abfss:/c": "abfss://c", "s3:": "s3://", "s3//b/p": "s3://[redacted]",
 	} {
 		if got, ok := registry.MistypedURL(path); !ok || got != u {
 			t.Errorf("%s: %s, %v, want %s", path, got, ok, u)
 		}
-		if err := CheckLocal("--report", path); err == nil || !strings.Contains(err.Error(), "want a local path ("+LocalPathAdvice) {
+		if err := CheckLocal("--report", path); err == nil || !strings.Contains(err.Error(), "want a local path ("+LocalPathAdvice(path)) {
 			t.Errorf("--report %s: %v, want it refused", path, err)
 		}
 		var file string
-		if err := File(&file).Set(path); err == nil || !strings.Contains(err.Error(), LocalPathAdvice) || file != "" {
+		if err := File(&file).Set(path); err == nil || !strings.Contains(err.Error(), LocalPathAdvice(path)) || file != "" {
 			t.Errorf("%s: a file flag took %q, %v", path, file, err)
 		}
 	}
 	local := []string{"", "-", "r.json", "./s3:/b/p", "./s3:b", "C:/x", "c:x", "/a:b/c", "a:b", "dir/s3:/x", "2026-01-01T00:00:00Z.json",
-		".//backup:2026@host", "/backup:2026@host", "C:/Users/me@example.org"}
+		".//backup:2026@host", "/backup:2026@host", "C:/Users/me@example.org", "user@host:dir", "./s3//b/p", "//server/share", "dir//r.json"}
 	if runtime.GOOS == "windows" {
 		local = append(local, `C:reports@home\inventory`) // below the drive's current directory
 	}
