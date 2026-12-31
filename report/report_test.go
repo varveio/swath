@@ -578,6 +578,7 @@ func TestValidateRemoteGrammarStructuredOptionsAndRedaction(t *testing.T) {
 		options map[string]string
 		policy  ValidationPolicy
 		wantOpt string
+		wantErr string
 		noLeak  string
 	}{
 		{
@@ -607,9 +608,11 @@ func TestValidateRemoteGrammarStructuredOptionsAndRedaction(t *testing.T) {
 			noLeak:  "KEYSECRET",
 		},
 		{
-			name:   "empty source",
-			format: reader.OriginS3Inventory,
-			source: "   ",
+			name:    "empty source",
+			format:  reader.OriginS3Inventory,
+			source:  "   ",
+			policy:  fullPolicy,
+			wantErr: "source is required",
 		},
 		{
 			name:   "source with NUL",
@@ -1034,6 +1037,9 @@ func TestValidateRemoteGrammarStructuredOptionsAndRedaction(t *testing.T) {
 					t.Errorf("err = %v, want *OptionError for %q", err, tc.wantOpt)
 				}
 			}
+			if tc.wantErr != "" && !strings.Contains(err.Error(), tc.wantErr) {
+				t.Errorf("err = %v, want it to say %q", err, tc.wantErr)
+			}
 			if tc.noLeak != "" && strings.Contains(err.Error(), tc.noLeak) {
 				t.Errorf("err %q leaked sensitive text %q", err.Error(), tc.noLeak)
 			}
@@ -1063,6 +1069,7 @@ func TestValidateStoreOptions(t *testing.T) {
 		{"s3-inventory", "./m", map[string]string{"anonymous": "false", "no_verify_ssl": "false", "s3_fips": "false", "s3_dualstack": "false", "s3_path_style": "false", "s3_requester_pays": "false"}, ""},
 		{"s3-inventory", "./m", map[string]string{"s3_fips": "true"}, "s3_fips"},
 		{"s3-metadata", "./t", map[string]string{"s3_credentials_file": "/c"}, "s3_credentials_file"},
+		{"s3-metadata", "./t", map[string]string{"s3_profile": "false"}, "s3_profile"},
 		{"listing", "./l", map[string]string{"source_uri": "https://example.org/", "listed_at": "2026-12-01"}, ""},
 	} {
 		_, err := Validate(c.format, c.src, c.options, all)

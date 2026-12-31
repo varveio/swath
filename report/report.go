@@ -309,7 +309,7 @@ func Validate(formatName, src string, options map[string]string, policy Validati
 		}
 	}
 
-	if err := validateCrossOptions(f.Name, local, values); err != nil {
+	if err := validateCrossOptions(f, local, values); err != nil {
 		return Validated{}, err
 	}
 
@@ -321,7 +321,7 @@ func Validate(formatName, src string, options map[string]string, policy Validati
 	}, nil
 }
 
-func validateCrossOptions(formatName string, local bool, values map[string]string) error {
+func validateCrossOptions(f Format, local bool, values map[string]string) error {
 	if values["anonymous"] == "true" {
 		for _, name := range []string{"gcs_credentials_file", "s3_credentials_file", "s3_profile"} {
 			if values[name] != "" {
@@ -342,16 +342,23 @@ func validateCrossOptions(formatName string, local bool, values map[string]strin
 	if !local {
 		return nil
 	}
-	remote := map[string]string{reader.OriginS3Inventory: "an s3://", reader.OriginS3Metadata: "an s3://", reader.OriginGCSInventory: "a gs://"}[formatName]
+	remote := map[string]string{reader.OriginS3Inventory: "an s3://", reader.OriginS3Metadata: "an s3://", reader.OriginGCSInventory: "a gs://"}[f.Name]
 	if remote == "" {
 		return nil // a format of local sources alone has no option of a store's
 	}
 	for _, name := range slices.Sorted(maps.Keys(values)) {
-		if storeOption(name) && values[name] != "false" {
+		if storeOption(name) && !switchedOff(f, name, values[name]) {
 			return &OptionError{Option: name, Err: errors.New("only valid for " + remote + " source")}
 		}
 	}
 	return nil
+}
+
+// switchedOff reports whether the option of f called name is a switch given as
+// false, which asks nothing of a store.
+func switchedOff(f Format, name, val string) bool {
+	opt, ok := f.Option(name)
+	return ok && opt.Type == source.OptionBool && val == "false"
 }
 
 // storeOption reports whether the option called name says how the store a
