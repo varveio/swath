@@ -227,10 +227,12 @@ Notable changes per release. The human summary of the current release is in the
 
 ### Fixed
 
-- An address with a credential in it that is typed without its `scheme://` (`s3//KEY:SECRET@bkt`, `s3/KEY:SECRET@bkt`,
-  `//KEY:SECRET@bkt`, `KEY:SECRET@bkt`, `KEY:SECRET@s3://bkt`) is refused with the credential `[redacted]`, where the
-  whole text was printed and written to `--report`, or was the name of the `-o` directory made. A local path of such a
-  name is taken with `./` before it.
+- `NAME:SECRET@` in an address typed without its `scheme://` is refused and `[redacted]`: at the start (`KEY:SECRET@bkt`,
+  `KEY:SECRET@s3://bkt`), after two slashes (`//KEY:SECRET@bkt`, `s3//KEY:SECRET@bkt`) or after a scheme and one
+  (`s3/KEY:SECRET@bkt`). It was read as a local path, printed and written to `--report`, or was the name of the `-o` directory
+  made. A local path of that form needs `./` before it, or its full path. A mistyped address without `NAME:SECRET@`
+  (`s3//NAME:SECRET/path`) is still read as a local path.
+- `swath resume DIR -v` shows an address given for DIR redacted also where it warns that the outcome is not recorded.
 - A secret typed in an address (the signature of a signed URL, or user information) is `[redacted]` in every message and
   record, also where the address is refused and where it is percent-encoded: `swath show`, an address typed without its two
   slashes (`s3:/b?X-Amz-Signature=…`), `-o`, and every option that takes a file, a directory or a URL.

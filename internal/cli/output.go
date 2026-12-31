@@ -4,6 +4,7 @@
 package cli
 
 import (
+	"errors"
 	"fmt"
 	"strings"
 
@@ -46,20 +47,29 @@ func WorkDirFlag(p *string) Flag {
 			"Size it for the spill budget and a reserve."}
 }
 
+// LocalPathAdvice is how to name a local path that reads as a mistyped URL
+// (registry.MistypedURL), for the refusal of one that is not shown as typed.
+const LocalPathAdvice = "for a local path put ./ before it as typed, or give its full path"
+
 // CheckLocal refuses the value of flag, which takes a local path alone, that
 // is a URL or was meant for one (registry.MistypedURL), before anything looks
 // for a file or directory of its name, or makes one, with whatever secret it
 // holds. ./ before it names a local path.
 func CheckLocal(flag, path string) error {
-	if urlForPath(path) {
-		return fmt.Errorf("%s %s: want a local path", flag, registry.RedactPlace(path))
+	if err := urlForPath(path); err != nil {
+		return fmt.Errorf("%s %s: %w", flag, registry.RedactPlace(path), err)
 	}
 	return nil
 }
 
-func urlForPath(path string) bool {
-	_, typo := registry.MistypedURL(path)
-	return typo || strings.Contains(path, "://")
+func urlForPath(path string) error {
+	if _, typo := registry.MistypedURL(path); typo {
+		return errors.New("want a local path (" + LocalPathAdvice + ")")
+	}
+	if strings.Contains(path, "://") {
+		return errors.New("want a local path")
+	}
+	return nil
 }
 
 // WorkersFlag is --workers.

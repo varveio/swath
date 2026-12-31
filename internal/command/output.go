@@ -166,15 +166,18 @@ func unwrittenExt(name string) string {
 // schemeTypo refuses a path that was meant for a URL (registry.MistypedURL): one
 // typed with one slash (s3:/bkt/x), or with a credential and no scheme://, which
 // would otherwise be a local path. It names the URL meant, if a scheme is given,
-// and the spelling of the local path.
+// and how to spell the local path.
 func schemeTypo(path string) error {
 	u, ok := registry.MistypedURL(path)
 	if !ok {
 		return nil
 	}
 	shown := registry.RedactPlace(path)
-	if u == "" {
-		return fmt.Errorf("%s starts with NAME:SECRET@, as an address with a credential in it does: write SCHEME://BUCKET[/PREFIX], and give credentials by their own options (a local path of that name starts with ./ or a single /)", shown)
+	switch {
+	case u == "":
+		return fmt.Errorf("%s starts with NAME:SECRET@, as an address with a credential in it does: write SCHEME://BUCKET[/PREFIX], and give credentials by their own options (%s)", shown, cli.LocalPathAdvice)
+	case shown != path: // ./ before what is shown would name another path
+		return fmt.Errorf("%s is a local path (did you mean %s? %s)", shown, registry.RedactPlace(u), cli.LocalPathAdvice)
 	}
 	return fmt.Errorf("%s is a local path (did you mean %s? for a local directory write ./%s)", shown, registry.RedactPlace(u), shown)
 }

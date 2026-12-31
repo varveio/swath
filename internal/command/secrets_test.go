@@ -95,7 +95,7 @@ func TestSecretsInAddresses(t *testing.T) {
 		{"du", "--from-dataset", "ADDRESS"},
 		{"show", "ADDRESS"},
 		{"show", "--raw", "ADDRESS"},
-		{"resume", "ADDRESS", "--report", "r.json"},
+		{"resume", "ADDRESS", "--report", "r.json", "-v"},
 		{"ADDRESS"},
 		{"import", "listing", "src", "-o", "ADDRESS", "--source-uri", "https://example.org/", "--work-dir", "w", "--report", "r.json"},
 		{"import", "listing", "src", "-o", "ds", "--source-uri", "https://example.org/", "--work-dir", "ADDRESS", "--report", "r.json"},

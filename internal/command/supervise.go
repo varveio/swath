@@ -25,6 +25,7 @@ import (
 	"github.com/varveio/swath/internal/inventory"
 	"github.com/varveio/swath/internal/journal"
 	"github.com/varveio/swath/internal/jsontime"
+	"github.com/varveio/swath/internal/registry"
 	"github.com/varveio/swath/internal/source"
 )
 
@@ -399,9 +400,9 @@ func finalizedSample(dir string, err error) error {
 	case m.Coverage.Unreadable > 0:
 		n := m.Coverage.Unreadable
 		return &restated{err, fmt.Sprintf("%s is %s: it cannot be resumed; list the tree again once %s can be read",
-			dir, coverageVerdict(false, m.Coverage.StopReason, n), plural(n, "it", "they"))}
+			registry.RedactPlace(dir), coverageVerdict(false, m.Coverage.StopReason, n), plural(n, "it", "they"))}
 	case !m.Coverage.Complete:
-		return &restated{err, fmt.Sprintf("%s is a finalized sample, %s: it cannot be resumed", dir, coverageVerdict(false, m.Coverage.StopReason, 0))}
+		return &restated{err, fmt.Sprintf("%s is a finalized sample, %s: it cannot be resumed", registry.RedactPlace(dir), coverageVerdict(false, m.Coverage.StopReason, 0))}
 	}
 	return err
 }
@@ -423,7 +424,7 @@ func alreadyComplete(stdout io.Writer, report, dir string, r *inventory.Report) 
 	r.Outcome.Error, r.Outcome.Unrecorded = "", inventory.UnrecordedComplete
 	committedAccount(dir, r)
 	if report != "-" { // else stdout carries the report
-		fmt.Fprintf(stdout, "%s is already complete: nothing to resume\n", dir)
+		fmt.Fprintf(stdout, "%s is already complete: nothing to resume\n", registry.RedactPlace(dir))
 	}
 }
 
@@ -506,7 +507,7 @@ func settleOutside(dir, seen string, o outcome) (recorded bool, unrecorded strin
 // it (conclude).
 func reportUnrecorded(dir, why string) {
 	if why != "" {
-		elog().warn(warnOutcomeUnrecorded, fmt.Sprintf("the outcome is not recorded in %s: %s", filepath.Join(dir, errorName), why))
+		elog().warn(warnOutcomeUnrecorded, fmt.Sprintf("the outcome is not recorded in %s: %s", filepath.Join(registry.RedactPlace(dir), errorName), why))
 	}
 }
 
