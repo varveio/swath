@@ -10,8 +10,8 @@ These rules apply to the current listing and size-summary commands. A predicate 
 | `--exclude GLOB` | drops a row the glob matches (repeatable) |
 | `--include-regex REGEX` | the regular expression matches anywhere in its key below SOURCE (repeatable) |
 | `--exclude-regex REGEX` | drops a row the expression matches anywhere in its key below SOURCE (repeatable) |
-| `--min-size SIZE`, `--max-size SIZE` | its size is within the bounds (inclusive) |
-| `--modified-since TIME`, `--modified-until TIME` | its modification time is within the bounds (inclusive; a date is its day in UTC) |
+| `--min-size SIZE`, `--max-size SIZE` | its size is within the bounds (inclusive), or it is an object whose size is unknown |
+| `--modified-since TIME`, `--modified-until TIME` | its modification time is within the bounds (inclusive; a date is its day in UTC), or it has none |
 | `--storage-class NAME[,NAME...]` | its storage class is one of those named (repeatable) |
 
 A row is kept when no include is given or any include, glob or regex, matches it, and no exclude matches it:
@@ -85,6 +85,8 @@ $ swath list media --metadata names --min-size 1
 stderr> swath: --min-size, --max-size, --modified-since and --modified-until read each entry's stat: not with --metadata names
 stderr> See 'swath list --help'.
 ```
+
+`swath du --from-dataset` refuses a size or time filter (exit 2) where no row of the dataset has the value: one listed with `--metadata names`, or an import without sizes. Where only some objects lack a size, a size filter keeps them and [`size_missing`](du-rows.md) counts them.
 
 <!-- example: class -->
 ```console

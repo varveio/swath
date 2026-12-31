@@ -113,12 +113,12 @@ func checkLocalTotals(options any, t *totals.Options) error {
 // (registry.Factory.CheckFilter): storage classes ever, sizes and times at
 // the names tier.
 func checkLocalFilter(options any, f *filter.Spec) error {
-	size, mtime, class := f.Reads()
+	_, _, class := f.Reads()
 	switch o, _ := options.(*localfs.Options); {
 	case class:
 		return errors.New("--storage-class: a local tree has no storage classes")
-	case (size || mtime) && o != nil && o.Fields == localfs.Names:
-		return errors.New("--min-size, --max-size, --modified-since and --modified-until read each entry's stat: not with --metadata names")
+	case o != nil && o.Fields == localfs.Names:
+		return f.CheckNames()
 	}
 	return nil
 }

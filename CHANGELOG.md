@@ -227,6 +227,12 @@ Notable changes per release. The human summary of the current release is in the
 
 ### Fixed
 
+- `swath du --from-dataset` refuses `--min-size`, `--max-size`, `--modified-since` and `--modified-until` (exit 2) on a dataset
+  that records no sizes or times: one listed with `--metadata names`, in the live command's words, or an import of a
+  listing without them. A size filter there answered `0` objects, `size_missing` 0, exit 0, and a time filter kept
+  everything. Where only some objects lack a size, a size filter now counts them, in `objects` and in `size_missing`, and
+  the size is shown as a lower bound; they were left out and `size_missing` said 0. A live listing keeps such an entry too:
+  a local one whose file system gives no size under `--metadata statx`.
 - `--report`, a text `-o` (`NAME.tsv`, `NAME.jsonl`) and `--trace` refuse a file that the same command reads (exit 2, before
   any request): one that `--s3-credentials-file`, `--gcs-credentials-file`, `--seed-from`, `--ca-bundle` or another file
   option names, or a SOURCE that is a file. `--s3-credentials-file creds --report creds` replaced the credentials with the
