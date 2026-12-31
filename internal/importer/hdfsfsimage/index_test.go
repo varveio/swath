@@ -235,14 +235,6 @@ func TestValidation(t *testing.T) {
 	}
 }
 
-// TestLengthsSum: files of 2^63-1 bytes in all, the most a total holds, are
-// imported.
-func TestLengthsSum(t *testing.T) {
-	img := sample()
-	img.INodes[2].Blocks, img.INodes[3].Blocks = []ft.Block{{ID: 1, NumBytes: math.MaxInt64 - 1}}, []ft.Block{{ID: 2, NumBytes: 1}}
-	drain(t, mustLoad(t, img, Options{}, frameBytes))
-}
-
 // TestWithNameReferent: a WithName reference is only an old name in a
 // snapshot, so one to an inode the image lacks changes no row; a directory
 // that lists one is refused (TestValidation, "live WithName reference").

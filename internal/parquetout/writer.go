@@ -247,7 +247,8 @@ func fillPage[P any](s *schema.Schema[P], page []schema.Row[P], column int, valu
 }
 
 // write appends rows, after checking each against the schema's value
-// caps and adding its object size, writing each page as it fills.
+// caps and adding its object size (dataset.ErrObjectBytesLimit past an
+// int64), writing each page as it fills.
 func (w *writer[P]) write(rows []schema.Row[P]) error {
 	for i := range rows {
 		if err := w.check(&rows[i]); err != nil {
@@ -255,7 +256,10 @@ func (w *writer[P]) write(rows []schema.Row[P]) error {
 		}
 		if w.size != nil {
 			if v, ok := w.size(&rows[i].Data); ok {
-				w.objects += v
+				var err error
+				if w.objects, err = dataset.AddObjectBytes(w.objects, v); err != nil {
+					return err
+				}
 			} else {
 				w.unsized = true
 			}

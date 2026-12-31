@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"sync/atomic"
@@ -317,4 +318,27 @@ func TestRemoteResumedCommitAccount(t *testing.T) {
 			t.Fatalf("run.json outcome %+v", run.Outcome)
 		}
 	})
+}
+
+// TestObjectBytesPastLimit: a listing of two parts whose sizes an int64
+// holds and whose sum it does not fails, and commits no dataset.
+func TestObjectBytesPastLimit(t *testing.T) {
+	s3test.NoCredentials(t)
+	t.Setenv("AWS_REGION", "")
+	t.Setenv("AWS_DEFAULT_REGION", "")
+	h := s3test.Handler(s3test.Backend(t, []string{"a", "b"})) // of a byte each
+	url := s3test.Serve(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, r)
+		w.Header().Set("Content-Type", "application/xml")
+		w.WriteHeader(rec.Code)
+		_, _ = w.Write(bytes.ReplaceAll(rec.Body.Bytes(), []byte("<Size>1<"), []byte("<Size>9223372036854775807<")))
+	}))
+	out := filepath.Join(t.TempDir(), "ds")
+	c := crashConfig(url, out, false)
+	c.Limits.PartMaxRows = 1
+	sum, err := Run(context.Background(), c)
+	if !errors.Is(err, dataset.ErrObjectBytesLimit) || dataset.Committed(out) || sum.Output.PartsWritten != 2 {
+		t.Fatalf("%v (committed %v, %d parts), want dataset.ErrObjectBytesLimit, no dataset, 2 parts", err, dataset.Committed(out), sum.Output.PartsWritten)
+	}
 }
