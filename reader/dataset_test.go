@@ -363,6 +363,17 @@ func TestCheckPartSchema(t *testing.T) {
 		}
 	}
 
+	t.Run("cancelled after a first check", func(t *testing.T) {
+		d := openDir(t, dir)
+		if err := d.CheckPartSchema(ctx, 0); err != nil {
+			t.Fatal(err)
+		}
+		cancelled, cancel := context.WithCancel(ctx)
+		cancel()
+		if err := d.CheckPartSchema(cancelled, 0); !errors.Is(err, context.Canceled) {
+			t.Fatalf("a cancelled check of a checked part: %v", err)
+		}
+	})
 	t.Run("column type", func(t *testing.T) {
 		d := openDir(t, writeDataset(t, s3Spec(), []s3RowUntimed{{Key: "a"}}))
 		semanticAt(t, d.CheckPartSchema(ctx, 0), KindSchema, "last_modified")
