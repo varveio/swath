@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 // Command fieldtest checks that swath lists a real object store exactly
-// right, against a known corpus in a bucket of the caller's
+// right, against known objects in a bucket of the caller's: the corpus that a
+// fill writes, or what a manifest tells of
 // (docs/internals/fieldtest.md).
 //
 //	fieldtest plan SOURCE -store KIND [-keys]
@@ -10,8 +11,10 @@
 //	                 it as a line of JSON; sends nothing
 //	fieldtest fill SOURCE -store KIND
 //	                 write the corpus under SOURCE's prefix; again, to go on after a stop
-//	fieldtest check SOURCE -store KIND -swath BIN [-filled FROM/TO] [-out DIR]
-//	                 list it with BIN and compare with the corpus
+//	fieldtest check SOURCE -store KIND -swath BIN [-manifest FILE] [-filled FROM/TO]
+//	                [-anonymous=false] [-out DIR]
+//	                 list it with BIN and compare with the corpus, or with the
+//	                 objects that FILE holds, in the lines of plan -keys
 //
 // SOURCE is what swath takes: s3://BUCKET/PREFIX, gs://BUCKET/PREFIX or
 // az://ACCOUNT/CONTAINER/PREFIX.
@@ -42,7 +45,7 @@ import (
 
 const usage = `usage: fieldtest plan SOURCE -store KIND [-keys]
        fieldtest fill SOURCE -store KIND [options]
-       fieldtest check SOURCE -store KIND -swath BIN [-filled FROM/TO] [-out DIR] [options]
+       fieldtest check SOURCE -store KIND -swath BIN [-manifest FILE] [-filled FROM/TO] [-anonymous=false] [-out DIR] [options]
 SOURCE: s3://BUCKET/PREFIX, gs://BUCKET/PREFIX or az://ACCOUNT/CONTAINER/PREFIX
 `
 
@@ -70,14 +73,21 @@ func command(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		fmt.Fprint(stderr, usage)
 		fs.PrintDefaults()
 	}
-	var kind, endpoint, region, filled, bin, dir string
-	var keys bool
+	var kind, endpoint, region, filled, bin, dir, manifest string
+	var keys, anonymous bool
 	fs.StringVar(&kind, "store", "", "the `KIND` of store the bucket is on")
 	switch args[0] {
 	case "check":
 		fs.StringVar(&bin, "swath", "", "the swath binary to check")
 		fs.StringVar(&dir, "out", "", "an empty or absent directory for the report and what it rests on")
-		fs.StringVar(&filled, "filled", "", "when the corpus was written, `FROM/TO` as the fill prints it (default: any time up to now)")
+		fs.StringVar(&filled, "filled", "", "when the objects were written, `FROM/TO` as the fill prints it (default: any time up to now)")
+		fs.Func("manifest", "compare with the objects in this `FILE`, in the lines of plan -keys, and not with the corpus", func(path string) error {
+			if manifest = path; path == "" {
+				return errors.New("no file is named") // and the corpus is not meant
+			}
+			return nil
+		})
+		fs.BoolVar(&anonymous, anonymousCase, true, "also check that a listing without credentials is refused; false for a public bucket")
 		fallthrough
 	case "fill":
 		fs.StringVar(&endpoint, "endpoint-url", "", "the store's endpoint, for the tool and for swath (default: the provider's own)")
@@ -105,7 +115,11 @@ func command(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	if err != nil {
 		return refuse(err)
 	}
-	s, err := siteAt(where[0], k)
+	siteOn := siteAt
+	if manifest != "" {
+		siteOn = locate
+	}
+	s, err := siteOn(where[0], k)
 	if err != nil {
 		return refuse(err)
 	}
@@ -128,6 +142,14 @@ func command(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	if err := s.reach(endpoint, region); err != nil {
 		return refuse(err)
 	}
+	o := checkOptions{bin: bin, dir: dir, when: when, skipsAnonymous: !anonymous}
+	if manifest != "" {
+		if o.want, err = s.manifest(manifest); err != nil {
+			return refuse(err)
+		}
+	} else if args[0] == "check" {
+		o.want = s.expectation()
+	}
 	ctx, cancel := s.timed(ctx, args[0])
 	defer cancel()
 	if args[0] == "fill" {
@@ -137,10 +159,11 @@ func command(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		}
 		return 0
 	}
-	r, err := check(ctx, s, bin, dir, when)
+	r, err := check(ctx, s, o)
 	if r == nil {
 		return refuse(err)
 	}
+	fmt.Fprintf(stdout, "held to %s\n", r.Expected)
 	for _, c := range r.Runs {
 		fmt.Fprintf(stdout, "%-10s  %-10s  %5d rows  %4d requests  %s\n", c.Case, c.Verdict, c.Rows, c.Requests, c.Reason)
 		if c.differences != nil {
@@ -186,7 +209,7 @@ func printKeys(s site, out io.Writer) error {
 	b := bufio.NewWriter(out)
 	enc := json.NewEncoder(b)
 	enc.SetEscapeHTML(false)
-	for _, r := range expected(s.objects()) {
+	for _, r := range s.expectation().rows {
 		if err := enc.Encode(struct {
 			Key  string `json:"key"`
 			Size int64  `json:"size"`
@@ -200,7 +223,7 @@ func printKeys(s site, out io.Writer) error {
 
 // plan prints, without a request, what a fill of s writes and what a check asks.
 func plan(s site, out io.Writer) {
-	fmt.Fprintf(out, "store %s: %s\ncorpus sha256 %s\n\n", s.kind, s.source(), s.digest())
+	fmt.Fprintf(out, "store %s: %s\n%s\n\n", s.kind, s.source(), s.expectation())
 	objects, count := s.objects(), map[string]int{}
 	for _, o := range objects {
 		count[o.suite]++

@@ -28,9 +28,12 @@ type suite struct {
 	keys func(prefix string) []string
 }
 
-// suites is the corpus. A change here, or to a shape it names, is a new
-// corpus: every bucket filled before needs a new fill, under another prefix
-// (TestCorpusPinned).
+// corpusName names the corpus that suites and corpusObject make. The standing
+// buckets hold it, so what it names never changes (TestCorpusPinned): other
+// keys, sizes or contents are another corpus, with another name and new fills.
+const corpusName = "c1"
+
+// suites is the corpus.
 var suites = []suite{
 	{"core", "portable keys: pagination, folders, hashes, multi-byte names, '%', near-equal siblings", coreKeys},
 	{"cases/markers", "folder-marker objects ('x/') beside their folders' keys", func(p string) []string {

@@ -16,9 +16,12 @@ import (
 type row struct {
 	key      string
 	size     int64
-	md5      string // of the content, in hex, or noMD5
+	md5      string // of the content, in hex; noMD5 for one listed without; notCompared
 	modified time.Time
 }
+
+// notCompared is the md5 of an expected row that does not tell its content's.
+const notCompared = ""
 
 // expected is what a listing of the objects must show; only their times are
 // not known from the corpus.
@@ -31,7 +34,7 @@ func expected(objects []object) []row {
 	return out
 }
 
-// window is the time in which the corpus was written, both ends included.
+// window is the time in which the objects were written, both ends included.
 type window struct{ from, to time.Time }
 
 // clockSkew is how far the store's clock may be from the one here.
@@ -105,7 +108,7 @@ func compare(want, got []row, when window) differences {
 		if g.size != w.size {
 			d.add("%q has size %d, want %d", g.key, g.size, w.size)
 		}
-		if g.md5 != w.md5 {
+		if w.md5 != notCompared && g.md5 != w.md5 {
 			d.add("%q has MD5 %q, want %q", g.key, g.md5, w.md5)
 		}
 		if !when.holds(g.modified) {

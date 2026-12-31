@@ -209,7 +209,7 @@ func TestFillAndCheck(t *testing.T) {
 			p.sent()
 
 			dir := t.TempDir()
-			r, err := check(context.Background(), p.site, bin, dir, when)
+			r, err := check(context.Background(), p.site, checkOptions{bin: bin, dir: dir, want: p.site.expectation(), when: when})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -236,6 +236,9 @@ func TestFillAndCheck(t *testing.T) {
 			}
 			if c := runOf(t, r, "anonymous"); c.Reason != tc.denied {
 				t.Errorf("anonymous: %s, want %s", c.Reason, tc.denied)
+			}
+			if e := r.Expected; e.From != fromGenerator || e.Corpus != "c1" || e.Objects != tc.objects || e.WithMD5 != tc.objects || e.WithoutMD5 != 0 || e.Digest != p.site.expectation().Digest {
+				t.Errorf("the report expects %+v, want corpus c1 whole", e)
 			}
 			if r.Verdict != pass || r.Requests == 0 || r.Requests > r.Cap || r.Swath == "" || len(r.Binary) != 64 || r.Filled != when.String() {
 				t.Errorf("report %+v: want a pass within the cap that names the binary and the times", r)
@@ -344,7 +347,7 @@ func TestCheckFindsDifferences(t *testing.T) {
 	checked := func(t *testing.T, ctx context.Context, st site) (*report, string) {
 		t.Helper()
 		dir := t.TempDir()
-		r, err := check(ctx, st, bin, dir, anyTime())
+		r, err := check(ctx, st, checkOptions{bin: bin, dir: dir, want: st.expectation(), when: anyTime()})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -871,7 +874,7 @@ func TestRowWithoutMD5(t *testing.T) {
 	for _, o := range p.site.objects() {
 		p.add(o.key, string(o.body()))
 	}
-	k := &checker{site: p.site, bin: bin, dir: t.TempDir(), want: expected(p.site.objects()), when: anyTime(), report: report{Cap: p.site.caps.checkRequests}}
+	k := &checker{site: p.site, bin: bin, dir: t.TempDir(), want: p.site.expectation(), when: anyTime(), report: report{Cap: p.site.caps.checkRequests}}
 	if r := k.list(context.Background(), 64); r.Verdict != fail || !strings.HasPrefix(r.Reason, fmt.Sprintf("1 differences, the first: %q has MD5 %q, want", p.noMD5, noMD5)) {
 		t.Errorf("%s (%s); want it to fail for %q alone", r.Verdict, r.Reason, p.noMD5)
 	}
@@ -1168,7 +1171,7 @@ func TestCompareTotals(t *testing.T) {
 func TestCheckTrustsTheReportsCount(t *testing.T) {
 	_, st := serve(t, "aws")
 	st.caps.checkRequests = 999
-	r, err := check(context.Background(), st, stubSwath(t), t.TempDir(), anyTime())
+	r, err := check(context.Background(), st, checkOptions{bin: stubSwath(t), dir: t.TempDir(), want: st.expectation(), when: anyTime()})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1197,7 +1200,7 @@ func TestSwathIsToldWhereToList(t *testing.T) {
 		st := siteOf(t, tc.kind, tc.where, tc.endpoint, tc.region)
 		st.caps.checkRequests = 999 // which the stub's first run passes
 		dir := t.TempDir()
-		r, err := check(context.Background(), st, bin, dir, anyTime())
+		r, err := check(context.Background(), st, checkOptions{bin: bin, dir: dir, want: st.expectation(), when: anyTime()})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -1246,14 +1249,17 @@ func TestCheckStartsNothing(t *testing.T) {
 	}
 }
 
-// awsDigest is the whole corpus's under r1/.
-const awsDigest = "08e304185440e8fb68558083d70fee57f432355567148f56e9e2ffc55efcb106"
+// The digests of corpus c1 under r1/: the whole, as aws holds it, and the core
+// alone, as the other kinds do.
+const (
+	awsDigest  = "08e304185440e8fb68558083d70fee57f432355567148f56e9e2ffc55efcb106"
+	coreDigest = "6654b918fa265d09f19edbffa8fe2b224255ff97b48076a1890078248df8105c"
+)
 
-// The corpus is what the buckets filled so far hold: a change to a suite, a
-// shape or the derivation of a size or of the content makes another corpus. Change these digests
-// only for a change that is worth new fills.
+// Corpus c1 is what the standing buckets hold, so it never changes: these
+// digests cover every key, size and MD5 of both its sets, aws's and the core
+// alone.
 func TestCorpusPinned(t *testing.T) {
-	const core = "6654b918fa265d09f19edbffa8fe2b224255ff97b48076a1890078248df8105c"
 	for _, tc := range []struct {
 		where, kind string
 		objects     int
@@ -1261,9 +1267,9 @@ func TestCorpusPinned(t *testing.T) {
 		digest      string
 	}{
 		{"s3://bkt/r1", "aws", 3113, 5738698, awsDigest},
-		{"s3://bkt/r1", "r2", 3010, 5576354, core},
-		{"gs://bkt/r1", "gcs", 3010, 5576354, core},
-		{"az://acct/bkt/r1", "azure", 3010, 5576354, core},
+		{"s3://bkt/r1", "r2", 3010, 5576354, coreDigest},
+		{"gs://bkt/r1", "gcs", 3010, 5576354, coreDigest},
+		{"az://acct/bkt/r1", "azure", 3010, 5576354, coreDigest},
 	} {
 		k, err := lookup(tc.kind)
 		if err != nil {
@@ -1286,8 +1292,12 @@ func TestCorpusPinned(t *testing.T) {
 				t.Errorf("%s: object %+v is not of its suite, or too long, too large, or a marker with a body", tc.kind, o)
 			}
 		}
-		if len(objects) != tc.objects || size(objects) != tc.bytes || st.digest() != tc.digest {
-			t.Errorf("%s: %d objects, %d bytes, digest %s; want %d, %d, %s", tc.kind, len(objects), size(objects), st.digest(), tc.objects, tc.bytes, tc.digest)
+		got := st.expectation()
+		if got.Corpus != "c1" || got.Objects != tc.objects || size(objects) != tc.bytes || got.Digest != tc.digest {
+			t.Errorf("%s: corpus %s is %d objects, %d bytes, digest %s; want c1: %d, %d, %s.\n"+
+				"The standing buckets hold c1, so it cannot change. A changed corpus is a new corpus with a new name and new fills: "+
+				"undo the change, to internal/shapes too, or give coreKeys what keeps c1 as it was.",
+				tc.kind, got.Corpus, got.Objects, size(objects), got.Digest, tc.objects, tc.bytes, tc.digest)
 		}
 		if empty < len(objects)/15 || empty > len(objects)/6 {
 			t.Errorf("%s: %d empty objects of %d, want about one in ten", tc.kind, empty, len(objects))
@@ -1562,7 +1572,7 @@ func TestBothSidesAskOneStore(t *testing.T) {
 	if err := fill(context.Background(), st, io.Discard); err != nil {
 		t.Fatal(err)
 	}
-	k := &checker{site: st, bin: bin, dir: t.TempDir(), want: expected(st.objects()), when: anyTime(), report: report{Cap: st.caps.checkRequests}}
+	k := &checker{site: st, bin: bin, dir: t.TempDir(), want: st.expectation(), when: anyTime(), report: report{Cap: st.caps.checkRequests}}
 	if r := k.list(context.Background(), 64); r.Verdict != pass {
 		t.Errorf("list-w64: %s (%s)", r.Verdict, r.Reason)
 	}
@@ -1708,6 +1718,7 @@ func TestCommand(t *testing.T) {
 		{"check of no time", with("check", "-swath", bin, "-filled", "today"), 2, "-filled is not FROM/TO"},
 		{"check into a directory in use", with("check", "-swath", bin, "-out", inUse), 2, "is not empty"},
 		{"plan", []string{"plan", where, "-store", "r2"}, 0, "objects kept   3010, 5576354 bytes"},
+		{"plan names the corpus", []string{"plan", where, "-store", "r2"}, 0, "corpus c1: 3010 objects, sha256 " + coreDigest + "\n"},
 		{"fill, options first", []string{"fill", "--store", "r2", "--endpoint-url", st.endpoint, where}, 0, "s3://bkt/r1/: 3010 objects written, 0 there already"},
 		{"check", with("check", "-swath", bin, "-out", "out"), 0, "s3://bkt/r1/: pass, "},
 		{"check of another time", with("check", "-swath", bin, "-out", "out2", "-filled", "2001-01-01T00:00:00Z/2001-01-02T00:00:00Z"), 1, "not within 2001-01-01T00:00:00Z/2001-01-02T00:00:00Z"},
@@ -1717,7 +1728,7 @@ func TestCommand(t *testing.T) {
 		if code != tc.code || !strings.Contains(out, tc.want) {
 			t.Fatalf("%s: exit %d\n%s\nwant exit %d and %q", tc.name, code, out, tc.code, tc.want)
 		}
-		if after := s.seen(); (tc.code == 2 || tc.name == "plan") && after != before {
+		if after := s.seen(); (tc.code == 2 || tc.args[0] == "plan") && after != before {
 			t.Errorf("%s: the store saw %d requests, want none", tc.name, after-before)
 		}
 		if left, err := os.ReadDir(temp); err != nil || len(left) > 0 {
