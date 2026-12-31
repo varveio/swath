@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
 	"slices"
@@ -237,20 +238,51 @@ func (m *Manifest) entries() []seekparquet.PartEntry {
 // ObjectBytes is the object bytes of the dataset parts make: the parts'
 // sum when every one has its count, nil when one lacks it. A dataset of no
 // part holds 0 bytes of objects when its schema has a size column (sized),
-// and nil otherwise.
-func ObjectBytes(parts []Part, sized bool) *int64 {
+// and nil otherwise. A sum no int64 holds is ErrObjectBytesLimit.
+func ObjectBytes(parts []Part, sized bool) (*int64, error) {
 	if len(parts) == 0 && !sized {
-		return nil
+		return nil, nil
 	}
 	var n int64
 	for _, p := range parts {
 		if p.ObjectBytes == nil {
-			return nil
+			return nil, nil
 		}
-		n += *p.ObjectBytes
+		var err error
+		if n, err = AddObjectBytes(n, *p.ObjectBytes); err != nil {
+			return nil, err
+		}
 	}
-	return &n
+	return &n, nil
 }
+
+// AddObjectBytes is sum with an object's or a part's bytes n added, or
+// ErrObjectBytesLimit when they pass an int64: every sum that becomes a
+// dataset's object bytes is made with it.
+func AddObjectBytes(sum, n int64) (int64, error) {
+	if n > 0 && sum > math.MaxInt64-n {
+		return 0, ErrObjectBytesLimit
+	}
+	return sum + n, nil
+}
+
+// ErrObjectBytesLimit: the dataset's object bytes are 2^63 or more, which
+// its manifest cannot state. As ErrPartLimit, a resume would reach it
+// again over the parts it retains: the run is not resumable (exit 1, class
+// fatal, cause object_bytes_limit).
+var ErrObjectBytesLimit error = objectBytesLimit{}
+
+type objectBytesLimit struct{}
+
+func (objectBytesLimit) Error() string {
+	return fmt.Sprintf("the files hold more than %d bytes", int64(math.MaxInt64))
+}
+
+// Class names the failure for the run's outcome (its cause).
+func (objectBytesLimit) Class() string { return "object_bytes_limit" }
+
+// Unresumable reports that a resume would stop the same way.
+func (objectBytesLimit) Unresumable() bool { return true }
 
 // swathExtension is extensions.swath.
 type swathExtension struct {

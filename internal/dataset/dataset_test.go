@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"math"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -704,11 +705,15 @@ func TestManifestRootDirectory(t *testing.T) {
 
 // TestObjectBytes: a dataset's object bytes are its parts' counts summed,
 // unknown when one part has none; a dataset of no part holds 0 when its
-// schema has a size column.
+// schema has a size column. A sum of 2^63-1, the most an int64 holds, is
+// stated, and one more is refused.
 func TestObjectBytes(t *testing.T) {
 	n := func(v int64) *int64 { return &v }
-	str := func(v *int64) string {
-		if v == nil {
+	str := func(v *int64, err error) string {
+		switch {
+		case err != nil:
+			return err.Error()
+		case v == nil:
 			return "nil"
 		}
 		return fmt.Sprint(*v)
@@ -724,6 +729,8 @@ func TestObjectBytes(t *testing.T) {
 		{[]Part{{ObjectBytes: n(3)}, {ObjectBytes: n(4)}}, true, "7"},
 		{[]Part{{ObjectBytes: n(3)}, {}}, true, "nil"}, // a retained part of an earlier build's
 		{[]Part{{}, {}}, false, "nil"},
+		{[]Part{{ObjectBytes: n(math.MaxInt64 - 1)}, {ObjectBytes: n(1)}}, true, "9223372036854775807"},
+		{[]Part{{ObjectBytes: n(math.MaxInt64)}, {ObjectBytes: n(1)}}, true, "the files hold more than 9223372036854775807 bytes"},
 	} {
 		if got := str(ObjectBytes(c.parts, c.sized)); got != c.want {
 			t.Errorf("%+v sized %v: %s, want %s", c.parts, c.sized, got, c.want)

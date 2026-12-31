@@ -232,6 +232,10 @@ Notable changes per release. The human summary of the current release is in the
   option names, or a SOURCE that is a file. `--s3-credentials-file creds --report creds` replaced the credentials with the
   report and exited 0. Another spelling, a symbolic link and a hard link are the same file. Two outputs that are one file
   through a symbolic link are refused too, as they were under one name.
+- A listing into a dataset, or an import, whose object sizes sum to 2^63 bytes or more fails, `the files hold more than
+  9223372036854775807 bytes` (exit 1, cause `object_bytes_limit`, not resumable), and commits no dataset. The sum wrapped
+  around: two entries of 2^63-1 bytes made a complete dataset of `-2 B`. `swath import hdfs-fsimage` refused such an image
+  already, and still does, as a malformed image without that cause.
 - An address typed without its scheme's colon (`s3//bkt/p`, `s3//NAME:SECRET/path`) is refused, and what follows the slashes is
   `[redacted]`. So is `NAME:SECRET@` in an address typed without its `scheme://`: at the start (`KEY:SECRET@bkt`,
   `me@example.org:SECRET@bkt`, `KEY:SECRET@s3://bkt`), after two slashes (`//KEY:SECRET@bkt`) or after a scheme and one

@@ -16,6 +16,7 @@ import (
 
 	"golang.org/x/sync/errgroup"
 
+	"github.com/varveio/swath/internal/dataset"
 	"github.com/varveio/swath/internal/importer"
 	"github.com/varveio/swath/internal/importer/hdfsfsimage/fsimage"
 	"github.com/varveio/swath/internal/source/hdfs"
@@ -536,7 +537,8 @@ type Tally struct {
 func (t Tally) total() int64 { return t.Files + t.Dirs + t.Symlinks }
 
 // tally counts the inodes below directory at, and refuses files whose
-// lengths sum past an int64: the dataset records their total, which wraps.
+// lengths sum past what a dataset's total holds (dataset.AddObjectBytes)
+// before any row is encoded.
 func (ix *index) tally(ctx context.Context, at uint32) (Tally, error) {
 	var t Tally
 	var size int64
@@ -555,10 +557,10 @@ func (ix *index) tally(ctx context.Context, at uint32) (Tally, error) {
 			case fsimage.TypeSymlink:
 				t.Symlinks++
 			default:
-				if n.length > math.MaxInt64-size { // no length is negative
-					return t, malformed("the files hold more than %d bytes", int64(math.MaxInt64))
+				var err error
+				if size, err = dataset.AddObjectBytes(size, n.length); err != nil {
+					return t, malformed("%v", err) // the image is at fault: no cause of its own
 				}
-				size += n.length
 				t.Files++
 			}
 		}

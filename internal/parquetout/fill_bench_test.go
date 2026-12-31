@@ -4,12 +4,15 @@
 package parquetout_test
 
 import (
+	"errors"
 	"fmt"
+	"math"
 	"strings"
 	"testing"
 
 	pq "github.com/parquet-go/parquet-go"
 
+	"github.com/varveio/swath/internal/dataset"
 	"github.com/varveio/swath/internal/parquetout"
 	"github.com/varveio/swath/internal/source/s3"
 )
@@ -137,5 +140,19 @@ func TestDiscardWriterCountsObjectBytes(t *testing.T) {
 		if err != nil || sized && (n == nil || *n != want) || !sized && n != nil {
 			t.Fatalf("sized %v: object bytes %v, want %d (%v)", sized, n, want, err)
 		}
+	}
+}
+
+// TestWriterRefusesObjectBytesPastLimit: rows of one part whose sizes sum
+// past an int64 stop the part, which would record a wrapped count.
+func TestWriterRefusesObjectBytesPastLimit(t *testing.T) {
+	write, closeW, err := parquetout.NewDiscardWriter(&s3.Schema, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer closeW()
+	rows := []s3.Row{{Key: "a", Data: s3.Object{Size: math.MaxInt64}}, {Key: "b", Data: s3.Object{Size: 1}}}
+	if err := write(rows); !errors.Is(err, dataset.ErrObjectBytesLimit) {
+		t.Fatalf("%v, want dataset.ErrObjectBytesLimit", err)
 	}
 }
