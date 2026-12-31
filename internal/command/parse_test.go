@@ -191,6 +191,8 @@ func TestUsageErrors(t *testing.T) {
 		{[]string{"abfs://c@acct.dfs.core.windows.net/"}, "unsupported source abfs://; SOURCE is"},
 		{[]string{"s3:/bkt/x"}, "s3:/bkt/x is a local path (did you mean s3://bkt/x? for a local directory write ./s3:/bkt/x)"},
 		{[]string{"GS:/bkt"}, "GS:/bkt is a local path (did you mean gs://bkt? for a local directory write ./GS:/bkt)"},
+		{[]string{"s3//k:s@bkt"}, "s3//[redacted] is a local path (did you mean s3://[redacted]? for a local path put ./ before it as typed, or give its full path)"},
+		{[]string{"key:s@bkt"}, "[redacted] starts with NAME:SECRET@"},
 		{[]string{"/d", "-h"}, "-h is help; sizes are already human-readable in the table"},
 		{[]string{"s3://b", "--max-duration", "2x"}, `--max-duration "2x": want a duration above zero, such as 90s, 1h30m`},
 		{[]string{"s3://b", "--max-duration=-1s"}, `--max-duration "-1s": want a duration above zero, such as`},

@@ -196,8 +196,8 @@ func File(p *string) pflag.Value { return (*fileValue)(p) }
 type fileValue string
 
 func (t *fileValue) Set(v string) error {
-	if urlForPath(v) {
-		return errors.New("want a local path")
+	if err := urlForPath(v); err != nil {
+		return err
 	}
 	*t = fileValue(v)
 	return nil

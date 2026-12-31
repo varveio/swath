@@ -5,6 +5,7 @@ package cli
 
 import (
 	"os"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -12,12 +13,14 @@ import (
 )
 
 // TestLocalPath: a URL, with its slashes or without, is no local path, whatever
-// is in the directory; ./ before it, and a drive, make it one.
+// is in the directory; ./ before it, and a drive, make it one, shown as typed.
 func TestLocalPath(t *testing.T) {
 	t.Chdir(t.TempDir())
-	for _, dir := range []string{"s3:", "https:"} {
-		if err := os.Mkdir(dir, 0o755); err != nil {
-			t.Skip(err)
+	if runtime.GOOS != "windows" { // where no directory has such a name
+		for _, dir := range []string{"s3:", "https:"} {
+			if err := os.Mkdir(dir, 0o755); err != nil {
+				t.Fatal(err)
+			}
 		}
 	}
 	for path, u := range map[string]string{
@@ -27,18 +30,26 @@ func TestLocalPath(t *testing.T) {
 		if got, ok := registry.MistypedURL(path); !ok || got != u {
 			t.Errorf("%s: %s, %v, want %s", path, got, ok, u)
 		}
-		if err := CheckLocal("--report", path); err == nil || !strings.Contains(err.Error(), "want a local path") {
+		if err := CheckLocal("--report", path); err == nil || !strings.Contains(err.Error(), "want a local path ("+LocalPathAdvice) {
 			t.Errorf("--report %s: %v, want it refused", path, err)
 		}
 		var file string
-		if err := File(&file).Set(path); err == nil || file != "" {
+		if err := File(&file).Set(path); err == nil || !strings.Contains(err.Error(), LocalPathAdvice) || file != "" {
 			t.Errorf("%s: a file flag took %q, %v", path, file, err)
 		}
 	}
-	for _, path := range []string{"", "-", "r.json", "./s3:/b/p", "./s3:b", "C:/x", "c:x", "/a:b/c", "a:b", "dir/s3:/x", "2026-01-01T00:00:00Z.json"} {
+	local := []string{"", "-", "r.json", "./s3:/b/p", "./s3:b", "C:/x", "c:x", "/a:b/c", "a:b", "dir/s3:/x", "2026-01-01T00:00:00Z.json",
+		".//backup:2026@host", "/backup:2026@host", "C:/Users/me@example.org"}
+	if runtime.GOOS == "windows" {
+		local = append(local, `C:reports@home\inventory`) // below the drive's current directory
+	}
+	for _, path := range local {
 		var file string
 		if err := File(&file).Set(path); err != nil || file != path || CheckLocal("--report", path) != nil {
 			t.Errorf("%s refused: %v", path, err)
+		}
+		if got := registry.RedactPlace(path); got != path {
+			t.Errorf("%s shown as %s", path, got)
 		}
 	}
 	if err := CheckLocal("--report", "s3:b/p?X-Amz-Signature=CANARY"); strings.Contains(err.Error(), "CANARY") {
