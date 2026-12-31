@@ -59,7 +59,7 @@ when that is not enough:
   them in memory.
 
 `duckdb` sorts the rows a key range at a time. Anything else wrong with the source fails the import, sizes that sum to
-2^63 bytes or more included.
+2^63 bytes or more included; when some sizes are unknown, the known ones may be refused too.
 
 | KIND | Arrives in key order | Needs `duckdb` |
 |---|---|---|
