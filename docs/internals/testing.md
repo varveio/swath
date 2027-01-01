@@ -35,7 +35,7 @@ workflows are in `.github/workflows/`. The one required check is `ci.yml` `ci-ga
 | S3 listing contract, local stores | `swath-s3check run --costly --junit` (a versioned bucket where the store versions) against MinIO, SILO, SeaweedFS, versitygw, LocalStack 3.8 and 4.14.0, moto, s3proxy, Garage and Apache Ozone in Docker, images pinned by digest (`scripts/ci/s3check-local.sh`), with `--expect` and the store's expectations file (`scripts/ci/s3check-expect/STORE.expect`) where it has one: a job fails when a check's outcome differs from its expectation (exit 1), on a check that could not finish or a cleanup not finished (exit 2), or a store not set up (3); a store without an expectations file passes on 0 or 1 | a pull request that changes the checker, the script, the expectations or the workflow (every store); dispatch (`stores`: all or one) | ubuntu-latest | `s3check-local.yml` `s3check (STORE)` |
 | GCS emulator checks | `SWATH_GCS_EMULATOR=http://127.0.0.1:4443 go test -race -v -run 'TestGCSEmulator' ./objfile/gcs ./objfile/remote ./internal/source/gcs/client` against `fsouza/fake-gcs-server` (pinned by digest) in Docker: metadata, `alt=media` reads, `CreateOnly` multipart and resumable uploads, conditional deletes, `STORAGE_EMULATOR_HOST` routing, and listing | pull requests and `main` pushes changing `objfile/gcs/`, `objfile/remote/`, `objfile/internal/ranged/`, `internal/source/gcs/`, or the workflow; dispatch | ubuntu-latest | `gcs-emulator.yml` `fake-gcs-server` |
 | Opt-in Go tiers | full-scale laws, fuzzing, replay load, the durable spill campaign, `verify.py`, the replay oracle against Java | manual only | a contributor's or a benchmark host | none ([opt-in tiers](#opt-in-tiers)) |
-| Field tests (`bench/fieldtest`) | standing buckets on AWS, R2, GCS and Azure with a corpus that any test can regenerate; the built binary lists it exactly: rows, totals, the refusal without credentials ([field tests](#field-tests)) | manual only | any host, on the runner's own bucket | none |
+| Field tests (`bench/fieldtest`) | standing buckets on AWS, R2, GCS and Azure with the corpus `c1`, which any test can regenerate; the built binary lists it, or the objects of a manifest, exactly: rows, totals, the refusal without credentials ([field tests](#field-tests)) | manual only | any host, on the runner's own bucket | none |
 | Live buckets and benchmark sweeps | behavior and performance on real providers | manual only, never scheduled | cloud batch hosts | none ([live runs](#live-runs)) |
 | Script self-tests | the OSV image policy's self-test, the provider-conformance tools' tests and the replay benchmark runners' tests | PR, main, dispatch | ubuntu-latest | `ci.yml` `scripts` |
 | OSV scan | the `swath` and `swath-replay` images (`Dockerfile`), not [`swath-import`](dependencies.md#the-import-image-is-not-scanned): the Go version and modules linked into each binary, and the lister base's packages, against published advisories | nightly; dispatch `jobs=all` or `osv-scan` | ubuntu-latest | `nightly.yml` `osv-scan` |
@@ -661,7 +661,7 @@ only the two named.
 
 Two checks against real stores are commands rather than gated tests: [`bench/fieldtest`](#field-tests) checks `swath`, and
 `cmd/swath-s3check` ([store conformance](providers/s3.md#store-conformance)) checks the store.
-[fieldtest.md](fieldtest.md) tells these and the neighboring tools apart.
+[Which tool for which job](#which-tool-for-which-job) tells these and the neighboring tools apart.
 
 The heap tier exists because the full arms allocate hundreds of MiB and measure the live heap, which `-race`
 distorts and slows (over three of the inventory package's six and a half minutes under `-race` at two
@@ -677,15 +677,41 @@ server oracle](#replay-server-oracle)). The one automatic real-bucket listing is
 `release.yml` `publish` (against the pushed digest); `go-build` runs the same smoke offline,
 against `bench/s3fake`.
 
+### Which tool for which job
+
+| Job | Tool | Purpose | When it runs |
+|---|---|---|---|
+| Standing test data | [`bench/fieldtest`](fieldtest.md) `fill` and `plan -keys` | keeps the corpus `c1` in a bucket of yours on AWS, R2, GCS or Azure, and prints its keys, sizes and MD5s for any test | by hand, once for each bucket |
+| Regression check of `swath` on real stores | [`bench/fieldtest`](fieldtest.md) `check` | runs a built `swath` and compares its listing and totals with `c1` or a manifest, row for row | by hand, on no schedule |
+| What a store's API does | `cmd/swath-s3check` ([store conformance](providers/s3.md#store-conformance)) | sends its own requests to an S3-compatible store and judges the answers by S3's rules; it never runs `swath` | hosted stores: by hand. Local stores in Docker: `s3check-local.yml`, when the checker, its script, its expectations or the workflow change |
+| Adversarial campaign | `internal/shapes` for keys, `bench/s3fill` to write them, an [independent listing](fieldtest.md#an-independent-listing-when-a-check-fails) to compare with | lists key sets that are hard for the engine or the store, and tries what no tool here does on a real store: versions, resume, chosen worker counts and page ends | by hand, for a new provider or a change to the listing engine |
+| Performance | the maintainers' batch hosts for live buckets; without one, `bench/shapes` and the scripts of `bench/` | measures time, requests and memory ([measurements.md](measurements.md)) | live buckets and scripts: by hand. `bench/shapes`: nightly, on an in-process fake |
+
+Nothing lists the standing buckets on a schedule: a fault that only a real store shows is found when someone runs a
+check. A pass of `fieldtest check` does not replace a campaign. It lists a few thousand small objects, at two worker
+counts.
+
+A campaign is put together by hand. `bench/s3fill` reads a sorted file of keys, one a line, and writes an empty object
+for each, to S3-compatible stores only. It counts the keys that a store refuses, goes on, and checks no listing.
+`internal/shapes` is a package, and no command writes its keys to a file: that takes a few lines of Go.
+`fieldtest check -manifest` can make the comparison for a set that fits its [caps](fieldtest.md#caps); `s3fill`'s objects
+have size 0 and the MD5 `d41d8cd98f00b204e9800998ecf8427e`. Dated entries in [measurements.md](measurements.md) name two
+commands that are no longer in the tree, `bench/shapekeys` (shapes to a key file) and `bench/s3walk` (a serial listing
+with the AWS SDK). Commit `50ec2774` still has them.
+
+Two tools look alike and do another job. `bench/replaydiff -live-endpoint` compares the **replay server** with a public
+bucket ([replay server oracle](#replay-server-oracle)), and `bench/shapes` lists a fake in its own process
+([shape suite](#shape-suite)).
+
 ### Field tests
 
-`bench/fieldtest` keeps a known corpus in a private bucket, as standing data for integration tests, and checks that a
-built `swath` binary lists it row for row ([fieldtest.md](fieldtest.md)). Anyone can run it by hand on a bucket of their
-own. Its tests are in the default suite:
-the real binary, built once (`-short` skips those), against a store of each kind with its whole corpus in it. S3 is gofakes3
-behind a handler that adds what gofakes3 lacks (URL-encoded listings, AWS's and R2's refusals of unsigned requests). GCS and Azure join two
-fakes over the same objects: `objfile`'s for the writes and the providers' own listing fakes. On each store the tests also
-cut connections, turn requests away and lose an answer, and look for the credentials' secret in what is printed.
+`bench/fieldtest` keeps the corpus `c1` in a private bucket, as standing data for integration tests, and checks that a
+built `swath` binary lists it, or the objects of a manifest, row for row ([fieldtest.md](fieldtest.md)). Anyone can run
+it by hand on a bucket of their own. Its tests are in the default suite: the real binary, built once (`-short` skips
+those), against a store of each kind with its whole corpus in it. S3 is gofakes3 behind a handler that adds what
+gofakes3 lacks (URL-encoded listings, AWS's and R2's refusals of unsigned requests). GCS and Azure join two fakes over
+the same objects: `objfile`'s for the writes and the providers' own listing fakes. On each store the tests also cut
+connections, turn requests away and lose an answer, and look for the credentials' secret in what is printed.
 
 The joined fakes make up what a real store derives: the MD5s and modification times are computed at the first list, from
 the bodies written. These therefore only a live run shows:

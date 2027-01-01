@@ -4,8 +4,6 @@
 package main
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"net/url"
@@ -111,11 +109,11 @@ func lookup(kind string) (store, error) {
 	return store{}, fmt.Errorf("no kind of store %q: %s", kind, known)
 }
 
-// A site is where one corpus stands: a prefix of a bucket on some kind of
+// A site is where the objects stand: a prefix of a bucket on some kind of
 // store, and how to reach it.
 type site struct {
 	store
-	at objfile.Location // its prefix is the corpus's root, with its last '/'
+	at objfile.Location // its prefix is the objects' root, with its last '/', or "" for the bucket
 	// endpoint and region are the options'; swath is given the same.
 	endpoint string // "": the provider's own
 	region   string
@@ -132,9 +130,20 @@ const reserved = ".well-known/acme-challenge/"
 var notPlain = regexp.MustCompile(`[^A-Za-z0-9._=/-]`)
 
 // siteAt is the site at where, a source as swath takes it, on a store of kind
-// k. The prefix is held to plain names: a store that treats a character
-// apart would do so to every key of the corpus, not to one suite.
+// k, for the corpus to stand there.
 func siteAt(where string, k store) (site, error) {
+	s, err := locate(where, k)
+	if err != nil {
+		return site{}, err
+	}
+	if err := corpusPrefix(s.at.Prefix); err != nil {
+		return site{}, err
+	}
+	return s, nil
+}
+
+// locate is siteAt for objects that something else wrote: any prefix, or none.
+func locate(where string, k store) (site, error) {
 	at, err := objfile.ParseLocation(where) // whose errors repeat no credential
 	if err != nil {
 		return site{}, err
@@ -142,22 +151,29 @@ func siteAt(where string, k store) (site, error) {
 	if at.Scheme != k.scheme {
 		return site{}, fmt.Errorf("a store of kind %s has %s:// sources, not %s://", k.kind, k.scheme, at.Scheme)
 	}
-	if at.Prefix == "" {
-		return site{}, fmt.Errorf("%q has no prefix: the corpus takes one of its own", where)
-	}
-	if c := notPlain.FindString(at.Prefix); c != "" {
-		return site{}, fmt.Errorf("the prefix has a %q: want ASCII letters, digits, '.', '_', '=' and '-' between slashes", c)
-	}
-	if strings.Contains(at.Prefix, "./") {
-		return site{}, errors.New("the prefix has a segment that ends in a '.', which Azure drops")
-	}
-	if strings.HasPrefix(at.Prefix, reserved) {
-		return site{}, fmt.Errorf("the prefix begins with %s, which GCS keeps for itself", reserved)
-	}
-	if len(at.Prefix) > maxPrefix {
-		return site{}, fmt.Errorf("the prefix is %d bytes with its '/', over the %d that leave room for the longest keys", len(at.Prefix), maxPrefix)
-	}
 	return site{store: k, at: at}, nil
+}
+
+// corpusPrefix refuses a prefix that the corpus cannot stand under. It is held
+// to plain names: a store that treats a character apart would do so to every
+// key of the corpus, not to one suite.
+func corpusPrefix(prefix string) error {
+	if prefix == "" {
+		return errors.New("the source has no prefix: the corpus takes one of its own")
+	}
+	if c := notPlain.FindString(prefix); c != "" {
+		return fmt.Errorf("the prefix has a %q: want ASCII letters, digits, '.', '_', '=' and '-' between slashes", c)
+	}
+	if strings.Contains(prefix, "./") {
+		return errors.New("the prefix has a segment that ends in a '.', which Azure drops")
+	}
+	if strings.HasPrefix(prefix, reserved) {
+		return fmt.Errorf("the prefix begins with %s, which GCS keeps for itself", reserved)
+	}
+	if len(prefix) > maxPrefix {
+		return fmt.Errorf("the prefix is %d bytes with its '/', over the %d that leave room for the longest keys", len(prefix), maxPrefix)
+	}
+	return nil
 }
 
 const sasVariable = "AZURE_STORAGE_SAS_TOKEN"
@@ -216,15 +232,4 @@ func size(objects []object) (n int64) {
 		n += o.size
 	}
 	return n
-}
-
-// digest identifies what a fill of this site writes: every object with its
-// size and its content's MD5. The key's bytes go in as they are, after their
-// count: a quoted form would change with Go's Unicode tables.
-func (s site) digest() string {
-	h := sha256.New()
-	for _, r := range expected(s.objects()) {
-		fmt.Fprintf(h, "%d:%s %d %s\n", len(r.key), r.key, r.size, r.md5)
-	}
-	return hex.EncodeToString(h.Sum(nil))
 }

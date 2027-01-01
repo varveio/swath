@@ -32,27 +32,28 @@ const (
 	pass       = "pass"
 	fail       = "fail"
 	incomplete = "incomplete"
+	skipped    = "skipped" // of one case, which the caller left out
 )
 
 // report is the check report: what ran against what, and how it compared.
 type report struct {
-	Version  int       `json:"fieldtest_report"`
-	Verdict  string    `json:"verdict"`
-	Reason   string    `json:"reason,omitempty"`
-	Store    string    `json:"store"`
-	Source   string    `json:"source"`
-	Endpoint string    `json:"endpoint,omitempty"` // "": the provider's own
-	Region   string    `json:"region,omitempty"`   // "": as the AWS SDK finds it, or none
-	Digest   string    `json:"corpus_sha256"`
-	Filled   string    `json:"filled"` // the times held to, FROM/TO
-	Swath    string    `json:"swath_version"`
-	Binary   string    `json:"swath_sha256"`
-	Started  time.Time `json:"started_at"`
-	Finished time.Time `json:"finished_at"`
-	Requests int64     `json:"requests"`
-	Cap      int64     `json:"request_cap"`
-	Runs     []run     `json:"runs"`
-	dir      string    // where it was written
+	Version  int         `json:"fieldtest_report"`
+	Verdict  string      `json:"verdict"`
+	Reason   string      `json:"reason,omitempty"`
+	Store    string      `json:"store"`
+	Source   string      `json:"source"`
+	Endpoint string      `json:"endpoint,omitempty"` // "": the provider's own
+	Region   string      `json:"region,omitempty"`   // "": as the AWS SDK finds it, or none
+	Expected expectation `json:"expected"`
+	Filled   string      `json:"filled"` // the times held to, FROM/TO
+	Swath    string      `json:"swath_version"`
+	Binary   string      `json:"swath_sha256"`
+	Started  time.Time   `json:"started_at"`
+	Finished time.Time   `json:"finished_at"`
+	Requests int64       `json:"requests"`
+	Cap      int64       `json:"request_cap"`
+	Runs     []run       `json:"runs"`
+	dir      string      // where it was written
 }
 
 // run is one case of the check.
@@ -73,21 +74,29 @@ type checker struct {
 	site   site
 	bin    string // the swath binary
 	dir    string // absolute; for the datasets, swath's reports and logs, and the report
-	want   []row
+	want   expectation
 	when   window
 	report report
 }
 
-// check lists the site with the swath binary bin, as a user would, and
-// compares each answer with the corpus, its times with when. What it leaves
-// is in dir, or in a new temporary directory for "". The caller caps its time
-// (timed). Without a report, the error is why it could not begin; with one,
-// whose verdict stands, why report.json could not be written.
-func check(ctx context.Context, s site, bin, dir string, when window) (*report, error) {
+// checkOptions are what a check runs and what it holds the answers to.
+type checkOptions struct {
+	bin            string // the swath binary
+	dir            string // for what the check leaves; "": a new temporary directory
+	want           expectation
+	when           window // of the objects' times
+	skipsAnonymous bool   // leaves out the listing without credentials
+}
+
+// check lists the site with a swath binary, as a user would, and compares
+// each answer with what is expected. The caller caps its time (timed). Without
+// a report, the error is why it could not begin; with one, whose verdict
+// stands, why report.json could not be written.
+func check(ctx context.Context, s site, o checkOptions) (*report, error) {
 	var err error
-	k := &checker{site: s, want: expected(s.objects()), when: when, report: report{Version: 2, Store: s.kind, Source: s.source(), Endpoint: s.endpoint, Region: s.region,
-		Digest: s.digest(), Filled: when.String(), Started: time.Now().UTC(), Cap: s.caps.checkRequests}}
-	if k.bin, err = filepath.Abs(bin); err != nil {
+	k := &checker{site: s, want: o.want, when: o.when, report: report{Version: 3, Store: s.kind, Source: s.source(), Endpoint: s.endpoint, Region: s.region,
+		Expected: o.want, Filled: o.when.String(), Started: time.Now().UTC(), Cap: s.caps.checkRequests}}
+	if k.bin, err = filepath.Abs(o.bin); err != nil {
 		return nil, err
 	}
 	b, err := os.ReadFile(k.bin)
@@ -96,19 +105,19 @@ func check(ctx context.Context, s site, bin, dir string, when window) (*report, 
 	}
 	h := sha256.Sum256(b)
 	k.report.Binary = hex.EncodeToString(h[:])
-	if k.dir, err = emptyDir(dir); err != nil {
+	if k.dir, err = emptyDir(o.dir); err != nil {
 		return nil, err
 	}
 	k.report.dir = k.dir
 	v, err := exec.CommandContext(ctx, k.bin, "version").Output()
 	if err != nil {
-		if dir == "" {
+		if o.dir == "" {
 			os.RemoveAll(k.dir) // made above, and nothing is in it to look at
 		}
 		if ctx.Err() != nil {
 			err = context.Cause(ctx) // which killed it
 		}
-		return nil, fmt.Errorf("%s version: %w", bin, err)
+		return nil, fmt.Errorf("%s version: %w", o.bin, err)
 	}
 	k.report.Swath, _, _ = strings.Cut(string(v), "\n")
 
@@ -117,6 +126,11 @@ func check(ctx context.Context, s site, bin, dir string, when window) (*report, 
 		func(ctx context.Context) run { return k.list(ctx, 64) },
 		k.du,
 		k.anonymous,
+	}
+	if o.skipsAnonymous {
+		cases[len(cases)-1] = func(context.Context) run {
+			return run{Case: anonymousCase, Verdict: skipped, Reason: "left out by -anonymous=false"}
+		}
 	}
 	for _, f := range cases {
 		r := f(ctx)
@@ -138,7 +152,8 @@ func check(ctx context.Context, s site, bin, dir string, when window) (*report, 
 }
 
 // conclude is the verdict of all the runs: a failure stands whatever else
-// was cut short, and only a check whose every run passed passes.
+// was cut short, and only a check whose every run passed, or was left out,
+// passes.
 func (r *report) conclude() {
 	r.Verdict, r.Finished = pass, time.Now().UTC()
 	for _, want := range []string{fail, incomplete} {
@@ -152,7 +167,7 @@ func (r *report) conclude() {
 }
 
 // list writes the listing to a dataset at one worker count and holds its
-// physical rows to the corpus.
+// physical rows to what is expected.
 func (k *checker) list(ctx context.Context, workers int) run {
 	name := fmt.Sprintf("list-w%d", workers)
 	out := filepath.Join(k.dir, name)
@@ -168,12 +183,12 @@ func (k *checker) list(ctx context.Context, workers int) run {
 		return r.failed("%v", err)
 	}
 	r.Rows = len(rows)
-	return r.compared(compare(k.want, rows, k.when))
+	return r.compared(compare(k.want.rows, rows, k.when))
 }
 
 // total is one row of swath du's JSON lines for a bucket
 // (docs/reference/du-rows.md): every field but dirs, which a bucket's rows
-// do not have, and max_last_modified, which the corpus does not tell.
+// do not have, and max_last_modified, which is held to the window.
 type total struct {
 	RowType          string `json:"row_type"`
 	Depth            int    `json:"depth"`
@@ -221,13 +236,13 @@ func totals(root string, want []row) []total {
 	return out
 }
 
-// du holds swath du's totals, and its rows' order, to the corpus.
+// du holds swath du's totals, and its rows' order, to the expected objects'.
 func (k *checker) du(ctx context.Context) run {
 	r, s := k.swath(ctx, "du", "du", k.site.source(), "--depth", strconv.Itoa(duDepth), "--format", "jsonl")
 	if r.Verdict != "" || !s.complete(&r) {
 		return r
 	}
-	rows, d, err := compareTotals(totals(k.site.at.Prefix, k.want), s.stdout, k.when)
+	rows, d, err := compareTotals(totals(k.site.at.Prefix, k.want.rows), s.stdout, k.when)
 	if r.Rows = rows; err != nil {
 		return r.failed("row %d of the totals: %v", rows+1, err)
 	}
@@ -282,12 +297,15 @@ func compareTotals(want []total, stdout []byte, when window) (rows int, d differ
 	return rows, d, nil
 }
 
-// anonymous is the negative case: the corpus is private, so a listing
+// anonymousCase names the case, and its files.
+const anonymousCase = "anonymous"
+
+// anonymous is the negative case: the bucket is private, so a listing
 // without credentials must be sent, and end refused in one of the ways of its
 // kind of store.
 func (k *checker) anonymous(ctx context.Context) run {
-	out := filepath.Join(k.dir, "anonymous")
-	r, s := k.swath(ctx, "anonymous", "list", k.site.source(), "--anonymous", "-o", out)
+	out := filepath.Join(k.dir, anonymousCase)
+	r, s := k.swath(ctx, anonymousCase, "list", k.site.source(), "--anonymous", "-o", out)
 	if r.Verdict != "" {
 		return r
 	}
