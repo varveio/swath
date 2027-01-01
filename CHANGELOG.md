@@ -16,7 +16,8 @@ Notable changes per release. The human summary of the current release is in the
   `block_count` and, through an HttpFS gateway, `link_target`, which holds the last name of a link's target alone. A user
   is taken from `HADOOP_USER_NAME`, and a cluster with Kerberos takes a delegation token from `HDFS_DELEGATION_TOKEN`,
   over `https` only. A directory below the one listed that refuses the user leaves the listing `partial` (exit 3); the
-  one listed fails it. `swath resume` continues an interrupted dataset run, and still reports the directories the
+  one listed fails it. A partial listing names up to five such directories, with the cause, and the report has them in
+  `source.stats.error_samples`. `swath resume` continues an interrupted dataset run, and still reports the directories the
   earlier attempts could not read. `command.ListOptions` gains `HDFSNameNodes`.
 - `--include` and `--include-regex` work on a bucket that refuses to list the prefix the includes share but allows the
   folders below it. On S3, GCS and flat Azure, when the includes name folders below that prefix (`--include
@@ -57,6 +58,8 @@ Notable changes per release. The human summary of the current release is in the
   the `s3://` address and options it stands for, as the command does. The first reads no environment, file or network and
   says when more is needed (`ExpandedAlias.Pending`); the second then finds the endpoint or region.
   `source.Protocol.Aliases` lists the addresses.
+- `command.ErrIncomplete` (experimental) matches the error of `command.List`, `Resume` and `Import` where the run left an
+  output that is incomplete (exit 3).
 - `command.Import` (experimental) runs `swath import` from Go, as `command.List` runs a listing. `ImportResult.Committed`
   says whether the dataset was committed, also when a later step, such as writing the `--report` file, failed.
 - `report` (experimental), a new package that links no cloud SDK, describes the `swath import` kinds and their options
@@ -89,9 +92,9 @@ Notable changes per release. The human summary of the current release is in the
   `source.Open` could. It stands for the default file also where a profile's `endpoint_url` is read, and in the key
   `b2://` sends Backblaze. A file that is not there, cannot be opened or is a directory is refused before any request
   (exit 2).
+- `--no-s3-fips` and `--no-s3-dualstack` turn off what `AWS_USE_FIPS_ENDPOINT` and `AWS_USE_DUALSTACK_ENDPOINT` turned on.
 - `t3://BUCKET[/PREFIX]` (or `tigris://`) lists a bucket on Tigris: `s3://` with Tigris's endpoint, region and addressing,
-  all of them recorded for a resume. Amazon's keys are refused at a Tigris endpoint before any request, as they are at a
-  Backblaze B2 or Cloudflare R2 one.
+  all of them recorded for a resume.
 - `b2://BUCKET[/PREFIX]` lists a bucket on Backblaze B2, in the region `--s3-region` or a configured B2 endpoint gives.
   Without either, Swath finds the region by sending your application key and secret to Backblaze.
 - `r2://BUCKET[/PREFIX]` lists a bucket on Cloudflare R2, at a configured R2 endpoint or for the account
@@ -131,8 +134,8 @@ Notable changes per release. The human summary of the current release is in the
   `extensions.swath.source_time` (`basis` `report` and `at`, the report's creation time) and `coverage.consistency`
   (`eventual`: the report can lack recent writes and deletes). `reader.Metadata.SourceTime` and `reader.Coverage.Consistency` read them. A listing's dataset
   has neither, and readers that do not know them ignore them. A source that states a time before 1970 or past
-  year 9999 is refused, and an inventory view (`reader/view`) no longer proves a key absent from an imported dataset (#872).
-  Outside the ranges a later refresh listed, such a dataset's `WalkSummary.Complete` and `TargetSummary.Complete` are now
+  year 9999 is refused, and an inventory view (`reader/view`) does not prove a key absent from an imported dataset (#872).
+  Outside the ranges a later refresh listed, such a dataset's `WalkSummary.Complete` and `TargetSummary.Complete` are
   false, even for a target that holds only present objects. The `s3-metadata` and `gcs-insights` kinds record both
   members too, `at` the time AWS committed the table's snapshot or Cloud Storage took the dataset's; an S3 Metadata table
   without a snapshot has only `consistency`.
@@ -178,16 +181,41 @@ Notable changes per release. The human summary of the current release is in the
   `LinkTarget`, and `reader/du` does not count it; a folder that has no row of its own is still a child of its parent's
   page. `reader.SchemaSpec` gains `EntryModel` (`EntryObject`, `EntryLocal` or `EntryTree`), `SourceKind` and
   `RowsAreCurrentObjects`, which is false where the manifest's row count is not a count of objects.
-- Every `swath import` kind ends and reports as `swath list` does:
-  - the closing lines are a listing's result line and what the dataset was made from, in place of
-    `imported N rows into OUT`, and `-v` prints a start line; the `start` and `outcome` events of `--log-format json` have
-    a listing's members;
-  - the `--report` file has `report_version`, `build`, `attempt` and `outcome` (status, error, exit code), so a failed
-    import no longer reads as an empty one, and `s3-inventory`'s has `counts`;
-  - exit codes are a listing's: an `-o` that may not be written exits 2 with the `--overwrite` hint, a full disk 74, an
-    unresolved bucket manifest 75, and a signal 130 or 143, where each exited 1;
+- Every `swath import` kind takes the options of `swath list` that apply to it under the same names, with the same help and
+  meaning, and ends and reports as `swath list` does:
+  - `s3-inventory` and `gcs-inventory` read a report in a bucket with every connection option of a listing (`--ca-bundle`,
+    `--no-verify-ssl`, `--anonymous`, `--endpoint-url`, and the store's own). With a local report, an option of a store
+    that is set to false (`--s3-fips=false`) is accepted, as `report.Validate` has it. The options of BigQuery are
+    `--bigquery-billing-project` and `--bigquery-endpoint-url`. `--output-*` names the destination's credentials and
+    endpoint for every kind;
+  - the closing lines are a listing's result line and what the dataset was made from, and `-v` prints a start line; the
+    `start` and `outcome` events of `--log-format json` have a listing's members;
+  - the `--report` file has `report_version`, `build`, `attempt` and `outcome` (status, error, exit code), and
+    `s3-inventory`'s has `counts`;
+  - exit codes are a listing's: an `-o` that may not be written exits 2 with the `--overwrite` hint, a partial dataset that
+    `swath import listing --partial` commits 3 (class `incomplete`), a full disk 74, an unresolved bucket manifest 75, and a
+    signal 130 or 143;
   - a `--seed-from` or `--duckdb` that cannot be used, and `s3-inventory`'s malformed `--endpoint-url`, are refused before
-    any row is read, and a local source that is not there is named alike by every kind.
+    any row is read, and a local source that is not there is named alike by every kind;
+  - the corrected command runs on the same local `-o` after an import that failed. What a killed import leaves takes
+    `--overwrite`, and `swath show` says that it is an import's and how to start it over, or that the import still runs.
+- What `swath import` refuses, and how it reads a report that is not uniform:
+  - an `-o` that means a text file or stdout to `swath list`, or that it refuses (`out.tsv`, `-`, `x.parquet`), exit 2. One
+    that ends in `/` is a directory's;
+  - a `--report` that names a local file the import reads (exit 2), also one that SOURCE does not hold: a file of the report
+    beside its manifest, in `data/` next to it or behind a symbolic link, or the `--hdfs-version-file`;
+  - a local report or listing at a path with `*`, `?` or `[` where `duckdb` is to read it, which takes such a path as a pattern;
+  - a data file of a local S3 Inventory report that differs from the size and MD5 in its manifest, as for an `s3://` report;
+  - a Parquet or ORC report with a column of the wrong type, by every way of reading it. The error names the report's file;
+  - for `listing DIR`, a directory with a `.parquet` file in a subdirectory, which it does not read. What else it leaves out,
+    a dataset below DIR or a subdirectory such as `_delta_log` or `.cache` included, it names in a warning
+    (`source_files_skipped`) and in the `--report` file (`skipped`);
+  - at most 4 GiB of rows, beside the limit of 5 million, are sorted in memory where files are out of order. Past it
+    `--mode auto` sorts by range with `duckdb`, and `stream` fails;
+  - a CSV report may have gzipped files and plain ones. Of columns that could be one field (`e_tag`, `etag`) a Parquet file's
+    is the one the manifest names;
+  - `s3-inventory --all-versions` leaves a delete marker's `size`, `etag`, `storage_class` and `checksum_algorithm` null, as
+    the schema says.
 - `swath show` gives the time of an imported listing (`--listed-at`).
 - A third image, `ghcr.io/varveio/swath-import`: `swath` with the DuckDB command line and the extensions `swath import`
   loads, so every kind works in it. It is about 300 MB larger uncompressed than `ghcr.io/varveio/swath`, which is
@@ -224,12 +252,6 @@ Notable changes per release. The human summary of the current release is in the
   `--request-timeout`, `--progress-interval` and a time; for `--modified-since` and `--modified-until`, `ms`, `us` and
   `ns`, a space for the `T` of a time with seconds, an offset past `+23:59`, more than nine digits of a second and the year
   0000. A run that an earlier version recorded with any of these values resumes with them, as that version read them.
-- `swath import` takes the options of `swath list` under the same names, with the same help and meaning. `s3-inventory` and
-  `gcs-inventory` read a report in a bucket with every connection option of a listing (`--ca-bundle`, `--no-verify-ssl`,
-  `--anonymous`, `--endpoint-url`, and the store's own). The options of BigQuery are `--bigquery-billing-project` and
-  `--bigquery-endpoint-url`. `--output-*` names the destination's credentials and endpoint for every kind.
-- `--no-s3-fips` and `--no-s3-dualstack` turn off what `AWS_USE_FIPS_ENDPOINT` and `AWS_USE_DUALSTACK_ENDPOINT` turned on.
-  An option of a store that is set to false (`--s3-fips=false`) is accepted with a local report, as `report.Validate` has it.
 - `--work-dir` is where a run's working files go, on `swath list` and `swath import` alike.
   It, `--report`, `--seed-from` and every other option that takes a file refuse a URL, and a URL typed without its two
   slashes (`s3:/b/p`, `s3:b/p`, `https:/…`), as SOURCE and `-o` do. `./` before such a name gives the local path.
@@ -238,20 +260,19 @@ Notable changes per release. The human summary of the current release is in the
   name has is refused before any request, with the address hidden where it may hold a secret; `swath list s3://b:9/x` asked
   a store for a bucket of that name. `s3://TENANT:BUCKET`, a bucket of a Ceph RGW's tenant, needs `--endpoint-url` or a
   configured endpoint, and [the names Ceph allows](docs/sources/s3.md#tenants): any other `s3://NAME:SECRET` is refused with
-  the secret hidden. `swath import` takes `S3://` and `GS://` and a bucket with uppercase letters.
+  the secret hidden.
 - `swath list` refuses the query of a signed URL in an address (`s3://b/p?X-Amz-Signature=…`, or after `#`, or
   percent-encoded), which it took for part of the prefix, sent to the store and recorded. Any other `?` or `#` is still a
-  character of the prefix; an import, which reads one object, still refuses both. `refresh` refuses such a prefix too, as
-  the manifest records it.
+  character of the prefix; an import, which reads one object, refuses both. `refresh` refuses such a prefix too, as the
+  manifest records it.
 - **Finish interrupted runs with the version that started them before you upgrade.** This version resumes a run 0.6.0 left,
   with these exceptions, on every platform:
   - a run that was killed (SIGKILL, power loss) while it committed a part can be refused with `the journal's last record is
     damaged or torn`, although the source has not changed: the resume must write that part again byte for byte, and this
     version's parts differ in bytes from 0.6.0's. No data is lost, and 0.6.0 can still finish the run;
   - a run whose recorded address is refused now: a signed URL's query, a port or credentials;
-  - a run recorded with an option its source does not take (below), or with an `--include` that holds `U+FFFD` (above).
-- A `swath import listing --partial` that commits exits 3, class `incomplete`, as a partial listing does. The error of
-  `command.Import`, `List` and `Resume` then matches the new `command.ErrIncomplete` (experimental).
+  - a `vercel://` run started with `--anonymous=false`, `--no-anonymous` or an empty `--endpoint-url=` (below), or a run
+    with an `--include` that holds `U+FFFD` (above).
 - `source.Options` (experimental) groups what one provider alone reads: `Region`, `PathStyle`, `Profile`, S3's
   `CredentialsFile` and `S3Compat` are now `S3.Region`, `S3.PathStyle`, `S3.Profile`, `S3.CredentialsFile` and
   `S3.Compat`; GCS's `CredentialsFile` and `UserProject` are in `GCS`; `AzureRefuseHNS` is `Azure.RefuseHNS`. A value can no
@@ -260,26 +281,26 @@ Notable changes per release. The human summary of the current release is in the
   (`Endpoint`), `CABundle`, `RequestRate`, `AzureAssumeFlat`, `AzureRefuseHNS`, `GCSCredentialsFile`,
   `GCSBillingProject` (`GCS.UserProject`), `S3Region`, `S3Profile`, `S3RequesterPays`, `S3PathStyle`, `S3FIPS`,
   `S3DualStack` and `S3Compat`. A `Connection` with an S3 endpoint sets `S3.PathStyle` itself: it is not on by default.
+  Nor are `S3.FIPS` and `S3.DualStack`, whatever `AWS_USE_FIPS_ENDPOINT` and `AWS_USE_DUALSTACK_ENDPOINT` say.
 - An option that Vercel Blob or a local source does not take is refused as an option of other sources, as it already was
   elsewhere: `--anonymous`, `--endpoint-url`, `--all-versions`, `--seed-from` and the key-range options of `swath diag` for
   `vercel://`, and `--seed-from` for a local source. The exit code is still 2, but the class in the report is `usage`
   (it was `refused`), with no cause, and the message names the sources that take the option. Its value no longer matters:
   `--anonymous=false`, `--no-anonymous` and `--endpoint-url=` for `vercel://`, and `--seed-from=` for a local source, were
-  let through. An interrupted run recorded with one of them cannot be resumed by this version: finish it with the one that
-  started it, or start over with `--overwrite`. A resume refused for such an option leaves the run's `error.json` as it was.
+  let through. An interrupted `vercel://` run recorded with one of them cannot be resumed by this version: finish it with
+  the one that started it, or start over with `--overwrite`. A resume refused for such an option leaves the run's
+  `error.json` as it was.
 - parquet-go moves from 0.33.0 to 0.34.1, so parts are not byte for byte those 0.6.0 wrote for the same rows. The rows are
   the same. SeekParquet, which reads saved datasets, moves from 0.5.0 to a commit of its main branch (3913263): it plans a
   count of many key ranges and verifies a dataset with less work. The other Go dependencies move to current versions.
 - `swath-replay` fails the request in which reading its fixture fails (500 `InternalError`), also when the error does not
   recur. A failed read-ahead was dropped before, and the bytes read again.
-- A page of an inventory fails with `ErrInvalidPage` where the object at exactly a child prefix's key (`a/`) has an
+- A page of an inventory fails with `listing.ErrInvalidPage` where the object at exactly a child prefix's key (`a/`) has an
   invalid value: it is now returned as the child's `Self`. `PageRequest.OmitValues` reads no value and still succeeds.
-- A page token of an inventory whose cursor lies below a child of the level is refused with `ErrInvalidToken`. No page of
-  that level issues one.
+- A page token of an inventory whose cursor lies below a child of the level is refused with `listing.ErrInvalidToken`.
+  No page of that level issues one.
 
 ### Fixed
-
-`swath import` is new in this version. Where an entry says what it did before, that was in a build from `main`.
 
 - `swath du --from-dataset` refuses `--min-size`, `--max-size`, `--modified-since` and `--modified-until` (exit 2) on a dataset
   that records no sizes or times: one listed with `--metadata names`, in the live command's words, or an import of a
@@ -295,8 +316,8 @@ Notable changes per release. The human summary of the current release is in the
   name.
 - A listing into a dataset, or an import, whose object sizes sum to 2^63 bytes or more fails, `the files hold more than
   9223372036854775807 bytes` (exit 1, cause `object_bytes_limit`, not resumable), and commits no dataset. The sum wrapped
-  around: two entries of 2^63-1 bytes made a complete dataset of `-2 B`. `swath import hdfs-fsimage` refused such an image
-  already, and still does, as a malformed image without that cause. The total of `swath du` and of a listing to text is not
+  around: three objects of 2^62 bytes made a complete dataset of `-4611686018427387904 B`. `swath import hdfs-fsimage`
+  refuses such an image as malformed, without that cause. The total of `swath du` and of a listing to text is not
   checked yet, and still wraps around.
 - An address typed without its scheme's colon (`s3//bkt/p`, `s3//NAME:SECRET/path`) is refused, and what follows the slashes is
   `[redacted]`. So is `NAME:SECRET@` in an address typed without its `scheme://`: at the start (`KEY:SECRET@bkt`,
@@ -311,15 +332,10 @@ Notable changes per release. The human summary of the current release is in the
   slashes (`s3:/b?X-Amz-Signature=…`), `-o`, and every option that takes a file, a directory or a URL. A local file's name
   is not an address: text in it that looks like a signed query can be shown and recorded as typed.
 - `--min-size` and `--max-size` read a unit written with the Kelvin sign (U+212A) as `K`; it is refused.
-- A partial HDFS listing names up to five directories the user may not list, with the cause, and the report has them in
-  `source.stats.error_samples`. `swath show -v` names the first places a dataset's listing could not read, of any source.
+- `swath show -v` names the first places a dataset's listing could not read.
 - `swath show` says that a listing still runs. It called it interrupted and said to resume it.
 - A listing of a bucket in another region that saved nothing removes its files, so the command with the right
   `--s3-region` runs on the same `-o`. It was refused for the interrupted run there.
-- `swath resume DIR --report FILE` exits 1 where it would exit 0 and could not replace an existing FILE
-  (`report_unwritten`): the file there may be an earlier attempt's report.
-- `swath import listing DIR` passes over a dataset below DIR, such as an earlier import's, and names it as left out. It
-  refused DIR for the dataset's own files.
 - `objfile/azblob`: the error of a read, and each error that `WriteOptions.Retried` is told of, is redacted as a write's
   error is, with `objfile.RedactError`: it held the request URL's query, where a shared access signature goes. `Retried`
   no longer shows a multipart upload's id (`objfile/s3`) or a block's (`objfile/azblob`), also where the store's answer
@@ -330,13 +346,14 @@ Notable changes per release. The human summary of the current release is in the
 - `swath resume DIR --report FILE` after an interrupted listing of a local directory no longer replaces a file of that
   directory: it is refused (exit 2), as for a finished one. `.swath/progress.json` now names what the run lists
   (`source`, `source_resolved`), from before the listing starts. Where a resume cannot tell what the run listed (a text
-  output, or a run an earlier version left), it leaves an existing FILE as it is, without a report, and warns
-  (`report_unwritten`); it still writes a new one (#810).
+  output, or a run an earlier version left), it leaves an existing FILE as it is, without a report, warns
+  (`report_unwritten`) and exits 1 where it would exit 0, as the file there may be an earlier attempt's report; it still
+  writes a new one (#810).
 - An S3 listing sends its `prefix` parameter also when it is empty, for current objects and versions alike. A bucket
   whose policy allows listing by a condition on `s3:prefix` refuses a request without the parameter, so listing such a
   bucket from its root failed with `AccessDenied` although the caller was allowed to.
-- `objfile/remote.Open` and `OpenWith` read an `s3://` dataset with `AWS_CA_BUNDLE` or the profile's `ca_bundle` set, signed
-  or anonymous. Every such open failed with `unable to add custom RootCAs HTTPClient`. The bundle is trusted instead of the
+- `objfile/remote.Open` and `OpenWith` read an `s3://` dataset with `AWS_CA_BUNDLE` or the profile's `ca_bundle` set.
+  Every such open failed with `unable to add custom RootCAs HTTPClient`. The bundle is trusted instead of the
   system's certificates, as in the AWS SDK and as `OpenDestination` does.
 - A listing ends when a store's answers to one request do not parse, as when a proxy sends its error page with a 200: once
   that page has spent its 9 attempts five times (about a minute), with exit 1, cause `parse` and the parse error.
@@ -344,7 +361,7 @@ Notable changes per release. The human summary of the current release is in the
   other requests progressed; one of Vercel Blob ended after the first 9 attempts. `swath resume` continues such a dataset
   run where the listing can resume. A library walk with `listing.WalkRequest.RequeueExhausted` ends with
   `listing.ErrUnavailable`. A store that is busy or cannot be reached is still waited for.
-- On Linux, a listing of a file system that gives no entry types stops as soon as it is cancelled in a large directory.
+- On Linux, a listing of a file system that gives no entry types stops as soon as it is canceled in a large directory.
   It went on to stat every entry of the directory first.
 - The text of a GCS or Azure Blob error no longer shows the page token or marker the request continued from: not in the
   request's query, which a 400 shows as the request log does, not where the service's message repeats it, and not in the
@@ -357,42 +374,10 @@ Notable changes per release. The human summary of the current release is in the
   short and `?sv=` without a signature failed the refresh.
 - When `--s3-bearer-token-command` fails, the error and the run report give its exit status only. They quoted its stderr,
   which holds the token where a shell traces its commands. Run the command yourself to see its message.
-- `--overwrite` (`swath list` and `swath import`) refuses a dataset of another schema (exit 2) and names both schemas. It
-  replaced one: a listing of a local tree gave way to an import of a bucket's inventory, or to a listing of a bucket.
-- `swath import s3-inventory --all-versions` leaves a delete marker's `etag`, `storage_class` and `checksum_algorithm` null,
-  as its `size` was and as the schema says. They had what the report gives.
-- `swath import s3-inventory` and `gcs-inventory` refuse a local report at a path with `*`, `?` or `[` where `duckdb` is to
-  read it (to sort, or an ORC report). `duckdb` takes such a path as a pattern: beside `report1/`, the files of `report[1]/`
-  were not the ones imported.
-- `swath import s3-inventory` sorts a CSV report by range also when only some of its files are gzipped. `duckdb` was told that
-  all of them were as the first one is, and the import failed. Reading them in order already took each as it is.
-- `swath import` refuses a `--report` that names a local file the import reads (exit 2), also one that SOURCE does not hold:
-  a file of the report beside its manifest, in `data/` next to it or behind a symbolic link, or the
-  `--hdfs-version-file`. The JSON report replaced that file, whether the import succeeded or not.
-- `swath import` sorts at most 4 GiB of rows in memory where files are out of order, beside the limit of 5 million rows: with
-  long keys those could take several GiB more. Past it `--mode auto` sorts by range with `duckdb`, and `stream` fails.
-- `swath import s3-inventory` and `gcs-inventory` refuse a Parquet or ORC report with a column of the wrong type also when
-  they sort by range with `--seed-from` and no entry is left to import. An `is_latest` of integers, all 0, was read as
-  no entry being the latest, and the import succeeded with an empty dataset. Nor does a range sort cast a boolean `size`
-  in one ORC file of a report to the integers of another. The error now names the report's file, where it named a
-  temporary one.
-- `swath import s3-inventory` reads a Parquet file that holds the `e_tag` its manifest names and an `etag` beside it. Of
-  columns that could be one field it takes the one the manifest names, as sorting by range already did; reading the files
-  in order refused the import.
-- `swath import s3-inventory` checks a local report's data files against the size and MD5 their manifest gives, as it does
-  those of an `s3://` report, and fails on one that differs. It imported a shortened file, or another one, as `complete`.
-- `swath import listing DIR` refuses a directory with a `.parquet` file in a subdirectory, which it does not read, and names
-  what else it leaves out in a warning (`source_files_skipped`) and in the `--report` file (`skipped`), a subdirectory such
-  as `_delta_log` or `.cache` included. It passed over both without a word and said `complete`.
-- `swath import` refuses an `-o` that means a text file or stdout to `swath list`, or that it refuses (`out.tsv`, `-`,
-  `x.parquet`), exit 2. It made a directory of that name. One that ends in `/` is a directory's.
-- The corrected command runs on the same local `-o` after an import that failed. It was refused as not empty, and
-  `swath show` took what was left for a killed listing. What a killed import leaves still takes `--overwrite`, as the
-  refusal now says, and `swath show` says that it is an import's and how to start it over, or that the import still runs.
-- The fish completion describes a flag of `swath import` as that command's help does. It had `swath list`'s words, so `-o`
-  offered a `.tsv` file and stdout.
-- Amazon's keys (`AKIA…`, `ASIA…`) are refused at a Backblaze B2 or Cloudflare R2 host name, before a request carries their
-  ID there. An environment set up for AWS sent it.
+- `--overwrite` (`swath list` and `swath import`) refuses a dataset of another schema (exit 2) and names both schemas.
+  `swath list` replaced one: a listing of a local tree gave way to a listing of a bucket.
+- Amazon's keys (`AKIA…`, `ASIA…`) are refused at a Backblaze B2, Cloudflare R2 or Tigris host name, before a request carries
+  their ID there. An environment set up for AWS sent it.
 - On Linux without a route to the name server, a bucket command stops as `unreachable` after 30 seconds, as documented.
   It asked again until `--stall-timeout` (10 minutes).
 - An endpoint URL with a port and no host name (`https://:9000`) is refused as a bad `--endpoint-url`, before any request.

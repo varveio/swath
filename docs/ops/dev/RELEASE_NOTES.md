@@ -2,6 +2,13 @@
 
 <!-- Links are absolute and pinned to the tag: the release body does not resolve repository-relative links. -->
 
+<!-- Maintainers, for the final 0.7.0:
+1. Title this file `# swath 0.7.0`, and write 0.7.0 for 0.7.0-rc.1 in the first paragraph.
+2. Remove the paragraph "This is a release candidate", and say of the Homebrew tap what the final does.
+3. Change every `v0.7.0-rc.1` in a link to `v0.7.0`, and every `0.7.0-rc.1` image tag to `0.7.0`.
+4. In CHANGELOG.md, rename `## Unreleased` to `## 0.7.0`; then the changelog link here ends in `#070`, not `#unreleased`.
+-->
+
 ## User-facing changes
 
 Swath lists object stores and filesystems in parallel: it shows where the space went, and saves a sorted
@@ -87,8 +94,8 @@ The first is for before you upgrade. The rest are most disruptive first.
 - **Finish interrupted runs with 0.6.0 first.** A run that was killed while 0.6.0 committed a part can be refused on resume
   by this version (`the journal's last record is damaged or torn`), on every platform, because the two write different
   Parquet bytes for the same rows; no data is lost, and 0.6.0 can still finish it. Also refused are a run whose recorded
-  address is refused now, one with `U+FFFD` in an `--include`, and one recorded with an option its source does not take:
-  `--anonymous`, `--endpoint-url` or `--all-versions` in any form with `vercel://`, or `--seed-from` with a local source.
+  address is refused now, one with `U+FFFD` in an `--include`, and a `vercel://` run started with `--anonymous=false`,
+  `--no-anonymous` or an empty `--endpoint-url=`.
   A run recorded with a size, duration or time that is refused now does resume, and keeps the time bounds it recorded.
 - **An AWS profile with an `endpoint_url` is now followed.** With such a profile in use, an `s3://` listing went to
   Amazon S3 and now goes to that endpoint. `AWS_IGNORE_CONFIGURED_ENDPOINT_URLS=true` turns this off.
@@ -114,7 +121,8 @@ The first is for before you upgrade. The rest are most disruptive first.
   They, SOURCE and `-o` also refuse one typed without its two slashes (`s3:/b/p`, `s3:b/p`, `https:/…`) or without its
   colon (`s3//b/p`), and a path that starts as an address with a credential does (`NAME:SECRET@b`, `//NAME:SECRET@b`,
   `s3/NAME:SECRET@b`). `swath list DIR -o s3//b/p` made a local directory of that name. A few real local paths have such a
-  form, as `user@host:dir@snap`: write `./` before the name, or give its full path.
+  form, such as `user@host:dir@snap`: write `./` before the name, or give its full path, which one that starts with `//`
+  needs.
   `--output-endpoint-url` takes only an `http` or `https` URL.
 - **An output that is a file the same command reads is refused** (exit 2, before any request): a `--report`, a text `-o` or a
   `--trace` that is the SOURCE file, or a file given to `--seed-from`, `--gcs-credentials-file`, `--ca-bundle` or another
@@ -128,9 +136,12 @@ The first is for before you upgrade. The rest are most disruptive first.
   sparse file, which counts at its full length, or list less of it.
 - **`--overwrite` refuses a dataset of another schema** (exit 2), as where the directory holds a listing of a local tree and
   the new run lists a bucket, or the same bucket with `--all-versions`. It was replaced. Write to a new directory.
-- **Amazon's keys are refused at Backblaze B2 and Cloudflare R2 host names** (`AKIA…`, `ASIA…`), before a request
-  carries their ID there. Give that store's own keys. `--s3-compat s3` and `r2`
-  are refused at a B2 host name too: leave the option out.
+- **Amazon's keys are refused at Backblaze B2, Cloudflare R2 and Tigris host names** (`AKIA…`, `ASIA…`), before a request
+  carries their ID there. Give that store's own keys. `--s3-compat s3` and `r2` are refused at a B2 host name, and `b2` at
+  a Tigris one: leave the option out.
+- **An option that `vercel://` or a local source does not take is refused whatever its value** (exit 2): `--anonymous=false`,
+  `--no-anonymous` and `--endpoint-url=` with `vercel://`, and `--seed-from=` with a local source. 0.6.0 ignored them in
+  these forms. Leave the option out.
 - **`swath resume --report FILE` exits 1**, not 0, when it has to leave an existing FILE as it was: that file may be
   an earlier attempt's report.
 - **Scripts that read the report's class.** An option that a Vercel Blob or local source does not take is now of class
@@ -148,8 +159,14 @@ The first is for before you upgrade. The rest are most disruptive first.
   `Azure.RefuseHNS`. The connection fields of `command.ListOptions` are gone: set `Connection` to a
   `source.Options`. With an S3 endpoint, set `S3.PathStyle` too if the store needs it: it is not on by default
   ([Write a listing from Go](https://github.com/varveio/swath/blob/v0.7.0-rc.1/docs/go/write-a-listing.md)).
-  A `source.Options` can no longer be compared with `==`. A page of an inventory fails with `ErrInvalidPage` where the
-  object at exactly a child prefix's key (`a/`) has an invalid value, such as a negative size.
+  A `source.Options` can no longer be compared with `==`.
+  - `command.List` with a `Connection` on `s3://` and no `Endpoint` fails with `command.ErrUsage` when
+    `AWS_ENDPOINT_URL_S3`, `AWS_ENDPOINT_URL` or the profile's `endpoint_url` is set: set `Endpoint`. A `Connection` also
+    leaves FIPS and dual-stack endpoints off, whatever the environment says, unless `S3.FIPS` and `S3.DualStack` are set.
+  - A page of an inventory (`reader/view`) fails with `listing.ErrInvalidPage` where the object at exactly a child prefix's
+    key (`a/`) has an invalid value, such as a negative size.
+  - `reader/view` refuses a page token whose cursor lies below a child of the level, with `listing.ErrInvalidToken`. It
+    never issued such a token for that level.
 - **`swath-replay`** fails a request whose fixture read fails, where it read the bytes again.
 
 ## Evidence
@@ -187,10 +204,19 @@ results are in the `ci.yml` run of the push to `main` at the tagged commit and i
   and Varve 0.3.0 cannot read an imported dataset, which has no listing times.
 - **With `--anonymous`, an S3 listing still loads the AWS configuration**, as in 0.6.0, and fails with `could not obtain
   credentials (AWS configuration)` when it is broken: `AWS_PROFILE` names a profile that is missing, the credentials file
-  has half a key pair, or a role's `source_profile` is missing. To list all the same, unset `AWS_PROFILE` and point both
-  files at an empty one (it takes all three settings to cover the three cases):
-  `env -u AWS_PROFILE AWS_CONFIG_FILE=/dev/null AWS_SHARED_CREDENTIALS_FILE=/dev/null swath list …`.
-  Give `--s3-region` or `--endpoint-url` yourself where the profile set them.
+  has half a key pair, or a role's `source_profile` is missing. To list a public bucket anyway, leave that
+  configuration out of the one command:
+
+  ```sh
+  env -u AWS_PROFILE AWS_CONFIG_FILE=/dev/null AWS_SHARED_CREDENTIALS_FILE=/dev/null \
+    swath list s3://noaa-gestofs-pds/stofs_2d_glo.20230113/ --anonymous --s3-region us-east-1
+  ```
+
+  `AWS_CONFIG_FILE` and `AWS_SHARED_CREDENTIALS_FILE` name the files that AWS programs read. Here they name an empty one
+  for this command only: nothing under `~/.aws` is changed or needs to be. Keep `--anonymous`: without it the
+  command still signs with other credentials it finds, such as `AWS_ACCESS_KEY_ID`. Give `--s3-region`, and
+  `--endpoint-url` or `--ca-bundle` where the profile set one. The example is for Linux and macOS. On Windows, unset
+  `AWS_PROFILE` and set both variables to the path of a new, empty file, in a terminal you then close.
 - **The total of `swath du` and of a listing to text is not checked** against the limit of 2^63-1 bytes that a saved
   listing is: past it they still print a negative size and exit 0.
 - **Not tried:** a delegation token, https, a real failover or a large namespace on HDFS; the image of a production
