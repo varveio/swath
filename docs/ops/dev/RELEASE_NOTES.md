@@ -31,13 +31,15 @@ binaries report `0.7.0-rc.1`; it is published as a GitHub pre-release, and its i
   inventory report (`gcs-inventory`) or Storage Insights dataset (`gcs-insights`), an HDFS NameNode image
   (`hdfs-fsimage`), or a Parquet listing another tool made (`listing`). The dataset records what it was made
   from and that it can lag the store, so the Go inventory view never says from it that a key is absent. `s3-metadata`,
-  ORC reports, and large reports that are out of order or in over 102 overlapping files need the `duckdb` command line
+  ORC reports, and reports or listings (`gcs-insights --staging` included) with over 102 overlapping files, or with
+  a file out of order in a group over 5 million rows or 4 GiB, need the `duckdb` command line
   ([swath import](https://github.com/varveio/swath/blob/v0.7.0-rc.1/docs/commands/swath-import.md)).
   Each kind takes the connection and `--output-*` options that apply to it under the names `swath list` gives them.
   `swath import listing --partial` exits 3 when it commits a partial dataset, as a partial listing does; in Go the
   error matches `command.ErrIncomplete`. A local S3 Inventory report's files are checked against the size and MD5 in
   its manifest, and `swath import listing DIR` refuses a directory with `.parquet` files in subdirectories,
-  except those it leaves out with a warning: ones whose name starts with `_` or `.`, and finished datasets.
+  except `-o` itself and those it leaves out with a warning: ones whose name starts with `_` or `.`, and finished
+  datasets.
 - **`swath list` and `swath du` read a live HDFS namespace** (experimental) over WebHDFS: `hdfs://NAMESERVICE/path`
   with `--hdfs-namenode URL`. An interrupted dataset run resumes
   ([HDFS](https://github.com/varveio/swath/blob/v0.7.0-rc.1/docs/sources/hdfs.md)).

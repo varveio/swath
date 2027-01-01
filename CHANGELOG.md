@@ -40,8 +40,8 @@ Notable changes per release. The human summary of the current release is in the
 - `--vercel-token-env NAME` (`swath list`, `du` and `resume`), `source.Options.Vercel.TokenEnv` and `source/vercel.Options.TokenEnv`
   name the variable that holds a Vercel Blob store's token, so that one environment can hold several stores' tokens. The name
   is `PREFIX_READ_WRITE_TOKEN`, as Vercel gives it; no other variable is read.
-- `command.ListOptions.Connection` (experimental) takes the `source.Options` a program gives `source.Open`, so that one
-  value reaches the same store in a live read and in a listing. A listing that could not keep to it is refused
+- `command.ListOptions.Connection` (experimental) takes a pointer to the `source.Options` a program gives `source.Open`,
+  so that one value reaches the same store in a live read and in a listing. A listing that could not keep to it is refused
   (`command.ErrUsage`), as for S3 without an `Endpoint` while `AWS_ENDPOINT_URL_S3`, `AWS_ENDPOINT_URL` or the profile's
   `endpoint_url` is set, which a listing reads and `source.Open` does not.
 - `source.Protocols` and `source.DecodeOptions` (experimental) let a program offer every object store Swath reads without
@@ -274,7 +274,7 @@ Notable changes per release. The human summary of the current release is in the
     version's parts differ in bytes from 0.6.0's. No data is lost, and 0.6.0 can still finish the run;
   - a run whose recorded address is refused now: a signed URL's query, a port or credentials;
   - a `vercel://` run started with `--anonymous=false`, `--no-anonymous` or an empty `--endpoint-url=` (below), or a run
-    with an `--include` that holds `U+FFFD` (above).
+    with an `--include` or `--include-regex` that holds `U+FFFD` (above).
 - `source.Options` (experimental) groups what one provider alone reads: `Region`, `PathStyle`, `Profile`, S3's
   `CredentialsFile` and `S3Compat` are now `S3.Region`, `S3.PathStyle`, `S3.Profile`, `S3.CredentialsFile` and
   `S3.Compat`; GCS's `CredentialsFile` and `UserProject` are in `GCS`; `AzureRefuseHNS` is `Azure.RefuseHNS`. A value can no

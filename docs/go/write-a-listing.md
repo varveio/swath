@@ -8,7 +8,7 @@ Use experimental `command.List` to run one listing with typed options, observe i
 
 Set exactly one of `ListOptions.Source` and `Root`. For a path or object-store address, put the entire operand in `Source`. Flag-tagged fields take the values and defaults of the corresponding [list options](../commands/swath-list.md). A string beginning with a hyphen stays a value. Nil pointer options retain the CLI default.
 
-To say how to reach an object store, set `ListOptions.Connection` to the `source.Options` you give `source.Open`. Each option means what it means there, so a live read and a listing reach the same store. Nil reaches it as `swath list` without connection flags does. `AzureSASToken`, `S3BearerTokenCommand` and `NoVerifySSL` add what `source.Open` has no option for. `List` returns `command.ErrUsage`:
+To say how to reach an object store, set `ListOptions.Connection` to a pointer to the `source.Options` you give `source.Open`. Each option means what it means there, so a live read and a listing reach the same store. Nil reaches it as `swath list` without connection flags does. `AzureSASToken`, `S3BearerTokenCommand` and `NoVerifySSL` add what `source.Open` has no option for. `List` returns `command.ErrUsage`:
 
 - with `Connection.MaxRequests` beside `Workers` or `NoAdaptiveLimit`;
 - for an anonymous S3 connection with a `Profile` or `CredentialsFile` and no `Region`, which `source.Open` could take from them;
