@@ -5,6 +5,8 @@ Notable changes per release. The human summary of the current release is in the
 
 ## Unreleased
 
+## 0.7.0
+
 ### Added
 
 - `reader.Dataset.CheckPartSchema` checks one part's columns against the dataset's schema without opening the others.
@@ -32,8 +34,9 @@ Notable changes per release. The human summary of the current release is in the
 - GCS and Azure: a page holding a key or a folder outside the prefix asked for stops the run, `protocol`, as on S3;
   `violations.raw_prefix` counts it on every range listing.
 - A literal in `--include` or `--include-regex` that holds `U+FFFD` narrows the listing only up to it: narrowing past
-  it could leave out keys that are not valid UTF-8. A dataset listed with such an include now records a shorter
-  prefix, so an older one, or an interrupted run, starts afresh; a refused resume says so.
+  it could leave out keys that are not valid UTF-8. A dataset whose includes narrowed it to a prefix with
+  `U+FFFD` in it now records a shorter one, so an older one, or an interrupted run, starts afresh; a refused resume says
+  so.
 - `objfile/remote.Options.Anonymous` reads a dataset in a public bucket or container: `OpenWith` then sends no credentials,
   whatever the environment holds. `OpenDestination` refuses it.
 - `objfile/remote.Options` gains `TLS` and `UserProject`.
@@ -274,7 +277,7 @@ Notable changes per release. The human summary of the current release is in the
     version's parts differ in bytes from 0.6.0's. No data is lost, and 0.6.0 can still finish the run;
   - a run whose recorded address is refused now: a signed URL's query, a port or credentials;
   - a `vercel://` run started with `--anonymous=false`, `--no-anonymous` or an empty `--endpoint-url=` (below), or a run
-    with an `--include` or `--include-regex` that holds `U+FFFD` (above).
+    that its `--include` and `--include-regex` patterns narrowed to a prefix with `U+FFFD` in it (above).
 - `source.Options` (experimental) groups what one provider alone reads: `Region`, `PathStyle`, `Profile`, S3's
   `CredentialsFile` and `S3Compat` are now `S3.Region`, `S3.PathStyle`, `S3.Profile`, `S3.CredentialsFile` and
   `S3.Compat`; GCS's `CredentialsFile` and `UserProject` are in `GCS`; `AzureRefuseHNS` is `Azure.RefuseHNS`. A value can no
@@ -293,7 +296,7 @@ Notable changes per release. The human summary of the current release is in the
   the one that started it, or start over with `--overwrite`. A resume refused for such an option leaves the run's
   `error.json` as it was.
 - parquet-go moves from 0.33.0 to 0.34.1, so parts are not byte for byte those 0.6.0 wrote for the same rows. The rows are
-  the same. SeekParquet, which reads saved datasets, moves from 0.5.0 to its candidate `go/v0.6.0-rc.1`: it plans a
+  the same. SeekParquet, which reads saved datasets, moves from 0.5.0 to `go/v0.6.0`: it plans a
   count of many key ranges and verifies a dataset with less work. The other Go dependencies move to current versions.
 - `swath-replay` fails the request in which reading its fixture fails (500 `InternalError`), also when the error does not
   recur. A failed read-ahead was dropped before, and the bytes read again.
@@ -336,8 +339,8 @@ Notable changes per release. The human summary of the current release is in the
 - `--min-size` and `--max-size` read a unit written with the Kelvin sign (U+212A) as `K`; it is refused.
 - `swath show -v` names the first places a dataset's listing could not read.
 - `swath show` says that a listing still runs. It called it interrupted and said to resume it.
-- A listing of a bucket in another region that saved nothing removes its files, so the command with the right
-  `--s3-region` runs on the same `-o`. It was refused for the interrupted run there.
+- A listing of a bucket in another region that saved nothing removes its files but `.swath/lock`, so the command with
+  the right `--s3-region` runs on the same `-o`. It was refused for the interrupted run there.
 - `objfile/azblob`: the error of a read, and each error that `WriteOptions.Retried` is told of, is redacted as a write's
   error is, with `objfile.RedactError`: it held the request URL's query, where a shared access signature goes. `Retried`
   no longer shows a multipart upload's id (`objfile/s3`) or a block's (`objfile/azblob`), also where the store's answer

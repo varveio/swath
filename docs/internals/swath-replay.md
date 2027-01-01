@@ -21,7 +21,7 @@ for checksums, signatures and provenance, or use the existing
 
 ```bash
 ./build.sh -o swath-replay ./cmd/swath-replay        # CGO_ENABLED=0, revision stamped
-./swath-replay serve --fixture /data/rec/noaa-normals-pds/dataset/data --bucket noaa-normals-pds \
+./swath-replay serve --fixture /data/rec/noaa-normals-pds/dataset --bucket noaa-normals-pds \
   --host 127.0.0.1 --port 19090 --metrics-port 19192 &
 until curl -sf http://127.0.0.1:19192/healthz >/dev/null; do sleep 0.2; done
 curl 'http://127.0.0.1:19090/noaa-normals-pds?list-type=2&max-keys=10&encoding-type=url'
@@ -31,7 +31,7 @@ kill %1
 
 `--fixture` is a sorted listing: a dataset directory this tool wrote (SeekParquet, read through the seekparquet
 module `github.com/varveio/seekparquet/go`; one whose keys repeat, an `--all-versions` listing, is refused until
-the versions routes exist), a dataset's `data/` directory, a directory of sorted parts written by Java
+the versions routes exist), a directory of sorted parts written by Java
 `swath --sort`, or one such part. A fixture that cannot be served sorted is refused when it opens, with the
 reason; a dataset of format 2 (written by builds from 2026-11-05 to 2026-11-08) is not served: re-list it. The
 Java-era forms are **legacy**: they are read by `internal/replay/legacy`, kept only until the Go replay has
@@ -1072,7 +1072,7 @@ With `--protocols gcs` (alone or with `s3`) the server answers the Cloud Storage
 `http://127.0.0.1:19090`) and anonymous credentials.
 
 ```bash
-./swath-replay serve --fixture /data/rec/noaa-normals-pds/dataset/data --bucket noaa-normals-pds --protocols s3,gcs &
+./swath-replay serve --fixture /data/rec/noaa-normals-pds/dataset --bucket noaa-normals-pds --protocols s3,gcs &
 curl 'http://127.0.0.1:19090/storage/v1/b/noaa-normals-pds/o?prefix=normals-hourly%2F&delimiter=%2F&maxResults=5'
 ```
 
