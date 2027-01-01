@@ -1092,3 +1092,15 @@ func parseError(body []byte) (code, message, requestID string, ok bool) {
 	}
 	return e.Code, e.Message, e.RequestID, true
 }
+
+// errorRegion reads <Region> from an S3 <Error> document, or "" when absent.
+func errorRegion(body []byte) string {
+	var e struct {
+		XMLName xml.Name `xml:"Error"`
+		Region  string
+	}
+	if xml.Unmarshal(body, &e) != nil {
+		return ""
+	}
+	return strings.TrimSpace(e.Region)
+}

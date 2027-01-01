@@ -468,7 +468,7 @@ func attempt[T any](c *Client, ctx context.Context, op *operation, replace []byt
 		v, err = parse(capture.Body)
 	}
 	if err != nil {
-		err = c.failure(actx, ctx, err)
+		err = c.failure(actx, ctx, err, capture.ErrorBody)
 	}
 	end(int64(len(capture.Body)), err)
 
@@ -493,7 +493,7 @@ type operation struct {
 // An HTTP answer outside 2xx becomes an *Error even when its body is cut;
 // the status classifies it. The scanner's syntax and invalid-page errors
 // stand, and a transport failure stays one. An attempt timeout is ErrTimeout.
-func (c *Client) failure(actx, ctx context.Context, err error) error {
+func (c *Client) failure(actx, ctx context.Context, err error, errorBody []byte) error {
 	var ge *objhttp.GuardError
 	if errors.As(err, &ge) {
 		return objhttp.Timeout(actx, ctx, c.cfg.RequestTimeout, ge)
@@ -501,7 +501,7 @@ func (c *Client) failure(actx, ctx context.Context, err error) error {
 	var re *awshttp.ResponseError
 	if errors.As(err, &re) && re.HTTPStatusCode() != 0 { // 0: no answer (the SDK wraps a send failure too)
 		if s := re.HTTPStatusCode(); s < 200 || s > 299 {
-			e := responseError(re, err)
+			e := responseError(re, err, errorBody)
 			e.Redirected = c.cfg.Endpoint != "" && e.Region != "" && (s == http.StatusMovedPermanently || e.Code == "PermanentRedirect")
 			return e
 		}
@@ -517,7 +517,7 @@ func (c *Client) failure(actx, ctx context.Context, err error) error {
 // code and message (the status text without spaces when the body named no
 // code), the request ID and, for a redirect, the bucket's region
 // (X-Amz-Bucket-Region).
-func responseError(re *awshttp.ResponseError, err error) *Error {
+func responseError(re *awshttp.ResponseError, err error, errorBody []byte) *Error {
 	status := re.HTTPStatusCode()
 	e := &Error{Status: status, RequestID: re.RequestID}
 	var ae smithy.APIError
@@ -527,8 +527,11 @@ func responseError(re *awshttp.ResponseError, err error) *Error {
 	if e.Code == "" {
 		e.Code = statusCode(status)
 	}
-	if status == http.StatusMovedPermanently || e.Code == "AuthorizationHeaderMalformed" || e.Code == "PermanentRedirect" {
+	if status == http.StatusMovedPermanently || (status == http.StatusBadRequest && e.Code == "BadRequest") || e.Code == "AuthorizationHeaderMalformed" || e.Code == "PermanentRedirect" {
 		e.Region = re.Response.Header.Get("X-Amz-Bucket-Region")
+	}
+	if e.Region == "" && e.Code == "AuthorizationHeaderMalformed" {
+		e.Region = errorRegion(errorBody)
 	}
 	return e
 }
