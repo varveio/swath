@@ -30,13 +30,16 @@ binaries report `0.7.0-rc.1`; it is published as a GitHub pre-release, and its i
   report (`s3-inventory`), an AWS S3 Metadata live inventory table (`s3-metadata`), a Google Cloud Storage
   inventory report (`gcs-inventory`) or Storage Insights dataset (`gcs-insights`), an HDFS NameNode image
   (`hdfs-fsimage`), or a Parquet listing another tool made (`listing`). The dataset records what it was made
-  from and that it can lag the store, so the Go inventory view never says from it that a key is absent. Some
-  kinds, and reports that are out of order, need the `duckdb` command line
+  from and that it can lag the store, so the Go inventory view never says from it that a key is absent. `s3-metadata`,
+  ORC reports, and reports or listings (`gcs-insights --staging` included) with over 102 overlapping files, or with
+  a file out of order in a group over 5 million rows or 4 GiB, need the `duckdb` command line
   ([swath import](https://github.com/varveio/swath/blob/v0.7.0-rc.1/docs/commands/swath-import.md)).
   Each kind takes the connection and `--output-*` options that apply to it under the names `swath list` gives them.
   `swath import listing --partial` exits 3 when it commits a partial dataset, as a partial listing does; in Go the
   error matches `command.ErrIncomplete`. A local S3 Inventory report's files are checked against the size and MD5 in
-  its manifest, and `swath import listing DIR` refuses a directory with `.parquet` files in subdirectories.
+  its manifest, and `swath import listing DIR` refuses a directory with `.parquet` files in subdirectories,
+  except `-o` itself and those it leaves out with a warning: ones whose name starts with `_` or `.`, and finished
+  datasets.
 - **`swath list` and `swath du` read a live HDFS namespace** (experimental) over WebHDFS: `hdfs://NAMESERVICE/path`
   with `--hdfs-namenode URL`. An interrupted dataset run resumes
   ([HDFS](https://github.com/varveio/swath/blob/v0.7.0-rc.1/docs/sources/hdfs.md)).
@@ -49,7 +52,8 @@ binaries report `0.7.0-rc.1`; it is published as a GitHub pre-release, and its i
 - **Buckets that let you list only some folders.** `--include 'raw/2025/**' --include 'raw/2026/**'` works where the
   store refuses their shared prefix `raw/` but allows the folders: Swath lists each on its own, into one dataset.
   A bucket whose policy has a condition on `s3:prefix` can be listed from its root. A listing no longer fails at
-  its start because one folder in the bucket is denied.
+  its start because one folder in the bucket is denied. On S3, a denied folder that holds the listing's last keys still
+  fails the run.
 - **`swath list --no-sort`** writes text rows as they are listed, in no order. Nothing spills, and memory does not
   grow with the listing, but for a folder that the source reads whole
   ([swath list](https://github.com/varveio/swath/blob/v0.7.0-rc.1/docs/commands/swath-list.md)).
@@ -95,8 +99,8 @@ The first is for before you upgrade. The rest are most disruptive first.
 - **Finish interrupted runs with 0.6.0 first.** A run that was killed while 0.6.0 committed a part can be refused on resume
   by this version (`the journal's last record is damaged or torn`), on every platform, because the two write different
   Parquet bytes for the same rows; no data is lost, and 0.6.0 can still finish it. Also refused are a run whose recorded
-  address is refused now, one with `U+FFFD` in an `--include`, and a `vercel://` run started with `--anonymous=false`,
-  `--no-anonymous` or an empty `--endpoint-url=`.
+  address is refused now, one with `U+FFFD` in an `--include` or `--include-regex`, and a `vercel://` run started with
+  `--anonymous=false`, `--no-anonymous` or an empty `--endpoint-url=`.
   A run recorded with a size, duration or time that is refused now does resume, and keeps the time bounds it recorded.
 - **An AWS profile with an `endpoint_url` is now followed.** With such a profile in use, an `s3://` listing went to
   Amazon S3 and now goes to that endpoint. `AWS_IGNORE_CONFIGURED_ENDPOINT_URLS=true` turns this off.
@@ -147,8 +151,7 @@ The first is for before you upgrade. The rest are most disruptive first.
   an earlier attempt's report.
 - **Scripts that read the report's class.** An option that a Vercel Blob or local source does not take is now of class
   `usage`, not `refused`. The exit code is still 2.
-- **Listings with `U+FFFD` in an `--include`** record a shorter prefix than before, so listing again into a dataset of an
-  older version with such an include needs `--overwrite`.
+- **Listings with `U+FFFD` in an `--include` or `--include-regex`** record a shorter prefix than before.
 - **`swath show`** says that a run is still writing, where it called it interrupted, and `show -v` names places the
   listing could not read.
 - **A listing of a bucket in another region that saved nothing leaves nothing behind**, so the corrected command
@@ -157,8 +160,8 @@ The first is for before you upgrade. The rest are most disruptive first.
 - **Go programs.** What one provider alone reads in `source.Options` moved into a group: `Region`, `PathStyle`,
   `Profile`, S3's `CredentialsFile` and `S3Compat` are now `S3.Region`, `S3.PathStyle`, `S3.Profile`,
   `S3.CredentialsFile` and `S3.Compat`; GCS's `CredentialsFile` and `UserProject` are in `GCS`; `AzureRefuseHNS` is
-  `Azure.RefuseHNS`. The connection fields of `command.ListOptions` are gone: set `Connection` to a
-  `source.Options`. With an S3 endpoint, set `S3.PathStyle` too if the store needs it: it is not on by default
+  `Azure.RefuseHNS`. The connection fields of `command.ListOptions` are gone: set `Connection` to a pointer
+  to a `source.Options`. With an S3 endpoint, set `S3.PathStyle` too if the store needs it: it is not on by default
   ([Write a listing from Go](https://github.com/varveio/swath/blob/v0.7.0-rc.1/docs/go/write-a-listing.md)).
   A `source.Options` can no longer be compared with `==`.
   - `command.List` with a `Connection` on `s3://` and no `Endpoint` fails with `command.ErrUsage` when
@@ -186,9 +189,10 @@ results are in the `ci.yml` run of the push to `main` at the tagged commit and i
 - **Imports against the real services**, by hand and not in CI. `gcs-insights` on a bucket of 5,842,323 objects took
   39.2 s with the query not cached, on 4 CPUs, and gave BigQuery's row count, bytes and hashes
   ([2026-12-24](https://github.com/varveio/swath/blob/v0.7.0-rc.1/docs/internals/measurements.md#gcs-insights-result-pages-read-in-parallel-2026-12-24)).
-  `gcs-inventory` ran on real reports of 11,958 to 5,927,718 objects, and every row equaled its source on 13 columns
-  ([#901](https://github.com/varveio/swath/pull/901)). `s3-metadata` is tested on the table AWS wrote for a versioned
-  scratch bucket ([#893](https://github.com/varveio/swath/pull/893)).
+  `gcs-inventory` ran on real reports of 11,958 to 5,927,718 objects, and every row equaled its source on 13 columns.
+  The pull request describes those runs ([#901](https://github.com/varveio/swath/pull/901)); the repository has no record
+  of them. `s3-metadata` is tested on the table AWS wrote for a versioned scratch bucket, which the repository holds
+  ([test data](https://github.com/varveio/swath/tree/v0.7.0-rc.1/internal/importer/s3metadata/testdata)).
 - **HDFS.** A live listing of a one-node Hadoop 3.4.1 cluster, 1,266 entries, matched the import of the same
   namespace's image in every column but `block_count`
   ([Service evidence](https://github.com/varveio/swath/blob/v0.7.0-rc.1/docs/sources/hdfs.md#service-evidence)).

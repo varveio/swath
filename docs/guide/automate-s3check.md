@@ -48,7 +48,7 @@ jobs:
   s3check:
     runs-on: ubuntu-latest
     env:
-      SWATH_VERSION: 0.5.0-rc.2
+      SWATH_VERSION: 0.6.0
       ENDPOINT: http://127.0.0.1:9000
       AWS_ACCESS_KEY_ID: local-key
       AWS_SECRET_ACCESS_KEY: s3check-secret
@@ -64,12 +64,11 @@ jobs:
       - name: Install swath-s3check
         run: |
           base=https://github.com/varveio/swath/releases/download/v$SWATH_VERSION
-          archive=swath-tools-$SWATH_VERSION-linux-amd64.tar.gz
+          archive=swath-tools_linux_amd64.tar.gz
           curl -fsSLO "$base/$archive"
           curl -fsSLO "$base/SHA256SUMS"
           awk -v file="$archive" '$2 == file' SHA256SUMS | sha256sum --check --strict
-          tar -xzf "$archive"
-          cp "swath-tools-$SWATH_VERSION-linux-amd64/swath-s3check" ./swath-s3check
+          tar -xzf "$archive" swath-s3check
       - name: Make the scratch buckets
         run: |
           aws --endpoint-url "$ENDPOINT" s3api create-bucket --bucket bkt

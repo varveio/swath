@@ -1,7 +1,7 @@
 # HDFS
 
 Swath lists a directory of a live HDFS namespace through WebHDFS, the NameNode's HTTP
-interface. Live HDFS listing is experimental and not in a release yet. To list a namespace
+interface. Live HDFS listing is experimental. To list a namespace
 without contacting its cluster, [import a NameNode image](../commands/swath-import-hdfs-fsimage.md).
 
 | | Live listing | [Image import](../commands/swath-import-hdfs-fsimage.md) |
