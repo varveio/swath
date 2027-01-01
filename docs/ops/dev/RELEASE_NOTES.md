@@ -25,7 +25,7 @@ binaries report `0.7.0-rc.1`; it is published as a GitHub pre-release, and its i
   from and that it can lag the store, so the Go inventory view never says from it that a key is absent. Some
   kinds, and reports that are out of order, need the `duckdb` command line
   ([swath import](https://github.com/varveio/swath/blob/v0.7.0-rc.1/docs/commands/swath-import.md)).
-  It takes the connection and `--output-*` options of `swath list` under the same names.
+  Each kind takes the connection and `--output-*` options that apply to it under the names `swath list` gives them.
   `swath import listing --partial` exits 3 when it commits a partial dataset, as a partial listing does; in Go the
   error matches `command.ErrIncomplete`. A local S3 Inventory report's files are checked against the size and MD5 in
   its manifest, and `swath import listing DIR` refuses a directory with `.parquet` files in subdirectories.
@@ -43,7 +43,7 @@ binaries report `0.7.0-rc.1`; it is published as a GitHub pre-release, and its i
   A bucket whose policy has a condition on `s3:prefix` can be listed from its root. A listing no longer fails at
   its start because one folder in the bucket is denied.
 - **`swath list --no-sort`** writes text rows as they are listed, in no order. Nothing spills, and memory does not
-  grow with the listing
+  grow with the listing, but for a folder that the source reads whole
   ([swath list](https://github.com/varveio/swath/blob/v0.7.0-rc.1/docs/commands/swath-list.md)).
 - **One way to write sizes, durations and times**, on every option of every command. Sizes take `P` and `E`
   and fractions of a byte (`1.1K`), durations may have spaces (`1h 30m`), and a time may be `now`, `now-7d` or

@@ -61,7 +61,8 @@ Notable changes per release. The human summary of the current release is in the
   says whether the dataset was committed, also when a later step, such as writing the `--report` file, failed.
 - `report` (experimental), a new package that links no cloud SDK, describes the `swath import` kinds and their options
   (`Formats`, `Lookup`), and checks a request that comes from someone else (`Validate`). Its zero `ValidationPolicy`
-  refuses local paths, endpoints, named credentials, staging buckets and every version; `command.Import` applies it.
+  refuses local paths, endpoints, named credentials, staging buckets and every version; `command.Import` applies it to
+  the source and the kind's options. Its `Output`, `Report`, `WorkDir` and `DuckDBPath` are the program's own, not checked.
 - More of the new Go API (experimental), by package:
   - `command`: `Import` takes `ImportOptions` and returns an `ImportResult`; its error is an `*ImportError`, which holds the
     result and matches the cause with `errors.Is` and `errors.As`.
@@ -71,7 +72,7 @@ Notable changes per release. The human summary of the current release is in the
     imported the listing did), and `Coverage.Consistency` is `ConsistencyEventual`.
   - `report`: a `Format` has its `Option`s, its `LocationSpec` (the addresses it takes) and its `ExternalTool` (whether it
     needs `duckdb`). `Validate` returns a `Validated`, whose `Schema` and `IsPinned` say what the import makes and whether
-    its source is fixed, or an `*OptionError`.
+    its source is fixed. Its errors match `listing.ErrInvalidRequest`; that of an option is an `*OptionError`.
   - `source`: a `Protocol` has `AddressPart`s, `Option`s (`OptionType`, `OptionClass`), `Alias`es and `Capabilities`.
     `DecodeOptions` refuses an option with an `*OptionError`. `ExpandAlias` returns an `ExpandedAlias`, and `ResolveAlias`
     turns its `AliasLookup` into a `ResolvedAlias`, by `ResolveAliasOptions`.
