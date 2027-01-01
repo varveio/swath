@@ -1,175 +1,238 @@
-# swath 0.6.0
+# swath 0.7.0-rc.1
 
 <!-- Links are absolute and pinned to the tag: the release body does not resolve repository-relative links. -->
+
+<!-- Maintainers, for the final 0.7.0:
+1. Title this file `# swath 0.7.0`, and write 0.7.0 for 0.7.0-rc.1 in the first paragraph.
+2. Remove the paragraph "This is a release candidate", and say of the Homebrew tap what the final does.
+3. Change every `v0.7.0-rc.1` in a link to `v0.7.0`, and every `0.7.0-rc.1` image tag to `0.7.0`.
+4. In CHANGELOG.md, rename `## Unreleased` to `## 0.7.0`; then the changelog link here ends in `#070`, not `#unreleased`.
+5. Pin SeekParquet at its final release, and name it in CHANGELOG.md where it says `go/v0.6.0-rc.1`.
+-->
 
 ## User-facing changes
 
 Swath lists object stores and filesystems in parallel: it shows where the space went, and saves a sorted
-Parquet inventory you can query without listing again. 0.6.0 continues 0.5.0: the same commands and the same
-dataset format, a 0.5.0 dataset reads as before, and the changes below. Most of them are in the Go library that
-reads a saved inventory; the release archives are renamed.
-[Start here](https://github.com/varveio/swath/blob/v0.6.0/docs/start-here.md); the documentation is also
+Parquet inventory you can query without listing again. 0.7.0-rc.1 continues 0.6.0: the same commands and the
+same dataset format, in which 0.6.0's datasets can still be read, and the changes below. The largest are `swath import`,
+which makes a dataset from a store's own report, a live listing of HDFS, and more S3-compatible stores.
+Some dates, values, addresses and file names are now read differently or refused, and interrupted runs are best
+finished before you upgrade: see [Moving from 0.6.0](#moving-from-060).
+[Start here](https://github.com/varveio/swath/blob/v0.7.0-rc.1/docs/start-here.md); the documentation is also
 at [varve.io/swath](https://varve.io/swath/).
 
-- **Reads of a saved inventory are faster.** Swath reads datasets through SeekParquet `go/v0.5.0`: a key page's
-  rows are scanned together, a value takes 8 bytes instead of 24 once decoded, and a fold whose keys earlier reads
-  of the open inventory checked decodes no key page, so a repeated `Summarize` of an open inventory reads its
-  values alone. On SeekParquet's benchmark of a generated 4,000,000-key listing, on one worker, a fold of one
-  column over every row of an open dataset went from 11.9 to 4.2 ns per row with the new value storage, and from
-  60 to 12 ns per row once its keys had been checked; a keys-only scan went from 61 to 52 ns per row
-  ([SeekParquet's changelog](https://github.com/varveio/seekparquet/blob/go/v0.5.0/go/CHANGELOG.md)). An
-  inventory's `Summarize` also counts a row in the group of the row before it without comparing storage-class
-  names when the two rows hold the same class bytes, and places a size among a few bounds by counting them.
-  No run of Swath measured these (Evidence).
-- **An ordered, resumable read of a prefix from Go.** `view.Inventory.Scan` (experimental) returns the next
-  entries at or under a prefix of an inventory, flat and in the dataset's key order (unsigned byte order of the raw
-  keys), for a program that pages through every entry under a prefix without keeping state:
-  `listing.ScanRequest` takes the prefix, `After` (the key to start after; a page's `Next` continues the scan) and
-  `Limit`, and `AfterSubtree` starts past every key that begins with `After`, to skip a directory or prefix and
-  everything under it. Each page is one seek to its start and `Limit` rows and one more, however far into the
-  prefix it starts. The last page carries the places a walk of the prefix would hand on as `Unread`. `Walk` and
-  `Page` are unchanged
-  ([The inventory view](https://github.com/varveio/swath/blob/v0.6.0/reader/README.md#the-inventory-view)).
-- **Walks of an inventory.** With `listing.WalkRequest.ConcurrentEmit` (experimental) an inventory's parallel walk
-  calls `emit` from its scanning workers, several at a time, so a program can work on each batch in place instead of
-  copying it out on one goroutine. Each batch is still valid only until its call returns. A live source and a walk
-  of one worker ignore it. A fix: a walk whose `emit` returned `seekparquet.Stop` went on, in 0.5.0, to check the
-  prefix and hand `emit` its unread places; it now stops, as it does for any other error `emit` returns.
-- **Summaries that read less, or count more.** `listing.SummaryOptions.OmitNewest` (experimental) leaves every
-  `Newest` nil, and an inventory's `Summarize` then counts a target's entries without reading their modification
-  time, one column fewer; a target's own entry is still read whole. `listing.SummaryOptions.CountFolderMarkers`
-  (experimental) fills `listing.Totals.FolderMarkers`, in a target's totals and in its groups: how many of the
-  counted entries are folder markers, the empty objects that object-store tools write to make a folder appear, whose
-  key ends in `/` and whose size is 0. A local inventory's count is 0. Both options are off by default (Limits).
-- **A resume after a crash on ext4 `data=writeback` or XFS.** A file system that grows a file before its data
-  reaches the disk can leave a crashed append to a dataset run's journal as zeros past its last whole record.
-  0.5.0 read them as damage and refused the resume; Swath now reads them as a torn tail and cuts it on reopen, as
-  many zeros as one append writes. More zeros than that, or a byte other than zero after them, is still refused.
-  After an append to the journal or to the allocation log fails, Swath appends nothing more to it, so its torn
-  bytes stay the tail a resume reads past
-  ([Resume finds a lock or damaged state](https://github.com/varveio/swath/blob/v0.6.0/docs/troubleshooting.md#resume-finds-a-lock-or-damaged-state)).
-- **Object-store listings.** The end check of an S3 listing no longer keeps asking without end when the keys at a
-  scope's end are deleted as fast as it asks about them: once its tries run out it lists on past them. An S3
-  listing answer whose elements nest more than 256 deep is refused as a malformed page and retried like one, where
-  0.5.0's parser could exhaust its stack and end the process. And in a listing by key ranges, where a split takes
-  the furthest folder of a sample whose page filled, the lower child, which holds every folder of its range, now
-  halves on those folders instead of taking one folder per split. The run report's diagnostics count both new
-  paths
-  ([Diagnostics](https://github.com/varveio/swath/blob/v0.6.0/docs/reference/report-diagnostics.md#diagnostics)).
-- **Built with Go 1.27.5 and `golang.org/x/net` 0.64.0**, which fix GO-2026-7037, GO-2026-7038, GO-2026-7039,
-  GO-2026-7049, GO-2026-7051 and GO-2026-7052 (excessive allocation or CPU in `net/http` media type, multipart and
-  IDNA handling). The other Go dependencies move to their current versions (the AWS SDK, OpenTelemetry, gRPC and
-  others), except parquet-go (Limits).
+This is a release candidate, a rehearsal of the publish path, which has a third image for the first time. Its
+binaries report `0.7.0-rc.1`; it is published as a GitHub pre-release, and its images carry only the
+`0.7.0-rc.1` tags, with no `latest` and no `0.7`. It is not promoted: 0.7.0 will be a fresh build
+([Release candidates](https://github.com/varveio/swath/blob/v0.7.0-rc.1/RELEASING.md#release-candidates)).
+
+- **`swath import` makes a dataset without listing the store** (experimental). It converts an AWS S3 Inventory
+  report (`s3-inventory`), an AWS S3 Metadata live inventory table (`s3-metadata`), a Google Cloud Storage
+  inventory report (`gcs-inventory`) or Storage Insights dataset (`gcs-insights`), an HDFS NameNode image
+  (`hdfs-fsimage`), or a Parquet listing another tool made (`listing`). The dataset records what it was made
+  from and that it can lag the store, so the Go inventory view never says from it that a key is absent. Some
+  kinds, and reports that are out of order, need the `duckdb` command line
+  ([swath import](https://github.com/varveio/swath/blob/v0.7.0-rc.1/docs/commands/swath-import.md)).
+  Each kind takes the connection and `--output-*` options that apply to it under the names `swath list` gives them.
+  `swath import listing --partial` exits 3 when it commits a partial dataset, as a partial listing does; in Go the
+  error matches `command.ErrIncomplete`. A local S3 Inventory report's files are checked against the size and MD5 in
+  its manifest, and `swath import listing DIR` refuses a directory with `.parquet` files in subdirectories.
+- **`swath list` and `swath du` read a live HDFS namespace** (experimental) over WebHDFS: `hdfs://NAMESERVICE/path`
+  with `--hdfs-namenode URL`. An interrupted dataset run resumes
+  ([HDFS](https://github.com/varveio/swath/blob/v0.7.0-rc.1/docs/sources/hdfs.md)).
+- **S3-compatible stores.** `b2://`, `r2://` and `t3://` (or `tigris://`) name a bucket on Backblaze B2, Cloudflare
+  R2 or Tigris without an endpoint URL. The `endpoint_url` of an AWS profile is followed, as in the AWS CLI.
+  `--s3-credentials-file` reads another credentials file, and refuses one it cannot read.
+  DigitalOcean Spaces, Backblaze B2, Wasabi, TrueNAS and Apache Ozone were listed and checked, and the faults that
+  turned up in Swath are fixed
+  ([S3-compatible endpoints](https://github.com/varveio/swath/blob/v0.7.0-rc.1/docs/sources/s3-endpoints.md)).
+- **Buckets that let you list only some folders.** `--include 'raw/2025/**' --include 'raw/2026/**'` works where the
+  store refuses their shared prefix `raw/` but allows the folders: Swath lists each on its own, into one dataset.
+  A bucket whose policy has a condition on `s3:prefix` can be listed from its root. A listing no longer fails at
+  its start because one folder in the bucket is denied.
+- **`swath list --no-sort`** writes text rows as they are listed, in no order. Nothing spills, and memory does not
+  grow with the listing, but for a folder that the source reads whole
+  ([swath list](https://github.com/varveio/swath/blob/v0.7.0-rc.1/docs/commands/swath-list.md)).
+- **One way to write sizes, durations and times**, on every option of every command. Sizes take `P` and `E`
+  and fractions of a byte (`1.1K`), durations may have spaces (`1h 30m`), and a time may be `now`, `now-7d` or
+  `2026-01-01 12:00 UTC`
+  ([sizes](https://github.com/varveio/swath/blob/v0.7.0-rc.1/docs/commands/swath.md#sizes-and-durations),
+  [times](https://github.com/varveio/swath/blob/v0.7.0-rc.1/docs/commands/swath.md#times)).
+- **Fewer ways to lose a file.** `--overwrite` refuses to replace a dataset of another schema. An output is refused
+  when it is a file the same command reads. A text output file is installed only when the run's rows reconcile and it
+  was not stopped.
+- **A listing ends** after about a minute when a store's answer never parses, as when a proxy sends its own error
+  page. It asked again until `--stall-timeout`, or without end while other requests progressed.
+  On Linux without a route to the name server, a bucket command now stops as `unreachable` after 30 seconds, as
+  documented, not at `--stall-timeout`.
+- **Secrets.** A secret typed in an address is `[redacted]` in messages, reports and run records, also where the address
+  is mistyped and refused, and in what `swath show` prints. What is still shown as typed, such as a local file's name, is in
+  [Command line](https://github.com/varveio/swath/blob/v0.7.0-rc.1/docs/commands/swath.md#command-line). Errors no longer
+  show a GCS or Azure page token, or the stderr of `--s3-bearer-token-command`, and an Azure read or write of a dataset
+  no longer follows a redirect to another host.
+- **The Go library** (experimental). `source.Protocols`, `DecodeOptions` and `ExpandAlias` let a program offer every
+  store Swath reads without code for each; `command.ListOptions.Connection` gives a listing the options of a live
+  read; `command.Import` runs an import, and the new package `report` checks an import request from someone else.
+  `refresh.ReadPatch` and `refresh.ApplyPatch` refresh a dataset from a source read on another machine.
+  `objfile/remote` reads a dataset in a public bucket without credentials, and reads `s3://` with `AWS_CA_BUNDLE` or
+  the profile's `ca_bundle` set, which failed. `reader/view` reads HDFS and external listings as trees
+  ([Use Swath from Go](https://github.com/varveio/swath/blob/v0.7.0-rc.1/docs/library.md)).
 - **Install.** Two archives per target (`linux_amd64`, `linux_arm64`, `darwin_amd64`, `darwin_arm64`,
-  `windows_amd64` and `windows_arm64`) with static binaries, now named without the version and flat:
-  `swath_OS_ARCH` holds the lister and `swath-tools_OS_ARCH` holds `swath-s3check` and `swath-replay`, each beside
-  `LICENSE`, `NOTICE` and its own `THIRD_PARTY_NOTICES` at the archive's root (`.tar.gz`, or `.zip` on Windows).
-  The darwin binaries are signed with an Apple Developer ID and notarized, and the Windows binaries are
-  Authenticode-signed by Varve Systems Ltd with a timestamp. The release carries `SHA256SUMS`, keyless cosign
-  signatures, one release-wide SPDX SBOM (`swath.spdx.json`) and build provenance; images
-  `ghcr.io/varveio/swath:0.6.0` and `ghcr.io/varveio/swath-replay:0.6.0` for linux/amd64 and linux/arm64, which
-  `0.6` and `latest` also name. The Homebrew tap (`brew install varveio/tap/swath`) is updated by hand after the
-  release and stays on 0.5.0 until then. The repository is one Go module with no `replace`, so a Go program can
-  require `github.com/varveio/swath`
-  ([Releasing swath](https://github.com/varveio/swath/blob/v0.6.0/RELEASING.md#what-the-pipeline-produces)).
+  `windows_amd64` and `windows_arm64`), named and laid out as in 0.6.0, with signed darwin and Windows binaries,
+  `SHA256SUMS`, cosign signatures, an SPDX SBOM and build provenance. A third image is new:
+  `ghcr.io/varveio/swath-import:0.7.0-rc.1`, which is Swath with DuckDB and the extensions `swath import` loads,
+  beside `ghcr.io/varveio/swath:0.7.0-rc.1` and `ghcr.io/varveio/swath-replay:0.7.0-rc.1`. The Homebrew tap stays
+  on the published final
+  ([Run the container image](https://github.com/varveio/swath/blob/v0.7.0-rc.1/docs/guide/run-the-container.md)).
 
-### Moving from 0.5.0
+Every change is in the
+[changelog](https://github.com/varveio/swath/blob/v0.7.0-rc.1/CHANGELOG.md#unreleased).
 
-- **Release archives.** `swath_linux_amd64.tar.gz` replaces `swath-0.5.0-linux-amd64.tar.gz`, and likewise for
-  every target and for `swath-tools`; the SBOM is `swath.spdx.json`, not `swath-0.5.0.spdx.json`. An archive
-  extracts its files at its root, not into a `swath-VERSION-OS-ARCH` directory. A script that downloads by the
-  versioned name or reads the versioned directory changes. Releases 0.5.0 and earlier keep their names. The images
-  are unchanged.
-- **Programs that walk an inventory** and return `seekparquet.Stop` from `emit` receive no batch of unread places
-  after it, and a walk of a local prefix no longer checks whether the directory is missing once `emit` has failed.
-  `Walk` still returns the error `emit` returned.
-- **Programs that use SeekParquet through `reader.Dataset.SeekParquet()`.** Swath uses SeekParquet `go/v0.5.0`,
-  whose exported API is unchanged. `ColumnView.Int64` and `Uint64` on an INT32 column read its number
-  sign-extended on every page, where on a dictionary-encoded page they read its 32 bits zero-extended, and a
-  manifest in which some entry lacks key bounds has a sliced entry on one key page checked against the key pages
-  around it ([SeekParquet's changelog](https://github.com/varveio/seekparquet/blob/go/v0.5.0/go/CHANGELOG.md)).
-  Swath writes key bounds for every part.
-- **The run report's diagnostics** gain `structure.lower_complete` and `end_check.raced_gone_followed`; like every
-  diagnostic, they may change in any release.
+### Moving from 0.6.0
+
+The first is for before you upgrade. The rest are most disruptive first.
+
+- **Finish interrupted runs with 0.6.0 first.** A run that was killed while 0.6.0 committed a part can be refused on resume
+  by this version (`the journal's last record is damaged or torn`), on every platform, because the two write different
+  Parquet bytes for the same rows; no data is lost, and 0.6.0 can still finish it. Also refused are a run whose recorded
+  address is refused now, one with `U+FFFD` in an `--include`, and a `vercel://` run started with `--anonymous=false`,
+  `--no-anonymous` or an empty `--endpoint-url=`.
+  A run recorded with a size, duration or time that is refused now does resume, and keeps the time bounds it recorded.
+- **An AWS profile with an `endpoint_url` is now followed.** With such a profile in use, an `s3://` listing went to
+  Amazon S3 and now goes to that endpoint. `AWS_IGNORE_CONFIGURED_ENDPOINT_URLS=true` turns this off.
+- **A bare date is now that day in UTC**, whatever `TZ` is. It was local midnight. `--modified-since 2026-01-01`
+  starts at 00:00 UTC, and `--modified-until 2026-01-01` includes the whole day, where it ended at the day's first
+  instant. The same command can select other objects.
+- **A time of day needs a zone.** `2026-01-01T12:00:00` was read as local time and is now refused; the message shows
+  what to type, with `Z` or an offset.
+- **Some sizes, durations and times that 0.6.0 read are refused:**
+  - a space or line break around a value, or more than one space before its unit;
+  - `.5G`, `5.G`, `.5h`, `1.h`, and the Kelvin sign as `K`;
+  - a signed duration (`+5m`), `0s`, and less than a nanosecond. A bare `0` still turns off `--max-duration`,
+    `--stall-timeout`, `--spill-wait-timeout` and `--part-interval`;
+  - `0` for `--request-timeout`, `--progress-interval`, `--modified-since` and `--modified-until`;
+  - in `--modified-since` and `--modified-until`: `ms`, `us` and `ns`, a space in place of the `T` of a time with
+    seconds, an offset past `+23:59`, more than nine digits of a second, and the year 0000.
+- **Some bucket addresses are refused before any request.** `s3://BUCKET:PORT` and `s3://NAME:SECRET` are refused.
+  `s3://TENANT:BUCKET`, a tenant's bucket on Ceph RGW, needs `--endpoint-url` or a configured endpoint, and
+  [names Ceph allows](https://github.com/varveio/swath/blob/v0.7.0-rc.1/docs/sources/s3.md#tenants).
+- **An address with a signed URL's query is refused**, after `?` or `#`, percent-encoded or not; 0.6.0 took it for
+  part of the prefix. `refresh.Prepare` refuses such a prefix too.
+- **A URL, or a mistyped one, is no longer taken for a local path.** Every option that takes a local path refuses a URL.
+  They, SOURCE and `-o` also refuse one typed without its two slashes (`s3:/b/p`, `s3:b/p`, `https:/…`) or without its
+  colon (`s3//b/p`), and a path that starts as an address with a credential does (`NAME:SECRET@b`, `//NAME:SECRET@b`,
+  `s3/NAME:SECRET@b`). `swath list DIR -o s3//b/p` made a local directory of that name. A few real local paths have such a
+  form, such as `user@host:dir@snap`: write `./` before the name, or give its full path, which one that starts with `//`
+  needs.
+  `--output-endpoint-url` takes only an `http` or `https` URL.
+- **An output that is a file the same command reads is refused** (exit 2, before any request): a `--report`, a text `-o` or a
+  `--trace` that is the SOURCE file, or a file given to `--seed-from`, `--gcs-credentials-file`, `--ca-bundle` or another
+  option, under any spelling or through a link. The file was replaced. Give the output another name.
+- **`swath du --from-dataset` refuses a filter the dataset cannot answer** (exit 2). On a dataset listed with
+  `--metadata names`, `--min-size` and `--max-size` answered 0 objects, and `--modified-since` and `--modified-until` kept
+  every object. List again without `--metadata names` to filter by size or time. Where only some objects have no size, a
+  size filter now counts them, in `objects` and in `size_missing`, in a live listing too.
+- **A listing whose sizes sum to 2^63 bytes or more is not saved.** With `-o DIR` it exits 1, cause `object_bytes_limit`,
+  and cannot be resumed; 0.6.0 committed a dataset with a negative total. Look for a wrong size in the source, such as a
+  sparse file, which counts at its full length, or list less of it.
+- **`--overwrite` refuses a dataset of another schema** (exit 2), as where the directory holds a listing of a local tree and
+  the new run lists a bucket, or the same bucket with `--all-versions`. It was replaced. Write to a new directory.
+- **Amazon's keys are refused at Backblaze B2, Cloudflare R2 and Tigris host names** (`AKIA…`, `ASIA…`), before a request
+  carries their ID there. Give that store's own keys. `--s3-compat s3` and `r2` are refused at a B2 host name, and `b2` at
+  a Tigris one: leave the option out.
+- **An option that `vercel://` or a local source does not take is refused whatever its value** (exit 2): `--anonymous=false`,
+  `--no-anonymous` and `--endpoint-url=` with `vercel://`, and `--seed-from=` with a local source. 0.6.0 ignored them in
+  these forms. Leave the option out.
+- **`swath resume --report FILE` exits 1**, not 0, when it has to leave an existing FILE as it was: that file may be
+  an earlier attempt's report.
+- **Scripts that read the report's class.** An option that a Vercel Blob or local source does not take is now of class
+  `usage`, not `refused`. The exit code is still 2.
+- **Listings with `U+FFFD` in an `--include`** record a shorter prefix than before, so listing again into a dataset of an
+  older version with such an include needs `--overwrite`.
+- **`swath show`** says that a run is still writing, where it called it interrupted, and `show -v` names places the
+  listing could not read.
+- **A listing of a bucket in another region that saved nothing leaves nothing behind**, so the corrected command
+  runs on the same `-o`.
+- **A time that counts back** (`7d`) counts from the instant the run starts, not from the start of that second.
+- **Go programs.** What one provider alone reads in `source.Options` moved into a group: `Region`, `PathStyle`,
+  `Profile`, S3's `CredentialsFile` and `S3Compat` are now `S3.Region`, `S3.PathStyle`, `S3.Profile`,
+  `S3.CredentialsFile` and `S3.Compat`; GCS's `CredentialsFile` and `UserProject` are in `GCS`; `AzureRefuseHNS` is
+  `Azure.RefuseHNS`. The connection fields of `command.ListOptions` are gone: set `Connection` to a
+  `source.Options`. With an S3 endpoint, set `S3.PathStyle` too if the store needs it: it is not on by default
+  ([Write a listing from Go](https://github.com/varveio/swath/blob/v0.7.0-rc.1/docs/go/write-a-listing.md)).
+  A `source.Options` can no longer be compared with `==`.
+  - `command.List` with a `Connection` on `s3://` and no `Endpoint` fails with `command.ErrUsage` when
+    `AWS_ENDPOINT_URL_S3`, `AWS_ENDPOINT_URL` or the profile's `endpoint_url` is set: set `Endpoint`. A `Connection` also
+    leaves FIPS and dual-stack endpoints off, whatever the environment says, unless `S3.FIPS` and `S3.DualStack` are set.
+  - A page of an inventory (`reader/view`) fails with `listing.ErrInvalidPage` where the object at exactly a child prefix's
+    key (`a/`) has an invalid value, such as a negative size.
+  - `reader/view` refuses a page token whose cursor lies below a child of the level, with `listing.ErrInvalidToken`. It
+    never issued such a token for that level.
+- **`swath-replay`** fails a request whose fixture read fails, where it read the bytes again.
 
 ## Evidence
 
 The release pipeline publishes a tag only after these gates pass
-([Releasing swath](https://github.com/varveio/swath/blob/v0.6.0/RELEASING.md#what-gates-a-release)); the
+([Releasing swath](https://github.com/varveio/swath/blob/v0.7.0-rc.1/RELEASING.md#what-gates-a-release)); the
 results are in the `ci.yml` run of the push to `main` at the tagged commit and in the tag's `release.yml` run.
 
-- `ci.yml` on `main` at that exact commit (`go-full-gate`): `go vet` and the race tests of the module,
-  in shards; the tests that must not run under the race detector, and SeekParquet
-  conformance; the default tier on Linux ARM64 and in the macOS and Windows legs; cross-builds of the six
-  targets; the replay fixture tier; both images built for two architectures and smoked offline; and the
-  acceptance suite on the six targets, once against the 0.4.0 `swath-replay` and once against the commit's own
-  ([testing](https://github.com/varveio/swath/blob/v0.6.0/docs/internals/testing.md#go-jobs-per-push)).
-- `release.yml` on the tag, from a cold cache: first, that the tag names a commit on `main` whose `go.mod`
-  carries no `replace`, and that the repository holds no nested module under the root module's path, which the
-  tag would not version. Then
-  the race tests of the module, one leg per shard, every leg on linux/amd64; all the tests of
-  `internal/inventory`, and all those of `internal/command`, in one process each; and one leg that builds the
-  module as an outside project does (`go build ./...`, `go mod tidy -diff`), runs `go vet` and checks that
-  every test runs in exactly one shard. The six targets are built once, each linux/amd64 binary's `--version`
-  checked. Before any image tag exists, the `--version` of both pushed image digests is checked, the lister image
-  is smoked (an anonymous listing of a small public S3 prefix over HTTPS into a dataset, read back with DuckDB from
-  the manifest's part list, then resumed as a no-op), and the replay image serves that dataset. The release stays a
-  draft until its own signatures and attestations verify against the published assets.
-- The license gate that generates `THIRD_PARTY_NOTICES` fails the build on a linked module whose license is
-  not recognized or not allowed, or when the targets link different modules
-  ([license gate](https://github.com/varveio/swath/blob/v0.6.0/docs/internals/testing.md#license-gate)).
-- SeekParquet `go/v0.5.0` passed its conformance suite, 0.1.0-draft.7, with 2,120 cases passed, none failed and
-  one skipped ([SeekParquet's changelog](https://github.com/varveio/seekparquet/blob/go/v0.5.0/go/CHANGELOG.md)),
-  and `ci.yml` runs that suite against the version Swath builds with
-  ([SeekParquet conformance](https://github.com/varveio/swath/blob/v0.6.0/docs/internals/testing.md#seekparquet-conformance)).
-  `internal/readbudget`, which pins the exact HTTP and metadata-request counts of the reader's operations over
-  the S3, GCS and Azure Blob fakes, `view.Inventory`'s `Page` and `Summarize` among them, is unchanged since
-  0.5.0 and passes on SeekParquet `go/v0.5.0`
-  ([testing](https://github.com/varveio/swath/blob/v0.6.0/docs/internals/testing.md#reader-benchmarks)).
-- Each change comes with its tests in the module: which columns `Summarize` reads with `OmitNewest` and with
-  `CountFolderMarkers`; that no call of a concurrent `emit` comes after `Walk` returns and that the walk returns
-  the first error; `Scan`'s pages against a walk of the same prefix; the journal's zero-filled tail and the refusal
-  of an append after a failure (`TestZeroFilledTail`, `TestNoAppendAfterFailure`,
-  `TestAllocationsStopAfterFailure`); the end check against witnesses that keep vanishing and the halving lower
-  child (`TestEndCheckWitnessesKeepVanishing`, `TestCappedSampleLowerChildHalves`); and the parser's depth limit
-  (`TestSkipDepth`), whose fuzz oracles accept that refusal only for a document that nests that deep.
-- Measured runs, each with its build, date, machine and command, are in
-  [measurements.md](https://github.com/varveio/swath/blob/v0.6.0/docs/internals/measurements.md). None was
-  taken on this tag, and none since 0.5.0 measures the reader changes: the figures above are SeekParquet's
-  benchmark of its own module. New since 0.5.0, `swath-s3check` ran against SILO `RELEASE.2026-12-07T07-00-00Z`
-  and SeaweedFS 4.57, each conforming on 23 of its 26 checks
-  ([2026-12-08](https://github.com/varveio/swath/blob/v0.6.0/docs/internals/measurements.md#s3-compatible-store-conformance-swath-s3check-2026-11-30),
-  [S3 listing check results](https://github.com/varveio/swath/blob/v0.6.0/docs/sources/s3-compatible.md)).
-- **What has run against the real services** is summarized per source in
-  [What has run against the real service](https://github.com/varveio/swath/blob/v0.6.0/docs/measurements/provider-runs.md#what-has-run-against-the-real-service).
-  Nothing new in this release has run against a real service: the reader changes read saved datasets, and the
-  fixes are tested against fakes and CI's Linux, macOS and Windows runners.
+- `ci.yml` on `main` at that exact commit: `go vet` and the race tests of the module, SeekParquet conformance, the
+  tests on Linux ARM64, macOS and Windows, cross-builds of the six targets, the images built and smoked, and the
+  acceptance suite on the six targets
+  ([testing](https://github.com/varveio/swath/blob/v0.7.0-rc.1/docs/internals/testing.md#go-jobs-per-push)).
+- `release.yml` on the tag: the race tests again from a cold cache, an outside project's build of the module, the
+  license gate, and a smoke of each pushed image at its digest, the import image's with its own DuckDB. The release
+  stays a draft until its signatures and attestations verify against the published assets.
+- **Imports against the real services**, by hand and not in CI. `gcs-insights` on a bucket of 5,842,323 objects took
+  39.2 s with the query not cached, on 4 CPUs, and gave BigQuery's row count, bytes and hashes
+  ([2026-12-24](https://github.com/varveio/swath/blob/v0.7.0-rc.1/docs/internals/measurements.md#gcs-insights-result-pages-read-in-parallel-2026-12-24)).
+  `gcs-inventory` ran on real reports of 11,958 to 5,927,718 objects, and every row equaled its source on 13 columns
+  ([#901](https://github.com/varveio/swath/pull/901)). `s3-metadata` is tested on the table AWS wrote for a versioned
+  scratch bucket ([#893](https://github.com/varveio/swath/pull/893)).
+- **HDFS.** A live listing of a one-node Hadoop 3.4.1 cluster, 1,266 entries, matched the import of the same
+  namespace's image in every column but `block_count`
+  ([Service evidence](https://github.com/varveio/swath/blob/v0.7.0-rc.1/docs/sources/hdfs.md#service-evidence)).
+- **S3-compatible stores.** What ran on each, with counts, is in
+  [What has run against the real service](https://github.com/varveio/swath/blob/v0.7.0-rc.1/docs/measurements/provider-runs.md#what-has-run-against-the-real-service).
+- **Large listings.** The five public buckets of 0.70 to 10.29 billion objects were listed with 0.6.0
+  ([Measured listing runs](https://github.com/varveio/swath/blob/v0.7.0-rc.1/docs/measurements/listing-runs.md)).
+  No listing of that size has run on this version.
 
 ## Limits and known issues
 
-- **Experimental packages.** Every library package (`source` and its providers, `command`, `refresh`,
-  `reader/listing`, `reader/view`, `reader/du` and `reader/du/tree`), and every option new in this release, is
-  experimental: its API may change in any release.
-- **A walk has no order.** The listing contract promises none for `Walk`: batches come in no order, and with
-  `ConcurrentEmit` several at once. After a concurrent `emit` returns an error the walk calls it no more, though
-  calls already under way, or starting at that moment, still run; a panic in a concurrent `emit` is on a goroutine
-  of the walk, where the program cannot recover it. `Scan` is the ordered read
-  ([The listing contract](https://github.com/varveio/swath/blob/v0.6.0/reader/README.md#the-listing-contract)).
-- **`OmitNewest`** reads no modification time, so a fault in that column goes unseen.
-- **`CountFolderMarkers`** makes an object inventory's `Summarize` decode the keys under its subtree targets as
-  values, also where earlier reads checked their order and the fold would read none, so the option is off by
-  default.
-- **parquet-go stays at 0.33.0.** 0.33.1 changes the bytes the Parquet writer produces, which the frozen digests of
-  `TestFooterOnlyChange` pin, so it was left out of the dependency update.
-- **The install pages** still show 0.5.0 and its versioned archive names; they move to 0.6.0 after it is published.
-  No release candidate rehearsed the renamed archives.
-- **Unchanged since 0.5.0:** S3 directory buckets, access points and Outposts and GCS soft-deleted objects are not
-  listed; only dataset runs of S3, GCS, flat-namespace Azure Blob and Vercel Blob resume; folder walks hold a folder
-  whole in memory; Backblaze B2 takes no dataset output; versions listings of S3-compatible stores are not checked
-  for a final page that ends early ([#265](https://github.com/varveio/swath/issues/265)); and `swath du /` on macOS
-  counts the Data volume twice ([#676](https://github.com/varveio/swath/issues/676)).
+- **Experimental.** `swath import`, HDFS and every library package may change in any release.
+- **An imported dataset is as old as its report.** A refresh (`refresh.Prepare`) refuses a dataset of `swath import listing`,
+  and Varve 0.3.0 cannot read an imported dataset, which has no listing times.
+- **With `--anonymous`, an S3 listing still loads the AWS configuration**, as in 0.6.0, and fails with `could not obtain
+  credentials (AWS configuration)` when it is broken: `AWS_PROFILE` names a profile that is missing, the credentials file
+  has half a key pair, or a role's `source_profile` is missing. To list a public bucket anyway, leave that
+  configuration out of the one command:
+
+  ```sh
+  env -u AWS_PROFILE AWS_CONFIG_FILE=/dev/null AWS_SHARED_CREDENTIALS_FILE=/dev/null \
+    swath list s3://noaa-gestofs-pds/stofs_2d_glo.20230113/ --anonymous --s3-region us-east-1
+  ```
+
+  `AWS_CONFIG_FILE` and `AWS_SHARED_CREDENTIALS_FILE` name the files that AWS programs read. Here they name an empty one
+  for this command only: nothing under `~/.aws` is changed or needs to be. Keep `--anonymous`: without it the
+  command still signs with other credentials it finds, such as `AWS_ACCESS_KEY_ID`. Give `--s3-region`, and
+  `--endpoint-url` or `--ca-bundle` where the profile set one. The example is for Linux and macOS. On Windows, unset
+  `AWS_PROFILE` and set both variables to the path of a new, empty file, in a terminal you then close.
+- **The total of `swath du` and of a listing to text is not checked** against the limit of 2^63-1 bytes that a saved
+  listing is: past it they still print a negative size and exit 0.
+- **Not tried:** a delegation token, https, a real failover or a large namespace on HDFS; the image of a production
+  HDFS cluster; `r2://` on a real account; and a signed `t3://` listing.
+- **`gcs-inventory`** imports live objects only, from Parquet reports. `swath import hdfs-fsimage` holds an index of the
+  whole namespace in memory, some 350 bytes for each inode.
+- **A saved inventory of several billion objects** can be too large for one whole-inventory total from Go
+  (`Walk`, `Summarize`) or `swath du --from-dataset`: the reader keeps at most 1 GiB of key indexes for an open dataset
+  and fails past it. By calculation that is about 3.9 billion rows with keys of 100 bytes, fewer with longer keys
+  ([#500](https://github.com/varveio/swath/issues/500)).
+- **Unchanged since 0.6.0:** S3 directory buckets, access points and Outposts are not listed; folder walks hold a
+  folder whole in memory; Backblaze B2 takes no dataset output; and versions listings of S3-compatible stores are
+  not checked for a final page that ends early ([#265](https://github.com/varveio/swath/issues/265)).
 - Archives are built for the six targets above only; images are linux only.
 - Swath publishes the complete result of the live listing it performed. It is not a point-in-time snapshot
   of a bucket that changes during the run.
 - The rest, and what has not been measured, is in
-  [Known limits](https://github.com/varveio/swath/blob/v0.6.0/docs/guide/known-limits.md).
+  [Known limits](https://github.com/varveio/swath/blob/v0.7.0-rc.1/docs/guide/known-limits.md).
