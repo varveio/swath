@@ -61,12 +61,17 @@ type ImportOptions struct {
 
 // ImportResult is the structured outcome of a call to Import.
 //
-// Committed reports whether the dataset itself was durably committed at Output.
-// It alone says whether Output holds a dataset; the error does not. A caller
-// that removes Output, or the directory it is in, on an error must look here
-// first. When Committed is true, SchemaID, Rows, Parts, ParquetBytes, WallMs,
-// Note, Complete, and StopReason reflect the committed dataset, and the error
-// is one of three:
+// Committed reports whether this call committed its dataset at Output; true is
+// certain, whatever the error. False with Class "usage" or "refused" means the
+// call published nothing. Other false results do not prove that: Class
+// "unresolved" (ExitCode 75) means a bucket's manifest may have been written or
+// may still appear, and a local disk error during the commit can leave the new
+// manifest under another Class. Output may also hold an older dataset or another
+// run's, so do not delete or overwrite it on false alone.
+//
+// When Committed is true, SchemaID, Rows, Parts, ParquetBytes, WallMs, Note,
+// Complete, and StopReason reflect the committed dataset, and the error is one
+// of three:
 //
 //   - nil: the dataset is complete;
 //   - one that matches ErrIncomplete: the dataset lacks entries of its source
