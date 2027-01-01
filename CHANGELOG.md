@@ -61,7 +61,9 @@ Notable changes per release. The human summary of the current release is in the
 - `command.ErrIncomplete` (experimental) matches the error of `command.List`, `Resume` and `Import` where the run left an
   output that is incomplete (exit 3).
 - `command.Import` (experimental) runs `swath import` from Go, as `command.List` runs a listing. `ImportResult.Committed`
-  says whether the dataset was committed, also when a later step, such as writing the `--report` file, failed.
+  is true when the dataset was committed, also when a later step, such as writing the `--report` file, failed. Only
+  with `Class` `usage` or `refused` does false prove that nothing was published. With another class, above all
+  `unresolved` (exit 75), a manifest may have been written: do not delete or overwrite the output on false alone.
 - `report` (experimental), a new package that links no cloud SDK, describes the `swath import` kinds and their options
   (`Formats`, `Lookup`), and checks a request that comes from someone else (`Validate`). Its zero `ValidationPolicy`
   refuses local paths, endpoints, named credentials, staging buckets and every version; `command.Import` applies it to
