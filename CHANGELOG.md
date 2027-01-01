@@ -35,6 +35,7 @@ Notable changes per release. The human summary of the current release is in the
   prefix, so an older one, or an interrupted run, starts afresh; a refused resume says so.
 - `objfile/remote.Options.Anonymous` reads a dataset in a public bucket or container: `OpenWith` then sends no credentials,
   whatever the environment holds. `OpenDestination` refuses it.
+- `objfile/remote.Options` gains `TLS` and `UserProject`.
 - `--vercel-token-env NAME` (`swath list`, `du` and `resume`), `source.Options.Vercel.TokenEnv` and `source/vercel.Options.TokenEnv`
   name the variable that holds a Vercel Blob store's token, so that one environment can hold several stores' tokens. The name
   is `PREFIX_READ_WRITE_TOKEN`, as Vercel gives it; no other variable is read.
@@ -61,6 +62,20 @@ Notable changes per release. The human summary of the current release is in the
 - `report` (experimental), a new package that links no cloud SDK, describes the `swath import` kinds and their options
   (`Formats`, `Lookup`), and checks a request that comes from someone else (`Validate`). Its zero `ValidationPolicy`
   refuses local paths, endpoints, named credentials, staging buckets and every version; `command.Import` applies it.
+- More of the new Go API (experimental), by package:
+  - `command`: `Import` takes `ImportOptions` and returns an `ImportResult`; its error is an `*ImportError`, which holds the
+    result and matches the cause with `errors.Is` and `errors.As`.
+  - `reader`: `Metadata.Origin` and `Metadata.OriginKind` say what a dataset was imported from: `OriginS3Inventory`,
+    `OriginS3Metadata`, `OriginGCSInsights`, `OriginGCSInventory`, `OriginHDFSImage` or `OriginListing`.
+  - `reader`: `SourceTime.Basis` is `SourceTimeReport` (the report states the time) or `SourceTimeStated` (the person who
+    imported the listing did), and `Coverage.Consistency` is `ConsistencyEventual`.
+  - `report`: a `Format` has its `Option`s, its `LocationSpec` (the addresses it takes) and its `ExternalTool` (whether it
+    needs `duckdb`). `Validate` returns a `Validated`, whose `Schema` and `IsPinned` say what the import makes and whether
+    its source is fixed, or an `*OptionError`.
+  - `source`: a `Protocol` has `AddressPart`s, `Option`s (`OptionType`, `OptionClass`), `Alias`es and `Capabilities`.
+    `DecodeOptions` refuses an option with an `*OptionError`. `ExpandAlias` returns an `ExpandedAlias`, and `ResolveAlias`
+    turns its `AliasLookup` into a `ResolvedAlias`, by `ResolveAliasOptions`.
+  - `refresh`: a `Patch` lists its files as `PatchPart`s; `ReadPatchRequest` and `ApplyPatchRequest` are the two requests.
 - `swath-replay --head-object` answers `HEAD` on the S3 route: HeadObject from the fixture, and HeadBucket. Without it a
   `HEAD` is still 405.
 - `swath-replay --list-index-max-changes-per-page` sets how many directory changes a key page may hold and still be in the
@@ -71,7 +86,8 @@ Notable changes per release. The human summary of the current release is in the
   for flat, and `CABundle`, each also in its provider's own `Options`.
 - `--s3-credentials-file FILE` (`swath list`, `du` and `resume`) reads another shared credentials file, as
   `source.Open` could. It stands for the default file also where a profile's `endpoint_url` is read, and in the key
-  `b2://` sends Backblaze.
+  `b2://` sends Backblaze. A file that is not there, cannot be opened or is a directory is refused before any request
+  (exit 2).
 - `t3://BUCKET[/PREFIX]` (or `tigris://`) lists a bucket on Tigris: `s3://` with Tigris's endpoint, region and addressing,
   all of them recorded for a resume. Amazon's keys are refused at a Tigris endpoint before any request, as they are at a
   Backblaze B2 or Cloudflare R2 one.
@@ -79,10 +95,6 @@ Notable changes per release. The human summary of the current release is in the
   Without either, Swath finds the region by sending your application key and secret to Backblaze.
 - `r2://BUCKET[/PREFIX]` lists a bucket on Cloudflare R2, at a configured R2 endpoint or for the account
   `CLOUDFLARE_ACCOUNT_ID` names.
-- The `endpoint_url` of the shared-configuration profile in use (`--s3-profile`, `AWS_PROFILE`, else `default`), or of its
-  `services` section, is the S3 source's endpoint when no flag or endpoint variable gives one, as in the AWS CLI. **Such a
-  profile listed Amazon S3 before.** `AWS_IGNORE_CONFIGURED_ENDPOINT_URLS=true` ignores the profile's endpoint and the
-  endpoint variables. So does the profile's `ignore_configured_endpoint_urls` when that variable is not set.
 - `listing.ErrUnorderedLevel` and `listing.ErrNotFlat` (experimental) say why a call was refused: a level longer than one
   answer that the store does not promise in byte order (R2, Azure, Vercel Blob), and an Azure account whose namespace is
   hierarchical or cannot be established. Each such error of a live source still matches `listing.ErrUnsupported`, with
@@ -162,9 +174,9 @@ Notable changes per release. The human summary of the current release is in the
 - `reader/view` (experimental) reads the inventories of `swath/hdfs-entries/v1` and `swath/external-entries/v1` as trees:
   files, directories and links, with no space on disk (`AllocatedBytes` and `KnownAllocatedBytes` are always nil). A hard
   link of an external listing is the new kind `listing.KindHardlink`, of 0 bytes, with the name it links to in
-  `LinkTarget`; a folder that has no row of its own is still a child of its parent's page. `reader.SchemaSpec` gains
-  `EntryModel` (`EntryObject`, `EntryLocal` or `EntryTree`), `SourceKind` and `RowsAreCurrentObjects`, which is false where
-  the manifest's row count is not a count of objects.
+  `LinkTarget`, and `reader/du` does not count it; a folder that has no row of its own is still a child of its parent's
+  page. `reader.SchemaSpec` gains `EntryModel` (`EntryObject`, `EntryLocal` or `EntryTree`), `SourceKind` and
+  `RowsAreCurrentObjects`, which is false where the manifest's row count is not a count of objects.
 - Every `swath import` kind ends and reports as `swath list` does:
   - the closing lines are a listing's result line and what the dataset was made from, in place of
     `imported N rows into OUT`, and `-v` prints a start line; the `start` and `outcome` events of `--log-format json` have
@@ -191,6 +203,10 @@ Notable changes per release. The human summary of the current release is in the
 
 ### Changed
 
+- The `endpoint_url` of the shared-configuration profile in use (`--s3-profile`, `AWS_PROFILE`, else `default`), or of its
+  `services` section, is the S3 source's endpoint when no flag or endpoint variable gives one, as in the AWS CLI. **Such a
+  profile listed Amazon S3 before.** `AWS_IGNORE_CONFIGURED_ENDPOINT_URLS=true` ignores the profile's endpoint and the
+  endpoint variables. So does the profile's `ignore_configured_endpoint_urls` when that variable is not set.
 - **A date is its day in UTC.** `--modified-since 2026-01-01` starts at 00:00 UTC, whatever `TZ` is; it started at local
   midnight. `--modified-until 2026-01-01` includes that whole day in UTC; it ended at the day's first instant, in local
   time. A time of day without a zone (`2026-01-01T12:00:00`) is refused with the time to type; it was read as local time.
@@ -226,14 +242,19 @@ Notable changes per release. The human summary of the current release is in the
   percent-encoded), which it took for part of the prefix, sent to the store and recorded. Any other `?` or `#` is still a
   character of the prefix; an import, which reads one object, still refuses both. `refresh` refuses such a prefix too, as
   the manifest records it.
-- A run interrupted on an earlier version resumes, unless its recorded address is one refused now: a signed URL's query,
-  a port or credentials.
+- **Finish interrupted runs with the version that started them before you upgrade.** This version resumes a run 0.6.0 left,
+  with these exceptions, on every platform:
+  - a run that was killed (SIGKILL, power loss) while it committed a part can be refused with `the journal's last record is
+    damaged or torn`, although the source has not changed: the resume must write that part again byte for byte, and this
+    version's parts differ in bytes from 0.6.0's. No data is lost, and 0.6.0 can still finish the run;
+  - a run whose recorded address is refused now: a signed URL's query, a port or credentials;
+  - a run recorded with an option its source does not take (below), or with an `--include` that holds `U+FFFD` (above).
 - A `swath import listing --partial` that commits exits 3, class `incomplete`, as a partial listing does. The error of
   `command.Import`, `List` and `Resume` then matches the new `command.ErrIncomplete` (experimental).
-- `objfile/remote.Options` gains `TLS` and `UserProject`.
 - `source.Options` (experimental) groups what one provider alone reads: `Region`, `PathStyle`, `Profile`, S3's
   `CredentialsFile` and `S3Compat` are now `S3.Region`, `S3.PathStyle`, `S3.Profile`, `S3.CredentialsFile` and
-  `S3.Compat`; GCS's `CredentialsFile` and `UserProject` are in `GCS`; `AzureRefuseHNS` is `Azure.RefuseHNS`.
+  `S3.Compat`; GCS's `CredentialsFile` and `UserProject` are in `GCS`; `AzureRefuseHNS` is `Azure.RefuseHNS`. A value can no
+  longer be compared with `==` or be a map's key, as `HDFS.NameNodes` is a slice.
 - `command.ListOptions` (experimental) no longer has the fields `Connection` replaces: `Anonymous`, `EndpointURL`
   (`Endpoint`), `CABundle`, `RequestRate`, `AzureAssumeFlat`, `AzureRefuseHNS`, `GCSCredentialsFile`,
   `GCSBillingProject` (`GCS.UserProject`), `S3Region`, `S3Profile`, `S3RequesterPays`, `S3PathStyle`, `S3FIPS`,
@@ -246,8 +267,8 @@ Notable changes per release. The human summary of the current release is in the
   let through. An interrupted run recorded with one of them cannot be resumed by this version: finish it with the one that
   started it, or start over with `--overwrite`. A resume refused for such an option leaves the run's `error.json` as it was.
 - parquet-go moves from 0.33.0 to 0.34.1, so parts are not byte for byte those 0.6.0 wrote for the same rows. The rows are
-  the same. Where a run was killed while it recorded a part, a resume must write that part again byte for byte, and can
-  refuse a run 0.6.0 started: finish it with 0.6.0. The other Go dependencies move to current versions.
+  the same. SeekParquet, which reads saved datasets, moves from 0.5.0 to a commit of its main branch (3913263): it plans a
+  count of many key ranges and verifies a dataset with less work. The other Go dependencies move to current versions.
 - `swath-replay` fails the request in which reading its fixture fails (500 `InternalError`), also when the error does not
   recur. A failed read-ahead was dropped before, and the bytes read again.
 - A page of an inventory fails with `ErrInvalidPage` where the object at exactly a child prefix's key (`a/`) has an
@@ -257,6 +278,8 @@ Notable changes per release. The human summary of the current release is in the
 
 ### Fixed
 
+`swath import` is new in this version. Where an entry says what it did before, that was in a build from `main`.
+
 - `swath du --from-dataset` refuses `--min-size`, `--max-size`, `--modified-since` and `--modified-until` (exit 2) on a dataset
   that records no sizes or times: one listed with `--metadata names`, in the live command's words, or an import of a
   listing without them. A size filter there answered `0` objects, `size_missing` 0, exit 0, and a time filter kept
@@ -265,19 +288,22 @@ Notable changes per release. The human summary of the current release is in the
   a local one whose file system gives no size under `--metadata statx`.
 - `--report`, a text `-o` (`NAME.tsv`, `NAME.jsonl`) and `--trace` refuse a file that the same command reads (exit 2, before
   any request): one that `--s3-credentials-file`, `--gcs-credentials-file`, `--seed-from`, `--ca-bundle` or another file
-  option names, or a SOURCE that is a file. `--s3-credentials-file creds --report creds` replaced the credentials with the
-  report and exited 0. Another spelling, a symbolic link and a hard link are the same file. Two outputs that are one file
-  through a symbolic link are refused too, as they were under one name.
+  option names, or a SOURCE that is a file. `--seed-from seed.txt --report seed.txt` replaced the seed with the report, and
+  `swath list one.tsv -o one.tsv` its source with the rows, and both exited 0. Another spelling, a symbolic link and a hard
+  link are the same file. Two outputs that are one file through a symbolic link are refused too, as they were under one
+  name.
 - A listing into a dataset, or an import, whose object sizes sum to 2^63 bytes or more fails, `the files hold more than
   9223372036854775807 bytes` (exit 1, cause `object_bytes_limit`, not resumable), and commits no dataset. The sum wrapped
   around: two entries of 2^63-1 bytes made a complete dataset of `-2 B`. `swath import hdfs-fsimage` refused such an image
-  already, and still does, as a malformed image without that cause.
+  already, and still does, as a malformed image without that cause. The total of `swath du` and of a listing to text is not
+  checked yet, and still wraps around.
 - An address typed without its scheme's colon (`s3//bkt/p`, `s3//NAME:SECRET/path`) is refused, and what follows the slashes is
   `[redacted]`. So is `NAME:SECRET@` in an address typed without its `scheme://`: at the start (`KEY:SECRET@bkt`,
   `me@example.org:SECRET@bkt`, `KEY:SECRET@s3://bkt`), after two slashes (`//KEY:SECRET@bkt`) or after a scheme and one
   (`s3/KEY:SECRET@bkt`). Both were read as local paths, printed and written to `--report`, or were the name of the `-o` directory
-  made. A local path of either form needs `./` before it (`./s3//bkt/p`), or its full path. Other mistyped addresses
-  (`NAME:SECRET/path`, `SECRET@bkt`, `minio/KEY:SECRET@bkt`) are still read, and shown, as local paths.
+  made. A local path of either form needs `./` before it (`./s3//bkt/p`), or its full path; one that starts with two
+  slashes needs its full path. Other mistyped addresses (`NAME:SECRET/path`, `SECRET@bkt`, `minio/KEY:SECRET@bkt`) are
+  still read, and shown, as local paths.
 - `swath resume DIR -v` shows an address given for DIR redacted also where it warns that the outcome is not recorded.
 - A secret typed in an address (the signature of a signed URL, or user information) is `[redacted]` in every message and
   record, also where the address is refused and where it is percent-encoded: `swath show`, an address typed without its two
@@ -299,9 +325,7 @@ Notable changes per release. The human summary of the current release is in the
   quotes it back.
 - Parquet parts are byte-identical on every platform for one build. On amd64 with AVX2, parquet-go encoded some
   repeated values in dictionary columns differently from other machines; v0.34.1 fixes that. The rows were and are the
-  same. Resuming a run an earlier version, such as 0.6.0, left can refuse with `the journal's last record is damaged or
-  torn` although the source has not changed, if the run was killed (SIGKILL, power loss) while it committed a part. No
-  data is lost: resume it once with the version that started it.
+  same.
 - `swath resume DIR --report FILE` after an interrupted listing of a local directory no longer replaces a file of that
   directory: it is refused (exit 2), as for a finished one. `.swath/progress.json` now names what the run lists
   (`source`, `source_resolved`), from before the listing starts. Where a resume cannot tell what the run listed (a text
@@ -366,8 +390,6 @@ Notable changes per release. The human summary of the current release is in the
   refusal now says, and `swath show` says that it is an import's and how to start it over, or that the import still runs.
 - The fish completion describes a flag of `swath import` as that command's help does. It had `swath list`'s words, so `-o`
   offered a `.tsv` file and stdout.
-- `--s3-credentials-file` with a file that is not there, cannot be opened or is a directory is refused before any request
-  (exit 2). It was ignored, and the listing was signed with the credentials found next, such as the environment's.
 - Amazon's keys (`AKIA…`, `ASIA…`) are refused at a Backblaze B2 or Cloudflare R2 host name, before a request carries their
   ID there. An environment set up for AWS sent it.
 - On Linux without a route to the name server, a bucket command stops as `unreachable` after 30 seconds, as documented.

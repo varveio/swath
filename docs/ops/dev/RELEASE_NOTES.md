@@ -6,9 +6,10 @@
 
 Swath lists object stores and filesystems in parallel: it shows where the space went, and saves a sorted
 Parquet inventory you can query without listing again. 0.7.0-rc.1 continues 0.6.0: the same commands and the
-same dataset format, a 0.6.0 dataset reads as before, and the changes below. The largest are `swath import`,
+same dataset format, in which 0.6.0's datasets can still be read, and the changes below. The largest are `swath import`,
 which makes a dataset from a store's own report, a live listing of HDFS, and more S3-compatible stores.
-Some dates, values and addresses are now read differently or refused: see [Moving from 0.6.0](#moving-from-060).
+Some dates, values, addresses and file names are now read differently or refused, and interrupted runs are best
+finished before you upgrade: see [Moving from 0.6.0](#moving-from-060).
 [Start here](https://github.com/varveio/swath/blob/v0.7.0-rc.1/docs/start-here.md); the documentation is also
 at [varve.io/swath](https://varve.io/swath/).
 
@@ -24,18 +25,16 @@ binaries report `0.7.0-rc.1`; it is published as a GitHub pre-release, and its i
   from and that it can lag the store, so the Go inventory view never says from it that a key is absent. Some
   kinds, and reports that are out of order, need the `duckdb` command line
   ([swath import](https://github.com/varveio/swath/blob/v0.7.0-rc.1/docs/commands/swath-import.md)).
-  It takes the connection and `--output-*` options of `swath list` under the same names. BigQuery's options are
-  `--bigquery-billing-project` and `--bigquery-endpoint-url`, and the working directory is `--work-dir`
-  (`--scratch` in builds from `main`). `swath import listing --partial` exits 3 when it commits a partial dataset,
-  as a partial listing does; in Go the error matches `command.ErrIncomplete`. A local S3 Inventory report's files
-  are checked against the size and MD5 in its manifest, and `swath import listing DIR` refuses a directory with
-  `.parquet` files in subdirectories.
+  It takes the connection and `--output-*` options of `swath list` under the same names.
+  `swath import listing --partial` exits 3 when it commits a partial dataset, as a partial listing does; in Go the
+  error matches `command.ErrIncomplete`. A local S3 Inventory report's files are checked against the size and MD5 in
+  its manifest, and `swath import listing DIR` refuses a directory with `.parquet` files in subdirectories.
 - **`swath list` and `swath du` read a live HDFS namespace** (experimental) over WebHDFS: `hdfs://NAMESERVICE/path`
   with `--hdfs-namenode URL`. An interrupted dataset run resumes
   ([HDFS](https://github.com/varveio/swath/blob/v0.7.0-rc.1/docs/sources/hdfs.md)).
 - **S3-compatible stores.** `b2://`, `r2://` and `t3://` (or `tigris://`) name a bucket on Backblaze B2, Cloudflare
-  R2 or Tigris without an endpoint URL. The `endpoint_url` of the AWS profile in use is now the S3 endpoint, as in
-  the AWS CLI. `--s3-credentials-file` reads another credentials file, and refuses one it cannot read.
+  R2 or Tigris without an endpoint URL. The `endpoint_url` of an AWS profile is followed, as in the AWS CLI.
+  `--s3-credentials-file` reads another credentials file, and refuses one it cannot read.
   DigitalOcean Spaces, Backblaze B2, Wasabi, TrueNAS and Apache Ozone were listed and checked, and the faults that
   turned up in Swath are fixed
   ([S3-compatible endpoints](https://github.com/varveio/swath/blob/v0.7.0-rc.1/docs/sources/s3-endpoints.md)).
@@ -51,16 +50,18 @@ binaries report `0.7.0-rc.1`; it is published as a GitHub pre-release, and its i
   `2026-01-01 12:00 UTC`
   ([sizes](https://github.com/varveio/swath/blob/v0.7.0-rc.1/docs/commands/swath.md#sizes-and-durations),
   [times](https://github.com/varveio/swath/blob/v0.7.0-rc.1/docs/commands/swath.md#times)).
-- **Fewer ways to lose a file.** `--overwrite` refuses to replace a dataset of another schema. A `--report` of
-  `swath resume` or `swath import` no longer replaces a file the run reads. A text output file is installed only
-  when the run's rows reconcile and it was not stopped.
+- **Fewer ways to lose a file.** `--overwrite` refuses to replace a dataset of another schema. An output is refused
+  when it is a file the same command reads. A text output file is installed only when the run's rows reconcile and it
+  was not stopped.
 - **A listing ends** after about a minute when a store's answer never parses, as when a proxy sends its own error
   page. It asked again until `--stall-timeout`, or without end while other requests progressed.
   On Linux without a route to the name server, a bucket command now stops as `unreachable` after 30 seconds, as
   documented, not at `--stall-timeout`.
-- **Secrets.** A secret typed in an address is `[redacted]` in every message and record. Errors no longer show a
-  GCS or Azure page token, or the stderr of `--s3-bearer-token-command`, and an Azure read or write of a dataset no
-  longer follows a redirect to another host.
+- **Secrets.** A secret typed in an address is `[redacted]` in messages, reports and run records, also where the address
+  is mistyped and refused, and in what `swath show` prints. What is still shown as typed, such as a local file's name, is in
+  [Command line](https://github.com/varveio/swath/blob/v0.7.0-rc.1/docs/commands/swath.md#command-line). Errors no longer
+  show a GCS or Azure page token, or the stderr of `--s3-bearer-token-command`, and an Azure read or write of a dataset
+  no longer follows a redirect to another host.
 - **The Go library** (experimental). `source.Protocols`, `DecodeOptions` and `ExpandAlias` let a program offer every
   store Swath reads without code for each; `command.ListOptions.Connection` gives a listing the options of a live
   read; `command.Import` runs an import, and the new package `report` checks an import request from someone else.
@@ -81,8 +82,14 @@ Every change is in the
 
 ### Moving from 0.6.0
 
-Most disruptive first.
+The first is for before you upgrade. The rest are most disruptive first.
 
+- **Finish interrupted runs with 0.6.0 first.** A run that was killed while 0.6.0 committed a part can be refused on resume
+  by this version (`the journal's last record is damaged or torn`), on every platform, because the two write different
+  Parquet bytes for the same rows; no data is lost, and 0.6.0 can still finish it. Also refused are a run whose recorded
+  address is refused now, one with `U+FFFD` in an `--include`, and one recorded with an option its source does not take:
+  `--anonymous`, `--endpoint-url` or `--all-versions` in any form with `vercel://`, or `--seed-from` with a local source.
+  A run recorded with a size, duration or time that is refused now does resume, and keeps the time bounds it recorded.
 - **An AWS profile with an `endpoint_url` is now followed.** With such a profile in use, an `s3://` listing went to
   Amazon S3 and now goes to that endpoint. `AWS_IGNORE_CONFIGURED_ENDPOINT_URLS=true` turns this off.
 - **A bare date is now that day in UTC**, whatever `TZ` is. It was local midnight. `--modified-since 2026-01-01`
@@ -103,41 +110,46 @@ Most disruptive first.
   [names Ceph allows](https://github.com/varveio/swath/blob/v0.7.0-rc.1/docs/sources/s3.md#tenants).
 - **An address with a signed URL's query is refused**, after `?` or `#`, percent-encoded or not; 0.6.0 took it for
   part of the prefix. `refresh.Prepare` refuses such a prefix too.
-- **A URL is no longer taken for a local path.** Every option that takes a local path refuses a URL, also one typed
-  without its two slashes (`s3:/b/p`, `s3:b/p`, `https:/…`), and so do SOURCE and `-o` for the latter. Write `./`
-  before the name to mean the local path. `--output-endpoint-url` takes only an `http` or `https` URL.
+- **A URL, or a mistyped one, is no longer taken for a local path.** Every option that takes a local path refuses a URL.
+  They, SOURCE and `-o` also refuse one typed without its two slashes (`s3:/b/p`, `s3:b/p`, `https:/…`) or without its
+  colon (`s3//b/p`), and a path that starts as an address with a credential does (`NAME:SECRET@b`, `//NAME:SECRET@b`,
+  `s3/NAME:SECRET@b`). `swath list DIR -o s3//b/p` made a local directory of that name. A few real local paths have such a
+  form, as `user@host:dir@snap`: write `./` before the name, or give its full path.
+  `--output-endpoint-url` takes only an `http` or `https` URL.
+- **An output that is a file the same command reads is refused** (exit 2, before any request): a `--report`, a text `-o` or a
+  `--trace` that is the SOURCE file, or a file given to `--seed-from`, `--gcs-credentials-file`, `--ca-bundle` or another
+  option, under any spelling or through a link. The file was replaced. Give the output another name.
+- **`swath du --from-dataset` refuses a filter the dataset cannot answer** (exit 2). On a dataset listed with
+  `--metadata names`, `--min-size` and `--max-size` answered 0 objects, and `--modified-since` and `--modified-until` kept
+  every object. List again without `--metadata names` to filter by size or time. Where only some objects have no size, a
+  size filter now counts them, in `objects` and in `size_missing`, in a live listing too.
+- **A listing whose sizes sum to 2^63 bytes or more is not saved.** With `-o DIR` it exits 1, cause `object_bytes_limit`,
+  and cannot be resumed; 0.6.0 committed a dataset with a negative total. Look for a wrong size in the source, such as a
+  sparse file, which counts at its full length, or list less of it.
+- **`--overwrite` refuses a dataset of another schema** (exit 2), as where the directory holds a listing of a local tree and
+  the new run lists a bucket, or the same bucket with `--all-versions`. It was replaced. Write to a new directory.
 - **Amazon's keys are refused at Backblaze B2 and Cloudflare R2 host names** (`AKIA…`, `ASIA…`), before a request
-  carries their ID there. Give that store's own keys.
-- **Finish interrupted runs with 0.6.0 where you can.** This version builds with a newer Parquet encoder, whose parts
-  differ in bytes, not in rows. A resume that must write a part again byte for byte can refuse a run 0.6.0
-  started. A run recorded with an option its source does not take is refused too: `--anonymous`,
-  `--endpoint-url` or `--all-versions` in any form with `vercel://`, or `--seed-from` with a local source.
-  A run 0.6.0 interrupted does resume with a size, duration or time that is refused now, read as 0.6.0 read it, and
-  keeps the time bounds it recorded. It does not resume when its recorded address is refused now.
+  carries their ID there. Give that store's own keys. `--s3-compat s3` and `r2`
+  are refused at a B2 host name too: leave the option out.
 - **`swath resume --report FILE` exits 1**, not 0, when it has to leave an existing FILE as it was: that file may be
   an earlier attempt's report.
 - **Scripts that read the report's class.** An option that a Vercel Blob or local source does not take is now of class
   `usage`, not `refused`. The exit code is still 2.
-- **Listings with `U+FFFD` in an `--include`** record a shorter prefix than before, so an interrupted run or a dataset of
-  an older version with such an include starts afresh.
-- **Secrets in addresses are hidden** in every message and record, those of `swath show` included, which show
-  `[redacted]` in their place.
+- **Listings with `U+FFFD` in an `--include`** record a shorter prefix than before, so listing again into a dataset of an
+  older version with such an include needs `--overwrite`.
 - **`swath show`** says that a run is still writing, where it called it interrupted, and `show -v` names places the
   listing could not read.
 - **A listing of a bucket in another region that saved nothing leaves nothing behind**, so the corrected command
   runs on the same `-o`.
-- **`--no-s3-fips` and `--no-s3-dualstack` are new**, to turn off what `AWS_USE_FIPS_ENDPOINT` and
-  `AWS_USE_DUALSTACK_ENDPOINT` turn on.
-- **More is accepted.** Sizes take `P` and `E`, and a fraction of a byte (`1.1K`) is cut to whole bytes, or
-  rounded up for `--min-size`, where it was refused. A duration may have spaces between its parts (`1h 30m`).
-  A time may be `now`, `now-7d`, `2026-01-01 12:00 UTC`, or have a lower-case `t` or `z`. A time that counts back
-  (`7d`, `now-7d`) counts from the instant the run starts, not from its second.
+- **A time that counts back** (`7d`) counts from the instant the run starts, not from the start of that second.
 - **Go programs.** What one provider alone reads in `source.Options` moved into a group: `Region`, `PathStyle`,
   `Profile`, S3's `CredentialsFile` and `S3Compat` are now `S3.Region`, `S3.PathStyle`, `S3.Profile`,
   `S3.CredentialsFile` and `S3.Compat`; GCS's `CredentialsFile` and `UserProject` are in `GCS`; `AzureRefuseHNS` is
   `Azure.RefuseHNS`. The connection fields of `command.ListOptions` are gone: set `Connection` to a
   `source.Options`. With an S3 endpoint, set `S3.PathStyle` too if the store needs it: it is not on by default
   ([Write a listing from Go](https://github.com/varveio/swath/blob/v0.7.0-rc.1/docs/go/write-a-listing.md)).
+  A `source.Options` can no longer be compared with `==`. A page of an inventory fails with `ErrInvalidPage` where the
+  object at exactly a child prefix's key (`a/`) has an invalid value, such as a negative size.
 - **`swath-replay`** fails a request whose fixture read fails, where it read the bytes again.
 
 ## Evidence
@@ -173,6 +185,14 @@ results are in the `ci.yml` run of the push to `main` at the tagged commit and i
 - **Experimental.** `swath import`, HDFS and every library package may change in any release.
 - **An imported dataset is as old as its report.** A refresh (`refresh.Prepare`) refuses a dataset of `swath import listing`,
   and Varve 0.3.0 cannot read an imported dataset, which has no listing times.
+- **With `--anonymous`, an S3 listing still loads the AWS configuration**, as in 0.6.0, and fails with `could not obtain
+  credentials (AWS configuration)` when it is broken: `AWS_PROFILE` names a profile that is missing, the credentials file
+  has half a key pair, or a role's `source_profile` is missing. To list all the same, unset `AWS_PROFILE` and point both
+  files at an empty one (it takes all three settings to cover the three cases):
+  `env -u AWS_PROFILE AWS_CONFIG_FILE=/dev/null AWS_SHARED_CREDENTIALS_FILE=/dev/null swath list …`.
+  Give `--s3-region` or `--endpoint-url` yourself where the profile set them.
+- **The total of `swath du` and of a listing to text is not checked** against the limit of 2^63-1 bytes that a saved
+  listing is: past it they still print a negative size and exit 0.
 - **Not tried:** a delegation token, https, a real failover or a large namespace on HDFS; the image of a production
   HDFS cluster; `r2://` on a real account; and a signed `t3://` listing.
 - **`gcs-inventory`** imports live objects only, from Parquet reports. `swath import hdfs-fsimage` holds an index of the
