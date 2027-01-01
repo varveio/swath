@@ -291,7 +291,7 @@ Notable changes per release. The human summary of the current release is in the
   the one that started it, or start over with `--overwrite`. A resume refused for such an option leaves the run's
   `error.json` as it was.
 - parquet-go moves from 0.33.0 to 0.34.1, so parts are not byte for byte those 0.6.0 wrote for the same rows. The rows are
-  the same. SeekParquet, which reads saved datasets, moves from 0.5.0 to a commit of its main branch (3913263): it plans a
+  the same. SeekParquet, which reads saved datasets, moves from 0.5.0 to its candidate `go/v0.6.0-rc.1`: it plans a
   count of many key ranges and verifies a dataset with less work. The other Go dependencies move to current versions.
 - `swath-replay` fails the request in which reading its fixture fails (500 `InternalError`), also when the error does not
   recur. A failed read-ahead was dropped before, and the bytes read again.

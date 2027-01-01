@@ -7,6 +7,7 @@
 2. Remove the paragraph "This is a release candidate", and say of the Homebrew tap what the final does.
 3. Change every `v0.7.0-rc.1` in a link to `v0.7.0`, and every `0.7.0-rc.1` image tag to `0.7.0`.
 4. In CHANGELOG.md, rename `## Unreleased` to `## 0.7.0`; then the changelog link here ends in `#070`, not `#unreleased`.
+5. Pin SeekParquet at its final release, and name it in CHANGELOG.md where it says `go/v0.6.0-rc.1`.
 -->
 
 ## User-facing changes
