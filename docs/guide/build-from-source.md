@@ -6,7 +6,7 @@ Build the lister from a checkout when you need a particular commit or want to tr
 
 ## Before you begin
 
-Install Git and Go. Check the revision’s `go.mod` for its minimum and preferred toolchain. This checkout requires at least Go 1.26.3 and selects Go 1.27.4. Allow space for the module dependencies, compiler work directory and build cache.
+Install Git and Go. Check the revision’s `go.mod` for its minimum and preferred toolchain. This checkout requires at least Go 1.26.3 and selects Go 1.27.5. Allow space for the module dependencies, compiler work directory and build cache.
 
 ## 1. Choose the revision
 
