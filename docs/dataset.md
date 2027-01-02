@@ -22,7 +22,7 @@ Generic SeekParquet readers can read a conforming dataset independently of its S
 
 The pinned specification is `spec/format-1.md`, which defines `format_version` 0, draft revisions 1–2. The tag `go/v0.4.0` fixes revision 2.
 Revision 1 was fixed at `go/v0.2.0`. The Go dependency is pinned separately to the API release
-`github.com/varveio/seekparquet/go v0.6.0-rc.1` in this checkout. See the
+`github.com/varveio/seekparquet/go v0.6.0` in this checkout. See the
 [pinned specification](https://github.com/varveio/seekparquet/blob/go/v0.4.0/spec/format-1.md)
 and [dependency record](internals/dependencies.md).
 
